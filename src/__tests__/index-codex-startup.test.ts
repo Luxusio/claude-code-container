@@ -14,6 +14,8 @@ const f = vi.hoisted(() => ({
     probeRunning: vi.fn(), spawn: vi.fn(), start: vi.fn(), prepare: vi.fn(), restore: vi.fn(), state: vi.fn(), harness: vi.fn(), claude: vi.fn(), confirm: vi.fn(), command: vi.fn(), clipboard: vi.fn(), socket: vi.fn(),
 }));
 vi.mock("os", async original => ({ ...await original<typeof import("os")>(), homedir: () => f.home }));
+// The input of the test runner is another one on every system.
+vi.mock("fs", async original => { const actual = await original<typeof import("fs")>(); return { ...actual, fstatSync: (descriptor: number, ...rest: never[]) => descriptor === 0 ? { isFIFO: () => true, isFile: () => false, isSocket: () => false } : actual.fstatSync(descriptor, ...rest) }; });
 vi.mock("child_process", async original => ({ ...await original<typeof import("child_process")>(), spawnSync: (...args: unknown[]) => f.spawn(...logicalNativeCall(args)) }));
 
 function logicalNativeCall(call: unknown[]): unknown[] {
@@ -126,6 +128,10 @@ vi.mock("../session.js", async original => {
             pending: { kind: "startup", generation: nextGeneration, sequence, containerId: null, cleanupEnabled: false }, ownStarted: null });
         actual.setSessionCleanupEnabled(false);
     },
+    withdrawSessionStartupInHeldLifecycleLock: () => {
+        const nextGeneration = String(++generation);
+        write({ ...current().observation, generation: nextGeneration, pending: null });
+    },
     recordSessionOwnStartInHeldLifecycleLock: (id: string) => {
         const previous = current().observation;
         const nextGeneration = String(++generation);
@@ -168,7 +174,7 @@ vi.mock("../session.js", async original => {
     withContainerLifecycleLock: (_key: string, operation: () => unknown) => operation(),
     withContainerSetupLockAsync: async (_key: string, operation: () => unknown) => operation(),
 }; });
-vi.mock("../container/adapters/setup-record.js", () => ({ observeContainerSetup: () => ({ state: f.running ? "complete" : "begun", begin: vi.fn(), finish: vi.fn() }) }));
+vi.mock("../container/adapters/setup-record.js", () => ({ observeContainerSetup: () => ({ state: f.running ? "complete" : "begun", begin: vi.fn(), finish: vi.fn(), postpone: vi.fn() }) }));
 vi.mock("../container-setup.js", () => ({
     CLAUDE_BIN_PATH: "/home/ccc/.local/bin/claude", ensureUvAvailable: () => f.events.push("uv"),
     ensureClaudeInContainer: f.claude,
@@ -505,7 +511,7 @@ it("outer CLI cleanup settles its started container when environment preparation
     // Startup restores access before MCP setup; application and CLI cleanup restore it again.
     expect(f.events.filter(event => event === "restore")).toHaveLength(3);
     expect(f.devices).toHaveBeenCalledOnce();
-    expect(f.spawn).toHaveBeenCalledWith("docker", ["stop", f.finalId], {stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", windowsHide: true});
+    expect(f.spawn).toHaveBeenCalledWith("docker", ["stop", f.finalId], { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", windowsHide: true });
     expect(getCurrentSession().lockFile).toBeNull();
 });
 
@@ -514,8 +520,9 @@ it("native project setup and clipboard bridge keep their existing argv and strea
     f.spawn.mockReturnValueOnce({status: 9, stdout: "", stderr: "fixture"})
         .mockReturnValue({status: 0, stdout: "", stderr: ""});
     expect(() => ports.installProjectTools(f.finalId, "/project/path with spaces")).not.toThrow();
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("run mise install"));
     ports.startClipboardBridge(f.finalId, {url: "http://127.0.0.1:4321", token: "literal:token $(not shell)"});
-    expect(f.spawn).toHaveBeenNthCalledWith(1, "docker", ["exec", "-w", "/project/path with spaces", f.finalId, "sh", "-c", "mise trust -a >/dev/null 2>&1 || true; mise install -y || true"], {stdio: ["ignore", 2, 2]});
+    expect(f.spawn).toHaveBeenNthCalledWith(1, "docker", ["exec", "-w", "/project/path with spaces", f.finalId, "sh", "-c", "mise trust -a >/dev/null 2>&1 || true; mise install -y"], {stdio: ["ignore", 2, 2]});
     expect(f.spawn).toHaveBeenNthCalledWith(2, "docker", ["exec", "-d", "--env-file", expect.any(String), f.finalId, "/usr/local/bin/ccc-x11-bridge"], {stdio: "ignore", timeout: 15000});
     expect(f.spawn).toHaveBeenNthCalledWith(3, "docker", ["exec", "--env-file", expect.any(String), f.finalId, "/usr/local/bin/ccc-x11-bridge", "--wait-ready"], {stdio: "ignore", timeout: 15000});
 });

@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 import { windowsSystemModulesOnly } from "@ccc/device-lab/providers/domain/process-identity.mjs";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 type Scenario = {name: string; backend: "macos-vm" | "windows-vm" | "linux-vm" | "android-device"; command: "device_start" | "device_stop" | "device_delete" | "device_reboot" | "device_status"; race?: "created" | "runtime" | "incarnation" | "nested" | "secret" | "missing" | "unrelated"; phase?: "provider" | "plan" | "before-cleanup" | "cleanup-commit" | "before-ssh" | "ssh-commit" | "after-ssh" | "physical-release"; cleanup?: boolean; guestFailure?: boolean; auth?: "missing" | "wrong"; writeFault?: boolean; dryRun?: boolean; planOnly?: boolean; detach?: boolean; wallJump?: -1 | 1};
 type StateSnapshot = {bytes: string; dev: string; ino: string; mtime: string; mode: string; nlink: string};
@@ -210,11 +211,11 @@ function rpc(base,owner,token,params){return new Promise((resolve,reject)=>{cons
  let leaseFile,initialExpiry;
  if(physical)controller(()=>{leaseFile=path.join(home,'.ccc/devices/physical-leases/android-device/locks/FIXTURE-USB.json');fs.mkdirSync(path.dirname(leaseFile),{recursive:true});initialExpiry=new Date(Date.now()+10000).toISOString();fs.writeFileSync(leaseFile,JSON.stringify({backend:'android-device',hardwareId:'FIXTURE-USB',ownerId:owner,deviceId:id,claimId:'fixture-claim',claimNonce:'fixture-nonce',expiresAt:initialExpiry}),{mode:0o600});});
  let state=scenario.command==='device_reboot'?'Running':'Off';
- const fixtureProviderPaths={tart:path.join(home,'fake/tart'),'powershell.exe':path.join(home,'fake/powershell.exe'),adb:path.join(home,'fake/adb'),'ssh.exe':path.join(home,'fake/ssh.exe'),ssh:path.join(home,'fake/ssh')};
- // Linux guest transport uses the explicitly configured providerPaths.ssh token.
+ const fixtureProviderPaths={tart:path.join(home,'fake/tart'),'powershell.exe':path.join(home,'fake/powershell.exe'),adb:path.join(home,'fake/adb'),'ssh.exe':path.join(home,'fake/ssh'),ssh:path.join(home,'fake/ssh')};
+ // Linux guest transport finds the one ssh program under either name.
  const expectedGui=linux?hyperv.hyperVLinuxGuiReadyCommand({executable:fixtureProviderPaths.ssh,deviceRoot:initial.deviceRoot,privateRoot:initial.privateRoot,sshPrivateKeyPath:initial.sshPrivateKeyPath,knownHostsPath:initial.sshKnownHostsPath,guestUsername:initial.guestUsername,networkAddress:initial.networkAddress,timeoutMs:30000}):null;
  function ownedSshResponse(command){
-  if(command.executable!==fixtureProviderPaths.ssh)return deny('unallocated SSH executable',[command.executable]);
+  if(command.executable!==fixtureProviderPaths['ssh.exe'])return deny('unallocated SSH executable',[command.executable]);
   const exactGui=command.mode===expectedGui.mode&&command.executable===expectedGui.executable&&JSON.stringify(command.args)===JSON.stringify(expectedGui.args);
   return{...command,status:scenario.guestFailure?1:0,stdout:scenario.guestFailure?'':exactGui?'CCC_HYPER_V_GUI_READY\n':'ccc-hyper-v-linux-ready\n',stderr:scenario.guestFailure?'fixture-private-provider-output':''};
  }
@@ -278,7 +279,7 @@ function executeCurrent(lens: "source" | "emitted", scenario: Scenario, expected
         else console.error(`[lifecycle fixture failure diagnostics] ${diagnostics}`);
     });
     try {
-        const output = spawnSync(process.execPath, [...(lens === "source" ? ["--experimental-loader", pathToFileURL(loader).href] : []), worker], {cwd: project, encoding: "utf8", timeout: 120000, maxBuffer: 2 * 1024 * 1024, env: {HOME: home, USERPROFILE: home, PATH: join(home, "fake"), CCC_LIFECYCLE_FIXTURE_FILE: settingsFile}});
+        const output = spawnSync(process.execPath, [...(lens === "source" ? ["--experimental-loader", pathToFileURL(loader).href] : []), worker], {cwd: project, encoding: "utf8", timeout: 120000, maxBuffer: 2 * 1024 * 1024, env: {...trialHome(home), PATH: join(home, "fake"), CCC_LIFECYCLE_FIXTURE_FILE: settingsFile}});
         writeFileSync(join(diagnostics, "stdout.json"), output.stdout ?? "", {mode: 0o600});
         writeFileSync(join(diagnostics, "stderr.log"), output.stderr ?? "", {mode: 0o600});
         writeFileSync(join(diagnostics, "metadata.json"), JSON.stringify({lens, scenario, exit: output.status, signal: output.signal, error: output.error ? String(output.error) : null, fixtureHome: home, workerSha: createHash("sha256").update(WORKER).digest("hex"), loaderSha: createHash("sha256").update(SOURCE_LOADER).digest("hex"), sourceFiles: [...sourceFiles], emittedFiles: [...emittedFiles]}, null, 2), {mode: 0o600});

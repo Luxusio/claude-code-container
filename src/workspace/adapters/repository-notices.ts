@@ -1,5 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { workspaceMark } from "./workspace-command.js";
 import { basename, dirname, join, resolve } from "node:path";
+import { isElsewhere } from "../../real-path.js";
 import type { WorkspaceEntry } from "../domain/source-entry.js";
 import { pathExistsStrict } from "./file-identity.js";
 import { isLinkedWorktreeCheckout } from "./git-links.js";
@@ -23,7 +25,7 @@ export function formerRepository({ name, path }: WorkspaceEntry): Error | null {
     const metadata = dirname(dirname(recorded));
     if (basename(dirname(recorded)) !== "worktrees") return null;
     const intro = `'${name}' in this workspace belongs to the repository ${terminalSafe(metadata)}, which the source folder does not have under that name any more.`;
-    return new Error(pathExistsStrict(recorded)
+    return new Error(!isElsewhere(recorded, path) && pathExistsStrict(recorded)
         ? `${intro}\nTo delete this working tree: git --git-dir ${pasteableArgument(metadata)} worktree remove ${pasteableArgument(path)}\nThen run this command again.`
         : `${intro} There is no repository there now. Give it its old name again, or move ${pasteableArgument(path)} away. Then run this command again.`);
 }
@@ -38,7 +40,7 @@ export function warnBrokenWorktreeLink(candidatePath: string): void {
         `[ccc] NOTE: Skipping nested Git repository ${terminalSafe(candidatePath)}: it is a linked\n`
         + "      worktree whose registration no longer points back to it. Your files are\n"
         + "      untouched; only the link is broken, and `git worktree repair` relinks it.\n"
-        + "      Run `ccc @<branch>` from the source repository and ccc will offer to do it.\n",
+        + `      Run \`ccc ${workspaceMark("<branch>")}\` from the source repository and ccc will offer to do it.\n`,
     );
 }
 
@@ -108,7 +110,9 @@ export function unmanagedPathRefusal(path: string, content: PathContent): string
             return `workspace holds a linked Git worktree whose registration is broken: ${where}`
                 + " — your files are there and only the link is broken;"
                 + " `git worktree repair` relinks it, and ccc offers to do that when the"
-                + " worktree is its own — move it out of the workspace to keep it" + anyway;
+                + " worktree is its own — move it out of the workspace to keep it" + anyway
+                // For another one nobody can tell what would be lost, so there -f refuses as well.
+                + " if it is its own, or delete it yourself";
         case "absent":
             // Not reachable from either veto — both guard with `existsSync` first — but this
             // function is exported and enumerable, and without this arm `absent` fell through
@@ -145,10 +149,10 @@ export function warnUnmanagedNestedRepository(candidatePath: string, protectedFr
             // printed by a scan that runs before removal and does not know the flag. Rather
             // than thread `force` through four scan call sites to fix a sentence, say the
             // thing that is true either way and names the flag that decides it.
-            ? "      Continuing without it; ccc is not managing it, and `ccc rm` will not\n"
-                + "      delete it unless you pass -f.\n"
+            ? `      Continuing without it; ccc is not managing it, and \`ccc ${workspaceMark("<branch>")} rm\`\n`
+                + "      will not delete it unless you pass -f.\n"
             : "      Continuing without it; there is nothing at that path for ccc to manage.\n")
-        + "      To have ccc set it up as a linked worktree, run `ccc @<branch>` from the source\n"
+        + `      To have ccc set it up as a linked worktree, run \`ccc ${workspaceMark("<branch>")}\` from the source\n`
         + "      repository — that is the only invocation that repairs; plain `ccc` inside the\n"
         + "      workspace will keep printing this. If the directory already holds files, ccc\n"
         + "      asks before touching them.\n",
@@ -176,7 +180,8 @@ export function warnUnmanagedNestedRepository(candidatePath: string, protectedFr
 // it is already prefixing the line with it. Only the quarantine token is substituted; git's
 // sentence is otherwise passed through, because its wording is the accurate part.
 const QUARANTINED_PATH_IN_MESSAGE =
-    /'[^']*\.ccc-worktree-quarantine-[^']*'|"[^"]*\.ccc-worktree-quarantine-[^"]*"|\S*\.ccc-worktree-quarantine-\S*/g;
+    // A quote right before a path begins one. Any other may end the one before it.
+    /'(?:[A-Za-z]:)?[\\/][^'\n]*\.ccc-worktree-quarantine-[^'\n]*'|"(?:[A-Za-z]:)?[\\/][^"\n]*\.ccc-worktree-quarantine-[^"\n]*"|[^\s'"]*\.ccc-worktree-quarantine-[^\s'"]*/g;
 
 export function relayNestedRemovalError(
     name: string,
@@ -184,10 +189,16 @@ export function relayNestedRemovalError(
     error: unknown,
 ): string {
     const message = (error as Error)?.message ?? String(error);
-    return `${name}: ${message.replace(QUARANTINED_PATH_IN_MESSAGE, (match) => {
-        const quote = match.startsWith("'") || match.startsWith('"') ? match[0] : "";
-        return `${quote}${operatorPath}${quote}`;
-    })}`;
+    return `${name}: ${atOperatorPath(message, operatorPath)}`;
+}
+
+/** The place that a message names, as the user knows it. What is still in the private folder is named there. */
+export function atOperatorPath(message: string, operatorPath: string): string {
+    return message.replace(QUARANTINED_PATH_IN_MESSAGE, (match) => {
+        const quote = match.startsWith("'") || match.startsWith('"') ? match[0] : "", path = quote ? match.slice(1, -1) : match;
+        const below = /\.ccc-worktree-quarantine-[^/\\]*(?:[/\\]+[^/\\]+)?(.*)$/s.exec(path)?.[1] ?? "";
+        return existsSync(quote === '"' ? path.replaceAll("\\\\", "\\") : path) ? match : `${quote}${operatorPath}${below}${quote}`;
+    });
 }
 
 export function noticeKeptSubmodules(place: string, kept: string): void {
@@ -266,26 +277,18 @@ export function warnUnreachableNestedRepository(
         // sides of the flag.
         + `      names ${terminalSafe(recorded)}, which does not exist here. It is left as ordinary\n`
         + (managedLayout
-            ? "      files — which `ccc rm -f` deletes along with the workspace, unless you repair\n"
-                + "      it first by running `ccc @<branch>` from the source repository — the same\n"
+            ? `      files — which \`ccc ${workspaceMark("<branch>")} rm -f\` deletes along with the workspace, unless you repair\n`
+                + `      it first by running \`ccc ${workspaceMark("<branch>")}\` from the source repository — the same\n`
                 + "      invocation the sibling NOTE names, and the only one that repairs.\n"
             // Multi-repo: measured, `ccc @<branch>` raises `Workspace repository '<name>' is
             // not owned by its source repository` and `ccc rm -f` refuses with the same, so
             // neither claim above is true here. Say what the operator can actually do, which
             // is the remedy the ownership refusal already gives and which was verified to
             // terminate in this layout.
-            // "in the source repository if it is one" is not filler. The arm is chosen by the
-            // WORKSPACE's layout, and the ownership check that makes the two claims above true
-            // or false branches on the SOURCE's — they agree in the ordinary layouts and come
-            // apart in real ones, e.g. a workspace whose root `.git` was removed by a partial
-            // removal while the source is unified and still holds the branch at its root.
-            // Pruning only the nested repositories there leaves that registration, and the
-            // next `ccc @<branch>` dies on it. This is the sentence ccc already ships in the
-            // ownership refusal, and it terminates in both.
             : "      files. ccc cannot repair or delete this layout's nested repository while it\n"
                 + "      cannot prove it owns it: move what you want to keep out of the workspace,\n"
-                + "      delete the workspace directory yourself, then run `git worktree prune` in\n"
-                + "      the source repository if it is one, and in each nested repository.\n")
+                + `      delete the workspace directory yourself, then run \`ccc ${workspaceMark("<branch>")}\` in the\n`
+                + "      source folder. It names the commands to run if Git still holds the branch.\n")
         // The container boundary is the common cause, not the only one: a workspace that was
         // moved or renamed leaves the same unresolvable back-pointer with no container
         // anywhere near it, and an operator told "registered inside the container" about a

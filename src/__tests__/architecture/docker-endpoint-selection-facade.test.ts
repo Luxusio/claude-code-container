@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dockerInfoAnswer } from "../helpers/docker-info.js";
 import { join } from "node:path";
 import { normalizeNativeRuntimeCall, preloadNativeRuntimeFixture } from "../helpers/native-runtime-fixture.js";
 
@@ -38,12 +39,8 @@ function fixture(status = 0, endpoint = "unix:///selected.sock", rawMetadata?: s
             expect(logicalArgs).toEqual(["--version"]);
             return result(0, "Docker version 27.1.1");
         }
-        if (logicalArgs.at(-1) === "{{json .SecurityOptions}}") {
-            expect(logicalArgs).toEqual(["info", "--format", "{{json .SecurityOptions}}"]);
-            return result(0, "[]");
-        }
-        expect(logicalArgs).toEqual(["info", "--format", "{{.OperatingSystem}}"]);
-        return result(0, "Docker Desktop");
+        expect(logicalArgs).toEqual(["info", "--format", "{{json .}}"]);
+        return result(0, dockerInfoAnswer("Docker Desktop", { version: "27.1.1" }));
     });
 }
 
@@ -98,8 +95,7 @@ describe("native Docker endpoint composition", () => {
             killSignal: "SIGKILL", maxBuffer: 512 * 1024, shell: false, windowsHide: true,
         }]]);
         expect(native.spawn.mock.calls.map(call => call[1])).toEqual([
-            metadataArgs(context), [...prefix("unix:///selected.sock"), "--version"],
-            [...prefix("unix:///selected.sock"), "info", "--format", "{{.OperatingSystem}}"],
+            metadataArgs(context), [...prefix("unix:///selected.sock"), "info", "--format", "{{json .}}"],
         ]);
         const invocation = runtime.getRuntimeInvocation();
         expect(invocation.transport).toMatchObject({ kind: "docker", host: "unix:///selected.sock" });
@@ -113,11 +109,18 @@ describe("native Docker endpoint composition", () => {
 
     it.each([[1, "unix:///selected.sock"], [0, ""], [0, " \n\t"], [0, "not-json"], [0, "{}"]] as const)("refuses failed or malformed authority status=%i stdout=%j before capability publication", (status, stdout) => {
         fixture(status, "unix:///selected.sock", stdout); vi.stubEnv("DOCKER_CONTEXT", "colima"); vi.stubEnv("DOCKER_HOST", "unix:///desktop.sock");
-        expect(() => runtime.getRuntimeInfo()).toThrow("Unable to capture native container runtime authority.");
+        expect(() => runtime.getRuntimeInfo()).toThrow(status === 0 ? "Unable to capture native container runtime authority."
+            : "Docker cannot say which engine to use. Check it with: docker context inspect. The variable DOCKER_CONTEXT chooses");
         expect(native.spawn.mock.calls.map(call => call[1])).toEqual([metadataArgs("colima")]);
         native.spawn.mockClear(); fixture();
         expect(runtime.getRuntimeInfo().dockerDesktop).toBe(true);
         expect(contextCalls()).toHaveLength(1);
+    });
+
+    it("names a chosen context that no longer exists", () => {
+        fixture(); vi.stubEnv("DOCKER_CONTEXT", "colima");
+        native.spawn.mockReturnValue({ ...result(1, ""), stderr: 'context "colima": context not found: open /x/meta.json: no such file or directory' });
+        expect(() => runtime.getRuntimeInfo()).toThrow(/context "colima", which does not exist any more.*DOCKER_CONTEXT/);
     });
 
     it.each(["ssh://remote@example.test", "unix:///host-selected.sock"])("uses native metadata to resolve host override %j without a context override", host => {
@@ -125,7 +128,7 @@ describe("native Docker endpoint composition", () => {
         expect(runtime.getRuntimeInfo().dockerDesktop).toBe(host.startsWith("unix:"));
         expect(contextCalls()[0][1]).toEqual(metadataArgs());
         expect(runtime.getRuntimeInvocation().transport).toMatchObject({ kind: "docker", host });
-        expect(native.spawn.mock.calls[1][1]).toEqual([...prefix(host), "--version"]);
+        expect(native.spawn.mock.calls[1][1]).toEqual([...prefix(host), "info", "--format", "{{json .}}"]);
     });
 
     it.each([" \nssh://remote@example.test ", " \t "])("refuses control characters in native host selector %j before effects", host => {
@@ -149,9 +152,7 @@ describe("native Docker endpoint composition", () => {
         fixture(); vi.spyOn(process, "platform", "get").mockReturnValue("linux");
         expect(runtime.getRuntimeInfo()).toMatchObject({ dockerDesktop: true, rootless: false, version: "27.1.1" });
         expect(native.spawn.mock.calls.map(call => call[1])).toEqual([
-            metadataArgs(), [...prefix("unix:///selected.sock"), "--version"],
-            [...prefix("unix:///selected.sock"), "info", "--format", "{{.OperatingSystem}}"],
-            [...prefix("unix:///selected.sock"), "info", "--format", "{{json .SecurityOptions}}"],
+            metadataArgs(), [...prefix("unix:///selected.sock"), "info", "--format", "{{json .}}"],
         ]);
     });
 });

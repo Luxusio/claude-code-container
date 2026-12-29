@@ -13,7 +13,7 @@ vi.mock("./../../clipboard-bind-users.js", () => ({ clipboardPortMayHaveBindUser
 vi.mock("./../../session-lock-liveness.js", () => ({ sessionLockLiveness: () => { throw new Error("No native session probe"); } }));
 vi.mock("@ccc/device-lab/windows-system-powershell.js", () => ({ canonicalWindowsPowerShellPath: native.trusted, hiddenWindowsPowerShellArgs: () => [] }));
 vi.mock("http", async actual => ({ ...await actual<typeof import("node:http")>(), request: () => { throw new Error("No actual network"); }, createServer: (handler: unknown) => { native.handlers.push(handler); return new EventEmitter(); } }));
-vi.mock("fs", async actual => ({ ...await actual<typeof import("node:fs")>(), readFileSync: native.read, lstatSync: native.stat, fstatSync: () => native.stat("/text.png"), closeSync: () => {}, readSync: (_fd: number, out: Buffer) => native.read("/text.png").copy(out), existsSync: native.exists,
+vi.mock("fs", async actual => ({ ...await actual<typeof import("node:fs")>(), readFileSync: native.read, lstatSync: (path: string) => native.stat(path), fstatSync: () => native.stat("/text.png"), closeSync: () => {}, readSync: (_fd: number, out: Buffer) => native.read("/text.png").copy(out), existsSync: native.exists,
     mkdirSync: native.mkdir, copyFileSync: () => { throw new Error("No native copy"); },
     readdirSync: () => { throw new Error("No native directory scan"); }, openSync: () => 12, writeFileSync: () => { throw new Error("No native write"); } }));
 vi.mock("../../clipboard/application/snapshot.js", async actual => {
@@ -112,7 +112,8 @@ describe("Clipboard snapshot actual public facade composition", () => {
         mod.createClipboardServer("secret", "darwin");
         const result = await request(0, "/clipboard/targets");
         expect(result.status).toBe(200); expect(result.body).toBe("image/png\ntext/plain\n");
-        expect(native.spawn.mock.calls.map(([command]) => command)).toEqual(["osascript", "pbpaste", "pngpaste"]);
+        // The copied files come first, because a converted picture can be the icon of one.
+        expect(native.spawn.mock.calls.map(([command]) => command)).toEqual(["osascript", "pbpaste", "osascript", "pngpaste"]);
     });
     it("returns 503 for failed Darwin legacy capture and recovers without caching empty data", async () => {
         native.platform = "darwin"; let failed = true;

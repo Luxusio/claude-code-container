@@ -95,7 +95,7 @@ bridge_http_get() {
     local endpoint=$1 destination=$2
     shift 2
     local response
-    response=$(curl -fs --connect-timeout 2 --max-time 5 "$@" \
+    response=$(curl -fs --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 2 --max-time 5 "$@" \
         -H "Authorization: Bearer $token" -o "$destination" \
         -w '%{http_code}:%header{x-ccc-clipboard-marker}' \
         "$url/clipboard/$endpoint" 2>/dev/null) || return
@@ -117,8 +117,13 @@ bridge_read_host() {
         # Once for each picture, and before the last look at a local copy.
         if [ -x "$BRIDGE_PNG" ]; then
             if [ "$bridge_png_sig" != "$host_sig" ]; then
-                "$BRIDGE_PNG" "$host_file" > "$bridge_tmp/host-png" 9>&- || return 1
-                bridge_png_sig=$host_sig
+                # The session waits about 10 s for the first round. The next one takes the time that a very large picture needs.
+                local seconds=25 converted=0
+                [ "${initialized:-0}" = 1 ] || seconds=7
+                CCC_CLIPBOARD_PNG_SECONDS=$seconds "$BRIDGE_PNG" "$host_file" > "$bridge_tmp/host-png" 9>&- || converted=$?
+                if [ "$converted" = 75 ] && [ "$seconds" = 7 ]; then host_sig="unconverted:$host_sig"
+                elif [ "$converted" = 0 ] || [ "$converted" = 75 ]; then bridge_png_sig=$host_sig
+                else return 1; fi
             fi
             host_file="$bridge_tmp/host-png"
         fi
@@ -146,7 +151,7 @@ bridge_local_signature() {
 
 bridge_upload_local() {
     local status
-    status=$(curl -fs --connect-timeout 2 --max-time 10 \
+    status=$(curl -fs --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 2 --max-time 10 \
         -H "Authorization: Bearer $token" \
         -H 'Content-Type: text/plain;charset=utf-8' \
         --data-binary @"$bridge_tmp/local" -o /dev/null -w '%{http_code}' \
@@ -207,7 +212,7 @@ bridge_knows_endpoint() {
 }
 
 bridge_endpoint_answers() {
-    curl -fs --connect-timeout 1 --max-time 2 -H "Authorization: Bearer $2" "$1/health" 2>/dev/null </dev/null | grep -q '"valid":true'
+    curl -fs --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 1 --max-time 2 -H "Authorization: Bearer $2" "$1/health" 2>/dev/null </dev/null | grep -q '"valid":true'
 }
 
 # Prints the address and token of the first known server that still answers.
@@ -267,7 +272,7 @@ bridge_wait_for_change() {
     local url token status
     [[ "${host_marker:-}" =~ ^[0-9]{1,20}$ ]] || return 1
     bridge_resolve_connection || return 1
-    status=$(curl -fs --connect-timeout 1 --max-time 1 \
+    status=$(curl -fs --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 1 --max-time 1 \
         -H "Authorization: Bearer $token" -o /dev/null -w '%{http_code}' \
         "$url/clipboard/changes?after=$host_marker" 2>/dev/null) || return 1
     [[ "$status" = 200 || "$status" = 204 ]]

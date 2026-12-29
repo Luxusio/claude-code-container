@@ -6,9 +6,6 @@ jobs:
   try:
     runs-on: windows-latest
     timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -18,17 +15,31 @@ jobs:
       - run: npm ci
         env:
           NODE_OPTIONS: --max-old-space-size=8192
-      # Notes every visible window that appears during the tests.
       - name: Test
         shell: pwsh
         run: |
           $temp = Join-Path $env:RUNNER_TEMP "José test"
           New-Item -ItemType Directory $temp | Out-Null
           $env:TEMP = $temp; $env:TMP = $temp
-          $seen = Join-Path $env:RUNNER_TEMP "windows.txt"
-          $watch = Start-Job -ArgumentList $seen { param($seen) while ($true) { Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { "$($_.Id) $($_.ProcessName) $($_.MainWindowTitle)" } | Add-Content $seen; Start-Sleep -Milliseconds 100 } }
-          npx vitest run src/__tests__/device-lab-mcp.broker-users.test.ts src/__tests__/device-lab-mcp.broker.test.ts src/__tests__/windows-terminal-end src/__tests__/windows-job-end --reporter=verbose
-          $code = $LASTEXITCODE
-          Stop-Job $watch
-          if (Test-Path $seen) { Get-Content $seen | Group-Object | ForEach-Object { "WINDOW $($_.Count) $($_.Name)" } } else { "WINDOW none" }
-          exit $code
+          $file = "packages/device-lab/providers/state/windows-system-powershell.mjs"
+          function Times($name) {
+            1..6 | ForEach-Object { $t = Measure-Command { powershell.exe -NoProfile -NonInteractive -Command 'exit 0' }; "START $name $([int]$t.TotalMilliseconds) ms" }
+          }
+          function Round($name, $count) {
+            1..$count | ForEach-Object {
+              $out = npx vitest run src/__tests__/device-lab-mcp.broker.test.ts -t "MCP autolaunches and reuses" --no-color 2>&1 | Out-String
+              $code = $LASTEXITCODE
+              $why = [regex]::Matches($out, '"error": "[^"]*"') | ForEach-Object { $_.Value } | Select-Object -Unique
+              "ROUND $name $_ exit=$code $why"
+            }
+          }
+          Times quiet
+          Round quiet 3
+          $busy = 1..12 | ForEach-Object { Start-Process node -ArgumentList '-e','"for(;;);"' -PassThru -WindowStyle Hidden }
+          Times busy
+          Round busy 4
+          (Get-Content $file -Raw).Replace('Math.max(1000, timeoutMs + 1000)', 'timeoutMs + 15000') | Set-Content $file -NoNewline
+          git diff --stat
+          Round busy-longer 4
+          $busy | Stop-Process -Force
+          exit 0

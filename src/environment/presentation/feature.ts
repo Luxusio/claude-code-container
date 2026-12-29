@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { getContainerName } from "../../docker.js";
 import { normalizeProfile } from "../../home-layout.js";
@@ -16,6 +15,7 @@ import { miseFile } from "../adapters/mise.js";
 import { worker, type WorkerLauncher } from "../adapters/worker.js";
 import { folderRequests } from "./folders.js";
 import { createEnvironments } from "../application/environments.js";
+import { isRepairable } from "../domain/engine-causes.js";
 import { repairText } from "../domain/repair.js";
 
 const profile = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
@@ -26,11 +26,11 @@ const choice = z.strictObject({environment:z.string().min(1).max(200),profile:pr
 
 export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory => context => {
     const {projects,sessions,events,operations,report} = context;
-    const processes = worker(launcher), store = operationStore(), client = randomUUID();
+    const processes = worker(launcher), store = operationStore();
     const environments = createEnvironments({
         settings:settingsStore(),operations:store,
         projects:() => projects.list(true).map(p => p.id),
-        roots:() => projects.list(true).flatMap(p => p.checkouts.filter(c => c.state === "ready").map(c => c.path)),
+        roots:() => projects.list().flatMap(p => p.checkouts.filter(c => c.state === "ready" || c.state === "away").map(c => c.path)),
         inside,
         whereIs:(folder,place) => projects.whereIs(folder,[place]),
         connected:(project,checkout) => projects.list(true).some(p => p.id === project && p.checkouts.some(c => c.id === checkout)),
@@ -66,7 +66,8 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
         later(milliseconds,run) { const timer = setTimeout(run,milliseconds); return () => clearTimeout(timer); },
     });
     const folders = folderRequests(context,change => processes.folder(change),requestStore()), rootOf = (at: {project: string; checkout?: string}) => projects.resolve(at.project,at.checkout).checkout.path;
-    context.services.environments = {standard:environments.standard,ready:environments.ready,tools:folders.tools};
+    context.services.environments = {standard:environments.standard,ready:environments.ready,tools:folders.tools,
+        discard:(path,names) => processes.discard(path,names).catch(error => { report(error); return names.map(name => ({name,why:"unknown"})); })};
     return {
         actions:{
             environmentList:reading(z.strictObject({project:z.uuid().optional()}),({project}) => environments.list(project)),
@@ -92,12 +93,12 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
             /** Opens a session of the user on this computer, because without Docker there is no other place. */
             environmentRepair:action(z.strictObject({project:z.uuid(),requestId}),async ({project,requestId}) => {
                 const {container:{state,reason}} = await environments.state({project});
-                const problem = state !== "unavailable" ? undefined : reason === "engine-missing" ? reason : reason === "engine-unsupported" ? undefined : "engine-unavailable";
+                const problem = state !== "unavailable" || reason === "engine-unsupported" ? undefined : isRepairable(reason) ? reason : "engine-unavailable";
                 if (!problem) throw new ServerError("changed","Docker does not need this. Look at the container again.");
                 const missing = new Set<string>((await localTools.all()).all.filter(t => !t.found).map(t => t.tool)), usual = portableSettings().defaultTool;
                 const runtime = ([usual,"claude","codex"] as const).find(tool => (tool === "claude" || tool === "codex") && !missing.has(tool)) as "claude" | "codex" | undefined;
                 if (!runtime) throw new ServerError("no-agent","Claude and Codex are not installed on this computer.");
-                const {id} = await sessions.start({project,environment:"local",runtime,origin:"user",client,cols:120,rows:32,requestId,title:"Docker 해결",
+                const {id} = await sessions.start({project,environment:"local",runtime,origin:"user",cols:120,rows:32,requestId,title:"Docker 해결",
                     prompt:{text:repairText(problem),mode:"terminal"}});
                 return {session:id};
             }),

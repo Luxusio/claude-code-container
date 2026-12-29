@@ -7,7 +7,7 @@ import { row } from "../../ui/molecules/layout";
 /** `off` for what goes on by itself, `wait` only where the user has to do something. */
 const states: Record<Status,[text: string, tone: Tone]> = {
     queued:["동시 실행 한도로 대기","off"],running:["실행 중","good"],resumed:["실패 후 다시 실행 중","good"],paused:["일시정지","wait"],
-    failed:["실패","bad"],done:["완료","good"],stopped:["조건에 따라 종료","off"],cancelled:["취소됨","off"],
+    failed:["실패","bad"],done:["완료","good"],stopped:["중간에 끝냄","off"],cancelled:["취소됨","off"],
     answer:["답변 대기","wait"],approval:["승인 대기","wait"],limit:["한도 대기","off"],time:["시간 대기","off"],event:["이벤트 대기","off"],
     unconfirmed:["실행 여부 확인 필요","wait"],
 };

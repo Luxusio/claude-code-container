@@ -18,6 +18,7 @@ import {
     sampleOwnedProcessIdentities,
 } from "./process-identity.mjs";
 import { finalizeDurabilityEvidence } from "./evidence.mjs";
+import { trialHome } from "../real-tests/trial-home.cjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, "../..");
@@ -243,7 +244,7 @@ async function waitForBrokerIdentity(homeDir, expectedPid, timeoutMs) {
 function startOwnedBroker(homeDir, port) {
     const child = spawn(process.execPath, [cliPath, "devices", "broker", "serve", "--host", "127.0.0.1", "--port", String(port)], {
         cwd: repoRoot,
-        env: { ...process.env, HOME: homeDir, USERPROFILE: homeDir },
+        env: { ...process.env, ...trialHome(homeDir) },
         stdio: ["ignore", "ignore", "pipe"],
         windowsHide: true,
         detached: process.platform !== "win32",

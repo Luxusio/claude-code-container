@@ -1,10 +1,9 @@
 import type { FileChange, Outcome, Preview, Request } from "../../src/git/domain/model";
 import { RequestError } from "../app/contract";
 import { explain } from "../app/errors";
-import { button, checkbox, details, dialog, draftOf, field, h, input, loading, notice, setButton } from "../ui";
+import { button, checkbox, details, dialog, draftOf, field, h, input, leaveDialog, loading, marked, notice, setButton } from "../ui";
 import { factsOf, fileText, newsOf, tinted, type Seen } from "./facts";
-import { maybeDone } from "./folder";
-import { outputOf } from "./message";
+import { isCancelled, maybeDone } from "./folder";
 
 export interface Said { text: string; next?: {label: string; run(): unknown} }
 export interface SheetOptions {
@@ -13,6 +12,10 @@ export interface SheetOptions {
     about?: string;
     action: string;
     danger?: boolean;
+    /** For what can take as long as it wants: says what it waits for, and ends it. */
+    far?: {says: string; label: string; stop(): unknown};
+    /** Aborted as soon as the user does not want it any more, before it has begun. */
+    signal?: AbortSignal;
     /** Runs at once if there is nothing that the user has to read first. */
     quick?: boolean;
     /** Undefined: something is still missing, so there is nothing to look at yet. */
@@ -23,6 +26,8 @@ export interface SheetOptions {
     shown?: Seen;
     /** Why this cannot be wanted any more, whatever Git would allow. */
     over?(preview: Preview): string | undefined;
+    /** Where the user can do something about this refusal. The dialog closes for it. */
+    way?(code: string): {label: string; run(): unknown} | undefined;
     /** What follows from it, also if the panel shows something else by then. */
     done?(outcome: Outcome): void;
     /** How it went, if that is more than what the user sees anyway. */
@@ -35,7 +40,7 @@ export interface SheetOptions {
 export interface SheetHost {
     /** The folder. */
     about: string;
-    preview(request: Request): Promise<Preview>;
+    preview(request: Request, signal?: AbortSignal): Promise<Preview>;
     run(request: Request, seen: Record<string,string>): Promise<Outcome>;
     /** Shows what this request would start or change on this computer, and allows it if the user wants that. */
     allow(request: Request, wanted: NonNullable<Preview["untrusted"]>): Promise<unknown>;
@@ -57,13 +62,17 @@ const lineClass = (line: string) => line[0] === "+" ? "plus" : line[0] === "-" ?
 const plain = ({blocked,confirm,warnings,facts:{lost,conflicts,ignored}}: Preview) =>
     !blocked && !confirm && !warnings.length && !lost?.length && !conflicts?.length && !ignored?.length;
 
+/** What the user reads, ticks and opens in the dialog, without the refusal. */
+const contentOf = ({facts,warnings,confirm,untrusted}: Preview) => JSON.stringify([facts,warnings,confirm,untrusted]);
+
 /** Looks at a request like the dialog does and runs exactly that, if there is nothing to read first. `known`: the user has agreed to
  *  this address before. Answers what the dialog has to point out if it is needed after all, or nothing if it is not. */
 export async function runDirectly(host: SheetHost, options: SheetOptions, known: (preview: Preview) => boolean): Promise<{shown?: Seen} | undefined> {
     const {shown} = options, request = options.request();
     if (!request) return {shown};
     // The dialog looks again and tells why it could not be read.
-    const preview = await host.preview(request).catch(() => undefined);
+    const preview = await host.preview(request,options.signal).catch(() => undefined);
+    if (options.signal?.aborted) return undefined;
     if (!preview || !plain(preview) || !known(preview) || options.over?.(preview) || (shown && newsOf(shown,preview))) return {shown};
     try {
         const outcome = await host.run(request,preview.ids);
@@ -84,7 +93,11 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
     let close: () => void = () => { /* replaced below */ };
     let preview: Preview | undefined, generation = 0, timer = 0;
     let busy = false, reading = false, sure = false, open = true, failure = "";
+    // The user has sent it before the preview was there. It runs then, if there is nothing to read first.
+    let sent = false;
     let old = options.shown;
+    /** The shown refusal that passes by itself. */
+    let waiting: HTMLElement | undefined;
 
     function reason() {
         if (failure) return failure;
@@ -94,7 +107,11 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         return preview.confirm && !sure ? "위 내용을 읽고 먼저 확인 표시를 하세요." : "";
     }
     const allow = () => setButton(go,{busy,blocked:busy ? "" : reason()});
-    function leave() { if (!busy) close(); }
+    function leave() {
+        if (!busy) return close();
+        setButton(cancel,{blocked:"멈추는 중입니다."});
+        void options.far?.stop();
+    }
 
     /** Shows the present content of what changed. Until it is there, nothing can be confirmed. */
     async function show(files: FileChange[], place: HTMLElement) {
@@ -104,7 +121,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         for (const file of files.slice(0,filesShown)) {
             const lines = await host.diff(file).catch(() => ["(내용을 읽지 못했습니다. 이 창을 닫고 변경 목록에서 확인하세요.)"]);
             if (mine !== generation) return;
-            const box = details(fileText(file),[h("pre",{tabIndex:0},...lines.slice(0,linesShown).map(line => h("span",{class:lineClass(line)},line + "\n")),
+            const box = details(fileText(file),[h("pre",{tabIndex:0},...lines.slice(0,linesShown).map(line => h("span",{class:lineClass(line)},...marked(line + "\n"))),
                 lines.length > linesShown && "…")],true);
             box.classList.add("git-facts","git-change");
             place.append(box);
@@ -149,7 +166,12 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         for (const fact of request ? factsOf(request,preview) : []) if (fact) body.append(fact);
         if (changed && request?.kind === "commit" && changed.read.length) void show(changed.read,contents);
         if (blocked?.code === "no-author") body.append(askAuthor());
-        else if (blocked) body.append(notice({kind:"state",text:blocked.message}));
+        else if (blocked) {
+            const way = options.way?.(blocked.code), told: HTMLElement = notice({kind:"state",text:blocked.message},{next:way && {label:way.label,run() { if (leaveDialog(told)) way.run(); }}});
+            body.append(told);
+            waiting = blocked.code === "closing" ? told : undefined;
+            if (waiting) lookAgain();
+        }
         const {untrusted} = preview;
         if (request && untrusted) body.append(h("div",{class:"ui-actions"},button("내용 보기…",() => void host.allow(request,untrusted).then(look,tell))));
         else if (confirm) body.append(h("div",{class:"git-confirm"},checkbox(confirm.message + " 확인했습니다.",{onchange(checked) {
@@ -158,16 +180,41 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         }})));
         allow();
     }
+    /** What the refusal waits for ends by itself, so the user need not ask again. What they ticked or opened meanwhile stays. */
+    function lookAgain() {
+        const mine = generation;
+        timer = window.setTimeout(async () => {
+            const request = options.request(), before = preview;
+            if (!request || !before) return;
+            try {
+                const result = await host.preview(request);
+                if (mine !== generation) return;
+                const isSame = contentOf(result) === contentOf(before);
+                preview = result;
+                if (!isSame || result.blocked && result.blocked.code !== "closing") return draw();
+                if (result.blocked) return lookAgain();
+                waiting?.remove();
+                allow();
+            } catch (error) {
+                if (mine !== generation) return;
+                preview = undefined;
+                body.replaceChildren();
+                tell(error);
+            }
+        },2000);
+    }
     function change() {
         clearTimeout(timer);
         // An answer to the earlier request says nothing about this one.
         generation++;
         preview = undefined;
         failure = "";
+        sent = false;
         allow();
         timer = window.setTimeout(() => void look(),150);
     }
     async function look() {
+        clearTimeout(timer);
         const mine = ++generation, request = options.request();
         preview = undefined;
         reading = false;
@@ -179,22 +226,29 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             const result = await host.preview(request);
             if (mine !== generation) return;
             preview = result;
-            draw(old && newsOf(old,result));
+            // Nobody pressed for an address that was not on the screen yet: a session can change it, and what runs here counts as agreed.
+            const news = old && newsOf(old,result), now = sent && !options.danger && !news && !result.facts.remoteUrl && plain(result);
             old = undefined;
+            sent = false;
+            draw(news);
+            // Refuses by itself what must not run.
+            if (now) void run();
         } catch (error) {
             if (mine !== generation) return;
+            sent = false;
             body.replaceChildren();
             tell(error);
         }
     }
     function tell(error: unknown) {
-        const shown = explain(error), output = outputOf(error);
+        const shown = explain(error);
         if (!open) return host.failed(error);
         failure = shown?.kind === "input" ? "입력한 내용을 먼저 고치세요." : "이 창을 닫고 현재 상태를 확인한 뒤 다시 여세요.";
         // The page tells it already if the panel cannot.
-        message.replaceChildren();
+        message.replaceChildren(...(isCancelled(error) ? [h("p",{class:"ui-quiet",attrs:{role:"status"}},error.original)] : []));
+        if (isCancelled(error)) return allow();
         const where = " 다시 보내지 않고 저장소의 실제 상태를 새로 읽었습니다. 이 창을 닫고 변경 목록과 기록에서 상태를 확인한 뒤 결정하세요.";
-        if (shown) message.replaceChildren(notice(maybeDone(error) ? {...shown,text:shown.text + where} : shown),...(output ? [output] : []));
+        if (shown) message.replaceChildren(notice(maybeDone(error) ? {...shown,text:shown.text + where} : shown));
         allow();
     }
     async function run() {
@@ -205,8 +259,9 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         let missed = false;
         busy = true;
         allow();
-        setButton(cancel,{blocked:"실행이 끝난 뒤 닫을 수 있습니다."});
-        message.replaceChildren(h("p",{class:"ui-quiet",attrs:{role:"status"}},"실행 중… 훅이 있으면 시간이 걸릴 수 있습니다."));
+        const {far} = options;
+        setButton(cancel,far ? {label:far.label} : {blocked:"실행이 끝난 뒤 닫을 수 있습니다."});
+        message.replaceChildren(h("p",{class:"ui-quiet",attrs:{role:"status"}},far?.says ?? "실행 중… 훅이 있으면 시간이 걸릴 수 있습니다."));
         try {
             const outcome = await host.run(full,seen.ids);
             busy = false;
@@ -214,7 +269,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             options.done?.(outcome);
         } catch (error) {
             busy = false;
-            setButton(cancel,{blocked:""});
+            setButton(cancel,{label:"닫기",blocked:""});
             const changed = error instanceof RequestError && error.code === "changed";
             const now = changed ? error.details as {now?: Preview; differs?: string[]} | undefined : undefined;
             if (now?.now) {
@@ -240,11 +295,14 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
     cancel.autofocus = !fields.length;
     void dialog(options.title,done => {
         close = done;
-        return [h("form",{class:"git-sheet",method:"dialog",onsubmit(event: Event) {
+        const form = h("form",{class:"git-sheet",method:"dialog",onsubmit(event: Event) {
             event.preventDefault();
             void run();
         },onkeydown(event: KeyboardEvent) { if (busy && event.key === "Escape") event.preventDefault(); }},
-        ...fields,body,message,h("div",{class:"ui-actions end"},cancel,go))];
+        ...fields,body,message,h("div",{class:"ui-actions end"},cancel,go));
+        // Enter in a field presses the button too. While that is blocked, no press gets past it.
+        form.addEventListener("click",event => { if (go.contains(event.target as Node) && !preview && !busy && !failure && options.request()) sent = true; },true);
+        return [form];
     },{draft:draftOf(host.about + " " + (options.about ?? ""))}).then(() => {
         open = false;
         generation++;

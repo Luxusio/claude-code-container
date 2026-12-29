@@ -12,8 +12,8 @@ export interface NativeContainerCreateLifecycleContext {
     createCli: string;
     prepareRunArgs(): string[];
     beforeCreating?(): void;
-    /** The engine answered that it made no running container. */
-    afterRefusedCreate?(): void;
+    /** The engine answered that it made no running container. `isUntouched`: it was not even asked, because of Ctrl+C. */
+    afterRefusedCreate?(isUntouched?: boolean): void;
     createFailureHint: string;
     labWarning(): { unsupportedReason?: string } | null;
     explicitlyNotFound(result: ReturnType<typeof spawnSync>): boolean;
@@ -63,6 +63,10 @@ export function createNativeContainerCreatePorts(
                     + "It may still be working on it. Wait a moment and run the same command again.");
                 return;
             }
+            if (reason === "stopped") {
+                console.error(`[ccc] Stopped. ${invocation.runtime} may still be creating the container. To go on, run the same command again.`);
+                return;
+            }
             context.afterRefusedCreate?.();
             console.error(context.createFailureHint);
         },
@@ -72,13 +76,16 @@ export function createNativeContainerCreatePorts(
             const result = runner.spawnSync(prepared.args, {
                 timeout: CREATE_TIMEOUT_MS, killSignal: "SIGKILL",
                 encoding: "utf-8",
-                stdio: ["inherit", "pipe", "inherit"],
+                stdio: ["inherit", "pipe", "pipe"],
             });
+            const said = (result.stderr ?? "").trim();
             if (result.error || result.status !== 0) {
-                captureFailure?.(result.error ?? new Error(`Runtime exited with status ${result.status}`));
-                const timedOut = (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
-                return { kind: "failed", reason: timedOut ? "timeout" : "refused" };
+                captureFailure?.(result.error ?? new Error(said || `${invocation.runtime} ended with status ${result.status}`));
+                const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
+                if (code === "ECANCELED" && result.pid === 0) context.afterRefusedCreate?.(true);
+                return { kind: "failed", reason: code === "ETIMEDOUT" ? "timeout" : code === "ECANCELED" ? "stopped" : "refused" };
             }
+            if (said) console.error(said);
             const containerId = (result.stdout ?? "").trim().split(/\s+/)
                 .find(token => /^[a-f0-9]{64}$/i.test(token)) ?? null;
             return { kind: "created", containerId };

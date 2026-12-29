@@ -1,0 +1,357 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createChange } from "../../web/app/change.js";
+import { RequestError, type App, type Change } from "../../web/app/contract.js";
+import { setPage } from "../../web/app/page.js";
+import type { Rows, Words } from "../../web/app/written-rows.js";
+import { mountAssistant } from "../../web/assistant/panel.js";
+import { runDetail } from "../../web/automation/runs.js";
+import { mountNotices } from "../../web/inbox/panel.js";
+import { mount as mountLive } from "../../web/live/panel.js";
+import { mount as mountMessages } from "../../web/messages/panel.js";
+import { createTalk } from "../../web/talk/view.js";
+import { mountItem } from "../../web/tasks/item.js";
+import { inPage, standInPage, StandInElement } from "./helpers/page-elements.js";
+
+// What the user writes for an agent stays, however long it is and whatever is drawn meanwhile.
+type Field = StandInElement & {value: string; maxLength?: number; oninput(event: object): void};
+beforeEach(() => {
+    standInPage();
+    const create = document.createElement.bind(document);
+    Object.assign(document,{activeElement:null,removeEventListener() {},createElement:(tag: string) => Object.assign(create(tag),{toggleAttribute() {}})});
+    setPage({store:{on:() => () => undefined}} as never);
+});
+afterEach(() => { vi.unstubAllGlobals(); });
+const settle = (ms = 0) => new Promise(done => setTimeout(done,ms));
+const type = (field: Field, value: string) => {
+    // As a browser does it with pasted text.
+    field.value = field.maxLength ? value.slice(0,field.maxLength) : value;
+    field.oninput({target:field});
+};
+const labelled = (root: StandInElement, label: string) => root.all.find(e => (e as unknown as {ariaLabel?: string}).ariaLabel === label || e.attributes.get("aria-label") === label) as Field;
+
+function app() {
+    const question = {id:"q",at:1,kind:"question",text:"어디에 둘까요?",choices:["여기"]}, offer = {id:"o",at:2,kind:"offer",text:"매일 확인",before:[]};
+    const page = {entries:[question,offer],work:{},rules:{},more:false}, sent: [string,object][] = [];
+    const send = async (action: string, params: object) => { sent.push([action,params]); };
+    return {sent,app:{onEvents:() => () => undefined,failed:vi.fn(),open:vi.fn(),select:vi.fn(),
+        request:async (action: string) => action === "projectList" ? {projects:[]} : action === "assistantSearch" ? {...page,entries:[]} : {...page,agreed:true,missed:{},status:{state:"idle"}},
+        change:async ({run}: {run(s: typeof send): unknown}) => ({value:await run(send),told:false})} as unknown as App};
+}
+async function assistant() {
+    const {app:own,sent} = app(), root = inPage(document.createElement("div")), panel = mountAssistant(root as unknown as HTMLElement,own);
+    panel.setVisible(true);
+    await settle();
+    return {root,sent,panel};
+}
+
+it("keeps an answer that is being written while the user searches the conversation", async () => {
+    const {root,sent,panel} = await assistant(), press = (name: string) => root.all.find(e => e.tag === "button" && e.textContent === name)!.press();
+    type(labelled(root,"다른 답"),"저기 두세요");
+    type(labelled(root,"자동으로 할 일"),"매주 확인");
+    labelled(root,"대화에서 찾기").press();
+    type(root.all.find(e => e.tag === "input") as Field,"없는 말");
+    await settle(300);
+    expect(labelled(root,"다른 답")).toBeUndefined();
+    expect(panel.dirty!()).toBe(true);
+    labelled(root,"대화에서 찾기").press();
+    expect(labelled(root,"다른 답").value).toBe("저기 두세요");
+    expect(labelled(root,"자동으로 할 일").value).toBe("매주 확인");
+    press("답 보내기");
+    press("자동화로 만들기");
+    await settle();
+    expect(sent).toContainEqual(["assistantAnswer",{question:"q",answer:"저기 두세요"}]);
+    panel.dispose();
+});
+
+it("says that a text is too long for the main agent instead of cutting it", async () => {
+    const {root,sent,panel} = await assistant(), field = labelled(root,"메인 에이전트에게 부탁하기"), long = "가".repeat(8200);
+    type(field,long);
+    expect(field.value).toBe(long);
+    expect(root.textContent).toContain("한 번에 8,192자까지 보낼 수 있습니다. 8자를 줄이거나 나누어 보내세요.");
+    labelled(root,"보내기").press();
+    await settle();
+    expect(sent).toEqual([]);
+    type(field,long.slice(8));
+    labelled(root,"보내기").press();
+    await settle();
+    expect(sent).toContainEqual(["assistantSay",expect.objectContaining({text:long.slice(8)})]);
+    panel.dispose();
+});
+
+it.each([["aborted","보내지 않았습니다."],["busy","보내지 못했습니다. 바쁩니다"]])("says at the message why it was not sent: %s", async (code,words) => {
+    const {app:own} = app(), talk = createTalk({...own,change:async ({run,shown}: Change<unknown>) => { expect(shown?.()).toBe(true); return {value:await run(own.request),told:false}; }} as App,{terminal() {},changed() {}}), root = inPage(talk.root);
+    talk.setVisible(true);
+    talk.show(undefined,true,false,{key:"k",project:"p",placeholder:"",empty:"",entries:[],say:async () => { throw new RequestError(code,"바쁩니다"); }});
+    type(labelled(root,"세션에 할 말"),"안녕");
+    labelled(root,"보내기").press();
+    await settle();
+    expect(root.textContent).toContain(words);
+    expect(own.failed).not.toHaveBeenCalled();
+    talk.dispose();
+});
+
+it("says that a text is too long for a session instead of cutting it", async () => {
+    const say = vi.fn(async () => "s"), talk = createTalk(app().app,{terminal() {},changed() {}}), root = inPage(talk.root);
+    talk.setVisible(true);
+    talk.show(undefined,true,false,{key:"k",project:"p",placeholder:"",empty:"",say});
+    const field = labelled(root,"세션에 할 말"), long = "가".repeat(32_005);
+    type(field,long);
+    expect(field.value).toBe(long);
+    expect(root.textContent).toContain("5자를 줄이거나 나누어 보내세요.");
+    labelled(root,"보내기").press();
+    expect(say).not.toHaveBeenCalled();
+    type(field,long.slice(5));
+    labelled(root,"보내기").press();
+    await settle();
+    expect(say).toHaveBeenCalledWith(expect.any(String),long.slice(5),expect.any(Function),undefined);
+    talk.dispose();
+});
+
+const opened = (more: object) => ({key:"k",project:"p",placeholder:"",empty:"",entries:[],say:async () => "s",...more});
+it("says that the program ended before it answered, and where the reason is", async () => {
+    const terminal = vi.fn(), its = opened({key:"other",say:async () => "first"}), talk = createTalk(app().app,{terminal,changed() {}}), root = inPage(talk.root), at = (state: string) => talk.show({id:"first",project:"p",state,refs:{runtime:"claude"}} as never,true,false,its);
+    talk.setVisible(true); talk.show(undefined,true,false,its);
+    type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
+    at("running"); expect(root.textContent).toContain("대화를 시작하는 중입니다");
+    at("exited"); expect(root.textContent).toContain("답하기 전에 프로그램이 끝났습니다");
+    [...root.querySelectorAll("button")].find(b => b.textContent.includes("까닭 보기"))!.press(); expect(terminal).toHaveBeenCalled(); talk.dispose();
+});
+
+it.each([["다시 보내기",2,true],["지우기",1,false]])("lets the user do something about words whose program ended without them: %s", async (what, times, stays) => {
+    const say = vi.fn(async (_id: string, _text: string) => "first"), its = opened({key:"ended " + what,say}), own = app();
+    own.app.change = (async ({run}: {run(send: unknown): Promise<unknown>}) => ({value:await run(async () => ({value:{taken:false}}))})) as never;
+    own.app.request = ((_: string, {wait}: {wait: number}) => wait ? new Promise(() => undefined) : Promise.resolve({state:"1",entries:[],listens:false,busy:false,said:[],entered:[]})) as never;
+    const talk = createTalk(own.app,{terminal() {},changed() {}}), root = inPage(talk.root);
+    talk.setVisible(true); talk.show(undefined,true,false,its);
+    type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
+    talk.show({id:"first",project:"p",state:"exited",refs:{runtime:"claude"}} as never,true,false,its);
+    [...root.querySelectorAll("button")].find(b => b.textContent.includes(what))!.press(); await settle(); await settle();
+    // Sent again it has a number of its own: the first one is done for the server.
+    expect(new Set(say.mock.calls.map(c => c[0])).size).toBe(times); expect(say.mock.calls.every(c => c[1] === "안녕")).toBe(true);
+    expect(root.textContent.includes("안녕")).toBe(stays); talk.dispose();
+});
+
+it("does not say twice what a program had entered before it ended, when the page has not read that yet", async () => {
+    let reads = 0; const say = vi.fn(async (_id: string, _text: string) => "first"), its = opened({key:"twice",say}), own = app();
+    own.app.change = (async ({run}: {run(send: unknown): Promise<unknown>}) => ({value:await run(async () => ({value:{taken:false}}))})) as never;
+    own.app.request = ((_: string, {wait}: {wait: number}) => wait ? new Promise(() => undefined) : Promise.resolve({state:"" + ++reads,entries:reads > 1 ? [{id:"u",at:Date.now(),kind:"user",text:"안녕"}] : [],listens:false,busy:false,said:[],entered:[]})) as never;
+    const talk = createTalk(own.app,{terminal() {},changed() {}}), root = inPage(talk.root);
+    talk.setVisible(true); talk.show(undefined,true,false,its);
+    type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
+    talk.show({id:"first",project:"p",state:"exited",refs:{runtime:"claude"}} as never,true,false,its);
+    [...root.querySelectorAll("button")].find(b => b.textContent.includes("다시 보내기"))!.press(); await settle(); await settle();
+    expect(say).toHaveBeenCalledOnce(); expect(root.textContent).toContain("안녕"); talk.dispose();
+});
+
+it("says that nothing was sent while the user has to decide about the container", async () => {
+    const talk = createTalk(app().app,{terminal() {},changed() {}}), root = inPage(talk.root), its = opened({say:() => new Promise(() => undefined)});
+    talk.setVisible(true); talk.show(undefined,true,false,its);
+    type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
+    expect(root.textContent).toContain("대화를 시작하는 중입니다");
+    talk.show(undefined,true,false,{...its,held:true});
+    expect(root.textContent).toContain("아직 보내지 않았습니다"); expect(root.textContent).not.toContain("대화를 시작하는 중입니다"); talk.dispose();
+});
+
+it("keeps saying that the words go with the start while the program looks as if it asked something", async () => {
+    const say = vi.fn(async () => "first"), its = opened({key:"asks",say}), own = app(), talk = createTalk(own.app,{terminal() {},changed() {}}), root = inPage(talk.root);
+    own.app.change = (async ({run}: {run(send: unknown): Promise<unknown>}) => ({value:await run(async () => ({value:{taken:false}}))})) as never;
+    own.app.request = ((_: string, {wait}: {wait: number}) => wait ? new Promise(() => undefined) : Promise.resolve({state:"1",entries:[],listens:false,busy:false,said:[],entered:[]})) as never;
+    talk.setVisible(true); talk.show(undefined,true,false,its);
+    type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
+    talk.show({id:"first",project:"p",state:"running",createdAt:Date.now(),activity:{state:"waiting",since:Date.now()},refs:{runtime:"claude"}} as never,true,false,its); await settle();
+    expect(root.textContent).toContain("시작하면 전달합니다"); talk.dispose();
+});
+
+it("shows what was written and not sent wherever the same conversation is open", async () => {
+    const change = createChange({allow:async () => false,failed() {},say() {},send:(async () => { throw new RequestError("limit","자리가 없습니다."); }) as never,tell() {},projectName:() => undefined});
+    const read = {state:"1",entries:[],listens:true,busy:false,said:[],entered:[]};
+    const own = {...app().app,request:(_: string, {wait}: {wait: number}) => wait ? new Promise(() => undefined) : Promise.resolve(read),change:((c: object) => change({shown:() => true,...c} as never)) as App["change"]} as App;
+    const views = [0,1].map(() => createTalk(own,{terminal() {},changed() {}})), [alone,beside] = views.map(v => inPage(v.root)), field = (root: typeof alone) => labelled(root,"세션에 할 말");
+    const s = {id:"s",project:"p",state:"running",refs:{runtime:"claude"}} as never, refuse = async () => { throw new RequestError("limit","자리가 없습니다."); };
+    views[0].setVisible(true); views[0].show(s,true); type(field(alone),"안녕"); views[0].setVisible(false);
+    // The page of the project has another key for the same conversation.
+    views[1].setVisible(true); views[1].show(s,true,false,opened({key:"thread s",say:refuse})); expect(field(beside).value).toBe("안녕"); expect(views[0].written("s")).toBe(true);
+    labelled(beside,"보내기").press(); await settle(); expect(beside.textContent).toContain("보내지 못했습니다. 자리가 없습니다."); type(field(beside),"그리고"); views[1].setVisible(false);
+    views[0].setVisible(true); views[0].show(s,true); await settle(); expect(alone.textContent).toContain("보내지 못했습니다. 자리가 없습니다."); expect(field(alone).value).toBe("그리고");
+    // Another session shows the conversation of the project now, and what the first one says is no longer part of it.
+    views[1].show({id:"next",project:"p",state:"running",refs:{runtime:"claude"}} as never,true,false,opened({key:"thread s"})); expect(field(beside).value).toBe("그리고");
+    views[0].setVisible(true); expect(field(alone).value).toBe("");
+    for (const view of views) view.dispose();
+});
+
+/** A page that can be loaded anew, with the disk it keeps. */
+function pages(disk = new Map<string,Words>()) {
+    const rows: Rows = {all:() => Promise.resolve([...disk.values()]),close() {},
+        claim:(client,all) => { for (const w of all) disk.set(w.key,{...w,client}); return Promise.resolve([...all]); },
+        put:(client,all) => { for (const {key,at,text} of all) if (text === undefined) disk.delete(key); else disk.set(key,{key,client,at,text}); return Promise.resolve(); }};
+    const s = {id:"s",project:"p",state:"running",refs:{runtime:"claude"}} as never, thread = opened({key:"thread s"});
+    const own = {...app().app,request:() => new Promise(() => undefined)} as unknown as App;
+    /** The page is loaded anew. */
+    return async () => {
+        vi.resetModules();
+        const written = await import("../../web/app/written.js"), {setPage:set} = await import("../../web/app/page.js"), {createTalk:create} = await import("../../web/talk/view.js");
+        set({store:{on:() => () => undefined}} as never);
+        await written.lookForLeft("tab",() => Promise.resolve(rows));
+        const talk = create(own,{terminal() {},changed() {}});
+        talk.setVisible(true);
+        const {continued} = await import("../../web/app/drafts.js");
+        return {continued,field:() => labelled(inPage(talk.root),"세션에 할 말"),alone:(id = "s") => { talk.show({...s as object,id} as never,true); },beside:(id = "s") => { talk.show({...s as object,id} as never,true,false,thread); },
+            kept:() => vi.waitFor(() => { expect(written.isSafe()).toBe(true); })};
+    };
+}
+it("shows it there after a reload too, whichever of the two is opened first", async () => {
+    const disk = new Map<string,Words>(), load = pages(disk);
+    let page = await load();
+    page.alone(); type(page.field(),"세션에서");
+    await page.kept(); page = await load(); page.beside(); expect(page.field().value).toBe("세션에서");
+    type(page.field(),"스레드에서");
+    await page.kept(); page = await load(); page.alone(); expect(page.field().value).toBe("스레드에서");
+    await page.kept(); page = await load(); page.alone(); expect(page.field().value).toBe("스레드에서");
+    // Another session goes on with the conversation. The first one has nothing of it any more, also after the next reload.
+    await page.kept(); page = await load(); page.beside("next"); expect(page.field().value).toBe("스레드에서"); type(page.field(),"다음 세션에서"); await page.kept(); page.alone(); expect(page.field().value).toBe("");
+    await page.kept(); page = await load(); page.alone(); expect(page.field().value).toBe("");
+    await page.kept(); page = await load(); page.beside("next"); page.alone(); expect(page.field().value).toBe(""); page.beside("next"); expect(page.field().value).toBe("다음 세션에서");
+    // Nothing is left of it once there are no words.
+    type(page.field(),""); await page.kept(); expect(disk.size).toBe(0);
+});
+
+it.each([false,true])("shows it on the page of a session that goes on under another id, also if that happens after a reload: %s", async late => {
+    const load = pages();
+    let page = await load();
+    page.beside(); type(page.field(),"쓰던 말"); await page.kept();
+    if (late) page = await load();
+    page.continued("s","again"); page.alone("again"); expect(page.field().value).toBe("쓰던 말");
+    await page.kept(); page = await load(); page.alone("again"); expect(page.field().value).toBe("쓰던 말");
+    page.beside("again"); expect(page.field().value).toBe("쓰던 말");
+});
+
+it("keeps words for the session of now away from an earlier one whose window was closed", async () => {
+    const left = [["talk-of a",{key:"thread s",since:1}],["talk thread s",{draft:"먼저 쓴 말",since:1}]].map(([name,value],i): [string,Words] => ["gone " + i,{key:"gone " + i,client:"gone",at:i + 1,text:JSON.stringify([name,JSON.stringify(value)])}]);
+    const page = await pages(new Map(left))();
+    page.beside("b"); await vi.waitFor(() => { expect(page.field().value).toBe("먼저 쓴 말"); });
+    type(page.field(),"지금 세션에"); await page.kept(); page.alone("a"); await settle(20);
+    expect(page.field().value).toBe(""); page.beside("b"); expect(page.field().value).toBe("지금 세션에");
+});
+
+it("keeps the words of this window when a later one of the same session is closed", async () => {
+    const row = (client: string, name: string, value: object): [string,Words] => [client + name,{key:client + name,client,at:1,text:JSON.stringify([name,JSON.stringify(value)])}];
+    const page = await pages(new Map([row("tab","talk-of s",{key:"thread s",since:1}),row("tab","talk thread s",{draft:"이 창",since:1}),
+        row("gone","talk-of s",{key:"thread s",since:2}),row("gone","talk thread s",{draft:"닫은 창",since:2})]))();
+    page.alone();
+    await vi.waitFor(() => { expect(page.field().value).toBe("닫은 창\n\n이 창"); });
+    page.beside(); expect(page.field().value).toBe("닫은 창\n\n이 창");
+    page.alone(); expect(page.field().value).toBe("닫은 창\n\n이 창");
+});
+
+it.each([["talk s","talk-of s"],["talk-of s","talk s"]])("shows what closed windows left, also if %s comes first", async (...order) => {
+    // One window showed the session by itself, the other one the conversation of the project.
+    const left: Words[] = [["talk s",{draft:"다음 질문"}],["talk-of s",{key:"thread s",since:1}]].map(([name,value],i) => ({key:"gone " + i,client:"gone",at:i + 1,text:JSON.stringify([name,JSON.stringify(value)])}));
+    const waiting = new Map<string,() => void>(), rows: Rows = {all:() => Promise.resolve(left),put:() => Promise.resolve(),close() {},
+        claim:(_,all) => new Promise(done => { waiting.set((JSON.parse(all[0].text!) as string[])[0],() => { done([...all]); }); })};
+    vi.resetModules();
+    const {lookForLeft} = await import("../../web/app/written.js"), {setPage:set} = await import("../../web/app/page.js"), {createTalk:create} = await import("../../web/talk/view.js");
+    set({store:{on:() => () => undefined}} as never);
+    await lookForLeft("tab",() => Promise.resolve(rows));
+    const talk = create({...app().app,request:() => new Promise(() => undefined)} as unknown as App,{terminal() {},changed() {}});
+    talk.setVisible(true); talk.show({id:"s",project:"p",state:"running",refs:{runtime:"claude"}} as never,true);
+    for (const name of order) { await vi.waitFor(() => { expect(waiting.has(name)).toBe(true); }); waiting.get(name)!(); await settle(5); }
+    expect(labelled(inPage(talk.root),"세션에 할 말").value).toBe("다음 질문");
+    talk.dispose();
+});
+
+it("keeps what is being written in sight when nothing can be said any more", () => {
+    const talk = createTalk(app().app,{terminal() {},changed() {}}), root = inPage(talk.root), box = () => root.querySelector(".talk-compose")!.hidden, say = vi.fn(async () => "s");
+    talk.setVisible(true);
+    talk.show(undefined,true,false,opened({say}));
+    type(labelled(root,"세션에 할 말"),"반쯤 쓴 글");
+    talk.show(undefined,true,false,opened({say,cannot:"닫혔습니다."}));
+    expect([box(),labelled(root,"세션에 할 말").value,talk.written("k")]).toEqual([false,"반쯤 쓴 글",true]);
+    labelled(root,"보내기").press();
+    expect(say).not.toHaveBeenCalled();
+    type(labelled(root,"세션에 할 말"),"");
+    talk.show(undefined,true,false,opened({say,cannot:"닫혔습니다."}));
+    expect(box()).toBe(true);
+    talk.dispose();
+});
+
+it("says at the message why it was not sent, and nowhere else while the user looks at it", async () => {
+    const failed = vi.fn(), refuse = async () => { throw new RequestError("limit","자리가 없습니다."); };
+    const change = createChange({allow:async () => false,failed,say() {},send:refuse as never,tell() {},projectName:() => undefined});
+    // As the host of a panel that shows the project and not this session.
+    const own = {...app().app,request:() => new Promise(() => undefined),change:((c: object) => change({shown:() => false,...c} as never)) as App["change"]} as App;
+    const talk = createTalk(own,{terminal() {},changed() {}}), root = inPage(talk.root);
+    talk.setVisible(true);
+    talk.show({id:"s",project:"p",state:"running",refs:{runtime:"claude"}} as never,true,false,opened({say:refuse}));
+    type(labelled(root,"세션에 할 말"),"안녕");
+    labelled(root,"보내기").press();
+    await settle();
+    expect(root.textContent).toContain("보내지 못했습니다. 자리가 없습니다.");
+    expect(failed).not.toHaveBeenCalled();
+    talk.dispose();
+});
+
+/** One session, a task of it, a notice and an open app, as every page asks for them. */
+function everywhere() {
+    const session = {id:"s",title:"s",state:"running",refs:{runtime:"claude"},agent:{phase:"open",job:false,queued:0}}, sent: string[] = [];
+    const task = {id:"t",project:"p",title:"일",state:"doing",session:"s",steps:[],log:[],pieces:[],shown:{state:"doing"}};
+    const notice = {id:"n",title:"질문",kind:"question",state:"open",feature:"agent",answerable:true,reply:true,attention:true,read:false,at:1,revision:1};
+    const answers: Record<string,object> = {messageList:{session:{id:"s",receives:true,queued:0,delegates:false,parentMissing:false},others:[],elsewhere:[],messages:[]},
+        projectList:{projects:[{id:"p",name:"p"}]},settingsRead:{},inboxList:{notices:[notice]},taskList:{tasks:[task]},taskRead:{task},sessionList:{sessions:[session]},boardOf:{},liveList:{screens:[{id:"1",kind:"web",title:"앱",address:""}]}};
+    setPage({store:{on:() => () => undefined,sessions:() => [session],session:() => session,projects:() => []}} as never);
+    const send = async (action: string) => { sent.push(action); return {}; };
+    return {sent,app:{onEvents:() => () => undefined,failed:vi.fn(),say:vi.fn(),request:async (action: string) => answers[action],
+        change:async ({run}: {run(s: typeof send): unknown}) => ({value:await run(send),told:true})} as unknown as App};
+}
+const scope = {project:"p",session:"s"};
+it.each<[string,string,string,number,(root: HTMLElement,app: App) => {setVisible?(next: boolean): void} | void]>([
+    ["a message to a session","보낼 메시지","보내기",8192,(root,app) => mountMessages(root,app,scope)],
+    ["the work of a child","자식 세션이 할 일","자식 만들기",8192,(root,app) => mountMessages(root,app,scope)],
+    ["an answer in the inbox","질문 답변","답변 보내기",8192,(root,app) => mountNotices(root,app)],
+    ["an answer on the first page","질문 답변","답변 보내기",8192,(root,app) => mountNotices(root,app,{count() {},shows:() => true,key:() => "k"})],
+    ["a word about a task","이 작업에 대해 말하기","보내기",8192,(root,app) => { const item = mountItem(root,app,() => undefined); item.show("t"); return item; }],
+    ["a word about an app","고칠 점 말하기","보내기",6000,(root,app) => mountLive(root,app,scope)],
+    ["another answer to the main agent","다른 답","답 보내기",8192,root => {
+        const {app:own} = app(), panel = mountAssistant(root,own); return panel; }],
+    ["an answer to an automation","답변","답변 보내기",8192,(root,app) => {
+        const wait = {id:"w",reason:"answer"}, activity = {path:"a",state:"waiting",attempts:[],wait}, act = async () => undefined;
+        root.append(...[runDetail({id:"r",name:"r",status:"answer",wait,createdAt:1,event:{type:"manual"},steps:[{id:"a",operation:"o",activity}]} as never,
+            {app,title:() => "",startedBy:() => "",act,leave() {},replies:new Map()})].flat().filter(c => !!c)); }],
+])("keeps %s that is too long, and says so at its button",async (_what,label,name,most,open) => {
+    vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
+    vi.stubGlobal("HTMLElement",StandInElement);
+    const create = document.createElement.bind(document);
+    Object.assign(document,{createElement(tag: string) {
+        const made = inPage(create(tag)), {classList} = made;
+        Object.defineProperties(made,{childNodes:{get:() => made.children},
+            classList:{get:() => ({...classList,contains:(name: string) => made.className.split(" ").includes(name)})}});
+        return made;
+    }});
+    vi.stubGlobal("WebSocket",class extends EventTarget { send() {} close() {} });
+    const {app:own,sent} = everywhere(), root = inPage(document.createElement("div")), panel = open(root as unknown as HTMLElement,own);
+    panel?.setVisible?.(true);
+    await settle(20);
+    const field = labelled(root,label), long = "가".repeat(most + 7);
+    const button = root.all.filter(e => e.tag === "button" && (e.textContent === name || e.attributes.get("aria-label") === name)).at(-1)!;
+    type(field,long);
+    expect(field.value).toBe(long);
+    expect(button.attributes.get("aria-description")).toContain("7자를 줄이거나 나누어 보내세요.");
+    button.press();
+    await settle();
+    expect(sent).toEqual([]);
+    type(field,long.slice(7));
+    expect(button.attributes.get("aria-disabled")).toBeUndefined();
+    panel?.setVisible?.(false);
+});
+
+it("says what to do when Claude does not take the words because something is open or works in its terminal", async () => {
+    vi.useFakeTimers();
+    try {
+        const own = app(), terminal = vi.fn(), said = [{id:"w",text:"안녕",at:Date.now(),reach:"handed"}];
+        own.app.request = ((_: string, {known}: {known?: string}) => known ? new Promise(() => undefined) : Promise.resolve({state:"1",entries:[],listens:true,busy:true,said,entered:[]})) as never;
+        const talk = createTalk(own.app,{terminal,changed() {}}), root = inPage(talk.root);
+        talk.setVisible(true); talk.show({id:"held",project:"p",state:"running",refs:{runtime:"claude"}} as never,true);
+        await vi.advanceTimersByTimeAsync(4000); expect(root.textContent).toContain("안녕"); expect(root.textContent).not.toContain("거기 열려 있는"); expect(root.textContent).toContain("생각하는 중");
+        await vi.advanceTimersByTimeAsync(1500); expect(root.textContent).toContain("터미널에서 하는 일이 끝나거나 거기 열려 있는 목록이나 창을 닫으면 전달됩니다."); expect(root.textContent).not.toContain("생각하는 중");
+        [...root.querySelectorAll("button")].find(b => b.textContent.includes("터미널 열기"))!.press(); expect(terminal).toHaveBeenCalled(); talk.dispose();
+    } finally { vi.useRealTimers(); }
+});

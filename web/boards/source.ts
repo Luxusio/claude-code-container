@@ -6,7 +6,8 @@ import { createReading } from "../app/reading";
 import type { Catalog } from "../dashboard/widgets";
 import { trackers } from "../integrations/model";
 
-register("board",{disabled:{text:"꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.",next:{label:"자동화 열기",panel:"automation"}}});
+register("board",{beginning:{text:"연동 화면에서 이 이슈의 세션을 여는 중입니다. 열리면 여기에도 표시됩니다.",next:{label:"연동 열기",panel:"integrations"}},
+    disabled:{text:"꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.",next:{label:"자동화 열기",panel:"automation"}}});
 
 export interface Issue { key: string; title: string; status: string; url: string; progress?: Progress }
 export interface Setup { text: string; action?: {label: string; run(): void} }
@@ -16,8 +17,8 @@ interface Listed { connection: string; more: boolean; issues: Issue[] }
 export const connectionOf = <C extends {id: string; name: string}>(all: C[], {connection,connectionName}: {connection?: unknown; connectionName?: unknown}) =>
     all.find(c => c.id === connection) ?? all.find(c => c.name === connection) ?? all.find(c => c.name === connectionName);
 
-/** The issues of one list and how the work on them goes. `draw` gets them again whenever something changed, or what is missing to read them. */
-export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, problem: HTMLElement, draw: (now: Listed | {setup: Setup} | undefined) => void) {
+/** The issues of one list and how the work on them goes. `home`: the document that `entry` is in. `draw` gets them again whenever something changed, or what is missing to read them. */
+export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, problem: HTMLElement, draw: (now: Listed | {setup: Setup} | undefined) => void, home: string | undefined) {
     const settings = (entry.settings ?? {}) as {connection?: unknown; connectionName?: unknown; query?: unknown; label?: unknown};
     const id = typeof entry.automationId === "string" ? entry.automationId : undefined, rule = catalog.automations.find(a => a.id === id);
     const label = typeof settings.label === "string" && settings.label.trim() || "개발 시작";
@@ -69,5 +70,5 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
             now = new Map(Object.entries(found.progress));
             show();
         }});
-    return {reading,label,blocked,start,open,refresh:source.refresh,edit:async () => (await import("./form")).editBoard(app,entry)};
+    return {reading,label,blocked,start,open,refresh:source.refresh,edit:async () => (await import("./form")).editBoard(app,entry,home)};
 }

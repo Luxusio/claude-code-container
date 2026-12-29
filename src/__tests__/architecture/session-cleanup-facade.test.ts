@@ -214,6 +214,7 @@ async function armFixture(binding: { lockFile: string; projectPath: string; prof
             replaceObservation(binding.lockFile, { ...snapshot.observation,
                 pending: { kind: "startup", generation, sequence: Number(generation), containerId: null, cleanupEnabled: false } });
         },
+        withdrawStartupInHeldLifecycleLock: () => undefined,
         recordOwnStartInHeldLifecycleLock(id) {
             const generation = stage(binding.lockFile, id, true);
             const snapshot = records.get(binding.lockFile)!.snapshot!;
@@ -869,7 +870,7 @@ describe("host ownership acquisition through the facade", () => {
     const release = vi.fn<SessionOwnershipHandle["release"]>();
     const handle: SessionOwnershipHandle = { pid: 321, updateContainer: update,
         updateContainerInHeldLifecycleLock: update, prepareContainerUpdateInHeldLifecycleLock: (id, enabled) => () => update(id, enabled),
-        beginStartupInHeldLifecycleLock: () => undefined, recordOwnStartInHeldLifecycleLock: () => undefined,
+        beginStartupInHeldLifecycleLock: () => undefined, withdrawStartupInHeldLifecycleLock: () => undefined, recordOwnStartInHeldLifecycleLock: () => undefined,
         release, assertOwnership: () => effects.authorize() };
 
     beforeEach(() => {
@@ -1078,10 +1079,8 @@ describe("host ownership acquisition through the facade", () => {
             expect(signals.map(signal => process.listeners(signal))).toEqual(before);
             expect(effects.unlink).toHaveBeenCalledExactlyOnceWith(acquired.lockFile);
             expect(release).toHaveBeenCalledTimes(1);
-            expect(effects.spawn.mock.calls).toEqual([
-                [invocation.executable, stopArgs(exactId("retry-exact-id")), stopOptions],
-                [invocation.executable, stopArgs(exactId("retry-exact-id")), stopOptions],
-            ]);
+            const stop = [invocation.executable, ...stopArgs(exactId("retry-exact-id"))];
+            expect(effects.spawn.mock.calls.map(([program, args]) => [program, ...args].slice(-stop.length))).toEqual([stop, stop]);
         } finally {
             for (const [index, signal] of signals.entries()) {
                 for (const listener of process.listeners(signal)) {

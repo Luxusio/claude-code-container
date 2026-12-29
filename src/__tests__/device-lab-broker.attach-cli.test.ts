@@ -29,6 +29,7 @@ import { readDeviceRuntimeProcessStartToken } from "@ccc/device-lab/device-lab-p
 import { close, listen } from "./helpers/host-broker-test-fixture.js";
 import { freePort } from "./helpers/fake-broker-mcp-fixture.js";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/providers/state/shared-mutation-lock.mjs";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 async function waitForBrokerHealth(port: number, timeoutMs = 60000, exited: () => boolean = () => false) {
     const deadline = Date.now() + timeoutMs;
@@ -1028,7 +1029,7 @@ describe("device-lab host broker physical attach and CLI", () => {
         expect(direct).not.toContain("ownerBasisMatches:");
         expect(direct).toContain("deviceStateMounted: false");
         expect(direct).toContain("warning: device-lab container wiring is incomplete");
-        expect(direct).toContain("remedy: restart or recreate ccc from the host");
+        expect(direct).toContain("remedy: on the host, run ccc rm and then ccc");
         expect(direct).toContain(`protocolVersion: ${DEVICE_BROKER_PROTOCOL_VERSION}`);
 
         const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
@@ -2246,7 +2247,7 @@ process.send('entry-waiting');
 
     it("keeps top-level ccc devices broker serve alive instead of exiting after dispatch", async () => {
         const port = await freePort();
-        const env = { ...process.env, HOME: process.env.HOME };
+        const env = { ...process.env, ...trialHome(process.env.HOME) };
         delete env.VITEST;
         const child = spawn(
             process.execPath,

@@ -5,15 +5,30 @@ export interface McpServerConfig {
     [key: string]: unknown;
 }
 
-export const RETIRED_X11_MCP_SERVERS = new Set([
+/** Programs of earlier versions of CCC. */
+export const RETIRED_MCP_SERVERS = new Set([
     "/opt/ccc/x11-mcp/server.mjs",
     "/opt/ccc/dist/x11-mcp/server.mjs",
+    "/opt/ccc/lab-mcp/server.mjs",
+    "/opt/ccc/dist/lab-mcp/server.mjs",
 ]);
 
-function usesRetiredX11Server(server: McpServerConfig): boolean {
-    return (typeof server.command === "string" && RETIRED_X11_MCP_SERVERS.has(server.command))
-        || (Array.isArray(server.args) && server.args.some((arg) => RETIRED_X11_MCP_SERVERS.has(arg)));
+/** Whether an entry has the form that the CLIs and CCC can read. Somebody may have written it by hand. */
+export function isServer(value: unknown): value is McpServerConfig {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    const {command, args, url} = value as Record<string, unknown>, textOrNone = (part: unknown) => part === undefined || typeof part === "string";
+    return textOrNone(command) && textOrNone(url) && (args === undefined || Array.isArray(args) && args.every(arg => typeof arg === "string"));
 }
+
+function usesRetiredServer(server: McpServerConfig): boolean {
+    return (typeof server.command === "string" && RETIRED_MCP_SERVERS.has(server.command))
+        || (Array.isArray(server.args) && server.args.some((arg) => RETIRED_MCP_SERVERS.has(arg)));
+}
+
+/** The browser that the first versions of CCC wrote into a profile, word for word. Any other server of that name is the user's. */
+const formerBrowsers = ["--vision", "--caps=vision --executable-path /usr/bin/chromium"].map(rest => `npx -y @playwright/mcp@latest --headless ${rest}`);
+const isFormerBrowser = (name: string, {command, args}: McpServerConfig) =>
+    name === "playwright" && Array.isArray(args) && formerBrowsers.includes([command, ...args].join(" "));
 
 export function rewriteLocalhostUrl(url: string): string {
     return url
@@ -35,8 +50,6 @@ export function processServerForContainer(_name: string, server: McpServerConfig
     return { ...server };
 }
 
-/** The names of a home folder that belong to the host or to earlier versions of CCC. */
-const formerServers = ["x11-display", "lab", "playwright"];
 const managedServers = ["chrome-devtools", "device-lab"];
 
 /** What Linux can run instead of a command for Windows, or undefined. `cmd /c` only starts another program there. */
@@ -54,9 +67,10 @@ export function commandForLinux(server: McpServerConfig): McpServerConfig | unde
 
 /** Servers of the profile that no start of CCC wrote there. */
 export function profileOwnServers(existing: unknown, forwarded: readonly string[], copied: readonly string[] | undefined): Record<string, McpServerConfig> {
-    const others = new Set([...managedServers, ...forwarded, ...copied ?? formerServers]);
+    const others = new Set([...managedServers, ...forwarded, ...copied ?? []]);
     return Object.fromEntries(Object.entries(selectHostMcpServers({mcpServers: existing}))
-        .filter(([name, server]) => !others.has(name) && server && typeof server === "object" && !usesRetiredX11Server(server)));
+        .filter(([name, server]) => !others.has(name) && server && typeof server === "object" && !usesRetiredServer(server)
+            && (copied !== undefined || !isFormerBrowser(name, server))));
 }
 
 export function selectHostMcpServers(parsed: unknown): Record<string, McpServerConfig> {
@@ -65,13 +79,15 @@ export function selectHostMcpServers(parsed: unknown): Record<string, McpServerC
     return {};
 }
 
-export function forwardHostMcpServers(mcpServers: Record<string, McpServerConfig>, hostServers: Record<string, McpServerConfig>, own = false, skipped?: (name: string, command: string) => void): string[] {
+export function forwardHostMcpServers(mcpServers: Record<string, McpServerConfig>, hostServers: Record<string, McpServerConfig>, own = false, skipped?: (name: string, command?: string) => void): string[] {
     const forwarded: string[] = [];
     for (const [name, server] of Object.entries(hostServers)) {
         if (managedServers.includes(name)) continue;
-        if (usesRetiredX11Server(server)) continue;
-        // The user of a profile may choose these names freely.
-        if (!own && formerServers.includes(name)) continue;
+        if (!isServer(server)) {
+            skipped?.(name);
+            continue;
+        }
+        if (usesRetiredServer(server)) continue;
         // What a profile holds itself is not changed.
         const usable = own ? server : commandForLinux(server);
         if (!usable) {

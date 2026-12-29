@@ -1,8 +1,8 @@
 import { randomUUID } from "crypto";
 import { createPhysicalLeases } from "../application/physical-leases.mjs";
 import { lstatSync, mkdirSync, unlinkSync } from "fs";
-import { homedir } from "os";
 import { join } from "path";
+import { cccHome } from "./ccc-home.mjs";
 import { ownerId } from "../context.mjs";
 import { readPhysicalLeaseAggregateStateFile, readPhysicalLeaseStateFile, validatePhysicalLease, validatePhysicalLeaseAggregate } from "./ownership-state.mjs";
 import { withSharedMutationLock, writeJsonFileAtomically } from "./shared-mutation-lock.mjs";
@@ -12,7 +12,7 @@ import { DeviceLabStateFileError } from "./state-file.mjs";
 
 /** @returns {string} */
 function stateRoot() {
-    return join(homedir(), ".ccc/devices");
+    return join(cccHome(), "devices");
 }
 
 /** @returns {string} */
@@ -72,22 +72,22 @@ function ensureLeaseDirectoryChain(backend, includeLocks) {
 
 /** @param {string} backend @returns {string} */
 function leaseFile(backend) {
-    return join(homedir(), ".ccc/devices/physical-leases", `${backend}.json`);
+    return join(cccHome(), "devices/physical-leases", `${backend}.json`);
 }
 
 /** @param {string} backend @param {string} hardwareId @returns {string} */
 function lockFile(backend, hardwareId) {
-    return join(homedir(), ".ccc/devices/physical-leases", backend, "locks", `${encodeURIComponent(hardwareId)}.json`);
+    return join(cccHome(), "devices/physical-leases", backend, "locks", `${encodeURIComponent(hardwareId)}.json`);
 }
 
 /** @param {string} backend @param {string} hardwareId @returns {string} */
 function mutationLockFile(backend, hardwareId) {
-    return join(homedir(), ".ccc/devices/physical-leases", backend, "locks", `${encodeURIComponent(hardwareId)}.mutation.lock`);
+    return join(cccHome(), "devices/physical-leases", backend, "locks", `${encodeURIComponent(hardwareId)}.mutation.lock`);
 }
 
 /** @param {string} backend @returns {string} */
 function aggregateMutationLockFile(backend) {
-    return join(homedir(), ".ccc/devices/physical-leases", `${backend}.mutation.lock`);
+    return join(cccHome(), "devices/physical-leases", `${backend}.mutation.lock`);
 }
 
 /** @param {string} backend @returns {import('../ports/physical-leases.mjs').PhysicalLease[]} */

@@ -1,441 +1,177 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createContainerExistingLifecycle } from "../../container/application/container-existing-lifecycle.js";
-import type { ContainerExistingLifecyclePorts, ContainerReplacementRequest } from "../../container/ports/container-existing-lifecycle.js";
+import type { ContainerFitness } from "../../container/domain/container-fitness.js";
+import type { ContainerExistingLifecyclePorts, ContainerExistingLifecycleRequest } from "../../container/ports/container-existing-lifecycle.js";
 
-function fixture() {
-    const trace: string[] = [];
-    const state = {
-        listing: { known: true, containerId: "id" as string | null },
-        identity: { containerId: "id", running: false } as { containerId: string; running: boolean } | null,
-        managed: { containerId: "id", running: true } as { containerId: string; running: boolean } | null,
-        contract: true as boolean | null, safe: true, running: true, ready: true,
-        devices: [true, true],
-    };
-    const effect = (name: string, id?: string): undefined => { trace.push(id === undefined ? name : `${name}:${id}`); return undefined; };
-    const ports: ContainerExistingLifecyclePorts = {
-        listContainer: name => { trace.push(`list:${name}`); return state.listing; },
-        identity: target => { trace.push(`identity:${target}`); return state.identity; },
-        managedIdentity: (id, path) => { trace.push(`managed:${id}:${path}`); return state.managed; },
-        assertProjectSources: () => effect("project"), assertDeviceSources: () => effect("device"),
-        assertFilesystemSources: () => effect("filesystem"),
-        inspectContract: id => { trace.push(`contract:${id}`); return state.contract; },
-        verifyBeforeSetup: id => effect("live", id),
-        safeToDefer: id => { trace.push(`safe:${id}`); return state.safe; },
-        isRunning: name => { trace.push(`running:${name}`); return state.running; },
-        canExec: id => { trace.push(`exec:${id}`); return state.ready; },
-        deviceSourcesMatch: () => { trace.push("matches"); return state.devices.shift() ?? true; },
-        syncMcp: id => effect("mcp", id), fixSsh: id => effect("ssh", id), syncGit: id => effect("git", id),
-        start: id => effect("start", id), stop: id => effect("stop", id), remove: id => effect("remove", id),
-        reportContractMismatch: name => effect("mismatch", name), reportContractMatch: name => effect("match", name),
-        reportRestart: name => effect("restart", name), reportRecreation: reason => effect("recreate", reason),
-        reportDeferred: reason => effect("defer", reason),
-        throwUnsafeDefer: reason => { trace.push(`unsafe:${reason}`); throw new Error(`unsafe:${reason}`); },
-        finish: id => effect("finish", id),
-    };
-    return { trace, state, ports, app: createContainerExistingLifecycle(ports) };
-}
-const pre = ["list:name", "project", "device", "filesystem", "contract:id", "project", "device", "filesystem"];
-const join = ["live:id", "mcp:id", "ssh:id", "git:id", "matches", "finish:id"];
-const guard = (operation: () => void) => { operation(); return true; };
-const replacement = { containerName: "name", reason: "reason", expectedContainerId: "id" };
+const id = "a".repeat(64);
+/** Fits; whether it runs is what the engine says at each look. */
+const use: ContainerFitness = { kind: "use", running: true };
+const anew: ContainerFitness = { kind: "anew", because: "access", reason: "it may do everything" };
+const restart: ContainerFitness = { kind: "restart", reason: "another folder is there" };
 
-function runningMountFixture() {
-    const f = fixture();
-    const reason = "missing mount /project/catchy-secrets/duribun-mockup/.git";
-    f.state.contract = false;
-    f.state.safe = false;
-    f.state.identity = { containerId: "id", running: true };
-    f.ports.inspectContract = (id, report) => { f.trace.push(`contract:${id}`); report(reason); return false; };
-    f.ports.safeToDefer = (id, report) => { f.trace.push(`safe:${id}`); report(reason); return false; };
-    f.ports.stop = id => {
-        f.trace.push(`stop:${id}`);
-        f.state.running = false;
-        f.state.identity = { containerId: id, running: false };
-        f.state.managed = { containerId: id, running: false };
+/** A container that remembers what was done with it. Each look takes the next answer, the last one stays. */
+function fixture(running: boolean | undefined, looks: ContainerFitness[] = [use], ports: Partial<ContainerExistingLifecyclePorts> = {}) {
+    const state = { running, exists: running !== undefined, did: [] as string[] };
+    const left = [...looks];
+    const identity = () => state.exists ? { containerId: id, running: state.running === true } : null;
+    const all: ContainerExistingLifecyclePorts = {
+        listContainer: () => ({ known: true, containerId: state.exists ? id : null }),
+        identity, managedIdentity: identity,
+        assertSources: () => undefined,
+        fitness: () => { state.did.push("look"); const next = left.length > 1 ? left.shift()! : left[0]; return next === use ? { ...use, running: state.running === true } : next; },
+        synchronize: () => { state.did.push("synchronize"); },
+        start: () => { state.did.push("start"); state.running = true; return undefined; },
+        assertNewOneCanStart: () => { state.did.push("try"); },
+        stop: () => { state.did.push("stop"); state.running = false; },
+        remove: () => { state.did.push("remove"); state.exists = false; },
+        report: event => { state.did.push(event.kind); },
+        refuseRunning: reason => { throw new Error(`running: ${reason}`); },
+        refuseStopped: reason => { throw new Error(`stopped: ${reason}`); },
+        leave: (_id, reason) => { throw new Error(`left: ${reason}`); },
+        finish: () => { state.did.push("finish"); },
+        ...ports,
     };
-    const request = { containerName: "name", managedProjectPath: "/project/catchy-secrets",
-        initiallyRunningContainerId: "id", replacementGuard: guard };
-    return { ...f, reason, request };
+    const yes = vi.fn(), onRecreate = vi.fn();
+    const run = (request: Partial<ContainerExistingLifecycleRequest> = {}) => createContainerExistingLifecycle(all).run({
+        containerName: "name", replacementGuard: change => { change(); return true; }, assertReplacementApproved: yes, onRecreate,
+        ...(running ? { initiallyRunningContainerId: id } : {}), ...request,
+    });
+    return { state, run, yes, onRecreate };
 }
 
-describe("automatic recovery of an unsafe running mount contract", () => {
-    it("repairs the sole startup-running managed target once and continues to creation", () => {
-        const f = runningMountFixture();
-        let callbacks = 0;
-        const result = f.app.run({ ...f.request,
-            replacementGuard: operation => { f.trace.push("guard"); operation(); operation(); return true; },
-            onRecreate: () => { callbacks++; },
-        });
-        expect(result).toEqual({ kind: "continue-to-create" });
-        expect(f.trace.filter(event => event === "stop:id")).toHaveLength(1);
-        expect(f.trace.filter(event => event === "remove:id")).toHaveLength(1);
-        expect(callbacks).toBe(1);
-        expect(f.trace.indexOf("managed:id:/project/catchy-secrets")).toBeGreaterThan(f.trace.indexOf("guard"));
-        expect(f.trace.indexOf("stop:id")).toBeLessThan(f.trace.indexOf("remove:id"));
-        expect(f.trace.some(event => /^(start|mcp|ssh|git|finish):/.test(event))).toBe(false);
+describe("the container that a project has", () => {
+    it("is made when there is none", () => {
+        const f = fixture(undefined);
+        expect(f.run()).toEqual({ kind: "continue-to-create" });
+        expect(f.state.did).toEqual([]);
     });
 
-    it.each(["live peer", "unobservable peer"])("preserves the target when the session guard vetoes %s", () => {
-        const f = runningMountFixture();
-        expect(() => f.app.run({ ...f.request, replacementGuard: () => false })).toThrow(f.reason);
-        expect(f.trace.some(event => /^(stop|remove|start|finish):/.test(event))).toBe(false);
+    it("is not made as long as nobody knows whether there is one, or when the one that ran is gone", () => {
+        expect(() => fixture(false, [use], { listContainer: () => ({ known: false, containerId: null }) }).run()).toThrow("was preserved");
+        expect(() => fixture(undefined).run({ initiallyRunningContainerId: id })).toThrow("refusing to create a replacement");
+        expect(() => fixture(false).run({ initiallyRunningContainerId: "b".repeat(64) })).toThrow("refusing to create a replacement");
     });
 
-    it.each(["project", "startup ID"])("cannot infer running repair authority without the %s", absent => {
-        const f = runningMountFixture();
-        expect(() => f.app.run({ ...f.request,
-            ...(absent === "project" ? { managedProjectPath: undefined } : { initiallyRunningContainerId: undefined }),
-        })).toThrow(f.reason);
-        expect(f.trace.some(event => /^(stop|remove|start|finish):/.test(event))).toBe(false);
+    it("is used as it is, and looked at once more after a start", () => {
+        const running = fixture(true);
+        expect(running.run()).toEqual({ kind: "joined", containerId: id });
+        expect(running.state.did).toEqual(["look", "synchronize", "finish"]);
+        const stopped = fixture(false);
+        expect(stopped.run()).toEqual({ kind: "joined", containerId: id });
+        expect(stopped.state.did).toEqual(["look", "start", "look", "synchronize", "finish"]);
     });
 
-    it.each([null, { containerId: "successor", running: true }, { containerId: "id", running: false }])("requires a current managed running identity before stopping: %s", managed => {
-        const f = runningMountFixture(); f.state.managed = managed;
-        expect(() => f.app.run(f.request)).toThrow(f.reason);
-        expect(f.trace.some(event => /^(stop|remove|start|finish):/.test(event))).toBe(false);
+    it("is not taken for used when it ends again at once after its start", () => {
+        const f = fixture(false, [use], { start: () => { f.state.did.push("start"); return undefined; } });
+        expect(f.run()).toEqual({ kind: "continue-to-create" });
+        expect(f.yes).toHaveBeenCalledExactlyOnceWith({ containerId: id, running: false, reason: "the engine cannot start it: it ended again at once" });
+        expect(f.state.did.slice(0, 3)).toEqual(["look", "start", "look"]);
     });
 
-    it.each([null, { containerId: "successor", running: false }, { containerId: "id", running: true }])("does not remove an unqualified post-stop target: %s", managed => {
-        const f = runningMountFixture();
-        f.ports.stop = id => { f.trace.push(`stop:${id}`); f.state.managed = managed; };
-        expect(() => f.app.run(f.request)).toThrow(f.reason);
-        expect(f.trace.filter(event => event === "stop:id")).toHaveLength(1);
-        expect(f.trace.some(event => /^(remove|start|finish):/.test(event))).toBe(false);
-    });
-
-    it("preserves the first stop failure without removing or recreating", () => {
-        const f = runningMountFixture(), failure = new Error("controlled stop failure");
-        let callbacks = 0;
-        f.ports.stop = id => { f.trace.push(`stop:${id}`); throw failure; };
-        expect(() => f.app.run({ ...f.request, onRecreate: () => { callbacks++; } })).toThrow(failure);
-        expect(f.trace.filter(event => event === "stop:id")).toHaveLength(1);
-        expect(f.trace.some(event => /^(remove|start|finish):/.test(event))).toBe(false);
-        expect(callbacks).toBe(0);
-    });
-
-    it("rejects unavailable live safety proof instead of converting it to repair authority", () => {
-        const f = runningMountFixture();
-        f.ports.safeToDefer = (_id, report) => { report("container contract inspection failed"); return null; };
-        expect(() => f.app.run(f.request)).toThrow("container contract inspection failed");
-        expect(f.trace.some(event => /^(stop|remove|start|finish):/.test(event))).toBe(false);
-    });
-
-    it("does not stop after an image mismatch masks a retryable live mount observation", () => {
-        const f = runningMountFixture();
-        f.ports.inspectContract = (_id, report) => { report("image or user identity changed"); return false; };
-        f.ports.safeToDefer = (_id, report) => { report("mount probe unavailable"); return null; };
-        expect(() => f.app.run(f.request)).toThrow("mount probe unavailable");
-        expect(f.trace.some(event => /^(managed|stop|remove|start|finish):/.test(event))).toBe(false);
-    });
-
-    it("checks source identities again inside the held guard before stopping", () => {
-        const f = runningMountFixture(), failure = new Error("source changed inside guard");
-        let reads = 0;
-        f.ports.assertFilesystemSources = () => {
-            f.trace.push("filesystem");
-            if (++reads > 2) throw failure;
-        };
-        expect(() => f.app.run(f.request)).toThrow(failure);
-        expect(f.trace.some(event => /^(stop|remove|start|finish):/.test(event))).toBe(false);
-    });
-});
-
-describe("existing lifecycle explicit construction", () => {
-    it("validates every callable without effects", () => {
-        const f = fixture();
-        expect(f.trace).toEqual([]);
-        for (const name of Object.keys(f.ports)) {
-            for (const invalid of [undefined, null, false, 1, "function", {}]) {
-                expect(() => createContainerExistingLifecycle({ ...f.ports, [name]: invalid } as unknown as ContainerExistingLifecyclePorts)).toThrow(`callable ${name}`);
-            }
+    it("is left alone when too little is known, before and after its start", () => {
+        const leave: ContainerFitness = { kind: "leave", reason: "no answer" };
+        for (const [looks, did] of [[[leave], ["look"]], [[use, leave], ["look", "start", "look"]]] as const) {
+            const f = fixture(false, [...looks]);
+            expect(() => f.run()).toThrow("left: no answer");
+            expect(f.state.did).toEqual(did);
         }
-        expect(() => createContainerExistingLifecycle(undefined as unknown as ContainerExistingLifecyclePorts)).toThrow(TypeError);
-        expect(f.trace).toEqual([]);
-    });
-    it("keeps each invocation's recreated ID independent", () => {
-        const f = fixture();
-        f.state.contract = false;
-        expect(f.app.run({ containerName: "name", replacementGuard: guard })).toEqual({ kind: "continue-to-create" });
-        f.trace.length = 0;
-        f.state.contract = true;
-        expect(f.app.run({ containerName: "name", replacementGuard: guard })).toEqual({ kind: "joined", containerId: "id" });
-        expect(f.trace).toContain("exec:id");
-    });
-
-});
-
-describe("existing lifecycle observations and contract", () => {
-    it("refuses unknown listing before further observations", () => {
-        const f = fixture(); f.state.listing.known = false;
-        expect(() => f.app.run({ containerName: "name", replacementGuard: guard })).toThrow("identity inspection failed");
-        expect(f.trace).toEqual(["list:name"]);
-    });
-    it.each([null, "successor"])("refuses lost initial running identity %s", containerId => {
-        const f = fixture(); f.state.listing.containerId = containerId;
-        expect(() => f.app.run({ containerName: "name", initiallyRunningContainerId: "id", replacementGuard: guard })).toThrow("observed running at startup");
-        expect(f.trace).toEqual(["list:name"]);
-    });
-    it.each([false, true])("absent listing still observes named running=%s", running => {
-        const f = fixture(); f.state.listing.containerId = null; f.state.running = running;
-        expect(f.app.run({ containerName: "name", replacementGuard: guard })).toEqual({ kind: "continue-to-create" });
-        expect(f.trace).toEqual(["list:name", "running:name"]);
-    });
-    it("reads an unavailable reason after all post-inspection assertions", () => {
-        const f = fixture(); let report: (reason: string) => void = () => {};
-        f.ports.inspectContract = (id, callback) => { f.trace.push(`contract:${id}`); report = callback; callback("first"); return null; };
-        f.ports.assertFilesystemSources = () => { f.trace.push("filesystem"); report("last"); return undefined; };
-        expect(() => f.app.run({ containerName: "name", replacementGuard: guard })).toThrow("temporarily unavailable (last)");
-        expect(f.trace).toEqual(pre);
-    });
-    it("uses unavailable fallback and never invokes guard", () => {
-        const f = fixture(); f.state.contract = null;
-        expect(() => f.app.run({ containerName: "name", replacementGuard: () => { throw new Error("guard called"); } })).toThrow("(container contract changed)");
-        expect(f.trace).toEqual(pre);
-    });
-    it("reports matching debug before named-running observation", () => {
-        const f = fixture(); f.app.run({ containerName: "name", debug: true, replacementGuard: guard });
-        expect(f.trace).toEqual([...pre, "match:name", "running:name", "exec:id", "matches", ...join]);
-    });
-    it("confirmed mismatch clears lifecycle before callback and continues to creation", () => {
-        const f = fixture(); f.state.contract = false;
-        expect(f.app.run({ containerName: "name", replacementGuard: guard, onRecreate: () => { f.trace.push("callback"); } })).toEqual({ kind: "continue-to-create" });
-        expect(f.trace).toEqual([...pre, "identity:name", "identity:id", "recreate:container contract changed", "remove:id", "callback", "running:name"]);
-    });
-    it.each(["unsafe", "stopped", "unready", "safe"])("unconfirmed mismatch follows %s defer", mode => {
-        const f = fixture(); f.state.contract = false; f.state.safe = mode !== "unsafe";
-        f.state.running = mode !== "stopped"; f.state.ready = mode !== "unready";
-        f.state.identity = {containerId: "id", running: f.state.running};
-        const run = () => f.app.run({ containerName: "name", replacementGuard: () => false });
-        if (mode === "safe") expect(run()).toEqual({ kind: "joined", containerId: "id" });
-        else expect(run).toThrow(mode === "unsafe" ? "unsafe:unknown safety mismatch" : mode === "stopped" ? "Stopped container requires replacement (container contract changed), but replacement was not authorized" : "destructive recovery was refused");
-        const expected = [...pre, "identity:name", "identity:id"];
-        if (mode === "stopped") {
-            expect(f.trace).toEqual(expected);
-            return;
-        }
-        expected.push("safe:id");
-        if (mode === "unsafe") expected.push("unsafe:unknown safety mismatch");
-        else {
-            expected.push("running:name");
-            if (mode !== "stopped") expected.push("exec:id");
-            if (mode === "safe") expected.push("defer:container contract changed", "ssh:id", "git:id", "finish:id");
-        }
-        expect(f.trace).toEqual(expected);
-    });
-    it("propagates the actual unsafe reason through the required outer throw", () => {
-        const f = fixture(); f.state.contract = false;
-        f.state.identity = {containerId: "id", running: true};
-        f.ports.safeToDefer = (_id, report) => { report("unsafe mount"); return false; };
-        const original = { failure: "restart" };
-        f.ports.throwUnsafeDefer = reason => { expect(reason).toBe("unsafe mount"); throw original; };
-        try { f.app.run({ containerName: "name", replacementGuard: () => false }); throw new Error("unexpected join"); }
-        catch (error) { expect(error).toBe(original); }
-    });
-    it("defer observes mismatch reason mutations from later readiness callbacks", () => {
-        const f = fixture(); let report: (reason: string) => void = () => {};
-        f.state.identity = {containerId: "id", running: true};
-        f.ports.inspectContract = (id, callback) => { f.trace.push(`contract:${id}`); report = callback; callback("initial mismatch"); return false; };
-        f.ports.isRunning = name => { f.trace.push(`running:${name}`); report("running mismatch"); return true; };
-        f.ports.canExec = id => { f.trace.push(`exec:${id}`); report("latest mismatch"); return true; };
-        expect(f.app.run({ containerName: "name", replacementGuard: () => false })).toEqual({ kind: "joined", containerId: "id" });
-        expect(f.trace).toEqual([...pre, "identity:name", "identity:id", "safe:id", "running:name", "exec:id", "defer:latest mismatch", "ssh:id", "git:id", "finish:id"]);
-    });
-    it.each(["safeToDefer", "canExec", "reportDeferred", "fixSsh", "syncGit", "finish"] as const)("defer propagates %s failure without completed join", name => {
-        const f = fixture(); f.state.contract = false; const failure = { port: name };
-        f.state.identity = {containerId: "id", running: true};
-        Object.assign(f.ports, { [name]: () => { throw failure; } });
-        try { f.app.run({ containerName: "name", replacementGuard: () => false }); throw new Error("unexpected join"); }
-        catch (error) { expect(error).toBe(failure); }
-        expect(f.trace.some(event => /^(remove|start|mcp):/.test(event))).toBe(false);
     });
 });
 
-describe("running reuse and stopped restart", () => {
-    it("asks whether the container answers and finishes after sync", () => {
-        const f = fixture();
-        expect(f.app.run({ containerName: "name", replacementGuard: guard })).toEqual({ kind: "joined", containerId: "id" });
-        expect(f.trace).toEqual([...pre, "running:name", "exec:id", "matches", ...join]);
+describe("a new one in its place", () => {
+    it.each([true, false])("needs a yes and nobody else who uses it (running: %s)", running => {
+        const refused = new Error("nobody agreed");
+        let f = fixture(running, [anew]);
+        expect(() => f.run({ assertReplacementApproved: () => { throw refused; } })).toThrow(refused);
+        expect(f.state.did).toEqual(["look", "try"]);
+
+        f = fixture(running, [anew], { assertNewOneCanStart: () => { throw refused; } });
+        expect(() => f.run()).toThrow(refused);
+        expect(f.yes).not.toHaveBeenCalled();
+        expect(f.state.did).toEqual(["look"]);
+
+        f = fixture(running, [anew]);
+        expect(() => f.run({ replacementGuard: () => false })).toThrow(`${running ? "running" : "stopped"}: it may do everything`);
+        expect(f.yes).not.toHaveBeenCalled();
+        expect(f.state.did).toEqual(["look"]);
+
+        f = fixture(running, [anew]);
+        expect(f.run()).toEqual({ kind: "continue-to-create" });
+        expect(f.yes).toHaveBeenCalledExactlyOnceWith({ containerId: id, running, reason: "it may do everything" });
+        expect(f.state.did).toEqual(["look", "try", "recreating", ...running ? ["stop"] : [], "remove"]);
+        expect(f.onRecreate).toHaveBeenCalledOnce();
     });
-    it.each(["before", "after", "unready"])("preserves running %s failure even when the guard authorizes replacement", mode => {
-        const f = fixture(); f.state.identity = { containerId: "id", running: true };
-        f.state.devices = mode === "before" ? [false] : [true, false]; f.state.ready = mode !== "unready";
-        let guardCalls = 0;
-        const run = () => f.app.run({ containerName: "name", replacementGuard: operation => { guardCalls++; operation(); return true; } });
-        expect(run).toThrow(mode === "before" ? "during validation" : mode === "after" ? "during synchronization" : "destructive recovery was refused");
-        const middle = mode === "unready" ? [] : mode === "before" ? ["matches"] : ["matches", "live:id", "mcp:id", "ssh:id", "git:id", "matches"];
-        expect(f.trace).toEqual([...pre, "running:name", "exec:id", ...middle, "identity:name"]);
-        expect(guardCalls).toBe(1);
-        expect(f.trace.some(event => /^(remove|stop|start|finish):/.test(event))).toBe(false);
+
+    it("comes once, even when the guard runs the change twice", () => {
+        const f = fixture(false, [anew]);
+        f.run({ replacementGuard: change => { change(); change(); return true; } });
+        expect(f.state.did.filter(step => step === "remove")).toHaveLength(1);
+        expect(f.onRecreate).toHaveBeenCalledOnce();
     });
-    it.each(["before", "after", "unready"])("veto preserves running %s failure without join", mode => {
-        const f = fixture(); f.state.devices = mode === "before" ? [false] : [true, false]; f.state.ready = mode !== "unready";
-        expect(() => f.app.run({ containerName: "name", replacementGuard: () => false })).toThrow(mode === "before" ? "during validation" : mode === "after" ? "during synchronization" : "destructive recovery was refused");
-        expect(f.trace.at(-1)).toBe("identity:name");
-        expect(f.trace.some(event => /^(remove|start|finish):/.test(event))).toBe(false);
+
+    it("does not come when it cannot be proved that CCC made the old one", () => {
+        const f = fixture(false, [anew], { managedIdentity: () => null });
+        expect(() => f.run()).toThrow("left: nobody can prove");
+        expect(f.yes).not.toHaveBeenCalled();
+        expect(f.state.did).toEqual(["look"]);
     });
-    it("restarts the stopped ID", () => {
-        const f = fixture(); f.state.running = false;
-        expect(f.app.run({ containerName: "name", debug: true, replacementGuard: guard })).toEqual({ kind: "joined", containerId: "id" });
-        expect(f.trace).toEqual([...pre, "match:name", "running:name", "restart:name", "project", "matches", "identity:id", "project", "device", "filesystem", "start:id", "exec:id", ...join]);
+
+    it("does not come when somebody else started the old one, or it does not stop", () => {
+        let f = fixture(false, [anew]);
+        expect(() => f.run({ replacementGuard: change => { f.state.running = true; change(); return true; } })).toThrow("running: it may do everything");
+        expect(f.yes).not.toHaveBeenCalled();
+        f = fixture(false, [anew]);
+        expect(() => f.run({ assertReplacementApproved: () => { f.state.running = true; } })).toThrow("running: it may do everything");
+        expect(f.state.did).toEqual(["look", "try", "recreating"]);
+        f = fixture(true, [anew], { stop: () => undefined });
+        expect(() => f.run()).toThrow("running: it may do everything");
+        expect(f.state.exists).toBe(true);
     });
-    it.each(["allowed", "veto"])("stopped drift replacement %s", mode => {
-        const f = fixture(); f.state.running = false; f.state.devices = [false];
-        const run = () => f.app.run({ containerName: "name", replacementGuard: mode === "allowed" ? guard : () => false });
-        if (mode === "allowed") expect(run()).toEqual({ kind: "continue-to-create" });
-        else expect(run).toThrow("automatic replacement was not authorized");
-        expect(f.trace).not.toContain("start:id");
+
+    it("comes also for one that only showed after its start here that it does not fit", () => {
+        let f = fixture(false, [use, anew]);
+        expect(f.run()).toEqual({ kind: "continue-to-create" });
+        expect(f.yes).toHaveBeenCalledExactlyOnceWith({ containerId: id, running: true, reason: "it may do everything" });
+        expect(f.state.did).toEqual(["look", "start", "look", "try", "recreating", "stop", "remove"]);
+        f = fixture(false, [use, anew]);
+        expect(() => f.run({ replacementGuard: () => false })).toThrow("running: it may do everything");
+        expect(f.state.did).toEqual(["look", "start", "look"]);
     });
-    it("start failure propagates without readiness or destructive replacement", () => {
-        const f = fixture(); f.state.running = false; const failure = new Error("Stopped container could not be restarted; automatic replacement was refused.");
-        f.ports.start = () => { f.trace.push("start:id"); throw failure; };
-        expect(() => f.app.run({ containerName: "name", replacementGuard: guard })).toThrow(failure);
-        expect(f.trace).toEqual([...pre, "running:name", "project", "matches", "identity:id", "project", "device", "filesystem", "start:id"]);
+
+    it("does not come when a folder is replaced while the user thinks", () => {
+        const moved = new Error("another folder");
+        let answered = false;
+        const f = fixture(true, [anew], { assertSources: () => { if (answered) throw moved; return undefined; } });
+        expect(() => f.run({ assertReplacementApproved: () => { answered = true; } })).toThrow(moved);
+        expect(f.state.did).toEqual(["look", "try"]);
     });
-    it("restart unready refuses without replacement", () => {
-        const f = fixture(); f.state.running = false; f.state.ready = false;
-        expect(() => f.app.run({ containerName: "name", replacementGuard: guard })).toThrow("Restarted container is unavailable");
-        expect(f.trace).toEqual([...pre, "running:name", "project", "matches", "identity:id", "project", "device", "filesystem", "start:id", "exec:id"]);
-    });
-    it("restart drift after sync refuses without replacement", () => {
-        const f = fixture(); f.state.running = false; f.state.devices = [true, false];
-        expect(() => f.app.run({ containerName: "name", replacementGuard: guard })).toThrow("during restart");
-        expect(f.trace).toEqual([...pre, "running:name", "project", "matches", "identity:id", "project", "device", "filesystem", "start:id", "exec:id", "live:id", "mcp:id", "ssh:id", "git:id", "matches"]);
-    });
-    it.each(["assertProjectSources", "assertDeviceSources", "assertFilesystemSources", "inspectContract", "isRunning", "canExec", "deviceSourcesMatch", "syncMcp", "fixSsh", "syncGit", "finish"] as const)("propagates %s failure without fabricating a join or recovery", name => {
-        const f = fixture(); const failure = { port: name };
-        Object.assign(f.ports, { [name]: () => { throw failure; } });
-        try { f.app.run({ containerName: "name", replacementGuard: guard }); throw new Error("unexpected join"); } catch (error) { expect(error).toBe(failure); }
-        expect(f.trace.some(event => /^(remove|start):/.test(event))).toBe(false);
-    });
-    it.each(["listContainer", "reportContractMismatch", "reportContractMatch", "reportRestart"] as const)("propagates observation/presentation %s failure", name => {
-        const f = fixture(); const failure = { port: name };
-        if (name === "reportContractMismatch") f.state.contract = false;
-        if (name === "reportRestart") f.state.running = false;
-        Object.assign(f.ports, { [name]: () => { throw failure; } });
-        try { f.app.run({ containerName: "name", debug: true, replacementGuard: guard }); throw new Error("unexpected join"); }
-        catch (error) { expect(error).toBe(failure); }
-        expect(f.trace.some(event => /^(remove|start|finish):/.test(event))).toBe(false);
+
+    it("is offered with the engine's words when the old one cannot be started", () => {
+        const f = fixture(false, [use], { start: () => "no such path" });
+        expect(f.run()).toEqual({ kind: "continue-to-create" });
+        expect(f.yes.mock.calls[0][0].reason).toBe("the engine cannot start it: no such path");
     });
 });
 
-describe("fresh live verification before setup", () => {
-    it.each([true, false])("live verification failure forbids setup/replacement (running=%s)", running => {
-        const f = fixture(); f.state.running = running;
-        f.ports.verifyBeforeSetup = id => { f.trace.push(`live:${id}`); throw new Error("live proof failed"); };
-        expect(() => f.app.run({ containerName: "name", replacementGuard: guard })).toThrow("live proof failed");
-        expect(f.trace).toContain("live:id");
-        expect(f.trace.some(event => /^(mcp|ssh|git|finish|remove|stop):/.test(event))).toBe(false);
-        expect(f.trace.includes("start:id")).toBe(!running);
+describe("a running container whose folder was replaced", () => {
+    it("is started again without a question, because no files are lost", () => {
+        const f = fixture(true, [restart, use]);
+        expect(f.run()).toEqual({ kind: "joined", containerId: id });
+        expect(f.state.did).toEqual(["look", "restarting", "stop", "look", "start", "look", "synchronize", "finish"]);
+        expect(f.yes).not.toHaveBeenCalled();
     });
-    it("an external start after stopped preflight requires live proof without own start", () => {
-        const f = fixture(); f.state.running = false;
-        f.state.identity = { containerId: "id", running: true };
-        expect(f.app.run({ containerName: "name", replacementGuard: guard })).toEqual({ kind: "joined", containerId: "id" });
-        expect(f.trace).not.toContain("start:id");
-        expect(f.trace.indexOf("live:id")).toBeLessThan(f.trace.indexOf("mcp:id"));
-    });
-    it.each([null, { containerId: "foreign", running: false }])("unknown or foreign pinned identity prevents start: %s", identity => {
-        const f = fixture(); f.state.running = false; f.state.identity = identity;
-        expect(() => f.app.run({ containerName: "name", replacementGuard: guard })).toThrow("identity changed before restart");
-        expect(f.trace.some(event => /^(start|mcp|ssh|git|finish|remove|stop):/.test(event))).toBe(false);
-    });
-});
 
-describe("identity-fenced replacement callbacks", () => {
-    it.each([null, { containerId: "successor", running: false }])("rejects absent or mismatched identity %s before guard", identity => {
-        const f = fixture(); f.state.identity = identity;
-        expect(f.app.replace({ ...replacement, replacementGuard: () => { throw new Error("guard called"); } })).toBe(false);
-        expect(f.trace).toEqual(["identity:name"]);
+    it("is refused while another session uses it, or when this start did not see it running", () => {
+        let f = fixture(true, [restart]);
+        expect(() => f.run({ replacementGuard: () => false })).toThrow("running: another folder is there");
+        f = fixture(true, [restart]);
+        expect(() => f.run({ initiallyRunningContainerId: undefined })).toThrow("running: another folder is there");
+        expect(f.state.did).not.toContain("stop");
     });
-    it("pins observed identity when expected ID is omitted", () => {
-        const f = fixture(); f.state.identity = { containerId: "observed", running: false };
-        expect(f.app.replace({ containerName: "name", reason: "reason", replacementGuard: guard })).toBe(true);
-        expect(f.trace).toEqual(["identity:name", "identity:observed", "recreate:reason", "remove:observed"]);
-    });
-    it.each([false, true])("guard returning %s without callback never confirms replacement", accepted => {
-        const f = fixture(); expect(f.app.replace({ ...replacement, replacementGuard: () => accepted })).toBe(false);
-        expect(f.trace).toEqual(["identity:name"]);
-    });
-    it("successful callback then false remains false with performed removal", () => {
-        const f = fixture(); expect(f.app.replace({ ...replacement, replacementGuard: operation => { operation(); return false; } })).toBe(false);
-        expect(f.trace).toEqual(["identity:name", "identity:id", "recreate:reason", "remove:id"]);
-    });
-    it("captured initially running identity cannot acquire later stopped authority", () => {
-        const f = fixture(); f.state.identity = { containerId: "id", running: true };
-        expect(f.app.replace({ ...replacement, replacementGuard: operation => { f.state.identity = { containerId: "id", running: false }; operation(); return true; } })).toBe(false);
-        expect(f.trace).toEqual(["identity:name"]);
-    });
-    it("refuses removal when a captured stopped container becomes running inside the guard", () => {
-        const f = fixture(); const callback = () => { throw new Error("callback called"); };
-        expect(f.app.replace({ ...replacement, onRecreate: callback, replacementGuard: operation => {
-            f.state.identity = { containerId: "id", running: true }; operation(); return true;
-        } })).toBe(false);
-        expect(f.trace).toEqual(["identity:name", "identity:id"]);
-    });
-    it.each([null, { containerId: "successor", running: false }])("refuses an unavailable or successor exact ID at the last check: %s", identity => {
-        const f = fixture();
-        expect(f.app.replace({ ...replacement, replacementGuard: operation => { f.state.identity = identity; operation(); return true; } })).toBe(false);
-        expect(f.trace).toEqual(["identity:name", "identity:id"]);
-    });
-    it.each([undefined, "", "/project"])("startup-running ID is preserved regardless of managed project path %s", managedProjectPath => {
-        const f = fixture(); let guardCalls = 0;
-        expect(f.app.replace({ ...replacement, initiallyRunningContainerId: "id", managedProjectPath, replacementGuard: operation => { guardCalls++; operation(); return true; } })).toBe(false);
-        expect(guardCalls).toBe(1);
-        expect(f.trace).toEqual(["identity:name"]);
-    });
-    it.each([null, { containerId: "foreign", running: true }, { containerId: "id", running: false }, { containerId: "id", running: true }])("managed identity %s cannot grant replacement authority to startup-running ID", managed => {
-        const f = fixture(); f.state.managed = managed;
-        expect(f.app.replace({ ...replacement, initiallyRunningContainerId: "id", managedProjectPath: "/project", replacementGuard: guard })).toBe(false);
-        expect(f.trace).toEqual(["identity:name"]);
-    });
-    it("re-proves each stopped callback and retains prior confirmation across a later successor", () => {
-        const f = fixture(); let calls = 0;
-        expect(f.app.replace({ ...replacement, onRecreate: () => { calls++; }, replacementGuard: operation => {
-            operation(); f.state.identity = { containerId: "successor", running: false }; operation(); return true;
-        } })).toBe(true);
-        expect(calls).toBe(1);
-        expect(f.trace).toEqual(["identity:name", "identity:id", "recreate:reason", "remove:id", "identity:id"]);
-    });
-    it("does not normalize multiple independently re-proven stopped callbacks into one removal", () => {
-        const f = fixture(); let calls = 0;
-        expect(f.app.replace({ ...replacement, onRecreate: () => { calls++; }, replacementGuard: operation => { operation(); operation(); return true; } })).toBe(true);
-        expect(calls).toBe(2); expect(f.trace).toEqual(["identity:name", "identity:id", "recreate:reason", "remove:id", "identity:id", "recreate:reason", "remove:id"]);
-    });
-    it("does not query unused managed context during stopped replacement", () => {
-        const f = fixture(); const request: ContainerReplacementRequest = { ...replacement, replacementGuard: guard, managedProjectPath: "/first" };
-        f.ports.managedIdentity = () => { throw new Error("managed probe called"); };
-        request.replacementGuard = operation => { operation(); request.managedProjectPath = "/second"; operation(); return true; };
-        expect(f.app.replace(request)).toBe(true);
-        expect(f.trace.filter(event => event.startsWith("managed:"))).toEqual([]);
-        expect(f.trace.filter(event => event.startsWith("identity:"))).toEqual(["identity:name", "identity:id", "identity:id"]);
-    });
-    it.each(["identity", "reportRecreation"] as const)("propagates replacement %s failure without removal or callback", name => {
-        const f = fixture(); const failure = { port: name };
-        Object.assign(f.ports, { [name]: () => { throw failure; } });
-        try { f.app.replace({ ...replacement, replacementGuard: guard, onRecreate: () => { throw new Error("callback called"); } }); throw new Error("unexpected success"); }
-        catch (error) { expect(error).toBe(failure); }
-        expect(f.trace).not.toContain("remove:id");
-    });
-    it("propagates the last identity observation error without removal or callback", () => {
-        const f = fixture(); const failure = { port: "last identity" }; let reads = 0;
-        f.ports.identity = target => { f.trace.push(`identity:${target}`); if (++reads === 2) throw failure; return f.state.identity; };
-        try { f.app.replace({ ...replacement, replacementGuard: guard }); throw new Error("unexpected success"); }
-        catch (error) { expect(error).toBe(failure); }
-        expect(f.trace).toEqual(["identity:name", "identity:id"]);
-    });
-    it.each(["remove", "callback", "guard"])("propagates %s failure with only already-performed effects", mode => {
-        const f = fixture(); const failure = { failure: mode };
-        const request: ContainerReplacementRequest = { ...replacement, replacementGuard: guard, onRecreate: () => { f.trace.push("callback"); if (mode === "callback") throw failure; } };
-        if (mode === "remove") f.ports.remove = () => { f.trace.push("remove:id"); throw failure; };
-        if (mode === "guard") request.replacementGuard = operation => { operation(); throw failure; };
-        try { f.app.replace(request); throw new Error("unexpected success"); } catch (error) { expect(error).toBe(failure); }
-        const expected = ["identity:name", "identity:id", "recreate:reason", "remove:id"];
-        if (mode === "callback" || mode === "guard") expected.push("callback");
-        expect(f.trace).toEqual(expected);
-    });
-    it("a false guard result after its callback preserves the stopped mismatch instead of pretending it is running", () => {
-        const f = fixture(); f.state.contract = false;
-        expect(() => f.app.run({ containerName: "name", replacementGuard: operation => { operation(); return false; } })).toThrow("Stopped container requires replacement (container contract changed), but replacement was not authorized");
-        expect(f.trace).toEqual([...pre, "identity:name", "identity:id", "recreate:container contract changed", "remove:id", "identity:id"]);
+
+    it("is not started again and again", () => {
+        const f = fixture(true, [restart]);
+        expect(() => f.run()).toThrow("left: another folder is there");
+        expect(f.state.did.filter(step => step === "stop")).toHaveLength(1);
     });
 });

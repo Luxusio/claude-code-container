@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import type { HomeLayoutMigrationOptions } from "../../home-layout.js";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 const interception = vi.hoisted(() => ({
     hooks: new Map<string, (args: unknown[], native: (...args: unknown[]) => unknown) => unknown>(),
@@ -107,7 +108,7 @@ describe("home layout migration actual native facade", () => {
         seed(); const lock = path(".layout-migration.lock");
         const child = spawn(process.execPath, ["--input-type=module", "-e",
             'import {openSync,closeSync,unlinkSync} from "node:fs"; const lock=process.argv[1]; closeSync(openSync(lock,"wx",0o600)); process.send("held"); process.once("message",()=>{unlinkSync(lock);process.exit(0)});', lock],
-        { stdio: ["ignore", "ignore", "pipe", "ipc"], env: { ...process.env, HOME: home, USERPROFILE: home } });
+        { stdio: ["ignore", "ignore", "pipe", "ipc"], env: { ...process.env, ...trialHome(home) } });
         try {
             const ready = await once(child, "message"); expect(ready[0]).toBe("held");
             expect(layout.migrateHomeLayout(options)).toEqual({ status: "busy" });
@@ -128,6 +129,22 @@ describe("home layout migration actual native facade", () => {
         expect(layout.migrateHomeLayout(options)).toEqual({ status: "busy" });
         expect(fs.existsSync(path("clipboard.starting"))).toBe(false); expect(fs.existsSync(orphan)).toBe(true);
         expect(fs.existsSync(path("run", "clipboard.starting"))).toBe(false); expect(fs.existsSync(path(".layout-migration.lock"))).toBe(false);
+    });
+    it("tells a replacement startup claim by numbers that an ordinary number cannot hold", () => {
+        seed(); const claim = path("clipboard.starting"); let replaced = false;
+        hook("lstatSync", (args, native) => {
+            const stat = native(...args) as { ino: number | bigint };
+            const inode = 2n ** 60n + (replaced ? 1n : 0n);
+            return args[0] === claim ? Object.assign(stat, { ino: typeof stat.ino === "bigint" ? inode : Number(inode) }) : stat;
+        });
+        hook("renameSync", (args, native) => {
+            const result = native(...args);
+            if (!replaced && args[0] === path("codex")) { fs.writeFileSync(claim, "replacement"); replaced = true; }
+            return result;
+        });
+        layout.migrateHomeLayout(options);
+        expect(replaced).toBe(true);
+        expect(fs.readFileSync(claim, "utf8")).toBe("replacement");
     });
     it("preserves a replacement startup claim while releasing the other held claims in acquisition order", () => {
         seed(); const replacement = path("clipboard.starting"); const deleted: string[] = [];

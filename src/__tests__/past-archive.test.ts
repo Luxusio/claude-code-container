@@ -11,13 +11,16 @@ import { laterArchives } from "../server/adapters/closed.js";
 import { pastTalks } from "../server/composition/past-talks.js";
 import { createSessions, type Sessions, type StartSession } from "../server/composition/sessions.js";
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
+import { forgetSharedTools, noteSharedTools } from "../credentials/adapters/tool-folders.js";
+import { ownToolFolder } from "../home-layout.js";
+import { createProfile } from "../profile.js";
 import { getProjectId } from "../utils.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 // Made-up conversations in the places of the CLIs. The terminal owner, the accounts and the CLIs themselves are stand-ins.
 let home: string, root: string, project: string, checkout: string, sessions: Sessions, agents: ReturnType<typeof coordinator>;
 let open: {id: string; state: string; completed: boolean; refs: Record<string,unknown>; args: string[]; title: string}[], talks: Map<string,string>;
-let asked: ToolArchive[], refuses: boolean, container: boolean, told: string[], reported: unknown[], unanswered: boolean;
+let asked: ToolArchive[], refuses: boolean, container: boolean, told: string[], reported: unknown[], unanswered: boolean, engine: {project: string; profile: string}[] | undefined, profiles: string[];
 const owner = {leftovers:() => [],call:async (method: string, params: any) => {
     if (method === "settled") return new Promise(() => {});
     if (method === "list") return {sessions:open.map(s => ({mode:"pty",...s}))};
@@ -36,7 +39,7 @@ function moveRollout(id: string, archived: boolean) {
 }
 
 beforeEach(() => {
-    home = temporaryHome(); [open,asked,told,reported] = [[],[],[],[]]; unanswered = false; talks = new Map(); refuses = false; container = false;
+    home = temporaryHome(); [open,asked,told,reported] = [[],[],[],[]]; unanswered = false; talks = new Map(); refuses = false; container = false; engine = []; profiles = ["default"];
     for (const name of ["CCC_PROFILE","CLAUDE_CONFIG_DIR","CODEX_HOME","GEMINI_CLI_HOME","XDG_DATA_HOME","OPENCODE_DB"]) vi.stubEnv(name,"");
     vi.stubEnv("HOME",home);
     root = join(home,"app"); mkdirSync(root);
@@ -56,7 +59,7 @@ beforeEach(() => {
         return true;
     };
     sessions = createSessions({projects,owner,entry:"/ccc.js",hosted:() => hosted,host:async () => hosted,accounts:() => accounts as never,archived:(_project,session) => told.push(session),
-        past:pastTalks({projects,profiles:() => ["default"],report,container:find,archive}),report,container:find,later:laterArchives()});
+        past:pastTalks({projects,profiles:() => profiles,report,container:find,archive,earlier:async () => engine}),report,container:find,later:laterArchives()});
 });
 afterEach(() => { agents.shutdown(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
@@ -257,6 +260,27 @@ function summaries(folder: string, rows: [id: string, title: string, uri: string
     for (const [id,title,uri,parent = ""] of rows) db.prepare("insert into conversation_summaries values (?,?,?,3,'2026-12-13 13:49:10.6794981+00:00',?,?)").run(id,title,"미리 보기",uri && JSON.stringify([uri]),parent);
     db.close();
 }
+it("finds what Antigravity kept in the containers of a profile, each conversation once", async () => {
+    const [here,both,inside,wrong] = Array.from({length:4},() => randomUUID()), local = pathToFileURL(root).href, docker = "file://" + inContainer();
+    summaries(join(home,".gemini/antigravity-cli"),[[here,"이 PC의 일",local],[both,"옛 이름",docker]]);
+    summaries(join(home,".ccc/tools/default/home/.gemini/antigravity-cli"),[[here,"옛 이름",local],[both,"새 이름",docker],[inside,"컨테이너 일",docker],[wrong,"이 PC의 일인 척",local]]);
+    expect(new Map((await list()).map(t => [t.id,[t.title,t.environment]]))).toEqual(new Map([[here,["이 PC의 일","local"]],[both,["새 이름","docker"]],[inside,["컨테이너 일","docker"]]]));
+});
+it("finds what Gemini and OpenCode kept in the containers of a profile, and of a copy the one that went on", async () => {
+    const own = join(home,".ccc/tools/default/home"), [both,inside] = [randomUUID(),randomUUID()], prompt = (text: string) => ({id:"1",type:"user",content:[{text}]});
+    for (const [folder,id,title,day] of [[join(home,".gemini"),both,"옛 일",1],[join(own,".gemini"),both,"이어 간 일",2],[join(own,".gemini"),inside,"컨테이너 일",1]] as const) {
+        const at = join(folder,"tmp",id);
+        gemini(id,at,[{sessionId:id},prompt(title)]);
+        utimesSync(join(at,"chats/session-2026-12-21T00-00-" + id.slice(0,8) + ".jsonl"),day * 86400,day * 86400);
+        write(join(at,".project_root"),inContainer());
+    }
+    mkdirSync(join(own,".local/share/opencode"),{recursive:true});
+    const db = new DatabaseSync(join(own,".local/share/opencode/opencode.db"));
+    db.exec("create table session (id text, parent_id text, directory text, title text, time_updated integer, time_archived integer)");
+    db.prepare("insert into session values ('ses_in',null,?,'안에서 한 일',1,null)").run(inContainer());
+    db.close();
+    expect(new Map((await list()).map(t => [t.id,[t.title,t.environment]]))).toEqual(new Map([[both,["이어 간 일","docker"]],[inside,["컨테이너 일","docker"]],["ses_in",["안에서 한 일","docker"]]]));
+});
 it("finds what Antigravity kept, and leaves those of its app to the app", async () => {
     const [cli,app,put,helper,nowhere] = Array.from({length:5},() => randomUUID()), here = pathToFileURL(root).href, folder = join(home,".gemini/antigravity");
     summaries(join(home,".gemini/antigravity-cli"),[[cli,"명령줄 일",here]]);
@@ -286,6 +310,55 @@ it("finds what OpenCode kept, and archives only with a version that has a way", 
     expect(asked).toEqual([expect.objectContaining({runtime:"opencode",id:"ses_put",archived:false})]);
     await start({runtime:"opencode",conversation:"ses_moved"});
     expect(open[0].args).toEqual(["--session","ses_moved"]);
+});
+
+it("lists what OpenCode in a container kept on this computer before, but neither opens it nor asks the CLI about it", async () => {
+    const cwd = "/project/" + getProjectId(root), put = (folder: string, id: string) => {
+        mkdirSync(folder,{recursive:true});
+        const db = new DatabaseSync(join(folder,"opencode.db"));
+        db.exec("create table session_v2 (id text,parent_id text,directory text,title text,time_updated integer,time_archived integer)");
+        db.prepare("insert into session_v2 values (?,null,?,'일',1,null)").run(id,cwd);
+        db.close();
+    };
+    put(join(home,".local/share/opencode"),"ses_before"); put(ownToolFolder(".local/share/opencode"),"ses_now");
+    container = true;
+    expect((await list()).map(t => [t.id,t.unopenable]).sort()).toEqual([["ses_before",true],["ses_now",undefined]]);
+    await expect(start({runtime:"opencode",environment:"docker",profile:"default",conversation:"ses_before"})).rejects.toMatchObject({code:"unsupported"});
+    expect(await sessions.archiveTalk({runtime:"opencode",environment:"docker",profile:"default"},"ses_before",true)).toEqual({inTool:false});
+    expect([open,asked]).toEqual([[],[]]);
+    // The container of an earlier version is still in use.
+    noteSharedTools(getProjectId(root));
+    expect((await list()).map(t => [t.id,t.unopenable]).sort()).toEqual([["ses_before",undefined],["ses_now",undefined]]);
+    await start({runtime:"opencode",environment:"docker",profile:"default",conversation:"ses_before"});
+    expect(open[0].args.slice(-2)).toEqual(["--session","ses_before"]);
+});
+
+it("calls no conversation of OpenCode lost until the engine has said which containers are left", async () => {
+    const folder = join(home,".local/share/opencode");
+    mkdirSync(folder,{recursive:true});
+    const db = new DatabaseSync(join(folder,"opencode.db"));
+    db.exec("create table session (id text,parent_id text,directory text,title text,time_updated integer,time_archived integer)");
+    db.prepare("insert into session values ('ses_a',null,?,'일',1,null)").run(inContainer()); db.close();
+    const past = (found: typeof engine) => pastTalks({projects:nativeProjects(),profiles:() => profiles,earlier:async () => found});
+    const lost = async (found: typeof engine) => { const talks = past(found); await new Promise(setImmediate); return (await talks.everywhere()).kept.map(k => k.talk.unopenable); };
+    expect(await lost(undefined)).toEqual([undefined]);
+    expect(await lost([{project:getProjectId(root),profile:"default"}])).toEqual([undefined]);
+    expect(await lost([])).toEqual([true]);
+});
+it("keeps a conversation that was copied to several profiles with the one whose container held it", async () => {
+    createProfile("work"); profiles = ["default","work"];
+    const id = randomUUID(), profileOf = async () => (await list()).map(t => t.profile);
+    for (const folder of [join(home,".gemini"),...profiles.map(p => ownToolFolder(".gemini",p))]) {
+        const at = join(folder,"tmp",id);
+        gemini(id,at,[{sessionId:id},{id:"1",type:"user",content:[{text:"일"}]}]);
+        utimesSync(join(at,"chats/session-2026-12-21T00-00-" + id.slice(0,8) + ".jsonl"),5,5);
+        write(join(at,".project_root"),inContainer());
+    }
+    expect(await profileOf()).toEqual(["default"]);
+    noteSharedTools(getProjectId(root),"work");
+    expect(await profileOf()).toEqual(["work"]);
+    forgetSharedTools(getProjectId(root),"work");
+    expect(await profileOf()).toEqual(["work"]);
 });
 
 it("runs the command of the CLI itself", async () => {

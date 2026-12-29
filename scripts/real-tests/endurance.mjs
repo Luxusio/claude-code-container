@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { turnOn, writeKit } from "./plugin-kit.cjs";
+import { trialHome } from "./trial-home.cjs";
 
 const {sandbox,center} = createRequire(import.meta.url)("./web-support.cjs");
 const rounds = Number(process.argv[2] ?? 8);
@@ -68,7 +69,7 @@ await sandbox(async t => {
     for (const name of ["claude","codex","agy"]) t.program(name,standIn);
     const one = t.folder("one"), source = t.folder("probe");
     writeFileSync(join(one,"note.txt"),"hello\n");
-    execFileSync("/usr/bin/git",["init","-q",one],{env:{HOME:t.home,PATH:"/usr/bin:/bin"}});
+    execFileSync("/usr/bin/git",["init","-q",one],{env:{...trialHome(t.home),PATH:"/usr/bin:/bin"}});
     const publish = version => {
         writeKit(source,{name:"probe",title:"탐침",version,provides:["sessionListeners"],permissions:["session.events"],
             views:[{id:"notes",title:"기록 " + version,html:"<!doctype html><p>notes</p>"}],

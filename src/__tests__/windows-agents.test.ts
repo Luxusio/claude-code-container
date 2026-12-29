@@ -11,6 +11,7 @@ import { nativeArguments } from "../agent/adapters/native.js";
 import { program } from "../server/adapters/program.js";
 import { terminalEnvironment } from "../terminal/adapters/shell.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 let root: string;
 beforeEach(() => { root = temporaryHome(); });
@@ -34,6 +35,11 @@ it("finds a program by its ending in the order of the folders", () => {
     expect(find("claude","npm","local","other")).toEqual({file:own,args:[]});
     expect(find("claude.exe","npm","local")).toEqual({file:own,args:[]});
     expect(() => find("codex","npm","local")).toThrow("codex is not installed");
+});
+
+it("finds a program in a folder that PATH names in quotes", () => {
+    const own = file("Tools; new/claude.exe");
+    expect(program("claude",terminalEnvironment(root,{Path:`/none;"${join(root,"Tools; new")}";/other`},true),true)).toEqual({file:own,args:[]});
 });
 
 it("starts the program behind a command file of npm or pnpm itself, and refuses one that it does not know", () => {
@@ -82,7 +88,7 @@ it.runIf(process.platform === "win32").each(shells.flatMap(([name,shell,own]) =>
             const hooks = windowsHooks(folder,process.execPath,home);
             const show = async () => {
                 const child = spawn(shell[0],[...shell.slice(1),hooks.status],{cwd:home,windowsHide:true,stdio:["pipe","pipe","ignore"],
-                    env:{...process.env,/* Set by the Git Bash that these tests may run in. */ MSYSTEM:"",HOME:home,USERPROFILE:home,CLAUDE_CONFIG_DIR:"",CCC_AGENT_URL:"http://127.0.0.1:" + (server.address() as AddressInfo).port,CCC_AGENT_KEY:"k",...hooks.env}});
+                    env:{...process.env,/* Set by the Git Bash that these tests may run in. */ MSYSTEM:"",...trialHome(home),CLAUDE_CONFIG_DIR:"",CCC_AGENT_URL:"http://127.0.0.1:" + (server.address() as AddressInfo).port,CCC_AGENT_KEY:"k",...hooks.env}});
                 let out = "";
                 child.stdout.setEncoding("utf8").on("data",text => { out += text; });
                 child.stdin.on("error",() => undefined).end(JSON.stringify({rate_limits:{five_hour:{used_percentage:20}},workspace:{project_dir:home}}));

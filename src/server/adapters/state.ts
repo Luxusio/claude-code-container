@@ -11,6 +11,7 @@ import { cccHome, runDir } from "../../home-layout.js";
 import { askLocal } from "../../local-request.js";
 import { readPrivateJson } from "../../private-json.js";
 import { ServerError } from "./errors.js";
+import { keepEarlier } from "./json-store.js";
 
 // Not in run/: that folder may be deleted while this server works, and must not hide it.
 export const serverDirectory = () => join(cccHome(),"server","state");
@@ -99,7 +100,7 @@ export function withdrawServer(id: string) {
 }
 
 /** Grows with every change of `savedState`, because an earlier version would remove what it does not know. Files without a number are of version 1. */
-export const linksVersion = 2;
+export const linksVersion = 3;
 const linksHead = z.object({version:z.number().default(1)});
 /** Relations and key hashes of a project. Throws `state-newer` or `state-unreadable`, so that nobody takes such a file for a missing one
  *  and writes over the only copy. */
@@ -125,7 +126,10 @@ export function setCoordinatorAside(project: string): number | undefined {
     return port;
 }
 export const coordinatorIsSaved = (project: string) => existsSync(savedFile(project));
-export const saveCoordinator = (project: string, value: SavedCoordinator) => writeJsonFileAtomically(savedFile(project),{version:linksVersion,...value});
+export function saveCoordinator(project: string, value: SavedCoordinator) {
+    keepEarlier(savedFile(project),linksVersion);
+    writeJsonFileAtomically(savedFile(project),{version:linksVersion,...value});
+}
 
 type Published = ReturnType<typeof endpoint>;
 /** A coordinator of an earlier version may still serve this folder. PIDs alone cannot tell. */

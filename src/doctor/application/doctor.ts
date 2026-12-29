@@ -1,3 +1,4 @@
+import { CccError } from "../../failure/domain/index.js";
 import type { DoctorCheck, DoctorReport, DoctorRequest, DoctorRuntimeInfo } from "../domain/doctor.js";
 import type { DoctorPorts } from "../ports/doctor.js";
 
@@ -10,8 +11,9 @@ export function createDoctor(ports: DoctorPorts): (request: DoctorRequest) => Do
             checks.push({ kind: "runtime-unknown", status: "error", reason: error instanceof Error ? error.message : String(error) });
             return { ok: false, checks };
         }
-        if (!ports.daemonRunning()) {
-            checks.push({ kind: "runtime", status: "error", info, version: null });
+        const trouble = ports.engineTrouble();
+        if (trouble) {
+            checks.push({ kind: "runtime", status: "error", info, ...trouble });
             return { ok: false, checks };
         }
 
@@ -37,8 +39,14 @@ export function createDoctor(ports: DoctorPorts): (request: DoctorRequest) => Do
             name: containerName,
         });
 
-        const cache = ports.miseCache();
-        checks.push({ kind: "mise-cache", status: cache.exists ? "ok" : "warn", ...cache });
+        try {
+            const cache = ports.miseCache();
+            checks.push({ kind: "mise-cache", status: cache.exists ? "ok" : "warn", ...cache });
+        } catch (error) {
+            if (!(error instanceof CccError)) throw error;
+            // Its name holds the user of the container, and CCC refuses root and rootless Docker.
+            checks.push({ kind: "runtime-unknown", status: "error", reason: error.message });
+        }
 
         const count = ports.activeSessionCount(projectId);
         checks.push({ kind: "sessions", status: "ok", count });

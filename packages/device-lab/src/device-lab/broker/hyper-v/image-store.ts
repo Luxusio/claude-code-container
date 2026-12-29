@@ -370,6 +370,45 @@ export function inspectLargeRegularFile(root: string, file: string, label: strin
     }
 }
 
+// A copy needs room for the disk plus headroom the host itself needs to stay usable.
+const DISK_RESERVE_BYTES = 10 * 1024 * 1024 * 1024;
+
+/**
+ * Checks the bytes this copy will allocate, not the dynamic VHDX virtual capacity.
+ * Retains headroom for the host and subsequent guest writes.
+ *
+ * `statfs` is not identical to `Get-PSDrive`: on NTFS the latter reports the quota-aware free
+ * space for the calling user where `statfs` reports the volume's. On a host with per-user
+ * quotas this is the more permissive of the two, so the copy can still fail on space after
+ * passing here -- which the copy handles, because a short write is an error rather than a
+ * truncation.
+ */
+export async function assertHyperVDiskCapacity(diskPath: string, copyBytes: number): Promise<void> {
+    if (!Number.isSafeInteger(copyBytes) || copyBytes <= 0) {
+        throw new Error("hyper-v-host-disk-capacity-invalid");
+    }
+    // Neither the disk nor its directory necessarily exists: this decides whether to create
+    // them, and it has to answer before anything is made. The PowerShell asked `Get-PSDrive`
+    // about the path's drive for the same reason. Walking up to the nearest existing ancestor
+    // reaches the same volume, which is the only thing the answer depends on.
+    let probe = resolve(diskPath);
+    while (true) {
+        const parent = dirname(probe);
+        if (parent === probe) break;
+        probe = parent;
+        try {
+            await fsPromises.stat(probe);
+            break;
+        } catch { /* keep walking toward the volume root */ }
+    }
+    const stats = await fsPromises.statfs(probe);
+    const freeBytes = stats.bavail * stats.bsize;
+    if (!Number.isSafeInteger(freeBytes) || freeBytes < 0) {
+        throw new Error("hyper-v-host-disk-capacity-invalid");
+    }
+    if (copyBytes > freeBytes - DISK_RESERVE_BYTES) throw new Error("hyper-v-host-disk-capacity-exceeded");
+}
+
 export async function stageLargeRegularFileFromProject(
     root: string,
     file: string,
@@ -402,6 +441,7 @@ export async function stageLargeRegularFileFromProject(
             || currentSource.isSymbolicLink() || currentSource.nlink !== 1n || currentSource.dev !== openedSource.dev || currentSource.ino !== openedSource.ino || currentSource.size !== openedSource.size) {
             throw new Error(`${label}-identity-changed`);
         }
+        await assertHyperVDiskCapacity(stagingPath, Number(openedSource.size));
         assertHyperVOperationDeadline(deadlineAt, now);
         await fsPromises.mkdir(targetRoot, { recursive: true, mode: 0o700 });
         assertNoSymlinkPathComponents(targetRoot, `${label}-staging`);
@@ -725,7 +765,7 @@ export async function resolveHyperVImageForCreateOutcome(
         inspectFile: inspectLargeRegularFile,
         hashFile: (root, path, label, deadline) => sha256LargeRegularFile(root, path, label, deadline, now),
         stageFile: (root, path, destination, label, deadline) => stageLargeRegularFileFromProject(root, path, destination, label, deadline, now),
-        fileIdentity: async (path) => { const stat = await fsPromises.lstat(path); return { dev: stat.dev, ino: stat.ino }; },
+        fileIdentity: async (path) => { const stat = await fsPromises.lstat(path, { bigint: true }); return { dev: stat.dev, ino: stat.ino }; },
         linkFile: (source, destination) => fsPromises.link(source, destination),
         unlinkFile: (path) => fsPromises.unlink(path),
         manifestTemporaryPath: (root) => join(root, `.manifest-${randomBytes(12).toString("hex")}.tmp`),
@@ -735,8 +775,8 @@ export async function resolveHyperVImageForCreateOutcome(
             try {
                 await descriptor.writeFile(bytes);
                 await descriptor.sync();
-                const temporary = await descriptor.stat();
-                if (!temporary.isFile() || temporary.nlink !== 1 || temporary.size !== Buffer.byteLength(bytes)) {
+                const temporary = await descriptor.stat({ bigint: true });
+                if (!temporary.isFile() || temporary.nlink !== 1n || temporary.size !== BigInt(Buffer.byteLength(bytes))) {
                     throw new Error("hyper-v-base-image-manifest-invalid");
                 }
                 return { dev: temporary.dev, ino: temporary.ino };

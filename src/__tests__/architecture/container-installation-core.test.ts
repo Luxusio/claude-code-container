@@ -19,7 +19,7 @@ function fixture() {
         probeClaude(target, handle) { expect([target, handle]).toEqual(["target", probe]); calls.push("claude"); return state.claude; },
         confirmClaude(target, handle) { expect([target, handle]).toEqual(["target", probe]); calls.push("confirm"); return state.confirmation; },
         installClaude: () => effect("claude-install"), getNpmTools() { calls.push("catalog"); return state.catalog; },
-        probeNpmWrapper() { calls.push("wrapper-probe"); return state.wrapper; }, probeNpmCache() { calls.push("cache"); return calls.includes("npm-repair") ? state.cacheAfterRepair : state.cache; },
+        probeNpmWrapper() { calls.push("wrapper-probe"); return state.wrapper; }, probeNpmCache() { calls.push("cache"); return calls.includes("npm-install") ? state.cacheAfterRepair : state.cache; },
         installNpmRuntime: () => effect("runtime"), installNpm: (_target, _tool, change) => effect(`npm-${change}`),
         writeNpmWrapper: () => effect("wrapper"),
         createBubblewrapSession(target) { expect(target).toBe("target"); calls.push("session"); return {
@@ -61,7 +61,7 @@ describe("finite container installation policy", () => {
     });
     it.each(["ready", "missing"] as const)("repairs missing wrapper with %s cache", kind => {
         const f = fixture(); f.state.cache = { kind }; f.app.ensureNpm("target", active);
-        expect(f.calls).toEqual(["catalog", "wrapper-probe", "cache", ...(kind === "missing" ? ["runtime", "npm-install"] : []), "wrapper"]);
+        expect(f.calls).toEqual(["catalog", "wrapper-probe", "cache", ...(kind === "missing" ? ["runtime", "npm-install", "cache"] : []), "wrapper"]);
         expect(f.events).toEqual(kind === "missing" ? [{ kind: "npm-installing", command: "gemini" }] : []);
     });
     it.each(["ready", "broken", "failed"] as const)("installs a broken tool again and then finds it %s", kind => {
@@ -69,10 +69,24 @@ describe("finite container installation policy", () => {
         if (kind === "broken") f.state.cacheAfterRepair = { kind, reason: "still bad", evidence: f.evidence };
         if (kind === "failed") f.state.cacheAfterRepair = { kind, reason: "timeout", evidence: f.evidence };
         if (kind === "ready") f.app.ensureNpm("target", active); else expect(() => f.app.ensureNpm("target", active)).toThrow("refused");
-        expect(f.calls).toEqual(["catalog", "wrapper-probe", "cache", "npm-repair", "cache", ...(kind === "ready" ? ["wrapper"] : [])]);
+        expect(f.calls).toEqual(["catalog", "wrapper-probe", "cache", "npm-install", "cache", ...(kind === "ready" ? ["wrapper"] : [])]);
         expect(f.events).toEqual([{ kind: "npm-repairing", command: "gemini", reason: "bad file" }]);
         expect(f.failures).toEqual(kind === "ready" ? [] : [[kind === "broken" ? { kind: "npm-still-broken", command: "gemini", detail: "still bad" }
             : { kind: "mutation-failed", mutation: "npm-cache", reason: "timeout", command: "gemini" }, f.evidence]]);
+    });
+    it.each(["ready", "broken", "missing", "failed"] as const)("looks at a tool after its first installation and finds it %s", kind => {
+        const f = fixture(); f.state.cache = { kind: "missing" };
+        f.state.cacheAfterRepair = kind === "broken" ? { kind, reason: "cut off", evidence: f.evidence } : kind === "failed" ? { kind, reason: "timeout", evidence: f.evidence } : { kind };
+        const refused = kind === "broken" || kind === "missing";
+        if (refused) expect(() => f.app.ensureNpm("target", active)).toThrow("refused"); else f.app.ensureNpm("target", active);
+        expect(f.calls).toEqual(["catalog", "wrapper-probe", "cache", "runtime", "npm-install", "cache", ...(refused ? [] : ["wrapper"])]);
+        expect(f.failures.map(([failure]) => failure.kind)).toEqual(refused ? ["npm-still-broken"] : []);
+    });
+    it.each(["ready", "broken", "failed"] as const)("tries a tool behind a launcher whose installation was never finished: %s", kind => {
+        const f = fixture(); f.state.wrapper = { kind: "unchecked" };
+        f.state.cache = kind === "ready" ? { kind } : { kind, reason: "timeout", evidence: f.evidence };
+        f.app.ensureNpm("target", active);
+        expect(f.calls).toEqual(["catalog", "wrapper-probe", "cache", ...(kind === "broken" ? ["npm-install", "cache"] : []), "wrapper"]);
     });
     it("refuses invalid cache before mutations", () => {
         const f = fixture(); f.state.cache = { kind: "invalid" }; expect(() => f.app.ensureNpm("target", active)).toThrow("refused");
@@ -105,18 +119,23 @@ describe("finite container installation policy", () => {
         const f = fixture(); f.state.uv = { kind }; f.app.ensureUv("target"); expect(f.calls).toEqual(kind === "available" ? ["uv-probe"] : ["uv-probe", "uv-install"]);
         expect(f.events).toEqual(kind === "available" ? [] : [{ kind: "uv-installing" }]);
     });
+    it("goes on without uv when it cannot be installed", () => {
+        const f = fixture(); f.state.uv = { kind: "missing" }; f.state.effects["uv-install"] = { kind: "failed", reason: "timeout", evidence: f.evidence };
+        f.app.ensureUv("target");
+        expect(f.failures).toEqual([]); expect(f.events).toEqual([{ kind: "uv-installing" }, { kind: "uv-missing", reason: "timeout" }]);
+    });
     it.each(["timeout", "failure"] as const)("refuses uv %s without installation", reason => {
         const f = fixture(); f.state.uv = { kind: "failed", reason, evidence: f.evidence }; expect(() => f.app.ensureUv("target")).toThrow("refused");
         expect(f.calls).toEqual(["uv-probe"]); expect(f.events).toEqual([]); expect(f.failures).toEqual([[{ kind: "uv-probe-failed", reason }, f.evidence]]);
     });
     it.each([
         ["claude-install", "claude-install"], ["runtime", "npm-runtime"], ["npm-install", "npm-install"],
-        ["wrapper", "npm-wrapper"], ["index", "bubblewrap-update"], ["bubble-install", "bubblewrap-install"], ["uv-install", "uv-install"],
+        ["wrapper", "npm-wrapper"], ["index", "bubblewrap-update"], ["bubble-install", "bubblewrap-install"],
     ] as const)("stops after failed %s mutation", (stage, mutation) => {
         const f = fixture(); f.state.effects[stage] = { kind: "failed", reason: "failure", evidence: f.evidence };
         f.state.claude = { kind: "install-needed" }; f.state.cache = { kind: "missing" }; f.state.bubble = [{ kind: "missing" }]; f.state.uv = { kind: "missing" };
-        const run = stage === "claude-install" ? () => f.app.ensureClaude("target") : stage === "uv-install" ? () => f.app.ensureUv("target") : stage === "index" || stage === "bubble-install" ? () => f.app.ensureCodexBubblewrap("target") : () => f.app.ensureNpm("target", active);
+        const run = stage === "claude-install" ? () => f.app.ensureClaude("target") : stage === "index" || stage === "bubble-install" ? () => f.app.ensureCodexBubblewrap("target") : () => f.app.ensureNpm("target", active);
         expect(run).toThrow("refused"); expect(f.calls.at(-1)).toBe(stage);
-        expect(f.failures).toEqual([[{ kind: "mutation-failed", mutation, reason: "failure", ...(!["claude-install", "index", "bubble-install", "uv-install"].includes(stage) ? { command: "gemini" } : {}) }, f.evidence]]);
+        expect(f.failures).toEqual([[{ kind: "mutation-failed", mutation, reason: "failure", ...(!["claude-install", "index", "bubble-install"].includes(stage) ? { command: "gemini" } : {}) }, f.evidence]]);
     });
 });

@@ -306,7 +306,21 @@ describe("validated derived image cache", () => {
         fakeRuntime({ target });
         expect(ensureIdentityImage(baseId.slice(7), target)).toBe(builtId);
         expect(mocks.lock.mock.calls[0][0]).toMatch(new RegExp(`identity-${hash}\\.lock$`));
-        expect(buildCalls()[0][1]).toEqual(["build", "--pull=false", "-t", `ccc-identity:${hash}`, "-"]);
+        expect(buildCalls()[0][1]).toEqual(["build", "--pull=false", "--network", "none", "-t", `ccc-identity:${hash}`, "-"]);
+    });
+
+    it("tells a person what takes so long, and shows how far the build is", () => {
+        const said = vi.spyOn(console, "error").mockImplementation(() => undefined), terminal = process.stderr.isTTY;
+        try {
+            for (const shown of [true, false]) {
+                process.stderr.isTTY = shown;
+                mocks.spawn.mockReset();
+                fakeRuntime();
+                ensureIdentityImage(baseId, identity);
+                expect(buildCalls()[0][2].stdio).toEqual(shown ? ["pipe", 2, 2] : undefined);
+            }
+            expect(said.mock.calls.flat()).toEqual(Array(2).fill(expect.stringContaining("only once for each version")));
+        } finally { process.stderr.isTTY = terminal; said.mockRestore(); }
     });
 
     it("propagates inspect spawn throws instead of silently building", () => {

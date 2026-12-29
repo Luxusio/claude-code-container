@@ -55,6 +55,15 @@ async function server(setup?: (inbox: InboxService) => void, agents?: Coordinato
 }
 const question = (key = "q") => ({key,kind:"question" as const,title:"Branch",text:"Which branch? SECRET-TEXT",choices:[{id:"a",label:"main"},{id:"b",label:"dev"}],reply:true,source:{feature:"automation",id:"run-1"}});
 
+it("says what a notice is about, also after a restart, and a new place is no news", async () => {
+    const s = await server(), about = {run:"run-1"}, first = question();
+    const id = s.inbox.raise(first);
+    await s.call("inboxRead",{ids:[id]});
+    s.inbox.raise({...first,about});
+    expect(await s.list()).toMatchObject([{id,revision:1,read:true,about}]);
+    expect(await (await server()).list()).toMatchObject([{id,about}]);
+});
+
 it("one key updates one notice, an outdated answer is refused and a repeated answer is delivered once", async () => {
     const handle = vi.fn();
     const s = await server(inbox => inbox.onAnswer("automation",handle));
@@ -119,6 +128,17 @@ it("a failed delivery is tried again, a missing receiver is reported", async () 
         expect(handle).toHaveBeenCalledTimes(2);
         expect((await s.list()).map(r => r.state)).toEqual(["undelivered","delivered"]);
     } finally { vi.useRealTimers(); }
+});
+
+it("the result of an automation waits to be read, and a repeated notice leads to the newest run without being news", async () => {
+    const s = await server(), raise = (feature: string, run: string) => s.inbox.raise({key:feature,kind:"completed",title:"요약",text:"세 가지가 바뀌었습니다.",source:{feature,id:"r"},about:{run}});
+    raise("agent","1"); const id = raise("automation","1");
+    expect((await s.list()).map(n => [n.title,n.attention]).sort()).toEqual([["요약",false],["요약",true]]);
+    await s.call("inboxRead",{ids:[id]});
+    raise("automation","2");
+    expect((await s.list()).find(n => n.id === id)).toMatchObject({read:true,attention:false,about:{run:"2"}});
+    await s.feature.stop!();
+    expect((await (await server()).list()).find(n => n.id === id)).toMatchObject({about:{run:"2"}});
 });
 
 it("closing removes the text, read state survives and old finished notices are dropped", async () => {

@@ -1,6 +1,7 @@
 import { bootLimitMs } from "../../domain/operation-limits.mjs";
 import { defineMacosImageDevice } from "../../domain/macos-image-snapshots.mjs";
-import { macosProviderInstanceReferenced, managedProviderResource, snapshotProviderInstances, restoreRecoveryProviderInstances, macosSshConfig, macosSshTargetRefusal } from "../../domain/lifecycle/macos-vm-lifecycle.mjs";
+import { macosProviderInstanceReferenced, managedProviderResource, macosSshConfig, macosSshTargetRefusal } from "../../domain/lifecycle/macos-vm-lifecycle.mjs";
+import { snapshotProviderInstances, restoreRecoveryProviderInstances, withoutProviderInstance } from "../../domain/lifecycle/macos-side-instances.mjs";
 import { addressWasFound, withoutFoundAddress } from "../../domain/lifecycle/machine-state.mjs";
 import { recordingGenerationMatches } from "../../domain/runtime-generation.mjs";
 /** @typedef {import("../../ports/lifecycle/macos-vm-lifecycle.mjs").MacosVmDevice} MacosVmDevice */
@@ -108,28 +109,21 @@ export function createMacosVmLifecycleApplication(ports) {
         if (!device?.lifecycle) return { device };
 
         const lifecycle = device.lifecycle;
-        if (lifecycle.operation === "start") {
-            const plan = (0, ports.providerPlan)(device);
-            if (!plan.stopAvailable) {
-                return { error: refused( `Cannot recover stale macOS VM start lifecycle for ${deviceId}: provider stop is unavailable`) };
-            }
-            const stopped = ports.stopInstance(plan);
-            if (!stopped.ok) {
-                return { error: refused( `Cannot recover stale macOS VM start lifecycle for ${deviceId}: ${stopped.detail}`) };
-            }
-        }
-
-        const previousStatus = typeof lifecycle.previousStatus === "string"
-            ? lifecycle.previousStatus
-            : lifecycle.operation === "start"
-                ? "stopped"
+        const starting = lifecycle.operation === "start";
+        // A start that failed or was cut off may have left the machine running, with work in it. It is not turned off
+        // for that: what is there now is recorded, and one that nobody can look at counts as running and can be stopped.
+        const ended = starting && ["stopped", "absent"].includes((0, ports.instanceState)((0, ports.providerPlan)(device)));
+        const status = starting
+            ? ended ? "stopped" : "running"
+            : typeof lifecycle.previousStatus === "string"
+                ? lifecycle.previousStatus
                 : device.runtime
                     ? "running"
                     : "stopped";
         const recovered = macosLifecycleReplacement(device, null, {
-            status: previousStatus,
-            ...(lifecycle.operation === "start" ? {
-                runtime: null,
+            status,
+            ...(starting ? {
+                ...(ended ? { runtime: null } : {}),
                 bootReady: false,
                 lastBootCheck: null,
             } : {}),
@@ -688,26 +682,10 @@ export function createMacosVmLifecycleApplication(ports) {
                     return failed(deleted);
                 }
                 providerDeleted.push(resource.instance);
-                if (resource.kind === "snapshot") {
-                    const progress = transitionCurrentMacosLifecycle(deviceId, claim.lifecycle, (item) => macosLifecycleReplacement(item, claim.lifecycle, {
-                        snapshots: (item.snapshots || []).filter((snapshot) => snapshot.id !== resource.id),
-                    }));
-                    if (!progress.matched) return macosLifecycleConflict(deviceId, "delete-snapshot-progress", progress);
-                } else if (resource.kind === "restore-recovery") {
-                    const progress = transitionCurrentMacosLifecycle(deviceId, claim.lifecycle, (item) => {
-                        const remaining = /** @type {string[]} */ ([
-                            item.restoreRecovery?.candidateProviderInstance,
-                            ...(item.restoreRecovery?.supersededCandidateProviderInstances || []),
-                        ].filter((instance) => instance && instance !== resource.instance));
-                        return macosLifecycleReplacement(item, claim.lifecycle, {
-                            restoreRecovery: remaining.length === 0 ? null : {
-                                ...item.restoreRecovery,
-                                candidateProviderInstance: remaining[0],
-                                supersededCandidateProviderInstances: remaining.slice(1),
-                            },
-                        });
-                    });
-                    if (!progress.matched) return macosLifecycleConflict(deviceId, "delete-recovery-progress", progress);
+                if (resource.kind !== "device") {
+                    const progress = transitionCurrentMacosLifecycle(deviceId, claim.lifecycle, (item) =>
+                        macosLifecycleReplacement(item, claim.lifecycle, withoutProviderInstance(item, resource.instance)));
+                    if (!progress.matched) return macosLifecycleConflict(deviceId, resource.kind === "snapshot" ? "delete-snapshot-progress" : "delete-recovery-progress", progress);
                 }
             }
         }

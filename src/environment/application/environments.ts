@@ -13,6 +13,8 @@ const follow = 1000, silent = 30000;
 export function createEnvironments(ports: EnvironmentPorts) {
     const following = new Map<string,() => void>();
     const reading = new Map<string,Promise<Observation>>();
+    /** Which container was there at the last look. */
+    const known = new Map<string,string>();
     const list = () => builtin.map(e => ({...e,source:"ccc"}));
 
     const profile = (value = "default") => {
@@ -23,7 +25,10 @@ export function createEnvironments(ports: EnvironmentPorts) {
     const place = (target: Target, fresh?: boolean) => ports.place(target.project,target.checkout,profile(target.profile),fresh);
     /** Several panels asking at once start one reader. */
     function observe(at: Place) {
-        const running = reading.get(at.container) ?? ports.observe(at).finally(() => reading.delete(at.container));
+        const running = reading.get(at.container) ?? ports.observe(at).then(seen => {
+            if (seen.id) known.set(at.container,seen.id); else known.delete(at.container);
+            return seen;
+        }).finally(() => reading.delete(at.container));
         reading.set(at.container,running);
         return running;
     }
@@ -60,13 +65,16 @@ export function createEnvironments(ports: EnvironmentPorts) {
     }
     /** `files`: also what a replacement deletes. Reading that takes longer. */
     async function review(at: Place, files = false) {
+        // The user waits for the question. The page looked at the container before, so what it holds is read meanwhile.
+        const guess = files ? known.get(at.container) : undefined, early = guess === undefined ? undefined : attempted(ports.files(at,guess));
         const container = await observe(at);
+        const read = (id: string) => id === guess ? early : ports.files(at,id);
         const [sessions,lost] = await Promise.all([container.state === "running" ? ports.sessions(at) : [],
-            files && container.id && (container.state === "running" || container.state === "stopped") ? ports.files(at,container.id) : undefined]);
+            files && container.id && (container.state === "running" || container.state === "stopped") ? read(container.id) : undefined]);
         const {claims,...rest} = container;
         return {container:rest,sessions:affected(claims,sessions),...(files ? {files:lost ?? null} : {})};
     }
-    /** Folders that were disconnected, moved or deleted. No panel shows them, but their containers may still run. */
+    /** Folders that were disconnected, moved or deleted, or whose project is archived. No panel shows them, but their containers may still run. */
     function abandoned(): Place[] {
         const roots = ports.roots();
         return ports.operations.read().flatMap(({project,checkout,profile,root,identity,container}) =>
@@ -114,10 +122,11 @@ export function createEnvironments(ports: EnvironmentPorts) {
             const at = ports.place(project,checkout,choice.profile,true);
             if (environment !== "docker") return {...choice,ready:true as const};
             if (active(latest(at.container))) return not("busy");
-            const {state,reason,socket} = await observe(at);
+            const {state,empty,reason,socket} = await observe(at);
             // Every start and every preparation refuses such a container.
             if (socket && !ports.socketAllowed(at)) return not("replace-needed");
-            if (state === "running") return {...choice,ready:true as const};
+            // Preparing an empty one attaches its folders, as after a start.
+            if (state === "running") return empty ? not("stopped") : {...choice,ready:true as const};
             return {...not(state),...(state === "unavailable" && reason ? {code:reason} : {})};
         },
         /** `standard` and `project` are what the user chose, without a profile that nobody picked. `effective` is what follows from both. */

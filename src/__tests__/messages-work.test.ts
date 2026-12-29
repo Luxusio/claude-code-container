@@ -18,11 +18,14 @@ import { preparePrivateDirectory } from "../terminal/adapters/state.js";
 import { TerminalError, UnansweredRequest } from "../terminal/domain/session.js";
 import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome, type OwnerConnection } from "./helpers/terminal-owner.js";
 
+// Where a container reaches this computer depends on the engine, which these tests do without.
+vi.mock("../docker.js",async original => ({...await original<object>(),isDockerDesktop:() => false}));
+
 // A real terminal owner, real processes and the real coordinator. The CLI is a stand-in, and so are the container and the accounts.
 let home: string, project: string, checkout: string, more: string;
 const servers: {stop(): void}[] = [];
-/** Without an app server, like an earlier Codex, so it starts as it always did. */
-const standIn = `const fs=require("node:fs"),args=process.argv.slice(2),text=args.at(-1);
+/** Without an app server, like an earlier Codex, so it starts as it always did. CCC begins a new line before a single word, which a CLI does not answer with. */
+const standIn = `const fs=require("node:fs"),args=process.argv.slice(2),text=args.at(-1).trimStart();
 if(args[0]==="app-server")process.exit(2);
 fs.appendFileSync(process.env.HOME+"/runs",JSON.stringify({args,cwd:process.cwd(),pid:process.pid,env:process.env})+"\\n");
 const end=()=>{if(args.includes("-p"))return console.log(JSON.stringify({result:"answer: "+text}));console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"answer: "+text}}));};

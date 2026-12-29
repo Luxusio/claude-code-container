@@ -21,28 +21,39 @@ const weekday = /(?:[일월화수목금토]요일(?:\s*(?:,|·|과|와|하고|�
 const day = `[${letters}]`, ends = "(?:마다|에는|에)?(?=[\\s,\\d]|$)";
 /** `월,수,금`, `월수금`, `월·수요일` and `월~금`. Only next to `매주` or `마다`, because single letters are words too. */
 const shortDays = new RegExp(`(?:^|\\s)(매주\\s*)?((?:${day}\\s*[,·/]\\s*)+${day}|${day}{2,}|(${day})(?:요일)?\\s*(?:~|-|부터)\\s*(${day}))(?:요일)?(?:까지)?${ends}`);
+/** What may stand behind `시` and `반` of a time. `3 시나리오` and `9시 반복 테스트` are other words. */
+const timeEnds = "(?![가-힣])|(?=에(?!게)|엔|부터|까지|마다|와|하고|이랑|랑|로|쯤|즈음|경|께|정각|정도|이후|이전|전|후|이?면|(?:가|만|를)(?![가-힣]))", noon = "[ap]\\.?m\\b\\.?";
+/** Behind a time. With other particles it is a person: `9시 PM에게 보고해 줘`. */
+const noonBehind = `${noon}(?![가-힣]|\\s*님)|${noon}(?=에(?!게)|엔|부터|까지|마다|쯤|즈음|경|정도|이후|이전|전|후|이?면)`;
+/** Taken out together with the time. */
+const timeTail = "(?:(?:가|만)?\\s*되면|이?면|를\\s*기준으로|(?:쯤|즈음|경|께|정각|정도)?(?:에는|에만|엔|에|마다|만)?)";
 /** Times that are still there after the start was taken out. A word like `저녁` is one only with a particle: `저녁 메뉴` is a thing. */
 const moreTimes = new RegExp([
-    "\\d\\s*시(?!간)","\\d:\\d\\d",`${day}요일`,"격주|격월|매[달월주년]","\\d\\s*[주달]\\s*(?:마다|간격|에\\s*한)","(?:째|마지막)\\s*주(?=[\\s,]|$)",
+    "\\d시(?!간)",`\\d\\s+시(?:${timeEnds})`,"\\d:\\d\\d","\\d\\s*" + noon,`${day}요일`,"격주|격월|매[달월주년]","\\d\\s*[주달]\\s*(?:마다|간격|에\\s*한)","(?:째|마지막)\\s*주(?=[\\s,]|$)",
     "(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두)\\s*시(?:에|부터|까지|마다|와|\\s*반|(?=[\\s,]|$))",
-    "(?:^|[\\s,])(?:새벽|아침|점심|정오|낮|저녁|밤|자정)(?:과|와|하고|이랑|에|에는|에도|마다|부터|까지|으로)(?=[\\s,]|$)",
-    "(?:주말|평일|주중|공휴일|휴일)(?:은|에는|을|를)?\\s*(?:빼|제외|말고)"].join("|"));
+    "(?:^|[\\s,])(?:오전|오후|새벽|아침|점심|정오|낮|저녁|밤|자정)(?:과|와|하고|이랑|에|에는|에도|마다|부터|까지|으로)(?=[\\s,]|$)",
+    "(?:주말|평일|주중|공휴일|휴일)(?:은|에는|을|를)?\\s*(?:빼|제외|말고)"].join("|"),"i");
 /** Days beside a time that repeats all day long, which has none. */
 const moreDays = /(?:^|\s)(?:평일|주중|주말)(?:마다|에만|에는|에|만)?(?=[\s,]|$)/;
 const moments: Record<string,string> = {아침:"09:00",점심:"12:00",정오:"12:00",저녁:"18:00",밤:"21:00",자정:"00:00"};
-const clockWords = /(?:(오전|오후|새벽|아침|낮|저녁|밤)\s*)?(\d{1,2})(?::(\d{2})|\s*시(?!간)(?:\s*(\d{1,2})\s*분|\s*(반))?)(?:에는|에|마다)?/;
+/** Parts of a day that say no time. Beside a time they belong to the task: `9시에 오후 회의를 준비해 줘`. */
+const vagueTimes = /(?:^|[\s,])(?:오전|오후|새벽|낮)(?=[\s,]|$)/;
+/** No start: the end of a time (`10시까지`, `10시 전에`), and the last one of several (`10~12시`). */
+const noStart = `(?<!\\d|\\d\\s*[~,·-]\\s*)(?!\\d{1,2}(?::\\d{2}|\\s*시(?:\\s*\\d{1,2}\\s*분|\\s*반)?)?(?:\\s*${noon})?\\s*(?:까지|전까지|전에|이전))`;
+const clockWords = new RegExp(`(?:(오전|오후|새벽|아침|점심|정오|낮|저녁|밤|자정|(?<![a-z])${noon})\\s*)?${noStart}(\\d{1,2})`
+    + `(?:(?::(\\d{2})|\\s*시(?:(?=반(?:${timeEnds}))|${timeEnds})(?:\\s*(\\d{1,2})\\s*분(?!\\s*(?:간|동안))|\\s*(반)(?:${timeEnds}))?)(?:\\s*(${noonBehind}))?|\\s*(${noonBehind}))${timeTail}`,"i");
 const momentWords = /(?:^|\s)(아침|점심|정오|저녁|밤|자정)(?:에는|에|마다)?(?=[\s,]|$)/;
 
-type Found = {cut: string; time: string};
+type Found = {cut: string; time: string; /** The word goes on with something that was not read. */ rest?: true};
 function clock(text: string): Found | undefined {
     const told = clockWords.exec(text);
     if (told) {
-        const [cut,half,hour,colon,minutes,half30] = told, minute = Number(colon ?? minutes ?? (half30 ? 30 : 0));
+        const [cut,before,hour,colon,minutes,half30,behind,only] = told, half = before ?? behind ?? only ?? "", minute = Number(colon ?? minutes ?? (half30 ? 30 : 0));
         let at = Number(hour);
-        if (at === 12 && /오전|새벽|밤/.test(half ?? "")) at = 0;
-        else if (at < 12 && (/오후|저녁/.test(half ?? "") || half === "밤" && at > 5 || half === "낮" && at < 6)) at += 12;
+        if (at === 12 && /오전|새벽|밤|자정|^a/i.test(half)) at = 0;
+        else if (at < 12 && (/오후|저녁|^p/i.test(half) || half === "밤" && at > 5 || /낮|점심/.test(half) && at < 6)) at += 12;
         if (at > 23 || minute > 59) return undefined;
-        return {cut,time:String(at).padStart(2,"0") + ":" + String(minute).padStart(2,"0")};
+        return {cut,time:String(at).padStart(2,"0") + ":" + String(minute).padStart(2,"0"),...(/^[가-힣]/.test(text.slice(told.index + cut.length)) ? {rest:true} : {})};
     }
     const word = momentWords.exec(text);
     return word ? {cut:word[0],time:moments[word[1]]} : undefined;
@@ -95,7 +106,7 @@ export function nameOf(task: string) {
 }
 export function readWish(said: string, projects: {id: string; name: string}[], zone: string): Wish {
     const text = said.trim();
-    let rest = text, trigger: Wish["trigger"];
+    let rest = text, timeRead = false, unread = false, trigger: Wish["trigger"];
     const timed = (settings: Record<string,Json>) => { trigger = {type:"schedule",settings:{zone,...settings,missed:"once"}}; };
     const cut = (piece: string) => { rest = rest.replace(piece," "); };
     const issue = issueClause.exec(text), often = interval(text), on = days(text);
@@ -109,13 +120,15 @@ export function readWish(said: string, projects: {id: string; name: string}[], z
         cut(on.cut);
         const at = clock(rest);
         if (at) cut(at.cut);
+        timeRead = !!at && !at.rest;
+        unread = !!at?.rest;
         timed({time:at?.time ?? "09:00",days:on.days});
     }
     const agent = /(?:^|\s)(codex|코덱스|claude|클로드)(?:으로|로|에게|한테|보고)(?=[\s,]|$)/i.exec(rest);
     if (agent) cut(agent[0]);
     const task = tidy(rest.replace(/[ \t]+/g," ")) || text;
     const tool = agent ? /codex|코덱스/i.test(agent[1]) ? "codex" : "claude" : undefined;
-    const partly = trigger?.type === "schedule" && (moreTimes.test(rest) || !!often && moreDays.test(rest) || /매주\s+[일월화수목금토](?=[\s,]*\d)/.test(text));
+    const partly = trigger?.type === "schedule" && (unread || moreTimes.test(rest) || !timeRead && vagueTimes.test(rest) || !!often && moreDays.test(rest) || /매주\s+[일월화수목금토](?=[\s,]*\d)/.test(text));
     return {task,name:(issue ? "새 이슈 " : "") + nameOf(task),...(trigger ? {trigger} : {}),...(tool ? {tool} : {}),...projectIn(text,projects),...(partly ? {partly} : {})};
 }
 

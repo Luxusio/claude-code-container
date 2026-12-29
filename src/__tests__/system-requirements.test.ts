@@ -1,4 +1,5 @@
 // The requirements of doc/server/REQ__access-and-data.md that no test of a single area covers.
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
@@ -6,6 +7,7 @@ import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import ts from "typescript";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -16,11 +18,14 @@ import type { Catalog, Definition } from "../../web/automation/model.js";
 import { notes } from "../../web/sessions/create.js";
 import { builtinSteps } from "../automation/adapters/steps.js";
 import { allowHostSocket, hostSocketAllowed } from "../docker-access.js";
-import { noted } from "../failure/adapters/incidents.js";
+import { noted, reporter } from "../failure/adapters/incidents.js";
+import { environment } from "../plugin/adapters/process.js";
+import { drives } from "../project/adapters/drives.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { protectShell } from "../server/adapters/environments.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { jsonStore } from "../server/adapters/json-store.js";
+import { agentsDirectory, coordinatorIsPublished } from "../server/adapters/state.js";
 import { agentHosts } from "../server/composition/agent-hosts.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { ownerDirectory, preparePrivateDirectory, showLife } from "../terminal/adapters/state.js";
@@ -51,12 +56,21 @@ it("listens on loopback only, for the page and for agents", async () => {
     const folder = join(home,"project");
     mkdirSync(folder);
     projects.open(folder);
-    const coordinator = {server,admin:"a".repeat(64),registry:{saved:() => [],reconcile:() => undefined},external:() => [],silent:() => [],save:() => undefined,detach:() => undefined};
+    preparePrivateDirectory(agentsDirectory());
+    const coordinator = {server,admin:"a".repeat(64),registry:{saved:() => [],reconcile:() => undefined},said:{prune:() => undefined},external:() => [],silent:() => [],save:() => undefined,detach:() => undefined};
     const hosts = agentHosts({projects,owner:{} as never,client:randomUUID(),sessions:() => ({list:async () => ({sessions:[]})}) as never,
         inbox:() => undefined,coordinate:() => coordinator as never,report:error => { throw error; }});
     try {
         await hosts.refresh();
         for (const each of [page.server,server]) expect((each.address() as AddressInfo).address).toBe("127.0.0.1");
+        // While the drive of its folder is away, an agent there still finds its address, although another folder is there.
+        const [{id}] = projects.list(), other = join(home,"other");
+        mkdirSync(other);
+        projects.connect(id,other);
+        const away = vi.spyOn(drives,"isAway").mockImplementation(path => path === folder);
+        await hosts.refresh();
+        away.mockRestore();
+        expect([folder,other].map(path => coordinatorIsPublished(path,coordinator.admin))).toEqual([true,false]);
     } finally {
         hosts.close();
         server.close();
@@ -103,6 +117,20 @@ it("logs a failure of background work without its message, which can hold foreig
     expect(lines[0]).toMatch(/^1970-01-01T00:00:00.000Z Background work: SyntaxError\n {4}.*__tests__\/system-requirements\.test\.ts:/);
     expect(lines[1]).toContain("ServerError state-unreadable");
     expect(lines.join()).not.toContain("private-text");
+});
+
+it("logs nothing about background work that is refused because the server ends", () => {
+    const lines: string[] = [], ports = {now:() => new Date(0),number:() => "",log:(line: string) => { lines.push(line); }};
+    let ends = false;
+    const report = reporter(() => ends,ports);
+    report(new ServerError("closing","x"));
+    expect(lines).toHaveLength(1);
+    ends = true;
+    report(new ServerError("closing","x"));
+    expect(lines).toHaveLength(1);
+    report(new TypeError("x"));
+    report(undefined);
+    expect(lines).toHaveLength(3);
 });
 
 it("logs that waiting messages were lost, without their text", () => {
@@ -189,6 +217,26 @@ it("gives a plugin only the documented variables", async () => {
     } finally { await s.feature.stop?.(); }
 });
 
+it("lets the Node.js of a plugin use the proxy of the user, except for this computer", async () => {
+    const asked: string[] = [], proxy = createServer((_,response) => response.end("proxy")), own = createServer((_,response) => response.end("own"));
+    for (const server of [proxy,own]) await new Promise<void>(done => server.listen(0,"127.0.0.1",done));
+    // Node.js asks a proxy for a tunnel to the service. This one answers in its place.
+    proxy.on("connect",(request,socket) => { asked.push(request.url!); socket.write("HTTP/1.1 200 OK\r\n\r\n"); proxy.emit("connection",socket); });
+    const at = (server: typeof proxy) => "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+    const code = `for (const url of ["http://service.invalid/x","${at(own)}/"]) console.log(await fetch(url).then(r => r.text(),() => "none"));`;
+    const run = async (address: string) => {
+        for (const name of ["HTTP_PROXY","http_proxy","HTTPS_PROXY","https_proxy"]) vi.stubEnv(name,address);
+        return (await promisify(execFile)(process.execPath,["--input-type=module","-e",code],{env:environment()})).stdout.split("\n").slice(0,2);
+    };
+    for (const name of ["NO_PROXY","no_proxy"]) vi.stubEnv(name,undefined);
+    try {
+        expect(await run(at(proxy))).toEqual(["proxy","own"]);
+        expect(asked).toEqual(["service.invalid:80"]);
+        // Node.js would not start with one of these.
+        for (const address of ["proxy.example:8080",at(proxy) + "/path",at(proxy) + "/?a=1",at(proxy) + "/#a"]) expect((await run(address))[1],address).toBe("own");
+    } finally { for (const server of [proxy,own]) { server.close(); server.closeAllConnections(); } }
+});
+
 /** Sources that write below ~/.ccc/server without a literal name in `jsonStore`, and what they write there. */
 const writers: Record<string,string[]> = {
     "assistant/adapters/engine.ts":["assistant/folder/"],
@@ -203,18 +251,21 @@ const writers: Record<string,string[]> = {
     "automation/adapters/past-events.ts":["automation-events/<rule>.json"],
     "automation/adapters/run-store.ts":["automation-runs/<run>.json","automation-ended/"],
     "credentials/adapters/earlier-login.ts":["account/logins/<profile>/"],
+    "credentials/adapters/tool-folders.ts":["~/.ccc/tools/<profile>/"],
     "git/adapters/settings.ts":["git-changes/"],
     "git/adapters/lock.ts":["repositories/git-<hash>.run.json"],
     "plugin/adapters/copies.ts":["plugins/copies/","plugins/main/"],
     "plugin/adapters/skill-copies.ts":["plugins/skills/"],
     "plugin/composition/installed.ts":["plugins/data/<space>/","plugins/main/"],
     "project/adapters/store.ts":["projects.json"],
+    "server/adapters/agent-sockets.ts":[],
     "server/adapters/state.ts":["state/server.json","state/coordinator-<project>.json"],
     "server/composition/operations.ts":["operations/used-requests"],
     "system/adapters/login-item.ts":["system/login.log"],
     "terminal/adapters/node-pty.ts":["pty/used-requests","pty/spawn-helper"],
-    "terminal/adapters/owner-client.ts":["pty/owner.log"],
+    "terminal/adapters/owner-client.ts":["pty/owner.log","pty/owner.log.old"],
     "terminal/adapters/state.ts":["pty/owner.json","pty/sessions.json"],
+    "terminal/adapters/windows-console.ts":["pty/console-<content>"],
     "web/adapters/address.ts":["state/page.json"],
     "workspace/adapters/moves.ts":["workspaces/<note>.json"],
     "web/adapters/images.ts":["images/"],
@@ -228,17 +279,19 @@ const writers: Record<string,string[]> = {
     "server/composition/user-server.ts":[],
     // Below ~/.ccc/run.
     "container/adapters/attached-folders.ts":[],
+    "container/adapters/container-notes.ts":[],
     "session/adapters/session-claims-store.ts":[],
     "system/composition/server-process.ts":[],
     "terminal/composition/owner-process.ts":[],
     // Other folders than ~/.ccc/server.
+    "codex-state-ownership.ts":[],
     "device-lab-cleanup.ts":[],
     "device-lab-container-locks.ts":[],
     "profile.ts":[],
     "runtime/adapters/runtime-bind-authority.ts":[],
 };
 /** Whoever uses one of these can write there. */
-const places = new Set(["featureDirectory","persistentDirectory","ownerDirectory","serverDirectory","helperFile","projectsFile","usedRequests",
+const places = new Set(["featureDirectory","persistentDirectory","ownerDirectory","serverDirectory","helperFile","libraryFolder","projectsFile","usedRequests",
     "writeJsonFileAtomically"]);
 /** Names in calls of `jsonStore`, and whether the source can write a file that they do not tell. */
 function stateFiles(text: string) {

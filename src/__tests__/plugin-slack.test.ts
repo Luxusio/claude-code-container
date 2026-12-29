@@ -170,6 +170,35 @@ it("starts from new messages of the chosen author, reads alerts, and goes on whe
     expect(raised).toHaveBeenCalledWith(expect.objectContaining({title:expect.stringContaining("1개")}));
 },90000);
 
+it("tells what it read last once more when it begins again, because CCC may have ended before it stored that", async () => {
+    const seconds = (ago: number) => (Date.now() / 1000 - ago).toFixed(6), found: string[] = [], raised = vi.fn(() => "notice");
+    (s.context.services as {inbox?: unknown}).inbox = {raise:raised,settle:() => undefined};
+    const watch = () => { const end = new AbortController(); s.service.get("triggers","slack/message")!.watch({channel,from:"A00000001"},event => { found.push((event.data as {text: string}).text); },end.signal); return end; };
+    const end = watch(), work = await until(() => readdirSync(join(home,".ccc/server/plugins"),{recursive:true,encoding:"utf8"}).find(f => /read-\w+\.json$/.test(f)),"the place is kept");
+    await until(() => service.asked.some(a => a.method === "conversations.history"),"the first reading");
+    end.abort();
+    writeFileSync(join(home,".ccc/server/plugins",work),JSON.stringify({at:seconds(30),owner:"earlier"}));
+    service.messages.splice(0,service.messages.length,{ts:seconds(3000),app_id:"A00000001",text:"long done"},{ts:seconds(60),app_id:"A00000001",text:"perhaps lost"},{ts:seconds(5),app_id:"A00000001",text:"new"});
+    watch();
+    await until(() => found.includes("new"),"the new one",30000);
+    expect(found).toEqual(["perhaps lost","new"]);
+},60000);
+
+it("tells again what it reported before a long break, but not what it left out as too old", async () => {
+    const seconds = (ago: number) => (Date.now() / 1000 - ago).toFixed(6), found: string[] = [], raised = vi.fn(() => "notice");
+    (s.context.services as {inbox?: unknown}).inbox = {raise:raised,settle:() => undefined};
+    const watch = () => { const end = new AbortController(); s.service.get("triggers","slack/message")!.watch({channel,from:"A00000001"},event => { found.push((event.data as {text: string}).text); },end.signal); return end; };
+    const end = watch(), work = await until(() => readdirSync(join(home,".ccc/server/plugins"),{recursive:true,encoding:"utf8"}).find(f => /read-\w+\.json$/.test(f)),"the place is kept");
+    await until(() => service.asked.some(a => a.method === "conversations.history"),"the first reading");
+    end.abort();
+    writeFileSync(join(home,".ccc/server/plugins",work),JSON.stringify({at:seconds(7200),late:seconds(7400),owner:"earlier"}));
+    service.messages.splice(0,service.messages.length,...[[7500,"left out"],[7300,"perhaps lost"],[5000,"too old"],[5,"new"]].map(([ago,text]) => ({ts:seconds(ago as number),app_id:"A00000001",text})));
+    watch();
+    await until(() => found.includes("new") && raised.mock.calls.length,"the new one and the notice",30000);
+    expect(found).toEqual(["perhaps lost","new"]);
+    expect(raised).toHaveBeenCalledWith(expect.objectContaining({title:expect.stringContaining("1개")}));
+},60000);
+
 it("does not start without an author, and tells the user when a channel cannot be read", async () => {
     const trigger = s.service.get("triggers","slack/message")!, raised = vi.fn(() => "notice"), end = new AbortController();
     (s.context.services as {inbox?: unknown}).inbox = {raise:raised,settle:() => undefined};
@@ -199,12 +228,18 @@ it("leaves nothing on the signal of a trigger that asks for years", async () => 
 
 it("tells once about each time that a channel cannot be read, whatever failed first", async () => {
     const told: string[] = [], end = new AbortController(), before = process.cwd();
-    const refused = {body:{ok:false,error:"not_in_channel"}}, lost = {drop:"before" as const};
-    let next: object | undefined = lost, asked = 0;
-    service.answer(method => { if (method !== "conversations.history") return undefined; asked++; return next; });
+    const refused = {ok:false,error:"not_in_channel"}, lost = "lost", fine = {ok:true,messages:[]};
+    let next: object | string = lost, asked = 0;
+    // No real connection: it has timers of its own, and would answer after a time that nothing here controls.
+    vi.stubGlobal("fetch",async (address: URL) => {
+        if (!address.pathname.endsWith("/conversations.history")) return Response.json({ok:true,user_id:"UBOT00001",url:"https://shop.slack.com/"});
+        asked++;
+        if (typeof next === "string") throw new TypeError(next);
+        return Response.json(next);
+    });
     process.chdir(home);
     vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
-    const look = async (answer: object | undefined) => {
+    const look = async (answer: object | string) => {
         const already = asked;
         next = answer;
         while (asked === already) { await vi.advanceTimersByTimeAsync(10000); await new Promise(done => setImmediate(done)); }
@@ -221,7 +256,7 @@ it("tells once about each time that a channel cannot be read, whatever failed fi
         await look(refused);
         for (let i = 0; i < 7; i++) await look(lost);
         expect(told).toHaveLength(1);
-        await look(undefined);
+        await look(fine);
         for (let i = 0; i < 5; i++) await look(lost);
         expect(told).toHaveLength(1);
         await look(lost);
@@ -229,6 +264,7 @@ it("tells once about each time that a channel cannot be read, whatever failed fi
         expect(told).toEqual([expect.anything(),expect.stringContaining("연결하지 못했습니다")]);
     } finally {
         end.abort();
+        vi.unstubAllGlobals();
         vi.useRealTimers();
         process.chdir(before);
     }

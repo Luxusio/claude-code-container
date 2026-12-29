@@ -9,6 +9,8 @@ export type Reference = {branch: Branch; remote: boolean} | {tag: Tag} | {tree: 
 const iconOf = (item: Reference) => "tag" in item ? "tag" : "stash" in item ? "stash" : "tree" in item ? "folder" : item.remote ? "cloud" : "git";
 type Item = {group: string; key: string; count: number} | Reference;
 
+const keyOf = (item: Item) => "group" in item ? "group " + item.key : "branch" in item ? item.branch.ref : "tag" in item ? item.tag.ref : "tree" in item ? "tree " + item.tree.id : "stash " + item.stash.sha;
+
 function track(text = "") {
     return text.replace("ahead ","↑").replace("behind ","↓").replace("gone","원격에 없음").replace(",","");
 }
@@ -17,7 +19,7 @@ function words(item: Reference): [name: string, about: string, all: string] {
     if ("tag" in item) return [item.tag.name,"",item.tag.name];
     if ("stash" in item) return [item.stash.message,when(item.stash.at),item.stash.message];
     if ("tree" in item) {
-        const w = item.tree, state = [w.main && "원본",w.missing && "폴더 없음",w.locked !== undefined && "잠김",w.sessions.length && `세션 ${w.sessions.length}`];
+        const w = item.tree, state = [w.main && "원본",w.missing && "폴더 없음",w.elsewhere ? "다른 컴퓨터" : w.away && "드라이브 응답 없음",w.locked !== undefined && "잠김",w.sessions.length && `세션 ${w.sessions.length}`];
         return [(w.here ? "● " : "") + w.name,state.filter(Boolean).join(" "),
             w.path + "\n" + (w.branch?.replace("refs/heads/","") ?? "분리된 HEAD " + short(w.head))];
     }
@@ -63,6 +65,7 @@ export class Branches {
         this.draw();
     }
     draw() {
+        if (this.list.late(() => this.draw())) return;
         const {refs} = this.git.folder, wanted = this.filter.value.trim().toLowerCase(), has = (text: string) => text.toLowerCase().includes(wanted);
         const group = (title: string, key: string, rows: Reference[]): Item[] => {
             // There is always a working copy, and its menu is the way to another one.
@@ -76,6 +79,7 @@ export class Branches {
             ...group("태그","tag",refs.tags.filter(t => has(t.name)).map(tag => ({tag}))),
             ...group("Stash","stash",refs.stashes.filter(s => has(s.message)).map(stash => ({stash}))),
         ];
+        this.list.keep(this.items.map(keyOf));
         this.list.reset(this.items.length);
     }
     private drawItem(i: number) {
@@ -125,7 +129,7 @@ export class Branches {
     }
     private key(event: KeyboardEvent) {
         if (event.target !== this.body) return;
-        const next = this.list.target(event.key), {at} = this.list, item = this.items[at], line = this.list.row(at);
+        const next = this.list.target(event.key), at = this.list.current ?? -1, item: Item | undefined = this.items[at], line = this.list.row(at);
         if (next !== undefined) this.list.go(next);
         else if (item && "group" in item && event.key === "Enter") this.toggle(item.key);
         else if (item && line && !("group" in item) && (event.key === "Enter" || wantsMenu(event))) this.menu(item,line);
@@ -159,7 +163,7 @@ export class Branches {
         const {app,folder,branchActions:act} = this.git, {checkout} = w;
         const items: MenuItem[] = w.sessions.map(s => ({label:"세션 열기: " + s.title,run:() => app.select({project:s.project,checkout,session:s.id})}));
         if (!w.here && checkout && w.project === folder.scope.project) items.push({label:"이 사본 보기",run:() => this.git.openFolder(checkout)});
-        if (!checkout && !w.missing) items.push({label:"프로젝트에 연결",run:() => act.connectWorktree(w)});
+        if (!checkout && !w.missing && !w.away) items.push({label:"프로젝트에 연결",run:() => act.connectWorktree(w)});
         if (w.here) items.push(...this.git.plugins.items("checkout",[]));
         items.push({label:"새 작업 사본",run:() => act.addWorktree(folder.status!.head)});
         if (!w.main) items.push({label:w.locked === undefined ? "잠그기" : "잠금 풀기",run:() => act.lockWorktree(w)},

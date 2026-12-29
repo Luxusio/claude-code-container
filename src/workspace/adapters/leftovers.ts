@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { uptime } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { readLink, real } from "../../git/adapters/files.js";
+import { named, readLink, real } from "../../git/adapters/files.js";
 import { nativeGit } from "../../repository/adapters/git.js";
 import { createPreservedContentMerge, mergeWorktreeBackup, removeUnfinishedCopies, setAsideConflictingContent, WorktreeContentConflictError } from "./content.js";
 import { checkOutBranch, committedContent } from "./git-queries.js";
@@ -189,14 +189,17 @@ function worktreesIn(folder: string): string[] {
     return readdirSync(folder,{withFileTypes:true}).filter(entry => entry.isDirectory()).map(entry => join(folder,entry.name)).filter(isWorktree);
 }
 /** A folder that only served to register the workspace anew. Its registration already belongs to the workspace, or goes with it. */
-function settleTemporary(temporary: string, workspace: string) {
-    if (!there(temporary)) return;
-    const target = (path: string) => /^gitdir: (.+)$/.exec(noted(join(path,".git")) ?? "")?.[1];
-    const made = target(temporary), registration = made && real(resolve(temporary,made)), used = target(workspace);
-    if (registration && basename(dirname(registration)) === "worktrees" && registeredFor(registration,temporary)) {
-        if (used && real(resolve(workspace,used)) === registration) replace(join(registration,"gitdir"),join(workspace,".git").replaceAll("\\","/") + "\n");
+function settleTemporary(temporary: string, workspace: string, commons: string[]) {
+    const used = /^gitdir: (.+)$/.exec(noted(join(workspace,".git")) ?? "")?.[1], own = used && named(workspace,used);
+    // Git writes the real path. The folder itself may be gone already, while its registration still holds the branch.
+    const names = [temporary,join(real(dirname(temporary)) ?? dirname(temporary),basename(temporary))];
+    for (const root of commons.map(common => join(common,"worktrees"))) for (const name of there(root)?.isDirectory() ? readdirSync(root) : []) {
+        const registration = join(root,name);
+        if (!registeredFor(registration,...names)) continue;
+        if (own === real(registration)) replace(join(registration,"gitdir"),join(workspace,".git").replaceAll("\\","/") + "\n");
         else rmSync(registration,{recursive:true,force:true});
     }
+    if (!there(temporary)) return;
     // Git put nothing else in there.
     rmSync(join(temporary,".git"),{force:true});
     rmdirSync(temporary);
@@ -205,7 +208,7 @@ function settleTemporary(temporary: string, workspace: string) {
 const isOwn = ({workspace,purpose,ino}: Creation) => purpose === "repair" || isWorktree(workspace) || isEmptyFolder(workspace) || inodeOf(workspace) === ino;
 /** `complete` makes what is missing in the workspace. `discard`: the user deletes it with everything in it. */
 export async function settleWork(work: Noted<Creation>, names: string[], commons: string[], report: Report, {complete,discard = false}: {complete?: (work: Creation) => void; discard?: boolean} = {}) {
-    if (work.temporary !== undefined) settleTemporary(work.temporary,work.workspace);
+    if (work.temporary !== undefined) settleTemporary(work.temporary,work.workspace,commons);
     const {workspace,purpose} = work, places = [workspace,...names.map(name => join(workspace,name))];
     if (there(workspace)?.isDirectory() && isOwn(work)) {
         if (purpose === "make") removeUnfinishedCopies(workspace);

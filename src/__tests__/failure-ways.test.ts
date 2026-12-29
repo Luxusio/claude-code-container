@@ -40,6 +40,7 @@ it("adds it to a text of the server or of a plugin that does not say it, and say
     expect(shown("crashed","플러그인이 멈췄습니다.").text).toBe("플러그인이 멈췄습니다. 잠시 뒤 다시 시도하세요. 계속되면 여기에 나온 프로그램이나 서비스를 확인하세요.");
     expect(shown("invalid-name","쓸 수 없는 이름입니다: a","input").text).toBe("쓸 수 없는 이름입니다: a. 입력하거나 고른 내용을 고친 뒤 다시 시도하세요.");
     expect(shown("crashed","멈췄습니다. 다시 켜세요.").text).toBe("멈췄습니다. 다시 켜세요.");
+    expect(shown("switch-refused","먼저 커밋하세요: 가격.md").text).toBe("먼저 커밋하세요: 가격.md");
     for (const [kind,list] of Object.entries(codes)) for (const code of list) {
         const said = explain(new RequestError(code,"",undefined,{kind:kind as "input"}));
         if (said && kind !== "defect") expect(said.next || saysWay(said.text),code).toBeTruthy();
@@ -60,4 +61,10 @@ it("names the missing command and offers to install it", () => {
 it("offers to try again only where that can help", () => {
     const useless = (code: string) => explain(new RequestError(code,"",undefined,{kind:"outside"}))?.useless;
     expect([useless("time-limit"),useless("stash-partial"),useless("timeout")]).toEqual([true,true,undefined]);
+});
+it("shows what a program has written about its failure, and sends the user there", () => {
+    const refused = (output: string, text = "커밋하지 못했습니다.") => explain(new RequestError("commit-failed","",{output},{kind:"outside",original:text}))!;
+    expect(refused("lint: 1 error")).toMatchObject({output:"lint: 1 error",text:"커밋하지 못했습니다. 아래에 나온 이유를 확인해 고친 뒤 다시 시도하세요."});
+    expect(refused("lint: 1 error","막혔습니다. 다시 여세요.").text).toBe("막혔습니다. 다시 여세요.");
+    expect(refused("")).not.toHaveProperty("output");
 });

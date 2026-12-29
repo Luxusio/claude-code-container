@@ -13,7 +13,7 @@
 //   5. Neither found → error
 //
 // Runtime-specific behaviours centralised here:
-//   - no SELinux label separation on Linux Podman with SELinux enforcing
+//   - no SELinux label separation on Linux with SELinux enforcing
 //   - rootless runtime detection for Docker/Podman
 //   - `--userns=keep-id:uid=1000,gid=1000` on rootless Podman
 //     (maps host user to container ccc UID, not the host UID)
@@ -22,12 +22,15 @@
 //   - `isContainerHostRemote()` unifies docker-desktop + podman-machine
 
 import { spawnSync, type SpawnSyncOptions } from "child_process";
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, statSync } from "fs";
 import { join } from "path";
+import { CccError } from "./failure/domain/index.js";
 import { hostProgram, refreshProgramFolders } from "@ccc/device-lab/program-search.js";
 import { parseRuntimeOverride, type RuntimeName } from "./runtime/domain/container-runtime.js";
+import { engineAdvice, engineCause, type EngineCause, type EngineConnection } from "./runtime/domain/engine-advice.js";
 import { createContainerRuntimeSelector } from "./runtime/application/container-runtime-selection.js";
 import type { BindMountArgumentOptions } from "./container/domain/container-launch-arguments.js";
+import { tooDeep } from "./container/domain/folder-depth.js";
 import { createRuntimeCapabilitiesCollector } from "./runtime/application/runtime-capabilities.js";
 import { createNativeRuntimeCapabilitiesObservations } from "./runtime/adapters/runtime-capabilities.js";
 import type { RuntimeInfo } from "./runtime/domain/runtime-capabilities.js";
@@ -47,12 +50,33 @@ export type { BoundNativeRuntimeRunner, BoundNativeSpawnSync } from "./runtime/a
 
 export type { RuntimeName } from "./runtime/domain/container-runtime.js";
 
+function engineConnection(invocation: NativeRuntimeInvocation): EngineConnection {
+    const {runtime, transport, selectors} = invocation;
+    const variables = runtime === "docker" ? ["DOCKER_CONTEXT", "DOCKER_HOST"] as const : ["CONTAINER_CONNECTION", "CONTAINER_HOST"] as const;
+    return {
+        runtime, platform: process.platform, wsl: !!process.env.WSL_DISTRO_NAME,
+        address: transport.kind === "docker" ? transport.host : transport.kind === "podman-remote" ? transport.url : null,
+        machine: transport.kind === "podman-remote" && transport.machine,
+        chosenBy: variables.find(name => selectors[name]),
+    };
+}
+/** The cause and the remedy, if the engine that this process talks to gives away more than that it does not run. */
+export function containerEngineAdvice(said: string): string | undefined {
+    const invocation = peekRuntimeInvocation();
+    return invocation && engineAdvice(said, engineConnection(invocation));
+}
+/** The same cause for a surface with words of its own. */
+export function containerEngineCause(said: string): EngineCause | undefined {
+    const invocation = peekRuntimeInvocation();
+    return invocation && engineCause(said, engineConnection(invocation));
+}
+
 /** Transport diagnostics describe an unavailable engine, not a stopped container. */
 export function containerEngineFailureHint(stderr: unknown): string | undefined {
     if (typeof stderr !== "string" || !/(?:request returned 5\d\d .*for API route and version|cannot connect to the docker daemon|failed to connect to the docker API|error during connect:|connection refused.*(?:docker|podman)|(?:docker|podman).*connection refused)/i.test(stderr)) return undefined;
     return "Container engine is unavailable: Docker or Podman stopped answering. CCC stopped and left your container as it is. "
-        + (process.platform === "linux" ? "Check that Docker or Podman runs" : "Open Docker Desktop and wait until it says that the engine is running")
-        + ", then run the same command again. If it keeps happening, restart it. That ends everything that runs in containers.";
+        + (containerEngineAdvice(stderr) ?? (process.platform === "linux" ? "Check that Docker or Podman runs." : "Open Docker Desktop and wait until it says that the engine is running."))
+        + " Then run the same command again. If it keeps happening, restart it. That ends everything that runs in containers.";
 }
 
 export type { RuntimeFlavor, RuntimeInfo } from "./runtime/domain/runtime-capabilities.js";
@@ -120,18 +144,29 @@ export function setRuntimeOverride(name: string | undefined | null): void {
 // === Runtime detection ===
 
 /**
- * Check if a CLI is on PATH by running `<name> --version`.
+ * What is wrong with a CLI, found by running `<name> --version`. `null` if nothing is, "missing" if there is none.
  * `which`/`where` is avoided to stay OS-agnostic.
  */
-function isRuntimeOnPath(name: RuntimeName): boolean {
-    const result = spawnSync(hostProgram(name), ["--version"], {
+function runtimeProblem(name: RuntimeName): "missing" | { said: string } | null {
+    const { error, status, stderr } = spawnSync(hostProgram(name), ["--version"], {
         windowsHide: true,
         encoding: "utf-8",
         stdio: ["pipe", "pipe", "pipe"],
         timeout: 5000,
         killSignal: "SIGKILL",
     });
-    return result.status === 0;
+    if (status === 0) return null;
+    const { code } = (error ?? {}) as NodeJS.ErrnoException;
+    if (code === "ENOENT") return "missing";
+    return { said: code === "ETIMEDOUT" ? "it did not answer within 5 seconds" : (stderr ?? "").trim().split(/\r?\n/)[0].slice(0, 300) || (error?.message ?? `it ended with code ${status}`) };
+}
+
+/** Neither Docker nor Podman is on this computer, so there can be no container either. A program that only doesn't answer counts as there. */
+export function lacksContainerRuntime(): boolean {
+    if (_runtimeOverride || process.env.CCC_RUNTIME) return false;
+    refreshProgramFolders();
+    return (["docker","podman"] as const).every(name =>
+        (spawnSync(hostProgram(name), ["--version"], { windowsHide: true, stdio: "ignore", timeout: 5000, killSignal: "SIGKILL" }).error as NodeJS.ErrnoException | undefined)?.code === "ENOENT");
 }
 
 /**
@@ -140,10 +175,16 @@ function isRuntimeOnPath(name: RuntimeName): boolean {
  */
 export function resolveRuntime(): RuntimeName {
     refreshProgramFolders();
+    let broken: { runtime: RuntimeName; said: string } | undefined;
     return createContainerRuntimeSelector({
         getExplicitOverride: () => _runtimeOverride,
         getEnvironmentOverride: () => process.env.CCC_RUNTIME,
-        isRuntimeAvailable: isRuntimeOnPath,
+        isRuntimeAvailable(name) {
+            const problem = runtimeProblem(name);
+            if (problem && problem !== "missing") broken = { runtime: name, ...problem };
+            return problem === null;
+        },
+        describeBroken: () => broken,
     })();
 }
 
@@ -153,6 +194,7 @@ function collectRuntimeCapabilities(invocation: NativeRuntimeInvocation): Runtim
         ...createNativeRuntimeCapabilitiesObservations(
             () => invocation.transport.kind === "docker" ? invocation.transport.host : null,
             runner,
+            said => engineAdvice(said, engineConnection(invocation)),
         ),
         selectRuntime: () => invocation.runtime,
     })();
@@ -166,12 +208,12 @@ function publishNativeRuntime(): void {
     _cachedInfo = info;
 }
 
-/** Ordinary native composition captures before inspection or session reservation. */
+/** Ordinary native composition captures before inspection or session reservation. Which program and engine these are is known also
+ *  while the engine is off: commands then fail by themselves. */
 export function getRuntimeInvocation(): NativeRuntimeInvocation {
     const scoped = currentNativeRuntimeInvocation();
     if (scoped) return scoped;
-    if (!_cachedInvocation) publishNativeRuntime();
-    return _cachedInvocation!;
+    return _cachedInvocation ??= captureNativeRuntimeInvocation(resolveRuntime());
 }
 
 /** Read already captured authority without native discovery or capability probes. */
@@ -210,7 +252,7 @@ export function getRuntimeInfo(): RuntimeInfo {
  * Runtime-name compatibility accessor. Native execution uses runtimeSpawnSync/runtimeSpawn.
  */
 export function runtimeCli(): RuntimeName {
-    return getRuntimeInfo().runtime;
+    return currentNativeRuntimeInvocation()?.runtime ?? _cachedInfo?.runtime ?? getRuntimeInvocation().runtime;
 }
 
 /**
@@ -236,7 +278,7 @@ export function getHostInternalAlias(): string {
 
 /**
  * Whether SELinux is enforcing. Cached statically.
- * Read via /sys/fs/selinux/enforce (== "1") with a getenforce fallback.
+ * The kernel offers /sys/fs/selinux/enforce only with SELinux; `getenforce` reads the same file.
  */
 let _selinuxCached: boolean | null = null;
 let _currentContainerMounts = new WeakMap<NativeRuntimeInvocation, Array<{ source: string; destination: string }>>();
@@ -252,26 +294,11 @@ export function isSelinuxEnforcing(): boolean {
         return false;
     }
     try {
-        const p = "/sys/fs/selinux/enforce";
-        if (existsSync(p)) {
-            const v = readFileSync(p, "utf-8").trim();
-            _selinuxCached = v === "1";
-            return _selinuxCached;
-        }
-    } catch { /* ignore */ }
-    try {
-        const r = spawnSync("getenforce", [], {
-            windowsHide: true,
-            encoding: "utf-8",
-            stdio: ["pipe", "pipe", "pipe"],
-        });
-        if (r.status === 0 && (r.stdout ?? "").trim().toLowerCase() === "enforcing") {
-            _selinuxCached = true;
-            return true;
-        }
-    } catch { /* ignore */ }
-    _selinuxCached = false;
-    return false;
+        _selinuxCached = readFileSync("/sys/fs/selinux/enforce", "utf-8").trim() === "1";
+    } catch {
+        _selinuxCached = false;
+    }
+    return _selinuxCached;
 }
 
 /**
@@ -283,8 +310,7 @@ function selinuxSeparates(): boolean {
     const mode = (process.env.CCC_SELINUX_RELABEL ?? "auto").toLowerCase();
     if (mode === "off") return false;
     if (mode === "force") return true;
-    // auto: only on podman + SELinux enforcing. Docker manages labels itself.
-    if (runtimeCli() !== "podman") return false;
+    // Docker separates only if its own settings say so, and otherwise ignores the option.
     return isSelinuxEnforcing();
 }
 
@@ -299,12 +325,14 @@ export function bindMountSpec(source: string, destination: string, readonly = fa
     return ["type=bind", field(`src=${source}`), field(`dst=${destination}`), ...(readonly ? ["readonly"] : [])].join(",");
 }
 
-/** Build a single bind spec. */
+/** Build a single bind spec. Every mount of a host path comes through here, so a folder that no container can read is refused here. */
 export function bindMountArgs(
     hostPath: string,
     containerPath: string,
     opts: BindMountArgumentOptions = {},
 ): string[] {
+    const deep = tooDeep(hostPath, true);
+    if (deep && runtimeCli() === "docker" && statSync(hostPath, { throwIfNoEntry: false })?.isDirectory()) throw deep;
     const translatedHostPath = opts.sourceNamespace === "daemon"
         ? hostPath
         : translateCurrentContainerPath(hostPath);
@@ -390,7 +418,7 @@ function getCurrentContainerMounts(): Array<{ source: string; destination: strin
         return mounts;
     }
     if (result.error || result.status !== 0) {
-        throw new Error(`The folders of this container could not be looked up (${name}), so none was connected. `
+        throw new CccError("container", `The folders of this container could not be looked up (${name}), so none was connected. `
             + `Check that the container engine answers: docker inspect ${name}`, { cause: result.error });
     }
 
@@ -406,7 +434,7 @@ function getCurrentContainerMounts(): Array<{ source: string; destination: strin
                 destination: mount.Destination!,
             }));
     } catch {
-        throw new Error(`The container engine gave no usable answer about this container (${name}).`);
+        throw new CccError("container", `The container engine gave no usable answer about this container (${name}).`);
     }
     _currentContainerMounts.set(invocation, mounts);
     return mounts;

@@ -1,3 +1,5 @@
+import { pasteableArgument } from "../../typed-command.js";
+import { CccError } from "../../failure/domain/index.js";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createNativeContainerImagePreparation, distributionImageBuildCommand, distributionImageBuildHint } from "../../container/composition/container-image-preparation.js";
@@ -28,12 +30,13 @@ const nativeInvocation = await vi.importActual<typeof import("../../runtime/adap
 const nodeChildProcess = await vi.importActual<typeof import("node:child_process")>("node:child_process");
 
 const localBuildScript = fileURLToPath(new URL("../../../scripts/build-distribution-image.mjs", import.meta.url));
-const expectedBuildHint = (runtime: string) => process.platform === "win32"
-    ? `You can build locally instead (PowerShell): node '${localBuildScript.replace(/'/g, "''")}' --runtime ${runtime}`
-    : `You can build locally instead: node '${localBuildScript.replace(/'/g, "'\\''")}' --runtime ${runtime}`;
+const expectedBuildHint = (runtime: string) => `You can build locally instead: node ${pasteableArgument(localBuildScript)} --runtime ${runtime}`;
 const remote = `${DOCKER_REGISTRY_IMAGE}:${CLI_VERSION}`;
 const pulling = `Pulling ccc image v${CLI_VERSION} from registry...`;
 const staleMessage = `Image version mismatch (have v0.9.0, need v${CLI_VERSION}). Pulling update...`;
+/** What a call without a limit of its own gets. */
+const limited = { timeout: 30_000, killSignal: "SIGKILL" };
+const screen = process.stderr.isTTY;
 let cli: string;
 let trace: string[];
 let results: Record<string, unknown>;
@@ -43,9 +46,13 @@ beforeEach(() => {
     runtimeFacade._resetRuntimeCacheForTest();
     preloadNativeRuntimeFixture(runtimeFacade);
     native.bind.mockImplementation(nativeInvocation.bindNativeRuntimeInvocation);
+    // The user sees what the engine says.
+    process.stderr.isTTY = true;
     cli = "docker";
     trace = [];
-    results = { images: { stdout: "" }, inspect: { status: 0, stdout: "0.9.0" }, pull: { status: 0 }, tag: { status: 0 } };
+    results = { images: { stdout: "" }, inspect: { status: 0, stdout: "0.9.0" }, pull: { status: 0 }, tag: { status: 0 },
+        "--version": { status: 0, stdout: "Docker version 27.1.1" }, info: { status: 0, stdout: JSON.stringify({ ID: "fixture", OperatingSystem: "Linux", SecurityOptions: [] }) } };
+    for (const name of ["geteuid", "getegid"] as const) if (process[name]) vi.spyOn(process, name).mockReturnValue(1000);
     native.runtime.mockImplementation(() => { trace.push(`runtime:${cli}`); return cli; });
     native.spawn.mockImplementation((...rawCall) => {
         const [runtime, args] = normalizeNativeRuntimeCall(rawCall) as [string, string[]];
@@ -57,7 +64,7 @@ beforeEach(() => {
     vi.spyOn(console, "error").mockImplementation(message => { trace.push(`error:${message}`); });
     vi.spyOn(process, "exit").mockImplementation(code => { trace.push(`exit:${code}`); return undefined as never; });
 });
-afterEach(() => { runtimeFacade._resetRuntimeCacheForTest(); vi.restoreAllMocks(); });
+afterEach(() => { process.stderr.isTTY = screen; runtimeFacade._resetRuntimeCacheForTest(); vi.restoreAllMocks(); });
 
 function calls() {
     return native.spawn.mock.calls.map(call => normalizeNativeRuntimeCall(call) as [string, string[], Record<string, unknown>]);
@@ -100,6 +107,7 @@ function emittedPreparation(mode: "refusal" | "success") {
         }
         process.kill = forbid('process.kill');
         process.exit = forbid('process.exit');
+        for (const name of ["geteuid", "getegid"]) if (process[name]) process[name] = () => 1000;
         childProcess.spawnSync = (program, argv, options) => {
             assert.equal(program, '/fixture/runtime/docker');
             assert.deepEqual(argv.slice(0, prefix.length), prefix);
@@ -110,14 +118,9 @@ function emittedPreparation(mode: "refusal" | "success") {
                 return {status:0, stdout:'Docker version 26.1.0', stderr:'', signal:null};
             }
             if (args.length === 3 && args[0] === 'info' && args[1] === '--format'
-                && args[2] === '{{.OperatingSystem}}') {
+                && args[2] === '{{json .}}') {
                 capabilityProbes.push(args);
-                return {status:0, stdout:'Fixture Linux', stderr:'', signal:null};
-            }
-            if (process.platform === 'linux' && args.length === 3 && args[0] === 'info'
-                && args[1] === '--format' && args[2] === '{{json .SecurityOptions}}') {
-                capabilityProbes.push(args);
-                return {status:0, stdout:'[]', stderr:'', signal:null};
+                return {status:0, stdout:JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Fixture Linux', SecurityOptions: [] }), stderr:'', signal:null};
             }
             operations.push(args);
             if (args[0] === 'images') {
@@ -165,10 +168,6 @@ function emittedPreparation(mode: "refusal" | "success") {
                     assert.deepEqual(forbidden, []);
                 }
             }
-            assert.deepEqual(capabilityProbes, [
-                ['--version'], ['info','--format','{{.OperatingSystem}}'],
-                ...(process.platform === 'linux' ? [['info','--format','{{json .SecurityOptions}}']] : []),
-            ]);
         } else {
             assert.equal(docker.ensureImage(), undefined);
             assert.deepEqual(operations.map(args => args[0]), ['images','pull','tag']);
@@ -212,8 +211,8 @@ describe("image preparation native composition and public facade", () => {
         expect(ensureImage()).toBeUndefined();
         expect(trace).toEqual(["spawn:docker:images", "spawn:docker:inspect"]);
         expect(calls()).toEqual([
-            ["docker", ["images", "-q", IMAGE_NAME], { encoding: "utf-8" }],
-            ["docker", ["inspect", IMAGE_NAME, "--format", '{{index .Config.Labels "cli.version"}}'], { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] }],
+            ["docker", ["images", "-q", IMAGE_NAME], { encoding: "utf-8", ...limited }],
+            ["docker", ["inspect", IMAGE_NAME, "--format", '{{index .Config.Labels "cli.version"}}'], { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], ...limited }],
         ]);
     });
 
@@ -227,7 +226,7 @@ describe("image preparation native composition and public facade", () => {
         ]);
         expect(calls().slice(-2)).toEqual([
             ["docker", ["pull", remote], { stdio: ["ignore", 2, 2] }],
-            ["docker", ["tag", remote, IMAGE_NAME], { stdio: "ignore" }],
+            ["docker", ["tag", remote, IMAGE_NAME], { stdio: "ignore", ...limited }],
         ]);
         expect(console.warn).not.toHaveBeenCalled();
         expect(console.error).toHaveBeenCalledTimes(1);
@@ -277,11 +276,25 @@ describe("image preparation native composition and public facade", () => {
         results.images = { stdout: "stale-local-image" };
         results.tag = receipt;
         expect(prepareProjectContainerStartup).toThrow(failure);
-        expect(calls().map(call => call[1][0])).toEqual(["images", "inspect", "pull", "tag"]);
+        expect(calls().map(call => call[1][0]).filter(name => name !== "--version" && name !== "info")).toEqual(["images", "inspect", "pull", "tag"]);
         expect(trace.at(-1)).toBe(`error:${diagnostic}`);
         expect(console.warn).not.toHaveBeenCalled();
         expect(console.error).toHaveBeenCalledTimes(2);
         expect(process.exit).not.toHaveBeenCalled();
+    });
+
+    it("names what the engine said about a failed pull where no terminal shows it", () => {
+        process.stderr.isTTY = false;
+        results.pull = { status: 1, stderr: "Error response from daemon: no space left on device\n" };
+        expect(ensureImage).toThrow("Failed to pull CCC image; container startup was aborted. Error response from daemon: no space left on device");
+        expect(calls()[1]).toEqual(["docker", ["pull", remote], { stdio: ["ignore", 2, "pipe"], encoding: "utf-8" }]);
+        expect(trace).toContain("error:Error response from daemon: no space left on device");
+    });
+
+    it.runIf(process.platform === "linux")("refuses an engine that CCC cannot work with before the image is loaded", () => {
+        results.info = { status: 0, stdout: JSON.stringify({ ID: "fixture", OperatingSystem: "Linux", SecurityOptions: ["name=rootless"] }) };
+        expect(prepareProjectContainerStartup).toThrow("Rootless Docker identity mapping is unsupported");
+        expect(calls().map(call => call[1][0])).not.toContain("pull");
     });
 
     it("reobserves and retries only on a subsequent explicit invocation", () => {
@@ -322,7 +335,6 @@ describe("retained native observation limitations", () => {
         results.images = {
             stdout,
             get status() { throw new Error("existence status remains unobserved"); },
-            get error() { throw new Error("existence error remains unobserved"); },
         };
         expect(isImageExists()).toBe(typeof stdout === "string" && stdout.trim().length > 0);
     });
@@ -332,7 +344,7 @@ describe("retained native observation limitations", () => {
         { status: 0, stdout: "<no value>\n", expected: null },
         { status: 1, stdout: "private failed inspection", expected: null },
     ])("inspection retains its nullable label contract for $status/$stdout", ({ status, stdout, expected }) => {
-        results.inspect = { status, stdout, get error() { throw new Error("inspection error remains unobserved"); } };
+        results.inspect = { status, stdout };
         expect(getImageLabel(IMAGE_NAME, "cli.version")).toBe(expected);
     });
 
@@ -346,7 +358,7 @@ describe("retained native observation limitations", () => {
     });
 
     it.each([0, 1, null])("pull still accepts status zero alone, status=%s", status => {
-        results.pull = { status, get error() { throw new Error("unused error"); }, get stdout() { throw new Error("unused stdout"); } };
+        results.pull = { status, get stdout() { throw new Error("unused stdout"); } };
         expect(pullImage("fixture/ref")).toBe(status === 0);
     });
 });
@@ -370,7 +382,7 @@ describe("native image tag normalization", () => {
     ])("normalizes $name to a finite semantic observation", ({ receipt, expected }) => {
         results.tag = receipt;
         expect(tagImage("fixture/source", "fixture/target")).toEqual(expected);
-        expect(calls()).toEqual([["docker", ["tag", "fixture/source", "fixture/target"], { stdio: "ignore" }]]);
+        expect(calls()).toEqual([["docker", ["tag", "fixture/source", "fixture/target"], { stdio: "ignore", ...limited }]]);
         expect(console.log).not.toHaveBeenCalled();
         expect(console.error).not.toHaveBeenCalled();
     });
@@ -417,9 +429,9 @@ describe("runtime qualification and observation schedule", () => {
         preloadNativeRuntimeFixture(runtimeFacade, { runtime: runtime as "docker" | "podman" });
         preparation(registry).run();
         expect(calls()).toEqual([
-            [runtime, ["images", "-q", IMAGE_NAME], { encoding: "utf-8" }],
+            [runtime, ["images", "-q", IMAGE_NAME], { encoding: "utf-8", ...limited }],
             [runtime, ["pull", `${qualified}:${CLI_VERSION}`], { stdio: ["ignore", 2, 2] }],
-            [runtime, ["tag", `${qualified}:${CLI_VERSION}`, IMAGE_NAME], { stdio: "ignore" }],
+            [runtime, ["tag", `${qualified}:${CLI_VERSION}`, IMAGE_NAME], { stdio: "ignore", ...limited }],
         ]);
     });
 
@@ -449,9 +461,9 @@ describe("runtime qualification and observation schedule", () => {
         preparation("team/image").run();
         const qualified = `docker.io/team/image:${CLI_VERSION}`;
         expect(calls()).toEqual([
-            ["docker", ["images", "-q", IMAGE_NAME], { encoding: "utf-8" }],
+            ["docker", ["images", "-q", IMAGE_NAME], { encoding: "utf-8", ...limited }],
             ["docker", ["pull", qualified], { stdio: ["ignore", 2, 2] }],
-            ["docker", ["tag", qualified, IMAGE_NAME], { stdio: "ignore" }],
+            ["docker", ["tag", qualified, IMAGE_NAME], { stdio: "ignore", ...limited }],
         ]);
         expect(trace).toEqual([
             "spawn:docker:images", `error:${pulling}`, "registry", "runtime:podman",
@@ -520,7 +532,7 @@ describe("native and presentation fault identity with no downstream effects", ()
     it("unwinds missing pull without calling a hostile process.exit", () => {
         results.pull = { status: 1 };
         vi.mocked(process.exit).mockImplementation(() => { throw new Error("must not exit the caller"); });
-        expect(thrown(ensureImage)).toEqual(new Error("Failed to pull CCC image; container startup was aborted."));
+        expect(thrown(ensureImage)).toEqual(new CccError("failed", "Failed to pull CCC image; container startup was aborted."));
         expect(process.exit).not.toHaveBeenCalled();
         expect(trace).toEqual([...absentPulled, `error:Error: Failed to pull ${remote}.`, "runtime:docker", `error:${expectedBuildHint("docker")}`]);
     });
@@ -542,11 +554,11 @@ describe("packaged image recovery command quoting", () => {
         expect(distributionImageBuildCommand("docker", "/payload/a'b $x; & 雪/script.mjs", "linux"))
             .toBe("node '/payload/a'\\''b $x; & 雪/script.mjs' --runtime docker");
     });
-    it("uses Windows PowerShell literal quotes with an explicit shell label", () => {
+    it("uses the quotes that every shell of Windows reads, unless PowerShell would expand something", () => {
         const command = distributionImageBuildCommand("podman", "C:\\Users\\a'b %PATH% $x & 雪\\script.mjs", "win32");
         expect(command).toBe("node 'C:\\Users\\a''b %PATH% $x & 雪\\script.mjs' --runtime podman");
         expect(distributionImageBuildHint("podman", "C:\\payload space\\script.mjs", "win32"))
-            .toBe("You can build locally instead (PowerShell): node 'C:\\payload space\\script.mjs' --runtime podman");
+            .toBe("You can build locally instead: node \"C:\\payload space\\script.mjs\" --runtime podman");
     });
 });
 

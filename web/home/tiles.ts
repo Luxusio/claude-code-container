@@ -73,6 +73,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         async notices() {
             const {mountNotices} = await import("../inbox/panel");
             return (root,app,_scope,tell) => mountNotices(root,app,{
+                sessions:true,
                 count:number => tell({value:String(number),caption:"확인할 일"}),
                 // The conversation asks this itself, and a list its own issues.
                 shows:n => homes.shows(n.project) && !(n.feature === "assistant" && talking) && !(n.session && covers("widget:").has(n.session)),
@@ -87,23 +88,24 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         issues:async () => root => { root.replaceChildren(invite()); return {setVisible() {},dispose() { root.replaceChildren(); }}; },
     };
     const covers = (start: string) => new Set([...covered].filter(([by]) => by.startsWith(start)).flatMap(([,s]) => [...s]));
-    const widget = (entry: WidgetEntry, known: Catalog) => async (): Promise<Mount> => {
+    const widget = (entry: WidgetEntry, known: Catalog, home: string | undefined) => async (): Promise<Mount> => {
         if (entry.type === "ccc.issues") {
             const {mountStage} = await import("../boards/stage"), id = widgetTile(entry.id);
-            return (root,app,_scope,tell) => mountStage(root,app,entry,known,{covers:sessions => cover(id,sessions),
-                open:count => tell(count === undefined ? undefined : {value:String(count),caption:"시작할 이슈"})});
+            return (root,app,_scope,tell) => mountStage(root,app,entry,known,{home,covers:sessions => cover(id,sessions),
+                // A small tile has room for one thing, and what waits for the user is only asked here.
+                counts:(open,asked) => tell(asked ? {value:String(asked),caption:"확인할 일"} : open === undefined ? undefined : {value:String(open),caption:"시작할 이슈"})});
         }
-        if (entry.type === widgetType) return appletIn(entry);
+        if (entry.type === widgetType) return appletIn(entry,home);
         const {mountWidget} = await drawing();
-        return (root,app,scope,tell) => mountWidget(root,app,entry,known,scope,false,tell);
+        return (root,app,scope,tell) => mountWidget(root,app,entry,known,scope,false,home,tell);
     };
 
     /** An app, one that is still being designed, or the place of one that is gone. */
-    async function appletIn(entry: WidgetEntry): Promise<Mount> {
+    async function appletIn(entry: WidgetEntry, home: string | undefined): Promise<Mount> {
         const id = widgetTile(entry.id), applet = applets.find(a => a.id === appletOf(entry)), {making} = (entry.settings ?? {}) as {making?: Making};
         const without = (doc: DashboardDocument) => withoutTile(doc,tilesOf(doc,partsOf(doc),sizeOf),id);
-        async function take() { try { await app.change({about:"홈",done:() => undefined,run:send => homes.save(send,without)}); } catch (error) { app.failed(error); } draw(); }
-        const replace = (send: Send, settings: object) => homes.save(send,doc => updateWidget(doc,entry.id,{settings}));
+        async function take() { try { await app.change({about:"홈",done:() => undefined,run:send => homes.save(send,without,home)}); } catch (error) { app.failed(error); } draw(); }
+        const replace = (send: Send, settings: object) => homes.save(send,doc => updateWidget(doc,entry.id,{settings}),home);
         if (!applet && making) {
             const {mountMaking} = await import("../applet/make");
             return (root,app) => mountMaking(root,app,making,{replace,remove:() => void take()});
@@ -189,7 +191,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
                 typeof entry.automationId === "string" && catalog!.automations.find(a => a.id === entry.automationId),entry.type !== widgetType && catalog!.projects,entry.type === widgetType && plain(applets.find(a => a.id === appletOf(entry)))]) : "";
             let tile = tiles.get(id);
             if (tile && tile.key !== key) { remove(tile); tile = undefined; }
-            if (!tile) tiles.set(id,tile = make(id,key,kind,entry ? widget(entry,catalog!) : parts[id],entry));
+            if (!tile) tiles.set(id,tile = make(id,key,kind,entry ? widget(entry,catalog!,homes.current()?.id) : parts[id],entry));
             tile.size = fitting(size,kind);
             tile.element.dataset.size = opened === id ? "large" : tile.size;
             tile.element.toggleAttribute("data-open",opened === id);

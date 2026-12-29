@@ -116,7 +116,7 @@ export function decide(mapping: Mapping, issue: Pick<Issue,"key" | "url" | "fiel
     if (plan.environment === "local" && plan.runtime !== "shell" && plan.profile !== "default") return waiting("unsupported","environment",
         "이 컴퓨터에서는 default 프로필만 쓸 수 있습니다. 실행 위치나 프로필을 바꾸세요.");
     const prompt = startPrompt(mapping,plan,issue);
-    if (!prompt && (solution.prompt ?? mapping.prompt).trim()) explanation.push("이 CLI에는 시작 명령을 전달하지 않습니다.");
+    if (!prompt && (solution.prompt ?? mapping.prompt).trim()) explanation.push("이 AI 도구에는 시작 명령을 전달하지 않습니다.");
     return {state:"ready",plan,explanation,...(prompt ? {prompt} : {})};
 }
 /** First input of the main session. Computed when it starts, so it is never stored with the issue. */

@@ -1,5 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -41,7 +43,7 @@ describe.skipIf(process.platform === "win32")("on this computer",() => {
         const program = join(home,"server.cjs"), pids = join(home,"pid");
         writeFileSync(program,`const fs = require("node:fs"), http = require("node:http");
             fs.writeFileSync(${JSON.stringify(pids)},String(process.pid));
-            const server = http.createServer((_ask,answer) => answer.end(JSON.stringify({id:"new"}))).listen(0,"127.0.0.1",() => { if (!${answering}) return;
+            const server = http.createServer((_ask,answer) => answer.end(JSON.stringify({id:"new",origins:["http://127.0.0.1:2"]}))).listen(0,"127.0.0.1",() => { if (!${answering}) return;
                 const {port} = server.address(); fs.writeFileSync(${JSON.stringify(join(state(),"server.json"))},JSON.stringify({id:"new",port,key:"k",url:"http://127.0.0.1:" + port + "/" + "a".repeat(48),release:"1.0.0",identity:{pid:process.pid}})); });`);
         mkdirSync(state(),{recursive:true});
         // Of a server that crashed.
@@ -67,8 +69,26 @@ describe.skipIf(process.platform === "win32")("on this computer",() => {
         expect(await found).toMatchObject({message:"CCC 서버를 시작하지 못했습니다."});
         expect(alive(started)).toBe(false);
     });
+    it.each([["newer","reachable","newer"],["newer","incompatible","newer"],["readable","incompatible","sessions"],["unreadable","reachable","failed"]])("keeps the server that runs when its data are %s and its terminals %s, and says why",async (data,owner,why) => {
+        const program = join(home,"server.cjs"), kept = vi.fn();
+        writeFileSync(program,`console.log(JSON.stringify({state:${JSON.stringify(data)},owner:${JSON.stringify(owner)}}));`);
+        const running = createServer((_ask,answer) => answer.end(JSON.stringify({id:"here",origins:[]})));
+        await new Promise<void>(done => running.listen(0,"127.0.0.1",done));
+        try {
+            const {port} = running.address() as AddressInfo;
+            mkdirSync(state(),{recursive:true});
+            writeFileSync(join(state(),"server.json"),JSON.stringify({id:"here",port,key:"k",url:`http://127.0.0.1:${port}/` + "a".repeat(48),release:"1.0.0",build:"a",identity:{pid:process.pid}}));
+            writeFileSync(join(home,"note"),"here");
+            const {userServer} = await import("../../desktop/src/server.js");
+            const server = userServer({programs:async () => ({node:process.execPath,server:program}),release:"1.0.0",build:"b",mayReplace:async () => true,kept,log:join(home,"log"),note:join(home,"note")});
+            expect(await server.find(async () => ({...process.env}) as Record<string,string>)).toMatchObject({id:"here"});
+            expect(kept.mock.calls).toEqual([["1.0.0",why]]);
+        } finally { running.close(); }
+    });
     it("never ends one that has answered, because later it is the parent of its successors",async () => {
-        const {server} = await app(true), {identity:{pid}} = await server.find(async () => ({...process.env}) as Record<string,string>);
+        const {server} = await app(true), {identity:{pid},origins} = await server.find(async () => ({...process.env}) as Record<string,string>);
+        // Its window may show a page of an earlier server from there.
+        expect(origins).toEqual(["http://127.0.0.1:2"]);
         try {
             // Its successor has written the file.
             writeFileSync(join(state(),"server.json"),readFileSync(join(state(),"server.json"),"utf8").replace(`"pid":${pid}`,`"pid":${process.pid}`));

@@ -16,6 +16,9 @@ export const ownerDirectory = () => join(cccHome(),"server","pty");
 export const descriptorFile = (directory: string) => join(directory,"owner.json");
 export const journalFile = (directory: string) => join(directory,"sessions.json");
 export const helperFile = (directory: string) => join(directory,"spawn-helper");
+/** Only on Windows: the native library of node-pty and its console, with this content. Earlier versions of CCC kept the library alone. */
+export const libraryFolder = (directory: string, content: string) => join(directory,"console-" + content);
+export const isLibrary = (name: string) => /^(?:console-[a-f0-9]{16}|conpty-[a-f0-9]{16}\.node)$/.test(name);
 export const lockFile = (directory: string) => join(directory,"owner.lock");
 
 const identity = z.object({pid:z.int().positive(), startToken:z.string().min(1), commandHash:z.string().min(1), stable:z.string().optional()});

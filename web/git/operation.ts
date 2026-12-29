@@ -23,7 +23,7 @@ export class Operation {
             [button("내용 보기…",() => void this.askTrust())]);
         // Going on or back while Git still works would start a second one on the same files.
         if (status.running) return this.show("Git 실행 중",
-            (o ? operations[o.kind] + " 작업이" : "이 폴더의 Git 작업이") + " 아직 끝나지 않았습니다. 끝나면 자동으로 다시 표시합니다.");
+            (o ? operations[o.kind] + " 작업이" : "이 폴더의 Git 작업이") + " 아직 끝나지 않았습니다. 훅이 있으면 시간이 걸릴 수 있습니다. 끝나면 자동으로 다시 표시합니다.");
         const {kept} = status;
         if (kept && !o && !status.conflicts) return this.show("적용하지 않은 결과",
             "CCC가 꺼진 동안 저장소가 바뀌어서 Git이 하던 작업의 결과를 적용하지 않았습니다. "
@@ -63,7 +63,8 @@ export class Operation {
         const text = "컨테이너나 다른 프로그램이 이 저장소에 적었을 수 있는 내용입니다. 직접 만든 것이 맞을 때만 허용하세요. 내용이 바뀌면 다시 묻습니다.\n\n"
             + (has("링크 ") ? "링크: 허용하면 Git이 화살표가 가리키는 곳의 파일을 바꿉니다.\n" : "")
             + (has("rebase가 ") ? "rebase 명령: 계속하면 남은 커밋 사이에 이 컴퓨터에서 실행됩니다.\n" : "")
-            + (has("훅 ") ? "훅: 커밋, 브랜치 전환, push 같은 작업 때 이 컴퓨터에서 실행됩니다. 훅은 프로젝트의 다른 파일도 실행할 수 있고, 그 파일이 바뀔 때는 다시 묻지 않습니다.\n" : "")
+            + (has("훅 ") ? "훅: 커밋, 브랜치 전환, push 같은 작업 때 이 컴퓨터에서 실행됩니다. 훅은 프로젝트의 다른 파일도 실행할 수 있고, 그 파일이 바뀔 때는 다시 묻지 않습니다.\n"
+                + "이 프로젝트의 컨테이너가 켜져 있으면 그 안의 프로그램이 훅이나 훅 옆의 파일을 실행 직전에 바꿀 수 있습니다.\n" : "")
             + (wanted.commands.some(command => /^[^\n]* = /.test(command)) ? "설정: 명령은 파일을 읽거나 커밋, fetch, push할 때 이 컴퓨터에서 실행됩니다. 프록시, 주소, 인증서, 로그인 설정은 fetch와 push에 쓰이고, "
                 + "Git 로그인이 다른 서버로 전달될 수 있습니다. •••는 숨긴 로그인 정보입니다.\n" : "")
             + "\n" + wanted.commands.join("\n");

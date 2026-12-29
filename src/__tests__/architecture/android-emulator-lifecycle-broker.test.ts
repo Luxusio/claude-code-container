@@ -240,6 +240,40 @@ describe("Android emulator lifecycle original authenticated broker witnesses", (
         });
     });
 
+    it("ends the process of an emulator that hangs, and nothing else that has its name on the command line", async () => {
+        await withBroker("broker-hanging-stop", async c => {
+            const original = { id: "android-hanging", backend: "android-emulator", avdName: `ccc-${c.ownerId}-hanging`, port: 5672, status: "starting" };
+            c.write([original]);
+            let running = true;
+            c.setRunner(command => {
+                if (command.executable === "/bin/kill" || command.args?.some(arg => arg.includes("Stop-Process"))) running = false;
+                const started = `-avd ${original.avdName} -port 5672 -no-window`;
+                const listed = [
+                    `77 /sdk/qemu/qemu-system-x86_64 ${started}`, `78 /Users/me/Android SDK - new/emulator/emulator ${started}`, `79 emulator ${started}`,
+                    `80 vim ${started}`, `81 /home/me/emulators/watch ${started}`, `82 /usr/bin/python3 /sdk/emulator/emulator ${started}`,
+                    `83 /sdk/emulator/emulator -avd ${original.avdName} -port 5680 -read-only`, `84 /sdk/emulator/emulator -avd ${original.avdName}`, "",
+                ].join("\n");
+                return { ...command, status: command.args?.includes("kill") ? 1 : 0, stderr: "",
+                    stdout: command.args?.[0] === "devices" ? `List of devices attached\n${running ? "emulator-5672 offline\n" : ""}` : command.provider === "process-inventory" && running ? listed : "" };
+            });
+            expect(await c.rpc({ command: "device_stop", deviceId: original.id })).toMatchObject({ status: 200, body: { ok: true, result: { device: { status: "stopped" } } } });
+            expect(c.calls.filter(row => row.command.args?.includes("kill")).map(row => row.command.args)).toEqual([["-s", "emulator-5672", "emu", "kill"]]);
+            for (const { command } of c.calls) if (command.executable === "/bin/ps") expect(command.args).toContain("-ww");
+            if (process.platform !== "win32") expect(c.calls.filter(row => row.command.executable === "/bin/kill").map(row => row.command.args)).toEqual([["-KILL", "77", "78", "79"]]);
+            else expect(c.calls.flatMap(row => row.command.args ?? []).find(arg => arg.includes("Stop-Process"))).toContain("5672(?!\\d)");
+        });
+    });
+
+    it.runIf(process.platform !== "win32")("keeps what a detached program writes when it is asked to", async () => {
+        const fixture = privateBrokerHome();
+        try {
+            const { defaultProviderCommandRunner } = await import(pathToFileURL(join(project, "packages/device-lab/dist/device-lab-broker.js")).href) as { defaultProviderCommandRunner(command: NativeCommand, options: { timeoutMs: number; outputLimit: number }): NativeResult };
+            const outputFile = join(fixture.home, "output.log");
+            expect(defaultProviderCommandRunner({ mode: "detached", provider: "emulator", executable: "/bin/sh", args: ["-c", "echo FATAL: no system image >&2; exit 1"], outputFile }, { timeoutMs: 1000, outputLimit: 1000 })).toMatchObject({ status: 0 });
+            await expect.poll(() => readFileSync(outputFile, "utf8")).toBe("FATAL: no system image\n");
+        } finally { fixture.remove(); }
+    });
+
     it("redacts an unknown native start throw while retaining dispatched recovery facts", async () => {
         await withBroker("broker-start-throw", async c => {
             const original = { id: "android-start-throw", backend: "android-emulator", avdName: `ccc-${c.ownerId}-throw`, port: 5672, status: "stopped" };
@@ -326,7 +360,7 @@ describe("Android emulator lifecycle original authenticated broker witnesses", (
                     const path = androidStatePath(c.home, c.ownerId);
                     writeFileSync(path, fault === "invalid" ? "{" : " ".repeat(256 * 1024 + 1));
                 }
-                return { ...command, status: 0, stdout: "List of devices attached\n", stderr: "" };
+                return { ...command, status: 0, stdout: command.provider === "process-inventory" ? `emulator -avd ${original.avdName}\n` : "List of devices attached\n", stderr: "" };
             });
             const result = await c.rpc({ command: "device_start", deviceId: original.id, waitForBoot: false });
             expect(result).toMatchObject({ status, body: { ok: false, error, result: { invoked: true, execution: { mutatesHost: true } } } });
@@ -340,7 +374,7 @@ describe("Android emulator lifecycle original authenticated broker witnesses", (
             const path = androidStatePath(c.home, c.ownerId);
             c.setRunner(command => {
                 if (command.provider === "emulator") chmodSync(path, 0);
-                return {...command, status: 0, stdout: "List of devices attached\n", stderr: ""};
+                return {...command, status: 0, stdout: command.provider === "process-inventory" ? `emulator -avd ${original.avdName}\n` : "List of devices attached\n", stderr: ""};
             });
             try {
                 expect(await c.rpc({command: "device_start", deviceId: original.id, waitForBoot: false})).toMatchObject({status: 503, body: {ok: false,

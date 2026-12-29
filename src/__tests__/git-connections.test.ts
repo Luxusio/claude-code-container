@@ -1,9 +1,12 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { unaskedPlace } from "../git/adapters/links.js";
+import { redact } from "../git/adapters/process.js";
 import { commandsId, commandsIn, ownPrograms, settingsFrom } from "../git/adapters/settings.js";
+import { connectionProblem } from "../git/domain/connection.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
 let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>;
@@ -39,7 +42,7 @@ it("sends the login of the user through no proxy that the repository names, befo
         await f.api("gitTrust",{id:(await f.status()).untrusted!.id});
         expect((await f.status()).untrusted).toBeUndefined();
         // The same requests do reach the proxy once the user agreed, so silence before meant something.
-        expect(await code(f.preview(push))).toBe("remote-unreachable");
+        expect(await code(f.preview(push))).toBe("login-required");
         expect(seen).toContain("git.example.invalid me:HOST-LOGIN");
     } finally { proxy.close(); }
 });
@@ -111,4 +114,37 @@ it("names what is asked about without any login, and tells two logins apart", ()
 it("keeps the order of the programs that give a login, and one that comes twice", () => {
     const listed = [["credential.helper","x"],["credential.https://a.example.helper","y"],["credential.helper",""],["credential.helper","x"]].map(([key,value]) => `global\0${key}\n${value}\0`).join("");
     expect(ownPrograms(settingsFrom(listed))).toEqual([["credential.helper",""],["credential.helper","x"],["credential.https://a.example.helper","y"],["credential.helper",""],["credential.helper","x"]]);
+});
+
+it("shows settings and output of any length without delay", () => {
+    const many = (piece: string) => piece.repeat(Math.ceil(200_000 / piece.length)), began = performance.now();
+    asked([["http.proxy",many("?")],["credential.helper","!" + many("echo ")]]);
+    redact(many("a"));
+    const directory = join(box.home,"other"), path = join(box.home,"place");
+    mkdirSync(directory); mkdirSync(path);
+    const own = (config: string) => { writeFileSync(join(directory,"config"),config); return unaskedPlace(path,directory,directory); };
+    own(many("\n"));
+    expect(performance.now() - began).toBeLessThan(5000);
+    expect(own("[core]\r\n\tworktree = \"" + path.replaceAll("\\","/") + "\"  \r\n")).toEqual([]);
+    expect(own("[core]\n\tworktree = " + directory + "\n")).toHaveLength(1);
+    expect(asked([["http.proxy","http://a/?x=1&?y=2"]])[0][1]).toBe("http://a/?x=•••&?y=•••");
+    expect(redact("push to https://me:pw@a.example/x failed")).toBe("push to https://a.example/x failed");
+    expect(redact("fatal: '//me:pw@a.example/x' failed")).toBe("fatal: '//a.example/x' failed");
+});
+
+it("says that a remote wants a login, and that it does not know a server, apart from a remote that is not there", async () => {
+    const web = createServer((_,res) => res.writeHead(401,{"www-authenticate":"Basic realm=x"}).end());
+    await new Promise<void>(done => web.listen(0,"127.0.0.1",done));
+    const gone = "http://127.0.0.1:1/app.git";
+    try {
+        box.git("commit","-q","--allow-empty","-m","a");
+        box.git("remote","add","origin",`http://127.0.0.1:${(web.address() as AddressInfo).port}/app.git`);
+        for (const ask of [() => f.go(fetch),() => f.preview(push)])
+            expect(await ask().catch(e => e)).toMatchObject({code:"login-required",message:expect.stringContaining("로그인"),details:{output:expect.stringContaining("Username")}});
+        box.git("remote","set-url","origin",gone);
+        expect([await code(f.go(fetch)),await code(f.preview(push))]).toEqual(["fetch-failed","remote-unreachable"]);
+    } finally { web.close(); }
+    expect(connectionProblem("Host key verification failed.\nfatal: Could not read from remote repository.")).toBe("host-unknown");
+    expect(connectionProblem("me@host: Permission denied (publickey).")).toBe("login-required");
+    expect(connectionProblem("fatal: '/work/authentication failed' does not appear to be a git repository")).toBeUndefined();
 });

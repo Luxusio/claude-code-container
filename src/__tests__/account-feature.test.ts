@@ -1,5 +1,5 @@
 // Real state files, locks and requests. The login files are stand-ins that nobody may open.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import { nativeAccountPorts } from "../account/composition/native.js";
 import type { AccountPorts } from "../account/ports/index.js";
 import { accountFeature } from "../account/presentation/feature.js";
 import { loginIdentity } from "../credentials/adapters/login.js";
+import { forgetSharedTools, noteSharedTools } from "../credentials/adapters/tool-folders.js";
 import { resolveCredentialHostPath } from "../docker.js";
 import { buildMcpConfig } from "../mcp-forward.js";
 import { createProfile, removeProfile } from "../profile.js";
@@ -150,7 +151,7 @@ it("shows what a CLI told about its limits until the reset, and holds only autom
     // Not an address, so it is not shown.
     service.reported!({runtime:"codex"},windows,"<b>");
     expect(await list()).toMatchObject({accounts:[{blocked:{reason:"limit",retryAt:reset},usage:{state:"ready",windows}}],real:[{email:"me@example.com"}]});
-    expect(await service.usageOf!(account)).toEqual({state:"ready",windows});
+    expect(await service.usageOf!(account)).toEqual({state:"ready",windows,checkedAt:expect.any(Number)});
     expect(await service.usageAt!({profile:"work",runtime:"codex"})).toMatchObject({label:"me@example.com",state:"ready",windows});
     expect(await service.usageAt!({profile:"work",runtime:"claude"})).toBeUndefined();
     expect(await service.capacity("work","codex")).toEqual({available:false,reason:"limit",retryAt:reset});
@@ -176,17 +177,25 @@ it("forgets the limits of a Codex login once another one took its place", async 
     expect(await usage()).toMatchObject({state:"ready"});
 });
 
-it("says that Antigravity tells no usage, and shares its login among profiles that share the home folder", async () => {
+it("says that Antigravity tells no usage, and gives each profile its own login", async () => {
     createProfile("one"); createProfile("two");
     logins.antigravity();
+    // The login of this computer serves no profile.
+    expect(await request("accountPreview",{change:connect("x","antigravity","one")})).toMatchObject({body:{code:"account-login"}});
+    logins.antigravityInside("one"); logins.antigravityInside("two");
     await apply(connect("google","antigravity","one"));
-    expect(await apply(connect("again","antigravity","two"))).toContain("same-login");
+    expect(await apply(connect("again","antigravity","two"))).not.toContain("same-login");
     await apply({kind:"create",profile:"apart"});
-    expect((await list()).accounts).toMatchObject([{alias:"google",places:["one","two"],usage:{state:"unsupported"}}]);
-    expect(await request("accountPreview",{change:connect("x","antigravity","apart")})).toMatchObject({body:{code:"account-login"}});
     logins.antigravity("apart");
     await apply(connect("other","antigravity","apart"));
-    expect((await list()).accounts.map((a: {alias: string}) => a.alias)).toEqual(["google","other"]);
+    expect((await list()).accounts).toMatchObject([{alias:"google",places:["one"],usage:{state:"unsupported"}},{alias:"again",places:["two"]},{alias:"other",places:["apart"]}]);
+});
+
+it("does not take a profile with the name of a shared place for that place", async () => {
+    createProfile("computer");
+    logins.codex("mac"); logins.codex("computer");
+    await apply(connect("codex","codex","computer"));
+    expect((await list()).logins.filter((l: {runtime: string}) => l.runtime === "codex").map((l: {source: string; account?: string}) => [l.source,l.account !== undefined])).toEqual([["mac",false],["computer",true]]);
 });
 
 /** Connections of a CCC that lent logins to profiles. */
@@ -316,15 +325,26 @@ it("does not wait for a login that the session does not need", async () => {
     }
 });
 
-it("leaves the account of a shared login with the profile that keeps it", async () => {
+it("leaves one profile the account of the login that profiles shared earlier, for its next sign-in", async () => {
     createProfile("one"); createProfile("two"); logins.antigravity();
-    await apply(connect("google","antigravity","one")); await apply(connect("google","antigravity","two"));
-    const [{id}] = (await list()).accounts;
-    await apply({kind:"separate",profile:"one",separate:true});
-    const {accounts} = await list();
-    expect(accounts).toMatchObject([{id,alias:"google",places:["two"]}]);
-    expect(accounts[0].blocked).toBeUndefined();
-    expect(await assign({runtime:"antigravity",profile:"two",account:id})).toBeDefined();
+    const id = randomUUID();
+    connectionStore.update(state => {
+        state.accounts.push({id,runtime:"antigravity",alias:"google",identity:createHash("sha256").update("agy login of home").digest("hex")});
+        for (const name of ["one","two"]) state.profiles.push({name,accounts:[id],separate:false});
+    });
+    expect((await list()).accounts).toMatchObject([{id,alias:"google",places:["one"],blocked:{reason:"login"}}]);
+    logins.antigravityInside("one");
+    expect((await list()).accounts[0].blocked).toBeUndefined();
+    expect(await assign({runtime:"antigravity",profile:"one",account:id})).toBeDefined();
+});
+
+it("finds the login that a container of an earlier version shares with this computer, only while there is such a one", async () => {
+    createProfile("one"); logins.antigravity();
+    const change = {change:connect("x","antigravity","one")};
+    noteSharedTools("app-1","one");
+    expect((await request("accountPreview",change)).status).toBe(200);
+    forgetSharedTools("app-1","one");
+    expect(await request("accountPreview",change)).toMatchObject({body:{code:"account-login"}});
 });
 
 it("keeps the connections of profiles whose folders are missing for a while", async () => {
@@ -387,6 +407,9 @@ it("a separate profile keeps every server of its own and loses each copy, also o
     for (const name of ["playwright","lab"]) add(name);
     buildMcpConfig("company"); buildMcpConfig("company");
     expect(servers()).toEqual(["chrome-devtools","device-lab","office","playwright","lab"]);
+    // They stay as well when the profile goes back to the settings of the home folder, and nothing else is said.
+    const back = (await request("accountPreview",{change:{...change,separate:false}})).body.effects.filter(({fact}: {fact: string}) => fact.startsWith("own-servers"));
+    expect(back).toEqual([{fact:"own-servers-stay",values:["lab","office","playwright"]}]);
     const damaged = readFileSync(file,"utf8").slice(0,-20);
     writeFileSync(file,damaged);
     expect(() => buildMcpConfig("company")).toThrow("left unchanged");

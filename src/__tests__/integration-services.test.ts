@@ -28,6 +28,14 @@ it.each([false,true])("reads all pages of Jira and finds custom fields by name (
     await expect(c.search("broken = 1",fields,10)).rejects.toMatchObject({code:"refused",message:expect.stringContaining("'broken' does not exist")});
     await expect(c.get("AB-99",fields)).rejects.toMatchObject({code:"not-found"});
 });
+it("never takes the fields that Jira shows to a stranger for all of them", async () => {
+    const s = await jira(token,[{key:"AB-1",cycle:"정기"}]);
+    open.push(s);
+    const c = connect("jira-server",s.url);
+    s.faults.push({match:"/field",status:200,body:"[]"},{match:"/myself",status:401});
+    await expect(c.get("AB-1",fields)).rejects.toMatchObject({code:"login"});
+    expect((await c.get("AB-1",fields)).fields["Release Cycle"]).toEqual(["정기"]);
+});
 it("reads issues and repositories of GitHub and GitLab and ignores their addresses", async () => {
     const hub = await github(token), lab = await gitlab(token);
     open.push(hub,lab);
@@ -421,4 +429,65 @@ it("asks for the new issues of one place, and refuses to watch everything", () =
     const lab = new URLSearchParams(createdQuery({kind:"gitlab"},"a/b","labels=bug&project=c/d",at,iso));
     expect([lab.getAll("project").at(-1),lab.get("labels"),lab.get("scope")]).toEqual(["a/b","bug","all"]);
     for (const kind of ["jira-cloud","github","gitlab"] as const) expect(() => createdQuery({kind},"  ","",at,iso)).toThrow(/정하세요/);
+});
+it.each([["told",true],["silent",true],["silent",false]] as const)("asks for a new sign-in instead of believing that every issue is gone (%s, cloud: %s)", async (stranger, cloud) => {
+    const s = await jira(token,[{key:"AB-1"}],cloud);
+    open.push(s);
+    const c = connect(cloud ? "jira-cloud" : "jira-server",s.url);
+    s.stranger = stranger;
+    await expect(c.search("assignee = currentUser()",fields,200)).rejects.toMatchObject({code:"login"});
+    await expect(c.get("AB-1",["fixVersions"])).rejects.toMatchObject({code:"login"});
+    await expect(c.changes!().comment("AB-1","x")).rejects.toMatchObject({code:"login"});
+    s.stranger = undefined;
+    s.issues.length = 0;
+    expect(await c.search("assignee = currentUser()",fields,200)).toEqual({issues:[],complete:true});
+    await expect(c.get("AB-1",["fixVersions"])).rejects.toMatchObject({code:"not-found"});
+});
+it.each(["github","gitlab"] as const)("does not take a request from a fork for its own: %s", async kind => {
+    const s = kind === "github" ? await github(token) : await gitlab(token), forge = connect(kind,s.url).mergeRequests!();
+    open.push(s);
+    s.merges.push({number:1,iid:1,state:kind === "github" ? "open" : "opened",source:"fix",target:"main",fork:true});
+    expect(await forge.list("team/app","fix","main")).toEqual([]);
+    s.merges.push({number:2,iid:2,state:kind === "github" ? "open" : "opened",source:"fix",target:"main"});
+    expect(await forge.list("team/app","fix","main")).toMatchObject([{id:"2"}]);
+});
+it("says whom GitLab did not take as a reviewer", async () => {
+    const lab = await gitlab(token), {review} = connect("gitlab",lab.url).mergeRequests!();
+    open.push(lab);
+    lab.single = true;
+    lab.people.push({id:8,username:"kim"},{id:9,username:"lee"});
+    lab.merges.push({iid:1,state:"opened",source:"a",target:"main"});
+    await expect(review!("group/sub/app","1",["kim","lee"])).rejects.toMatchObject({code:"refused",message:expect.stringContaining("받지 않은 사람: lee.")});
+    expect(lab.merges[0].reviewers).toEqual([8]);
+});
+it("changes an issue of GitHub where it is after a transfer", async () => {
+    const hub = await github(token), {comment,commented,status,text} = connect("github",hub.url).changes!();
+    open.push(hub);
+    hub.issues.push({number:9,title:"t",body:"내용",repository:"other/app"});
+    hub.moved = {"team/app#1":{id:77,repository:"other/app",number:9}};
+    await comment("team/app#1","다 됐습니다");
+    expect([await commented("team/app#1","다 됐습니다",0),await text("team/app#1"),await status("team/app#1","done")]).toEqual([true,"내용","closed"]);
+    expect(hub.issues[0]).toMatchObject({state:"closed",said:[{body:"다 됐습니다"}]});
+});
+it("knows whether an account may write to a repository", async () => {
+    const lab = await gitlab(token), hub = await github(token);
+    open.push(lab,hub);
+    const may = connect("gitlab",lab.url).mayWrite!, member = (own?: number, group?: number) => {
+        const permissions = {project_access:own ? {access_level:own} : null,group_access:group ? {access_level:group} : null};
+        for (let i = 0; i < 2; i++) lab.faults.push({match:"/projects/",status:200,body:{path_with_namespace:"a/b",permissions}});
+    };
+    for (const [own,group,answer] of [[30,undefined,true],[undefined,40,true],[20,undefined,false],[undefined,undefined,false]] as const) {
+        lab.faults.length = 0;
+        member(own,group);
+        expect(await may("a/b")).toBe(answer);
+    }
+    hub.others = {reader:"read",stranger:"none"};
+    expect([await connect("github",hub.url).mayWrite!("team/app"),await connect("github",hub.url,"reader").mayWrite!("team/app")]).toEqual([true,false]);
+    await expect(connect("github",hub.url,"stranger").mayWrite!("team/app")).rejects.toMatchObject({code:"not-found"});
+});
+it("names a service that sends elsewhere without a guess at its last sound", async () => {
+    const s = await jira(token,[]);
+    open.push(s);
+    s.faults.push({match:"/myself",status:302,headers:{Location:"http://127.0.0.1:1/x"}});
+    await expect(connect("jira-server",s.url).me()).rejects.toMatchObject({message:"테스트에서 다른 주소로 이동시킵니다. 연결 주소를 확인하세요."});
 });

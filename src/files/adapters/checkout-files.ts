@@ -82,21 +82,22 @@ export function listFolder(root: string, folder: string): {entries: Entry[]; tru
     return {entries:entries.slice(0,maxEntries),truncated:entries.length > maxEntries};
 }
 
-/** `known`: the revision the page already shows. The text is left out if it is still current. */
+/** `known`: the revision the page already shows. The text is left out if it is still current. `mode`: the permissions, for the case that the
+ *  file has to be made again. */
 export function readText(root: string, path: string, known?: string) {
-    const {bytes} = open(root,path);
-    const revision = digest(bytes);
-    if (known === revision) return {revision};
+    const {bytes,mode:all} = open(root,path);
+    const revision = digest(bytes), mode = all & 0o777;
+    if (known === revision) return {revision,mode};
     if (bytes.includes(0)) throw new ServerError("file-binary","Binary files cannot be edited.");
-    try { return {revision,text:new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes)}; }
+    try { return {revision,mode,text:new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes)}; }
     catch { throw new ServerError("file-binary","Only UTF-8 text files can be edited."); }
 }
 
 const changed = (now: string) => new ServerError("changed","Another program changed this file. Compare before you save.",{revision:now});
 /** Creates a file that must not exist, for example one that was deleted while the user edited it. Its folder may have gone with it. */
-function create(root: string, path: string, wanted: Buffer) {
+function create(root: string, path: string, wanted: Buffer, mode?: number) {
     partsOf(path);
-    try { inFolder(() => { createBelow(root,path,wanted,{flush:true}); }); }
+    try { inFolder(() => { createBelow(root,path,wanted,{flush:true,mode,exact:mode !== undefined}); }); }
     catch (error) {
         if (!isOneOf(error,["EEXIST"])) throw error;
         const now = digest(open(root,path).bytes);
@@ -106,11 +107,11 @@ function create(root: string, path: string, wanted: Buffer) {
 }
 
 /** Replaces the file in one step, only while it still has the revision the user edited. Null means that there is no file.
- *  Repeating the same save is harmless: the file then already has the wanted content. */
-export function writeText(root: string, path: string, text: string, expected: string | null) {
+ *  Repeating the same save is harmless: the file then already has the wanted content. `mode`: the permissions of a file that is made. */
+export function writeText(root: string, path: string, text: string, expected: string | null, mode?: number) {
     const wanted = Buffer.from(text,"utf8"), revision = digest(wanted);
     if (wanted.length > maxBytes) throw new ServerError("file-large","Only text files up to 2 MB can be saved.");
-    if (expected === null) create(root,path,wanted); else replace(root,path,wanted,expected);
+    if (expected === null) create(root,path,wanted,mode); else replace(root,path,wanted,expected);
     if (digest(open(root,path).bytes) !== revision) throw new ServerError("unconfirmed","The saved content could not be confirmed. Read the file again.");
     return {revision};
 }
@@ -124,7 +125,7 @@ function replace(root: string, path: string, wanted: Buffer, expected: string) {
         // Writing through a second name could reach a file of another project.
         writing(() => accessSync(join(held.at,name),constants.W_OK),() => new ServerError("file-readonly","This file is write-protected. Nothing was saved."));
         if (before.names > 1) throw new ServerError("file-shared","This file has other names (hard links). Nothing was saved.");
-        inFolder(() => { exchangeIn(held,name,wanted,before.mode,() => {
+        inFolder(() => { exchangeIn(held,name,wanted,before,() => {
             const latest = digest(read(held,name).bytes);
             if (latest !== expected) throw changed(latest);
         }); });

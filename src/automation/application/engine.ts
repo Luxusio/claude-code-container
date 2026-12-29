@@ -1,12 +1,14 @@
 import { blockedReasons } from "../../account/domain/index.js";
-import { callable, control, isControl } from "../domain/control.js";
+import { approval, callable, control, isControl } from "../domain/control.js";
 import { AutomationError, canonical, isObject, type Json, type JsonObject } from "../domain/json.js";
 import { allSteps, scope, type StepDefinition } from "../domain/rule.js";
-import { admissible, asks, causes, failureOf, isAfter, isUntouched, next, stepOf, type Activity, type NewFact, type Run, type RunEvent, type Wait } from "../domain/run.js";
+import { admissible, asks, causes, failureOf, isAfter, isUntouched, next, reasons, stepOf, subject, type Activity, type NewFact, type Run, type RunEvent, type Wait } from "../domain/run.js";
 import { holds, resolve } from "../domain/template.js";
 import type { Operation, EnginePorts, StepCall, StepOutcome } from "../ports/engine.js";
 import { accepted, completed } from "./input.js";
 
+/** The last time that a date can hold. */
+const lastMoment = 8.64e15;
 const largest = 262144, maxCalls = 200, maxTries = 3, maxFailed = 100, maxHeard = 200;
 /** How long a wait without a time takes at most before the step looks again. That reads numbers and never calls a model. */
 const lookAgain = 900000, noticeAgain = 60000;
@@ -29,7 +31,15 @@ const output = (value: unknown): Json => {
     return JSON.parse(text) as Json;
 };
 /** A plugin may give back anything. Undefined: it says nothing about what happened. */
-const outcome = (value: unknown): StepOutcome | undefined => isObject(value) && (!("wait" in value) || isObject(value.wait)) ? value as unknown as StepOutcome : undefined;
+const outcome = (value: unknown): StepOutcome | undefined => isObject(value) && (!("wait" in value) || isWait(value.wait)) ? value as unknown as StepOutcome : undefined;
+/** Whether something can end this wait: a time, an event or an answer that the user can give. */
+function isWait(value: unknown) {
+    if (!isObject(value)) return false;
+    const {reason,choices,fixed,until} = value, offered = Array.isArray(choices) ? choices : [];
+    if (!reasons.some(r => r === reason) || until !== undefined && until !== null && !(typeof until === "number" && Math.abs(until) <= lastMoment)) return false;
+    if (choices !== undefined && (!Array.isArray(choices) || !offered.every(c => isObject(c) && typeof c.id === "string" && c.id))) return false;
+    return offered.length > 0 || reason !== "unconfirmed" && !(reason === "answer" && fixed);
+}
 /** Something was written already. Failing or looking it up again would not make its result smaller. */
 function written(value: unknown): {output: Json; note?: string} {
     try { return {output:output(value)}; } catch { /* keep the small parts, such as IDs and addresses */ }
@@ -66,6 +76,12 @@ export function createEngine(ports: EnginePorts) {
     };
     const noticeKey = (run: string, wait: string) => "automation:" + run + ":" + wait;
 
+    /** What came out, in the words of the agent that worked last. A repeated run takes the place of the one before, so results nobody reads do not pile up. */
+    function doneNotice(run: Run) {
+        const about = subject(run.event), answers = run.definition.steps.map(s => (run.activities[s.id]?.output as {answer?: unknown} | undefined)?.answer);
+        const answer = answers.filter((a): a is string => typeof a === "string" && !!a.trim()).at(-1);
+        return {key:about ? noticeKey(run.id,"done") : "automation:done:" + run.rule,id:run.id + "|done",kind:"completed" as const,title:[run.name,about?.key].filter(Boolean).join(" "),text:answer?.trim().slice(0,1000) ?? "자동화를 마쳤습니다."};
+    }
     /** Puts a question or a failure into the Inbox and remembers that it is there. */
     function announce(run: Run, a: Activity) {
         const {wait} = a, notice = a.state === "failed" ? {key:noticeKey(run.id,"failed"),id:run.id + "|failed",kind:"failed" as const,title:run.name,text:failureText(run)}
@@ -94,7 +110,7 @@ export function createEngine(ports: EnginePorts) {
     }
     /** `since`: number of events when the attempt began. */
     function suspend(id: string, path: string, given: Omit<Wait,"id">, since = events) {
-        const {reason,question,choices} = given, before = runs.read(id)!, cause = causes.find(c => c === given.cause);
+        const {reason,question} = given, choices = reason === "approval" && !given.choices?.length ? approval : given.choices, before = runs.read(id)!, cause = causes.find(c => c === given.cause);
         const account = blockedReasons.find(r => r === given.account);
         const looks = reason === "limit" || reason === "event";
         const key = id + "|" + path, count = events - since;
@@ -103,7 +119,7 @@ export function createEngine(ports: EnginePorts) {
         const missed = looks && count > 0 && (count > heard.length || heard.slice(-count).some(concerns => concerns(awaited)));
         const inRow = missed ? (hurried.get(key) ?? 0) + 1 : 0;
         if (missed) hurried.set(key,inRow); else hurried.delete(key);
-        const usual = given.until ?? (looks ? ports.now() + lookAgain : undefined);
+        const usual = given.until ?? (asks({...given,id:""}) ? undefined : ports.now() + lookAgain);
         // The first time it looks again at once. A step may cause such events itself, so it then looks less and less often, but no event is lost.
         const until = inRow > 1 ? Math.min(usual ?? Infinity,ports.now() + Math.min(lookAgain,hurryAgain * 2 ** (inRow - 2))) : usual;
         const changedNothing = Object.values(before.activities).every(a => a.path === path || a.state === "skipped" || isControl(a.operation) || a.operation === "code"
@@ -148,9 +164,18 @@ export function createEngine(ports: EnginePorts) {
             owedAt = ports.now() + noticeAgain;
         }
     }
-    const unclear = (id: string, path: string, {text:about,session}: {text: string; session?: string} = {text:""}) => suspend(id,path,{reason:"unconfirmed",key:"unconfirmed",...(session ? {session} : {}),
-        question:"이 단계가 실행됐는지 확인할 수 없습니다. 실제 상태를 확인한 뒤 선택하세요: " + path + (about && ". " + about),
-        choices:[{id:"recheck",label:"다시 확인"},{id:"done",label:"실행됨. 다음으로"},{id:"retry",label:"실행 안 됨. 다시 실행"},{id:"stop",label:"실행 끝내기"}]});
+    /** What the user knows a step by. Its ID says nothing to them. */
+    function nameOf(id: string, path: string) {
+        const run = runs.read(id)!;
+        return stepOf(run,path)?.title || ports.operation(run.activities[path].operation,run.revisions)?.title || path;
+    }
+    const missing = (operation: string) => "단계를 제공하는 플러그인을 찾을 수 없습니다. 플러그인이 켜져 있는지 확인하세요: " + operation;
+    function unclear(id: string, path: string, about?: {text: string; session?: string}) {
+        const {activities,revisions} = runs.read(id)!, {operation} = activities[path], {text,session} = about ?? {text:ports.operation(operation,revisions) ? "" : missing(operation)};
+        suspend(id,path,{reason:"unconfirmed",key:"unconfirmed",...(session ? {session} : {}),
+            question:"이 단계가 실행됐는지 확인할 수 없습니다. 실제 상태를 확인한 뒤 선택하세요: " + nameOf(id,path) + (text && ". " + text),
+            choices:[{id:"recheck",label:"다시 확인"},{id:"done",label:"실행됨. 다음으로"},{id:"retry",label:"실행 안 됨. 다시 실행"},{id:"stop",label:"실행 끝내기"}]});
+    }
     function fail(id: string, path: string, error: unknown, operation: string) {
         const {code,message,details} = described(error), limited = runs.read(id)?.activities[path]?.limited;
         const run = change(id,r => [{type:"failed",path,code,message,...(details === undefined ? {} : {details}),operation,requestId:r.activities[path]?.requestId ?? ports.uuid(id + "|" + path + "|1")}]);
@@ -200,10 +225,7 @@ export function createEngine(ports: EnginePorts) {
             return settle(id,path,control(a.operation,a.input,{startedAt:a.startedAt,now:ports.now(),answer:a.answer,passed:holds(step?.when ?? [],lookup(run))}) as StepOutcome,"executed");
         }
         const operation = ports.operation(a.operation,run.revisions);
-        if (!operation) {
-            const missing = "단계를 제공하던 플러그인을 찾을 수 없습니다: " + a.operation;
-            return how === "recover" ? unclear(id,path) : fail(id,path,new AutomationError("step-missing",missing),a.operation);
-        }
+        if (!operation) return how === "recover" ? unclear(id,path) : fail(id,path,new AutomationError("step-missing",missing(a.operation)),a.operation);
         /** What the step says about an outcome that nobody can tell. */
         let about: {text: string; session?: string} | undefined;
         /** What really happened under a request ID. Undefined: nobody can tell. */
@@ -353,7 +375,7 @@ export function createEngine(ports: EnginePorts) {
             case "admit": return false; // decided for all runs of the rule together
             case "end":
                 // Before the end is stored: after it nobody would look at this run again.
-                if (run.definition.notify) ports.raise(run,{key:noticeKey(id,"done"),id:id + "|done",kind:"completed",title:run.name,text:"자동화를 마쳤습니다."});
+                if (run.definition.notify) ports.raise(run,doneNotice(run));
                 change(id,r => r.ended ? undefined : [{type:"ended",outcome:"done"}]);
                 return true;
             case "wake": change(id,r => r.activities[move.path].state === "waiting" ? [{type:"woken",path:move.path}] : undefined); return true;
@@ -439,7 +461,8 @@ export function createEngine(ports: EnginePorts) {
             void drive(run.id);
             await ports.breathe();
         }
-        const failed = open.filter(r => Object.values(r.activities).some(a => a.state === "failed"));
+        // Read again: the user may have continued one meanwhile.
+        const failed = runs.open().filter(r => failureOf(r));
         for (const rule of new Set(failed.map(r => r.rule))) for (const run of failed.filter(r => r.rule === rule).slice(0,-maxFailed)) cancel(run.id,"실패한 실행이 많아 오래된 것부터 끝냈습니다.");
     }
     function cancel(id: string, message?: string) {
@@ -518,6 +541,13 @@ export function createEngine(ports: EnginePorts) {
         /** Shows the open question of a run again. */
         remind(id: string) { const run = runs.read(id); if (run && !run.ended) for (const a of Object.values(run.activities)) if (a.state === "waiting") announce(run,a); },
         pause(id: string) { found(id); const run = change(id,r => { if (r.ended) throw closed(); return r.paused ? undefined : [{type:"paused"}]; }); void takeBack(id); admit(run.rule); return run; },
+        /** The user does not want to wait for the next look, for example because Docker runs now. */
+        look(id: string) {
+            found(id);
+            const run = change(id,r => { if (r.ended || r.paused) throw closed(); return Object.values(r.activities).filter(a => a.state === "waiting" && (a.wait?.reason === "limit" || a.wait?.reason === "event")).map(a => ({type:"woken" as const,path:a.path})); });
+            proceed(run);
+            return run;
+        },
         resume(id: string) { found(id); const run = change(id,r => { if (r.ended) throw closed(); return r.paused ? [{type:"resumed"},
                 // Its event may have passed, and what was taken back has to be asked for again.
                 ...Object.values(r.activities).filter(a => a.state === "waiting" && !asks(a.wait)).map(a => ({type:"woken" as const,path:a.path}))] : undefined; }); proceed(run); return run; },

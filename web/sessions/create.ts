@@ -6,7 +6,7 @@ import type { App } from "../app/contract";
 import { folderName, setText } from "../app/dom";
 import { pluginRuntimes, type Choice } from "../app/plugins";
 import { failure } from "../app/failure";
-import { createFolders } from "../app/folders";
+import { createFolders, folderFailure } from "../app/folders";
 import { installs, lacking } from "../app/installs";
 import { runtimes } from "../app/labels";
 import { looseFolder } from "../app/loose";
@@ -15,7 +15,6 @@ import type { Project, Session } from "../app/store";
 import { button, checkbox, choice, details, field, form, h, icon, input, loading, select, setOptions, alterOption, type Select } from "../ui";
 import { leaveDialog } from "../ui/organisms/held";
 import { createContainer, said } from "./container";
-import "./create.css";
 import { lastChoice, rememberChoice } from "./last-choice";
 import { startButton, type Main } from "./place";
 import { toolName } from "./parts/state";
@@ -32,7 +31,7 @@ async function chooseFolder(app: App, options: {title: string; about: string; no
     const folders = createFolders(app,update);
     return form({title:options.title,about:options.about,action:"연결",back:options.back,body:[h("p",{class:"ui-quiet"},options.note),folders.root],
         opened(own) { main = own; update(); },
-        failed:error => failure(app,error),
+        failed(error) { folders.refused(error); return undefined; },
         async submit() {
             const choice = folders.choice();
             if ("path" in choice) await options.submit(choice.path);
@@ -41,7 +40,7 @@ async function chooseFolder(app: App, options: {title: string; about: string; no
 
 /** One dialog for every new project: a name, and the folder with its files if there is one. Without a folder it gets a new one. */
 export async function createProject(app: App, back?: Element | null) {
-    let made: Opened | undefined, making = createIntent(), main: (state: Main) => void = () => { /* until the dialog is there */ };
+    let made: Project | undefined, isKnown = false, making = createIntent(), main: (state: Main) => void = () => { /* until the dialog is there */ };
     const source = createSource(app,changed), name = input({max:100,placeholder:"프로젝트 이름",label:"프로젝트 이름",oninput:changed});
     /** The name that came with the folder. It goes with it, unless the user has written another one. */
     let given = "";
@@ -55,25 +54,27 @@ export async function createProject(app: App, back?: Element | null) {
     }
     await form({title:"프로젝트 만들기",about:"",action:"프로젝트 만들기",back,body:[h("div",{class:"project-name"},icon("folder"),name),source.root],
         opened(own) { main = own; changed(); },
-        failed:error => failure(app,error),
+        failed:error => folderFailure(app,error),
         async submit() {
             const path = source.folder(), called = name.value.trim();
+            // The news of a new project can arrive before the answer that made it.
+            const before = new Set(page().store.projects().map(p => p.id));
             made = (await app.change({about:called + " 프로젝트",done:() => "만들었습니다.",
-                run:send => path ? send<Opened>("projectOpen",{path,name:called}) : making.run(called,requestId => send<Opened>("projectCreate",{name:called,requestId}))})).value;
+                run:send => path ? send<Project>("projectOpen",{path,name:called}) : making.run(called,requestId => send<Project>("projectCreate",{name:called,requestId}))})).value;
+            isKnown = before.has(made.id);
             page().store.put(made);
             await page().store.load();
         }});
     if (!made) return;
-    // Whoever adds a project wants to work in it.
+    // It keeps its own name, whatever was just written.
+    if (isKnown) app.say("이미 추가한 폴더라서 ‘" + made.name + "’ 프로젝트를 열었습니다.");
+    // Whoever adds a project wants to work in it. Its main conversation is there without a question before it.
     app.select({project:made.id});
-    await createSession(app,made.id,undefined,undefined,made.opened);
 }
 
-/** `opened`: the folder that the user chose. It can be another working tree in a project that is there already. */
-type Opened = Project & {opened?: string};
 /** Connects a folder as a project, or finds the project that has it. */
 export async function openProject(app: App, path: string) {
-    const {value:project} = await app.change({about:path + " 프로젝트 만들기",done:() => "만들었습니다.",run:send => send<Opened>("projectOpen",{path})});
+    const {value:project} = await app.change({about:path + " 프로젝트 만들기",done:() => "만들었습니다.",run:send => send<Project>("projectOpen",{path})});
     page().store.put(project);
     await page().store.load();
     return project;
@@ -120,8 +121,8 @@ type Offers = Awaited<ReturnType<typeof offers>>;
 
 /** The dialog is there at once, and its choices as soon as they are known. A slow answer neither looks like a click that
  *  did nothing nor opens something later. `like`: starts with the choices of an earlier session. Otherwise with the saved
- *  environment of the project. `checkout`: the folder that is chosen at first. `back` gets the focus if no session comes out of it. */
-export async function createSession(app: App, projectId: string, like?: Session, back?: Element | null, checkout?: string) {
+ *  environment of the project. `back` gets the focus if no session comes out of it. */
+export async function createSession(app: App, projectId: string, like?: Session, back?: Element | null) {
     const {store} = page();
     const project = store.project(projectId);
     if (!project) return;
@@ -133,13 +134,13 @@ export async function createSession(app: App, projectId: string, like?: Session,
     const read = () => offers(app,projectId).then(offered => {
         if (closed) return;
         const held = waiting.contains(document.activeElement);
-        choice = sessionChoice(app,project,offered,like,update,checkout);
+        choice = sessionChoice(app,project,offered,like,update);
         body.replaceChildren(...choice.nodes);
         choice.draw();
         if (held) choice.focus();
     }).catch(error => waiting.replaceChildren(failure(app,error,{again:read,check:read}) ?? ""));
     void read();
-    const accepted = await form({title:project.loose ? "프로젝트 없이 새 세션" : project.name + "에 새 세션",about:project.id,action:"시작",back,body:[body],
+    const accepted = await form({title:project.loose ? "프로젝트 없이 새 세션" : project.name + "에 새 스레드",about:project.id,action:"시작",back,body:[body],
         opened(own) { main = own; update(); },
         prepare:() => choice?.prepare(),
         submit:() => choice?.submit(),
@@ -149,7 +150,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
     const {session,asked} = choice?.started() ?? {};
     if (accepted && session) return app.select({project:project.id,session:session.id});
     // Closing the dialog does not take back a request that is on its way.
-    asked?.then(s => app.say("취소하기 전에 " + s.title + " 세션이 시작되었습니다. 왼쪽 목록에서 열거나 종료하세요.","error"),error => {
+    asked?.then(s => app.say("취소하기 전에 " + s.title + " 세션이 시작되었습니다. 프로젝트의 스레드 목록에서 열거나 종료하세요.","error"),error => {
         if (!undecided(error)) return;
         app.failed(error,{check:() => store.loadSessions(project.id)});
         void store.loadSessions(project.id);
@@ -157,7 +158,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
 }
 
 /** Everything that is chosen for a new session, and its start. */
-function sessionChoice(app: App, project: Project, offered: Offers, like: Session | undefined, update: () => void, at?: string) {
+function sessionChoice(app: App, project: Project, offered: Offers, like: Session | undefined, update: () => void) {
     const {profiles,defaultTool,usual,extended} = offered;
     let {missing = []} = offered;
     const more = (list: Choice[]) => list.map(c => ({value:c.id,label:c.title}));
@@ -182,7 +183,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         // Another profile in its place would be another login.
         ...(profiles.some(p => p.id === wanted.profile) ? [] : [{value:wanted.profile,label:wanted.profile,blocked:"사용할 수 없음"}])]);
     const ready = project.checkouts.filter(c => c.state === "ready");
-    const before = like?.refs.cwdRef ?? at, offeredFolders = project.checkouts.map(c => ({value:c.id,label:c.path,blocked:c.state === "ready" ? undefined : "폴더 없음"}));
+    const before = like?.refs.cwdRef, offeredFolders = project.checkouts.map(c => ({value:c.id,label:c.path,blocked:c.state === "ready" ? undefined : c.state === "away" ? "드라이브 응답 없음" : "폴더 없음"}));
     const checkout = select([...offeredFolders,...(before === undefined || project.checkouts.some(c => c.id === before) ? [] : [{value:before,label:"이전 폴더",blocked:"연결이 해제됨"}])]);
     // Another folder in its place would be a surprise, so it stays chosen although nothing can start there.
     if (before !== undefined) checkout.value = before;
@@ -312,7 +313,10 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         update();
     }
     // A tool was installed or removed while the dialog is open.
-    const offTools = app.onEvents(["tools.changed"],() => void page().store.loadOptions().then(now => { ({missing} = now); draw(); },() => undefined));
+    const lookAgain = () => void page().store.loadOptions().then(now => { const before = missing.join(); ({missing} = now); if (before !== missing.join()) draw(); },() => undefined);
+    const offTools = app.onEvents(["tools.changed"],lookAgain);
+    // Nobody tells of a tool that the user installs outside of CCC, so whoever comes back from there finds it.
+    window.addEventListener("focus",lookAgain);
     let start: (() => Promise<Session>) | undefined, session: Session | undefined, asked: Promise<Session> | undefined;
     runtime.root.addEventListener("change",() => { named = true; tool = runtime.value; });
     environment.addEventListener("change",() => { open = replaced = false; why.hidden = true; wanted.environment = environment.value; });
@@ -350,6 +354,6 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         },
         started:() => ({session,asked}),
         /** The dialog was closed. */
-        end() { container.end(); offTools(); },
+        end() { container.end(); offTools(); window.removeEventListener("focus",lookAgain); },
     };
 }

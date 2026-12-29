@@ -186,6 +186,16 @@ inContainer("leaves no folder behind that Docker created again for a project tha
     expect(readFileSync(inside(".claude/notes.md"),"utf8")).toBe("only copy");
 });
 
+it.runIf(process.platform === "linux")("rescues the work of a container whose SSH agent is gone since the last login", () => {
+    stoppedSession();
+    const agent = join(home,"ssh-1/agent.1");
+    mounts.push({Type:"bind",Source:agent,Destination:"/tmp/ssh-agent.sock"});
+    const starting = ((args: string[],options: object) => args[0] === "start" && !existsSync(agent) ? {status:1,stdout:""} : docker(args,options)) as unknown as BoundNativeSpawnSync;
+    rescueWork(starting,"0123456789abcdef","docker",true);
+    expect(readFileSync(inside(".claude/notes.md"),"utf8")).toBe("only copy");
+    expect(existsSync(join(home,"ssh-1"))).toBe(false);
+});
+
 it("names the project folder and the profile of the container that stays, not those of the caller", () => {
     stoppedSession();
     broken = "start";
@@ -226,4 +236,14 @@ it("names the folder on this computer where the container has one", () => {
         "[ccc] notes.md, b??2J.md of this session did not get its own name in the profile. It is kept in /Users/me/work/claude/ccc-kept/1.",
         "[ccc] x of this session did not get its own name in the profile. It is kept in /home/ccc/.gemini/ccc-kept/1 in the container.",
     ]);
+});
+
+it.each(["/mnt","/run/desktop/mnt/host"])("names the place on a Windows computer as Windows does, for an engine that calls it %s", first => {
+    mounts = [{Destination:"/home/ccc/.claude",Source:first + "/c/Users/me/.claude"}];
+    const platform = process.platform;
+    try {
+        Object.defineProperty(process,"platform",{value:"win32"});
+        reportKept(["/home/ccc/.claude/ccc-kept/1/notes.md"],"this session",docker,"0123456789abcdef");
+    } finally { Object.defineProperty(process,"platform",{value:platform}); }
+    expect(warn.mock.lastCall![0]).toContain("It is kept in c:/Users/me/.claude/");
 });

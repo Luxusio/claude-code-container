@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "fs";
 import { constants } from "os";
 import { bindNativeRuntimeInvocation } from "../../runtime/adapters/container-runtime-invocation.js";
+import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
 import { captureNativeSessionOwnership, removeCapturedNativeSessionOwnership } from "./session-ownership.js";
 import { CleanupResponsibilityIncomplete } from "../domain/session-claims.js";
 import { sessionLockOwner } from "../domain/session-lock.js";
@@ -85,7 +86,9 @@ export function stopNativeSessionContainer(readContainerId: () => string | null,
         throw new Error("Container shutdown target changed; session cleanup remains incomplete.");
     }
     if (listed.error || listed.signal || listed.status !== 0 || typeof listed.stdout !== "string") {
-        throw new Error("Container shutdown state could not be verified; session cleanup remains incomplete.");
+        const name = runtimeInvocation.runtime === "podman" ? "Podman" : "Docker";
+        throw new ContainerEngineUnavailableError(`${name} does not answer any more, so the session has ended. Your project files are safe. `
+            + `Start ${name} and run the same command again. CCC then also looks after the container that this session left.`);
     }
     const observedId = listed.stdout.trim();
     if (observedId !== "" && observedId !== containerId) {
@@ -103,6 +106,12 @@ export function stopNativeSessionContainer(readContainerId: () => string | null,
         const errorCode = typeof code === "string" && /^[A-Z0-9_]{1,32}$/.test(code) ? code : "unknown";
         throw new Error(`Container shutdown failed (status=${result.status ?? "unknown"}, signal=${result.signal ?? "none"}, error=${errorCode}); session cleanup remains incomplete.`);
     }
+}
+
+/** Ctrl+C also reaches the program that this process waits for, and `docker exec` then ends as if it had succeeded, with nothing said.
+ *  The handlers of this process run only once the event loop has looked for signals, which it surely has after two turns. */
+export async function waitingSignalsHandled(): Promise<void> {
+    for (let turn = 0; turn < 2; turn++) await new Promise<void>(next => { setImmediate(next); });
 }
 
 export function setupNativeSessionCleanupSignals(cleanupSession: () => void | Promise<void>): () => void {
@@ -136,11 +145,12 @@ export function setupNativeSessionCleanupSignals(cleanupSession: () => void | Pr
             process.once(signal, handlers.get(signal)!);
             return;
         }
+        // Pressed once more, it must not cut off what ends the session, such as the stop of the container.
+        process.once(signal, handlers.get(signal)!);
         let result: void | Promise<void>;
         try { result = cleanupSession(); }
         catch (error) { return fail(error); }
         if (!result) return exit();
-        if (!disposed) process.once(signal, handlers.get(signal)!);
         completion = result.then(exit, fail);
     };
 

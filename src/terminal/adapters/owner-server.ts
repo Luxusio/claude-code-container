@@ -6,12 +6,13 @@ import type { TerminalSessions } from "../application/sessions.js";
 import { TerminalError } from "../domain/session.js";
 import { CLI_VERSION } from "../../utils.js";
 import { protocol } from "./state.js";
+import type { HeldPorts } from "./held-ports.js";
 import { requests, type OwnerRequests } from "./protocol.js";
 
 const bodyLimit = 4 * 1024 * 1024; // includes the environment of a new shell
 
 /** The socket is private to the user. The key also proves which owner a client means. */
-export function ownerListener(id: string, key: string, sessions: TerminalSessions, active: () => void, retire: () => void): RequestListener {
+export function ownerListener(id: string, key: string, sessions: TerminalSessions, ports: HeldPorts, active: () => void, retire: () => void): RequestListener {
     const expected = Buffer.from("Bearer " + key);
     async function call(method: string, params: unknown): Promise<unknown> {
         if (!Object.hasOwn(requests,method)) throw new TerminalError("bad-request","Unknown terminal request.");
@@ -28,7 +29,7 @@ export function ownerListener(id: string, key: string, sessions: TerminalSession
             case "settled": { const r = requests.settled.parse(input); return sessions.settled(r.project,r.id,r.wait); }
             case "claim": { const r = requests.claim.parse(input); return sessions.claim(r.project,r.id,r.client,r.open); }
             case "fence": { const r = requests.fence.parse(input); return sessions.fence(r.project,r.id,r.client,r.lease,r.sequence); }
-            case "input": { const r = requests.input.parse(input); return sessions.input(r.project,r.id,r.client,r.data,r.lease,r.sequence); }
+            case "input": { const r = requests.input.parse(input); return sessions.input(r.project,r.id,r.client,r.data,r.lease,r.sequence,r.bytes); }
             case "resize": { const r = requests.resize.parse(input); return sessions.resize(r.project,r.id,r.client,{cols:r.cols,rows:r.rows},r.lease); }
             case "stop": {
                 const r = requests.stop.parse(input);
@@ -37,6 +38,7 @@ export function ownerListener(id: string, key: string, sessions: TerminalSession
             }
             case "forget": { const r = requests.forget.parse(input); return sessions.forget(r.project,r.id); }
             case "seen": { const r = requests.seen.parse(input); return sessions.seen(r.project,r.id); }
+            case "hold": { const r = requests.hold.parse(input); return {owner:id,...await ports.hold(r.path,r.port)}; }
             case "complete": { const r = requests.complete.parse(input); return sessions.complete(r.project,r.id,r.completed); }
         }
     }

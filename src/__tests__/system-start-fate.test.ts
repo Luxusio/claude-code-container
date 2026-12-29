@@ -10,8 +10,9 @@ import { firstQuestion, saysSomething, sessionEnd } from "../server/adapters/job
 import { fateOfStart, openTerminal, ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
 import { localShell } from "../terminal/adapters/shell.js";
 import { Hold } from "../terminal/application/hold.js";
-import { TerminalError } from "../terminal/domain/session.js";
+import { nobody, TerminalError } from "../terminal/domain/session.js";
 import { launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 const local = it.skipIf(process.platform === "win32");
 const refs = {checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"};
@@ -118,16 +119,28 @@ local("prints only the reason of a refused agent command", () => {
     writeFileSync(join(bin,"docker"),"#!/bin/sh\nexit 1\n",{mode:0o755});
     execFileSync("git",["init","-q",folder]);
     const {stderr,status} = spawnSync(process.execPath,["--import",import.meta.resolve("tsx"),entry,"agent","spawn","claude","task"],
-        {cwd:folder,encoding:"utf8",env:{HOME:home,PATH:bin + systemFolders,DOCKER_HOST:"unix:///nonexistent"}});
+        {cwd:folder,encoding:"utf8",env:{...trialHome(home),PATH:bin + systemFolders,DOCKER_HOST:"unix:///nonexistent"}});
     expect(status).toBe(1);
     expect(stderr.trim()).toBe("[ccc] Run ccc agent serve first in the same project.");
+});
+
+local("gives the input of a session that a server started to the first window that asks, also while the start is watched", async () => {
+    const client = connect(), {id} = await open(client,{...request(),client:nobody,command:{...localShell(home),file:"/bin/sh",args:["-c","sleep 30"]}}), first = randomUUID();
+    let starting = true;
+    const watched = firstQuestion(client,{project,id},() => starting);
+    await new Promise(done => setTimeout(done,300));
+    await expect(client.call("claim",{project,id,client:first,open:[first]})).resolves.toMatchObject({lease:2});
+    // From then on it holds it.
+    await expect(client.call("claim",{project,id,client:randomUUID(),open:[]})).rejects.toMatchObject({code:"not-owner"});
+    starting = false;
+    await watched;
 });
 
 local("tells a CLI that asks before it begins from one that begins, ends or only prepares", async () => {
     const client = connect(), keys = "printf '\\033[?2004h'; ";
     const follow = async (script: string, isStarting = () => true) => {
         const {id} = await open(client,{...request(),command:{...localShell(home),file:"/bin/sh",args:["-c",script]}});
-        return firstQuestion(client,{project,id,client:me},isStarting,1500);
+        return firstQuestion(client,{project,id},isStarting,1500);
     };
     let reported = false;
     const [asks,pictured,moves,ends,prepares,begins] = await Promise.all([

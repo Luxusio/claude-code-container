@@ -1,4 +1,5 @@
 import { blockedBy, blockedReasons } from "../../src/account/domain/index.js";
+import { engineCauseCodes, forCauses } from "../../src/environment/domain/engine-causes.js";
 import { accountProblem, accountsNext } from "../accounts/parts/blocked";
 import { common, steps, titlesByCode, useless, type Next } from "./errors";
 import { installNext, lacking } from "./installs";
@@ -17,6 +18,7 @@ Object.assign(common,{
     "stash-failed":"Git이 stash를 끝내지 못했습니다. 변경은 그대로 있으니 저장소 상태를 확인한 뒤 다시 시도하세요.",
     "stash-partial":"치워 둔 변경(stash)을 일부만 되돌렸습니다. 충돌한 파일을 고치세요. stash는 지우지 않았으니, 다 고친 뒤 변경 화면에서 그 stash를 지우세요.",
     "worktree-failed":"Git이 작업 사본을 바꾸지 못했습니다. 그 폴더를 쓰는 프로그램을 닫은 뒤 다시 시도하세요.",
+    submodule:"서브모듈의 변경은 여기서 되돌리거나 stash에 넣을 수 없습니다. 서브모듈 폴더에서 원하는 커밋으로 전환하세요.",
     "cancel-ignored":"취소를 요청했지만 프로그램이 멈추지 않았습니다. 그 세션을 열어 확인하고 필요하면 종료하세요.",
     crashed:"프로그램이 실행 중에 꺼졌습니다. 다시 시작하고, 계속되면 그 프로그램을 업데이트하세요.",
     hang:"프로그램이 응답하지 않아 멈췄습니다. 다시 시작하고, 계속되면 그 프로그램을 업데이트하세요.",
@@ -55,6 +57,7 @@ Object.assign(common,{
     "unknown-project":"등록된 프로젝트를 선택하세요.",
     "unknown-checkout":"이 프로젝트에 연결된 폴더를 선택하세요.",
     "folder-missing":"폴더를 찾을 수 없습니다. 옮겼다면 새 위치를 연결하세요.",
+    "folder-away":"폴더가 있는 드라이브가 응답하지 않습니다. 드라이브나 네트워크 연결을 확인한 뒤 다시 시도하세요. 연결된 폴더와 기록은 그대로 있습니다.",
     remains:"정리가 중간에 끊겨 일부 파일만 남았습니다. 저장소 패널에서 남은 폴더를 확인하고 직접 지운 뒤 다시 정리하세요.",
     "plugin-replaced":"플러그인이 업데이트되어 화면을 다시 불러옵니다. 화면이 나오면 이어서 하세요.",
     "folder-replaced":"같은 경로에 다른 폴더가 있습니다. 사용하려면 다시 연결하세요.",
@@ -63,6 +66,7 @@ Object.assign(common,{
     "folder-connected":"이미 이 프로젝트에 연결된 폴더입니다. 다른 폴더를 고르세요.",
     "folder-invalid":"폴더의 전체 경로를 입력하세요.",
     "folder-not-shown":"이 컴퓨터에서 폴더를 여는 프로그램을 찾지 못했습니다. 프로젝트 화면에 나온 경로를 직접 여세요.",
+    "is-command":"Claude의 명령은 터미널에서만 실행됩니다. 터미널에 입력하세요. 명령이 아니라면 앞에 다른 말을 붙여 보내세요.",
     "name-invalid":"이 이름으로는 폴더를 만들 수 없습니다. / \\ : * ? \" < > | 문자와 맨 앞이나 맨 뒤의 점을 빼세요. 이름이 길면 줄이세요.",
     "folder-not-attached":"폴더를 컨테이너에 연결하지 못했습니다. 폴더가 그대로 있는지, Docker가 실행 중인지 확인한 뒤 다시 허락하세요.",
     "folder-in-use":"새로 여는 것은 막았지만, 거둘 때 이 폴더를 쓰던 프로그램이 컨테이너에 있어서 아직 쓸 수 있습니다. 완전히 거두려면 컨테이너를 중지하세요.",
@@ -78,22 +82,24 @@ Object.assign(common,{
     "replace-needed":"기존 컨테이너가 이 컴퓨터의 Docker를 제어할 수 있거나 현재 CCC와 맞지 않아 시작하지 않았습니다. 그대로 두었습니다. 계속하려면 실행 환경에서 교체하세요.",
     "engine-missing":"Docker가 설치되어 있지 않습니다. Docker를 설치하고 실행한 뒤 다시 시도하세요. Docker 없이 시작하려면 실행 위치로 '이 컴퓨터'를 고르세요.",
     "engine-unavailable":"Docker가 꺼져 있거나 응답하지 않습니다. Docker를 실행한 뒤 다시 시도하세요. Docker 없이 시작하려면 실행 위치로 '이 컴퓨터'를 고르세요.",
+    ...forCauses(({text,way}) => text + " " + way + " Docker 없이 시작하려면 실행 위치로 '이 컴퓨터'를 고르세요."),
     "engine-unsupported":"웹에서는 Docker 컨테이너만 쓸 수 있습니다. 지금은 Podman이 선택돼 있습니다. Docker가 없으면 먼저 설치하고, CCC_RUNTIME=docker로 CCC 서버를 다시 시작하거나, 실행 위치로 '이 컴퓨터'를 고르세요.",
     "environment-running":"이 폴더의 Docker 컨테이너가 계속 실행되도록 설정돼 있습니다. 실행 환경에서 먼저 중지하세요.",
     "environment-unknown":"이 폴더의 Docker 컨테이너가 아직 실행 중인지 확인하지 못해 폴더를 지우지 않았습니다. Docker가 응답하는지 확인한 뒤 다시 시도하세요.",
     "agents-unavailable":"지금은 이 프로젝트에서 에이전트를 시작할 수 없습니다. 서버 출력에서 원인을 확인하세요.",
     "unknown-account":"선택한 계정이 이 프로필에 연결되어 있지 않습니다. 계정을 다시 고르세요.",
-    "not-protected":"세션은 이미 실행 중입니다. 다만 다른 ccc 명령이 컨테이너를 멈추지 않도록 보호하지 못했습니다. 다시 시도하세요. 같은 세션의 보호만 다시 시도합니다. 취소해도 세션은 실행 중이며 왼쪽 목록에 있습니다.",
+    "not-protected":"세션은 이미 실행 중입니다. 다만 다른 ccc 명령이 컨테이너를 멈추지 않도록 보호하지 못했습니다. 다시 시도하세요. 같은 세션의 보호만 다시 시도합니다. 취소해도 세션은 실행 중이며 프로젝트의 스레드 목록에 있습니다.",
     "tool-file-missing":"이 경로에 파일이 없습니다. 경로를 확인한 뒤 다시 입력하세요.",
     "tool-file-broken":({why}: Record<string,unknown>) => "이 파일은 실행되지 않습니다. 다른 파일을 고르거나 도구를 다시 설치하세요." + (typeof why === "string" ? "\n" + why : ""),
     "runtime-missing":({tool}: Record<string,unknown>) => lacking(tool),
     "older-server":"이전 버전의 CCC 서버가 이 프로젝트를 맡고 있습니다. 그 서버를 종료한 뒤 다시 시도하세요.",
-    limit:"열린 터미널이 너무 많습니다. 사용하지 않는 세션을 먼저 종료하세요.",
-    "history-full":"이 프로젝트의 세션 기록 16개가 모두 보관했거나 실행 중이거나 확인되지 않은 세션입니다. 필요 없는 세션을 제거한 뒤 다시 시도하세요. 보관한 세션은 설정의 보관한 대화에 있고, 자동으로 지우지 않습니다.",
+    limit:({running,resting}: Record<string,unknown>) => typeof running !== "number" ? "열린 터미널이 너무 많습니다. 사용하지 않는 세션을 먼저 종료하세요."
+        : "이 프로젝트에서 세션과 터미널 " + running + "개가 실행 중이라 더 열 수 없습니다. 쓰지 않는 것을 먼저 종료하세요."
+            + (Array.isArray(resting) && resting.length ? " 지금 쉬고 있는 세션: " + resting.map(title => "‘" + String(title) + "’").join(", ") : ""),
+    "history-full":"세션 기록이 가득 찼고, 자동으로 제거할 수 있는 끝난 세션이 없습니다. 확인되지 않은 세션이나 필요 없는 보관한 세션을 제거한 뒤 다시 시도하세요. 보관한 세션은 설정의 보관한 대화에 있습니다.",
     "request-used":"이미 처리한 요청이고 그 결과는 더 이상 보관하지 않습니다. 이번에는 아무것도 하지 않았습니다. 현재 상태를 확인한 뒤 필요하면 새로 시작하세요.",
     conflict:"같은 요청이 다른 내용으로 이미 처리되었습니다. 현재 상태를 확인한 뒤 필요하면 새로 시작하세요.",
     "not-owner":"다른 창에서 입력하고 있습니다. 여기서 입력하려면 ‘여기서 입력하기’를 누르세요.",
-    "is-command":"Claude의 명령은 터미널에서만 실행됩니다. 터미널에 입력하세요. 명령이 아니라면 앞에 다른 말을 붙여 보내세요.",
     "stale-lease":"이제 다른 창에서 입력합니다. 여기서 입력하려면 ‘여기서 입력하기’를 누르세요.",
     exited:"이미 종료된 세션입니다. 계속하려면 새 세션을 여세요.",
     "not-found":"대상을 찾을 수 없습니다. 목록을 새로고침하세요.",
@@ -108,8 +114,9 @@ Object.assign(common,{
     invalid:"요청을 처리하지 못했습니다. 입력한 내용과 현재 상태를 확인하세요.",
     "owner-absent":"이 세션을 실행하던 터미널 프로세스가 없습니다. 세션을 제거하고 새로 여세요. 대화는 도구에 남아 있어 이어갈 수 있습니다.",
     "owner-not-started":"터미널 프로세스를 시작하지 못했습니다. 다시 시도하고, 계속되면 ~/.ccc/server/pty/owner.log에서 원인을 확인하세요.",
+    "owner-library-missing":"터미널 라이브러리 node-pty를 불러올 수 없어 세션을 열지 못했습니다. Linux에서는 CCC를 설치할 때 컴파일되고, npm 12부터는 허용해야 컴파일됩니다. npm install -g --allow-scripts=node-pty claude-code-container로 다시 설치하세요. 소스에서 설치했다면 npm install과 npm run install:global을 다시 실행하세요. 계속되면 Python 3, make, C++ 컴파일러를 설치한 뒤 다시 설치하세요. 자세한 원인은 ~/.ccc/server/pty/owner.log에 있습니다.",
     "terminals-exhausted":"이 컴퓨터에서 열 수 있는 터미널 수를 모두 썼습니다. 다른 프로그램의 터미널이나 쓰지 않는 세션을 닫은 뒤 다시 시도하세요.",
-    "owner-unresponsive":"터미널 프로세스가 응답하지 않습니다. 셸은 아직 실행 중일 수 있습니다. 잠시 뒤 다시 시도하세요.",
+    "owner-unresponsive":"터미널을 맡은 프로그램이 응답하지 않습니다. 터미널은 아직 실행 중일 수 있습니다. 잠시 뒤 다시 시도하세요.",
     "owner-incompatible":"열려 있는 터미널은 이 서버와 연결할 수 없는 다른 버전의 CCC에 속합니다. 그 버전에서 세션을 끝낸 뒤 다시 시도하세요.",
     "restart-needed":"새로 설치한 CCC를 쓰려면 서버를 다시 시작해야 합니다. 설정의 서버에서 다시 시작한 뒤 시도하세요.",
     "file-missing":"파일이 없습니다. 목록을 새로 읽으세요.",
@@ -119,21 +126,24 @@ Object.assign(common,{
     "file-outside":"이 폴더 안의 파일을 선택하세요.",
     "file-refused":"여기서 열 수 없는 파일입니다. 폴더를 열어 다른 프로그램으로 여세요.",
     "file-large":"2 MB 이하의 텍스트 파일만 편집할 수 있습니다. 더 큰 파일은 다른 편집기에서 여세요.",
-    "file-binary":"UTF-8 텍스트 파일만 편집할 수 있습니다. 이 파일은 다른 프로그램에서 여세요.",
+    "file-binary":"글자만 있는 파일(UTF-8)만 여기서 편집할 수 있습니다. 문서, 표, 사진은 그 파일을 만든 프로그램에서 여세요.",
     "image-type":"이 형식의 이미지는 붙여넣을 수 없습니다. PNG, JPEG, GIF, WebP로 바꿔 붙여넣으세요.",
     "image-large":"이미지가 너무 큽니다. 20 MB 이하로 줄여 붙여넣으세요.",
     "request-large":"요청이 너무 큽니다. 한 번에 20 MB까지 보낼 수 있으니 나눠서 보내세요.",
     unavailable:"CCC가 상태를 저장하지 못해 시작하지 않았습니다. 남은 디스크 공간과 폴더 권한을 확인한 뒤 다시 시도하세요.",
     disk:"디스크에 저장하지 못했습니다. 남은 공간과 폴더 권한을 확인하세요.",
     busy:"다른 CCC 작업이 끝나지 않았습니다. 잠시 뒤 다시 시도하세요.",
+    hooks:"여기에 들어올 커밋이 훅 파일을 미리 확인할 수 없는 내용으로 바꿉니다. 병합을 선택하거나, 터미널에서 git rebase를 실행하세요.",
     answered:"이 질문에는 이미 답했습니다. 더 할 일은 없습니다.",
     "attachment-large":"30 MB 이하의 파일만 첨부할 수 있습니다. 큰 파일은 프로젝트 폴더에 넣고 @로 부르세요.",
+    "attachment-unreadable":"읽을 수 없어 첨부하지 않았습니다. 폴더라면 안에 있는 파일을 골라 첨부하세요. 파일이라면 옮기거나 지우지 않았는지 확인하고 다시 첨부하세요.",
     "attachment-undelivered":"파일을 컨테이너로 복사하지 못했습니다. 컨테이너가 꺼져 있으면 세션을 다시 시작한 뒤 파일을 다시 보내세요.",
+    "image-unreadable":"이미지를 읽을 수 없어 보내지 않았습니다. 파일을 옮기거나 지우지 않았는지 확인하고 다시 넣으세요.",
     "image-undelivered":"이미지를 컨테이너로 복사하지 못했습니다. 컨테이너가 꺼져 있으면 세션을 다시 시작한 뒤 이미지를 다시 붙여넣으세요.",
 });
-titlesByCode.push(["engine-","Docker를 사용할 수 없습니다"],["account-","계정을 사용할 수 없습니다"],["git-","Git이 작업을 끝내지 못했습니다"],
+titlesByCode.push(["engine-","Docker를 사용할 수 없습니다"],["account-","계정을 사용할 수 없습니다"],["git-missing","Git이 없습니다"],["git-","Git이 작업을 끝내지 못했습니다"],
     ["remote-","원격 저장소에 연결하지 못했습니다"],
-    ["login-","원격 저장소에 로그인하지 못했습니다"],["host-","서버를 확인하지 못했습니다"],["push-","원격 저장소가 받지 않았습니다"],["fetch-","원격 저장소에서 가져오지 못했습니다"],["disk","디스크에 저장하지 못했습니다"],["runtime-missing","필요한 도구가 없습니다"],["state-unreadable","저장한 상태를 읽지 못했습니다"],["not-responding","CCC 서버가 응답하지 않습니다"],
+    ["login-","원격 저장소에 로그인하지 못했습니다"],["host-","서버를 확인하지 못했습니다"],["push-","Push하지 못했습니다"],["fetch-","원격 저장소에서 가져오지 못했습니다"],["disk","디스크에 저장하지 못했습니다"],["runtime-missing","필요한 도구가 없습니다"],["state-unreadable","저장한 상태를 읽지 못했습니다"],["not-responding","CCC 서버가 응답하지 않습니다"],
     ["terminals-exhausted","터미널을 더 열 수 없습니다"],["archive-refused","보관하지 못했습니다"],["folder-not-shown","폴더를 열지 못했습니다"],["attachment-","파일을 전달하지 못했습니다"],["image-undelivered","이미지를 전달하지 못했습니다"],
     ["environment-","실행 환경을 확인하지 못했습니다"],["prepare-","컨테이너를 준비하지 못했습니다"],["not-recreated","컨테이너를 다시 만들지 못했습니다"],["undelivered","터미널에 연결하지 못했습니다"],["time","시간 안에 끝나지 않았습니다"],
     ["stage-","변경을 고르지 못했습니다"],["unstage-","변경을 빼지 못했습니다"],["commit-","커밋하지 못했습니다"],["branch-","Git이 작업을 끝내지 못했습니다"],["job-","맡긴 일을 끝내지 못했습니다"],["login","로그인이 필요합니다"],["limited","요청이 잠시 제한되었습니다"],["unreachable","서비스에 연결하지 못했습니다"],["refused","서비스가 거부했습니다"],["not-saved","저장하지 못했습니다"],["not-readable","읽지 못했습니다"],["switch-","브랜치를 바꾸지 못했습니다"],["stash-partial","변경을 모두 되돌리지 못했습니다"],["stash-","Git이 작업을 끝내지 못했습니다"],
@@ -145,6 +155,6 @@ for (const code of blockedReasons.map(reason => "account-" + reason)) {
     steps[code] = accountsNext;
 }
 const environments: Next = {label:"실행 환경 열기",panel:"environments"};
-Object.assign(steps,{"runtime-missing":({tool}: Record<string,unknown>) => installNext(tool),"environment-not-ready":environments,
-    "replace-needed":environments,"restart-needed":{label:"서버 설정 열기",panel:"system"}} satisfies typeof steps);
+Object.assign(steps,{"runtime-missing":({tool}: Record<string,unknown>) => installNext(tool),"environment-not-ready":environments,"environment-running":environments,
+    "replace-needed":environments,"folder-missing":{label:"저장소 열기",panel:"repositories"},...Object.fromEntries(["engine-missing","engine-unavailable",...engineCauseCodes].map(code => [code,environments])),"restart-needed":{label:"서버 설정 열기",panel:"system"},login:{label:"연동 설정 열기",panel:"integrations"}} satisfies typeof steps);
 for (const code of ["account-limit","engine-unsupported","events-dropped","folder-not-shown","permission-denied","protocol","redirected","stash-partial","state-unreadable","time-limit","unknown-operation"]) useless.add(code);

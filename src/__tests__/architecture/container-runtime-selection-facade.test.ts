@@ -7,7 +7,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { SpawnSyncReturns } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nodeProviderFixturePreloadSource } from "../helpers/node-provider-fixture.js";
+import { dockerInfoAnswer } from "../helpers/docker-info.js";
 import { nativeRuntimeInvocationFixture, normalizeNativeRuntimeCall } from "../helpers/native-runtime-fixture.js";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 const { probe, capture } = vi.hoisted(() => ({ probe: vi.fn<(...args: unknown[]) => SpawnSyncReturns<string>>(), capture: vi.fn() }));
 vi.mock("child_process", async (importOriginal) => ({
@@ -44,7 +46,7 @@ describe("container runtime selection compatibility facade", () => {
             if (JSON.stringify(args) === JSON.stringify(versionArgs)) {
                 return response(0, command === "podman" ? "podman version 5.2.3" : "Docker version 27.1.1");
             }
-            return response(0, "false");
+            return response(0, (args as string[]).at(-1) === "{{json .}}" ? dockerInfoAnswer("Fixture Linux") : "false");
         });
         for (const key of Object.keys(process.env)) {
             if (/^(?:CCC_|VITEST|DOCKER_|CONTAINER_|XDG_)/.test(key)
@@ -92,9 +94,8 @@ describe("container runtime selection compatibility facade", () => {
         expect(first.version).toBe("27.1.1");
         expect(capture).toHaveBeenCalledExactlyOnceWith("docker");
         expect(calls()).toEqual([
+            ["docker", ["info", "--format", "{{json .}}"]],
             ["docker", versionArgs],
-            ["docker", ["info", "--format", "{{.OperatingSystem}}"]],
-            ["docker", ["info", "--format", "{{json .SecurityOptions}}"]],
         ]);
         runtime.setRuntimeOverride("docker");
         expect(runtime.getRuntimeInfo()).not.toBe(first);
@@ -161,15 +162,22 @@ describe("container runtime selection compatibility facade", () => {
     it.each([1, 127, null])("podman status %s falls back to docker only on exact zero success", status => {
         probe.mockReturnValueOnce(response(status));
         expect(runtime.runtimeCli()).toBe("docker");
-        expect(calls().slice(0, 3)).toEqual([
-            ["podman", versionArgs], ["docker", versionArgs], ["docker", versionArgs],
-        ]);
+        expect(calls()).toEqual([["podman", versionArgs], ["docker", versionArgs]]);
     });
 
     it("no available runtime fails after exactly the two ordered availability effects", () => {
-        probe.mockReturnValue(response(1));
+        probe.mockReturnValue({ ...response(null), error: Object.assign(new Error("spawnSync ENOENT"), { code: "ENOENT" }) });
         expect(() => runtime.getRuntimeInfo()).toThrow(new ContainerEngineUnavailableError(noRuntimeError));
         expect(calls()).toEqual([["podman", versionArgs], ["docker", versionArgs]]);
+    });
+
+    it("does not call a program missing that is installed and fails, or is slow", () => {
+        const missing = { ...response(null), error: Object.assign(new Error("spawnSync ENOENT"), { code: "ENOENT" }) };
+        for (const [answer, said] of [[{ ...response(139), stderr: "Segmentation fault\nmore" }, "Segmentation fault"],
+            [{ ...response(null), error: Object.assign(new Error("x"), { code: "ETIMEDOUT" }) }, "it did not answer within 5 seconds"]] as const) {
+            probe.mockReturnValueOnce(missing).mockReturnValueOnce(answer);
+            expect(() => runtime.getRuntimeInfo()).toThrow(`No container runtime found that runs. docker is installed but failed (${said}).`);
+        }
     });
 
     it("an availability exception propagates by identity without fallback or cached failure", () => {
@@ -190,7 +198,7 @@ type NativeCase = {
 const nativeCases: NativeCase[] = [
     { name: "podman preference", podmanStatus: 0, dockerStatus: 0, selected: "podman" },
     { name: "docker fallback", podmanStatus: 7, dockerStatus: 0, selected: "docker" },
-    { name: "neither available", podmanStatus: 7, dockerStatus: 9, error: noRuntimeError },
+    { name: "neither available", podmanStatus: 7, dockerStatus: 9, error: "No container runtime found that runs. docker is installed but failed (it ended with code 9). Check it with: docker --version. If that fails as well, install it again." },
     { name: "environment override", podmanStatus: 0, dockerStatus: 0, environment: "docker", selected: "docker" },
     { name: "environment override keeps unavailable runtime for host detection", podmanStatus: 0, dockerStatus: 7, environment: "docker", selected: "docker" },
     { name: "explicit override beats invalid environment under VITEST", podmanStatus: 0, dockerStatus: 0, environment: "invalid", explicit: "podman", selected: "podman", runner: {VITEST: "1"} },
@@ -234,7 +242,7 @@ if (args[0] === 'context') {
 if (args[0] === 'info') {
     process.stdout.write(args[2] === 'json'
         ? JSON.stringify({ host: { serviceIsRemote: false }, store: { graphRoot: ${JSON.stringify(join(root, "store"))}, runRoot: ${JSON.stringify(join(root, "run"))}, graphDriverName: 'overlay' } })
-        : args[2] === '{{.OperatingSystem}}' ? 'Ubuntu fixture\\n' : 'false\\n');
+        : args[2] === '{{json .}}' ? JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Ubuntu fixture', SecurityOptions: [] }) : 'false\\n');
     process.exit(0);
 }
 process.exit(91);
@@ -249,7 +257,7 @@ process.exit(91);
             const moduleUrl = new URL(artifact === "source" ? "../../container-runtime.ts" : "../../../dist/container-runtime.js", import.meta.url);
             const loader = createRequire(import.meta.url).resolve("tsx");
             const env: NodeJS.ProcessEnv = {
-                PATH: binDir, PATHEXT: ".EXE", HOME: home, USERPROFILE: home, TMPDIR: home, TEMP: home, TMP: home,
+                PATH: binDir, PATHEXT: ".EXE", ...trialHome(home), TMPDIR: home, TEMP: home, TMP: home,
                 ...scenario.runner,
             };
             for (const key of ["SystemRoot", "SYSTEMROOT", "WINDIR"]) {
@@ -284,15 +292,13 @@ try {
                 const selected = scenario.selected;
                 const prefix = selected === "docker"
                     ? ["--config", join(home, ".docker"), "--host", "unix:///fixture/engine.sock", "--tls=false", "--tlscacert=", "--tlscert=", "--tlskey="]
-                    : ["--remote=false", "--root", join(root, "store"), "--runroot", join(root, "run"), "--storage-driver", "overlay", "--transient-store=false"];
+                    : ["--remote=false", "--root", join(root, "store"), "--runroot", join(root, "run"), "--storage-driver", "overlay"];
                 expected.push([selected, selected === "docker"
                     ? ["--config", join(home, ".docker"), "context", "inspect", "--format", "{{json .}}"]
                     : ["info", "--format", "json"]]);
+                if (selected === "docker") expected.push([selected, [...prefix, "info", "--format", "{{json .}}"]]);
                 expected.push([selected, [...prefix, ...versionArgs]]);
-                if (selected === "docker") expected.push([selected, [...prefix, "info", "--format", "{{.OperatingSystem}}"]]);
-                if (process.platform === "linux") {
-                    expected.push([selected, [...prefix, "info", "--format", selected === "docker" ? "{{json .SecurityOptions}}" : "{{.Host.Security.Rootless}}"]]);
-                }
+                if (selected === "podman" && process.platform === "linux") expected.push([selected, [...prefix, "info", "--format", "{{.Host.Security.Rootless}}"]]);
                 expect(outcome.error).toBeUndefined();
                 expect(outcome.info?.runtime).toBe(selected);
                 const versionStatus = selected === "docker" ? scenario.dockerStatus : scenario.podmanStatus;

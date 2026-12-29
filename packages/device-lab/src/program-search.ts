@@ -16,9 +16,13 @@ export function withoutProgramSearch<T extends NodeJS.ProcessEnv>(env: T): T {
     return env;
 }
 
-/** The folders of PATH on Windows. Quoted ones may contain semicolons. One that is not absolute depends on the current folder and is left out. */
+/** What stands in PATH on Windows. Quoted folders may contain semicolons. */
+export function windowsPathEntries(path: string): string[] {
+    return [...path.matchAll(/(?:"([^"]*)"?|'([^']*)'?|([^;]+))(?:;|$)/g)].map(([,double,single,plain]) => (double ?? single ?? plain).trim());
+}
+/** The folders of PATH on Windows. One that is not absolute depends on the current folder and is left out. */
 export function windowsProgramFolders(path: string): string[] {
-    return [...path.matchAll(/(?:"([^"]*)"?|'([^']*)'?|([^;]+))(?:;|$)/g)].map(([,double,single,plain]) => (double ?? single ?? plain).trim())
+    return windowsPathEntries(path)
         .filter(folder => /^(?:[A-Za-z]:[\\/]|[\\/]{2})/.test(folder)).map(folder => win32.normalize(folder));
 }
 
@@ -55,9 +59,20 @@ export function refreshProgramFolders(): void {
     if (added.length) process.env.PATH = [present.replace(/;+$/,""),...added.map(folder => folder.includes(";") ? `"${folder}"` : folder)].filter(Boolean).join(";");
 }
 
+let macGit = false;
+/** macOS has a /usr/bin/git without Git behind it. To start it opens a window that offers Apple's tools, each time. */
+function isOnlyOffer(): boolean {
+    if (macGit || programFile("git") !== "/usr/bin/git") return false;
+    const {status,stdout} = spawnSync("/usr/bin/xcode-select",["-p"],{encoding:"utf8",stdio:["ignore","pipe","ignore"],timeout:5000});
+    macGit = status === 0 && isProgramFile(join(stdout.trim(),"usr","bin","git"));
+    return !macGit;
+}
+
 const found = new Map<string,string>();
-/** The file of a program for Windows, for a start in a folder of the user. Other systems look at PATH only and get the name back. */
+/** The file of a program for Windows, for a start in a folder of the user. Other systems look at PATH only and get the name back.
+ *  The start of a program that is not there fails with ENOENT. */
 export function hostProgram(name: string): string {
+    if (process.platform === "darwin" && name === "git" && isOnlyOffer()) return "/usr/bin/git-not-installed";
     if (process.platform !== "win32") return name;
     const path = process.env.PATH ?? "", key = name + "\0" + path, known = found.get(key);
     if (known !== undefined) return known;
@@ -70,8 +85,9 @@ export function hostProgram(name: string): string {
         found.set(key,file);
         return file;
     }
-    // Not remembered: it may be installed later. The start fails with ENOENT, as for any missing program.
-    return name;
+    // It may have been installed since. Not remembered, because it may be later.
+    refreshProgramFolders();
+    return process.env.PATH === path ? name : hostProgram(name);
 }
 
 /** Whether this file can be started. A folder of the same name can not, although it passes the test for "executable". */

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
+import { endUnlessHeld } from "../../server/adapters/jobs.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { startWork } from "../../server/presentation/start-work.js";
 import { taskImages } from "../adapters/images.js";
@@ -27,7 +28,7 @@ export const workText = ({id,title,steps}: Pick<Task,"id" | "title" | "steps">) 
 (The user gave you this task from their list in CCC. It is task ${id}, so add no new one: report on it with task_update, and set its steps if it has none. When it is done, give a result and evidence. If only the user can help, set it to blocked with the reason.)`;
 
 export const createTaskFeature: FeatureFactory = context => {
-    const {events,projects,sessions,report} = context, client = randomUUID();
+    const {events,projects,sessions,owner,report} = context;
     async function foldersOf(project: string, session: string) {
         const refs = (await sessions.list(project)).sessions.find(s => s.id === session)?.refs, own = projects.list(true).find(p => p.id === project)?.checkouts ?? [];
         if (!refs || !("cwdRef" in refs)) return [];
@@ -37,7 +38,9 @@ export const createTaskFeature: FeatureFactory = context => {
     const tasks = createTasks({store:taskStore,now:Date.now,id:randomUUID,
         look:project => lookAt(context,project).catch(error => { report(error); return undefined; }),
         images:{copy:async (project,session,file) => taskImages.copy(project,await foldersOf(project,session),file),keep:taskImages.keep},
-        begin:async (project,task,tool,request) => (await startWork(context,{project,title:task.title.slice(0,80),text:workText(task),tool,requestId:requestOf(request),client})).session,
+        begin:async (project,task,tool,request) => (await startWork(context,{project,title:task.title.slice(0,80),text:workText(task),tool,requestId:requestOf(request)})).session,
+        // One that the user has begun to type in belongs to them, and is not ended.
+        end:(project,id) => endUnlessHeld(owner,{project,id,client:randomUUID()}).then(() => undefined,report),
         changed:(project,{id,state,session}: Task) => { events.publish({type:"task.changed",project,...(session ? {session} : {}),data:{id,state}}); }});
     context.services.tasks = {
         tools:(server,project,session) => registerTaskTools(server,tasks,project,session),

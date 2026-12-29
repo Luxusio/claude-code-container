@@ -7,10 +7,11 @@ const { execFileSync } = require("node:child_process");
 const { chmodSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center, choose, chosen, section } = require("./web-support.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 sandbox(async t => {
     const work = t.folder("work"), root = t.folder("work/shop-api"), closed = t.folder("closed");
-    const env = {PATH:"/usr/bin:/bin",HOME:t.home,GIT_AUTHOR_NAME:"t",GIT_AUTHOR_EMAIL:"t@example.com",
+    const env = {PATH:"/usr/bin:/bin",...trialHome(t.home),GIT_AUTHOR_NAME:"t",GIT_AUTHOR_EMAIL:"t@example.com",
         GIT_COMMITTER_NAME:"t",GIT_COMMITTER_EMAIL:"t@example.com"};
     const git = (...args) => execFileSync("git",args,{cwd:root,encoding:"utf8",env});
     git("init","-qb","main");
@@ -139,7 +140,11 @@ sandbox(async t => {
     if (!(await connected()).some(p => p.checkouts[0].path === root)) { await server.api("projectOpen",{path:root}); await page.reload(); }
     const create = l(".thread-overview [data-action=new-session]");
 
-    await check("the start leads to a dialog at once",async () => {
+    await check("the start leads to the main conversation, and a new session to a dialog at once",async () => {
+        await l(".thread-main").waitFor();
+        await t.delay(300);
+        assert.equal(await dialogs(),0);
+        await create.click();
         await l("dialog").waitFor({timeout:1200});
         assert.equal(await l("dialog button[type=submit]").isDisabled(),true,"nothing to start yet");
         await l("dialog input[name=runtime]").first().waitFor({state:"attached"});

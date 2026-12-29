@@ -23,7 +23,7 @@ import {
     unlinkSync,
     writeFileSync,
 } from "fs";
-import { homedir } from "os";
+import { cccHome as checkedCccHome } from "@ccc/device-lab/providers/state/ccc-home.mjs";
 import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.js";
 import { dirname, join } from "path";
 import { DEFAULT_PROFILE_NAME as domainDefaultProfileName, normalizeProfile as normalizeProfileRequest } from "./home/domain/profile-request.js";
@@ -59,7 +59,7 @@ export const DEFAULT_PROFILE_MARKER = ".ccc-default-profile";
 const DEFAULT_PROFILE_ENTRIES = ["claude", "claude.json", "codex"];
 
 const layoutPaths = createHomeLayoutPaths({
-    homeDirectory: () => homedir(),
+    homeDirectory: () => dirname(checkedCccHome()),
     // Select the native callee before evaluating the core call's arguments.
     get joinHostPath() {
         return ((join: (...parts: string[]) => string) => (...parts: string[]) => join(...parts))(join);
@@ -121,8 +121,24 @@ export function cccHome(): string {
     return layoutPaths.cccHome();
 }
 
+/** The folders below it in which CCC itself makes places for work, and what is in each belongs to the user. Everything else there is CCC's own. */
+export const workFolders = {
+    loose:() => join(cccHome(),"sessions"),
+    projects:() => join(cccHome(),"projects"),
+    repositories:() => join(cccHome(),"repositories"),
+};
+
 export function profilesDir(): string {
     return layoutPaths.profilesDir();
+}
+
+/** What containers of a profile have of the tools other than Claude and Codex. No tool on this computer reads it. */
+export function ownToolsDir(profile = DEFAULT_PROFILE_NAME): string {
+    return join(cccHome(), "tools", profile);
+}
+/** The folder of such a tool as containers of this profile have it. */
+export function ownToolFolder(hostDir: string, profile?: string): string {
+    return join(ownToolsDir(profile), "home", hostDir);
 }
 
 export function defaultProfileDir(): string {
@@ -149,6 +165,9 @@ export function profileCodexDir(profile?: string): string {
 export function runDir(): string {
     return layoutPaths.runDir();
 }
+
+/** Everything about failures that the user got to see in one or two sentences. */
+export const failureLog = (): string => join(runDir(), "failures.log");
 
 export function locksDir(): string {
     return layoutPaths.locksDir();
@@ -288,7 +307,7 @@ export function migrateHomeLayout(options: HomeLayoutMigrationOptions): HomeLayo
         }
         return undefined;
     }
-    return createHomeLayoutMigration<{ path: string; dev: number; ino: number }>({
+    return createHomeLayoutMigration<{ path: string; dev: bigint; ino: bigint }>({
         homeExists: () => exists(home),
         readReportedConflicts: () => readReportedConflicts(home),
         defaultProfileExists: () => exists(join(home, "profiles", DEFAULT_PROFILE_NAME)),
@@ -310,12 +329,12 @@ export function migrateHomeLayout(options: HomeLayoutMigrationOptions): HomeLayo
         claimStartupSlot: (slot) => {
             const path = startupPath(slot);
             closeSync(openSync(path, "wx", 0o600));
-            const identity = lstatSync(path);
+            const identity = lstatSync(path, { bigint: true });
             return { path, dev: identity.dev, ino: identity.ino };
         },
         releaseStartupReceipt: (held) => {
             try {
-                const current = lstatSync(held.path);
+                const current = lstatSync(held.path, { bigint: true });
                 if (current.dev === held.dev && current.ino === held.ino) unlinkSync(held.path);
             } catch { /* Removed by its owner or another process; never remove a replacement. */ }
             return undefined;

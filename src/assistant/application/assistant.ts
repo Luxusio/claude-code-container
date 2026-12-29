@@ -33,15 +33,16 @@ interface Ports {
 }
 /** What the CLI is asked to do next. */
 export type Order = {op: "prompt"; ids: string[]; text: string; asUser: boolean} | {op: "stop"} | {op: "none"};
-/** `setup`: the CLI runs but does not answer CCC, because it asks something in its own terminal: to trust a folder or to sign in. */
+/** `setup`: the CLI runs but does not answer CCC, mostly because it asks something in its own terminal: to trust a folder or to sign in. */
 export interface Status { state: "off" | "starting" | "setup" | "idle" | "thinking"; doing?: Doing; session?: Place; turns: number; stopped: boolean; /** The entry of the conversation that waits for the user to go on or to try again. */ notice?: string }
 export type Doing = "looking" | "starting" | "writing" | "asking";
 export class AssistantError extends CccError {
     constructor(code: "invalid" | "not-found" | "limit" | "not-agreed" | "conflict", message: string) { super(code,message); this.name = "AssistantError"; }
 }
 
-/** How long a CLI takes to start, and how long it may be silent although it is linked. */
-const patience = 20000, silence = 45000;
+/** After which time without a word of a new CLI the user is sent to its terminal, and how long one may be silent although it is linked.
+ *  A first start always asks there whether the folder is trusted, so the user must not wait for long. */
+const patience = 8000, silence = 45000;
 const maximumWorking = 8, keptWorks = 200, maximumWaiting = 50;
 
 export function createAssistant(ports: Ports) {
@@ -50,6 +51,11 @@ export function createAssistant(ports: Ports) {
     let link: {session: string; heard: number; busy: boolean; doing?: Doing; /** The present turn: when it began, and what the user had asked for. */ since?: number; request?: string; /** Shown after its answer. */ offer?: () => void} | undefined;
     /** The last start came to nothing: the CLI did not open, or has not asked for anything yet. Another one would do the same, so only the user or a new server tries again. */
     let isUnproven = false;
+    /** The CLI whose conversation the last start went on with. If the new one ends before it asks for anything, a new one gets the conversation from CCC. */
+    let resumed: Place | undefined;
+    /** The CLI whose conversation the present one does not have. If the present one ends before it asks for anything, the fault lies elsewhere,
+     *  for example in the sign-in, and the next start goes on with that conversation after all. */
+    let left: Place | undefined;
     let opened = 0, opening: Promise<void> | undefined, following: Promise<void> | undefined, again = false, isTimed = false, wantsStop = false;
     const listeners = new Set<() => void>();
     const wake = () => { for (const l of [...listeners]) l(); };
@@ -74,7 +80,7 @@ export function createAssistant(ports: Ports) {
         return all.findIndex(e => e.id === note) < all.map(e => isOfUser(e) && isWaiting(e.id)).lastIndexOf(true);
     }
 
-    function ensure() {
+    function ensure(isAnew = false) {
         return opening ??= (async () => {
             const earlier = state.read().engine;
             // Heard a moment ago is not alive: only the terminal knows.
@@ -83,17 +89,21 @@ export function createAssistant(ports: Ports) {
             opened = now();
             link = undefined;
             changed();
-            const {place,continued} = await engine.open(earlier);
+            const {place,continued} = await engine.open(isAnew ? undefined : earlier);
             isUnproven = true;
+            left = isAnew ? resumed : undefined;
+            resumed = continued ? earlier : undefined;
             state.update(s => { s.engine = place; if (continued) delete s.fresh; else s.fresh = true; });
             // What the earlier CLI did not begin with goes to this one, except the words of the user: they may have been acted on.
             settle();
+            ports.later(Math.max(0,patience - (now() - opened)) + 100,changed);
             turned({type:"opened"});
             if (!continued && earlier) add({kind:"system",what:"fresh"});
             changed();
         })().catch(error => {
             opened = 0;
             isUnproven = true;
+            resumed = undefined;
             report(error);
             // Every start of the server tries again. The same failure is said once, not once for each try.
             const code = ports.codeOf(error), {notice} = state.read();
@@ -161,6 +171,7 @@ export function createAssistant(ports: Ports) {
         async next(session: string, busy: boolean, signal: AbortSignal) {
             const isNew = link?.session !== session || !linked(), own = link?.session === session ? link! : link = {session,heard:0,busy};
             isUnproven = false;
+            left = undefined;
             own.heard = now();
             own.busy = busy;
             // An idle CLI works on nothing, whatever this server or the one before believed. The order may not have reached it,
@@ -191,7 +202,10 @@ export function createAssistant(ports: Ports) {
         ended(answer: string, reason: string, entryOf: (part: string) => string = () => id()) {
             const once = (content: Parameters<typeof add>[0], own: string) => { if (!log.find(own)) add(content,own); };
             reached(handed().map(e => e.id),"read");
-            if (link?.since !== undefined) for (const {rule,name} of ports.made(link.session,link.since)) once({kind:"automation",rule,text:name},entryOf("automation " + rule));
+            // After a restart in the middle of the turn only the conversation knows since when: the words that it answers.
+            const {turn,engine:own} = state.read(), since = link?.since ?? (turn?.[0] === undefined ? undefined : log.find(turn[0])?.at);
+            if (since !== undefined && own) for (const {rule,name} of ports.made(own.session,since))
+                if (link?.since !== undefined || !log.entries().some(e => e.kind === "automation" && e.rule === rule && e.at >= since)) once({kind:"automation",rule,text:name},entryOf("automation " + rule));
             const hasFailed = reason === "error" || reason === "refusal";
             if (answer.trim()) {
                 const own = entryOf("answer");
@@ -219,12 +233,14 @@ export function createAssistant(ports: Ports) {
         if (own && await engine.runs(own) !== false || opening || link !== before || state.read().engine?.session !== own?.session) return;
         link = undefined;
         opened = 0;
+        if (left) { const earlier = left; left = undefined; state.update(s => { s.engine = earlier; delete s.fresh; }); }
         // One that ended under the eyes of this server would do it again with the next report. After a restart of the computer nothing is wrong with it.
         lose(!!before?.busy);
         changed();
         if (!wanted()) return;
         // It had worked, so a new one may take what waits. Otherwise the user hears that it does not.
         if (!isUnproven) void ensure();
+        else if (resumed) void ensure(true);
         else if (hasNoWord()) turned({type:"unopened",notice:add({kind:"system",what:"failed"}).id});
     }
     /** The works and what their sessions do. A session that was opened again has another ID, and its work goes on under that one. */

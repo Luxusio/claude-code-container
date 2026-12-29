@@ -4,11 +4,11 @@ import type { Next } from "../app/errors";
 import type { Ask } from "../../src/agent/application/asks.js";
 import { wakingWords } from "../../src/agent/domain/message.js";
 import type { ShownNow } from "../../src/talk/application/shown.js";
-import { finder, type TalkEntry } from "../../src/talk/domain/entry.js";
+import { finder, isUnanswered, saidIn, type TalkEntry } from "../../src/talk/domain/entry.js";
 
 export type { Said, TalkEntry };
 /** `entries` is missing if the page has them already. */
-export interface Answer { state: string; entries?: TalkEntry[]; more?: boolean; missed?: number; asks?: Ask[]; shown?: ShownNow[]; listens: boolean; busy: boolean; said: Said[]; entered: string[] }
+export interface Answer { state: string; entries?: TalkEntry[]; more?: boolean; missed?: number; asks?: (Ask & {/** CCC itself asks. */ own?: true})[]; shown?: ShownNow[]; listens: boolean; busy: boolean; said: Said[]; entered: string[] }
 type Step = TalkEntry & {kind: "step"};
 /** What the user sees as one thing. Steps in a row are one line, because what counts is the answer behind them. */
 export type Part = Exclude<TalkEntry,Step> | {kind: "note"; what: "woken"; id: string; at: number} | {kind: "steps"; id: string; at: number; steps: Step[]};
@@ -24,11 +24,19 @@ export function parts(entries: readonly TalkEntry[]): Part[] {
     return out;
 }
 
+/** Tools that run a line of a shell. Claude has one of its own for Windows. */
+export const commands = /^(Bash|PowerShell|shell|exec|exec_command|local_shell|write_stdin|wait)$/;
 const verbs: [RegExp,string][] = [[/^(Read|NotebookRead|view_image)$/,"파일 읽기"],[/^(Edit|Write|MultiEdit|NotebookEdit|apply_patch)$/,"파일 고치기"],
-    [/^(Bash|shell|exec|exec_command|local_shell|write_stdin|wait)$/,"명령 실행"],[/^(Grep|Glob|LS)$/,"찾아보기"],[/^(WebSearch|WebFetch|web_search)$/,"웹 찾아보기"],
-    [/^(Task|Agent|spawn_agent)$/,"일 나누기"],[/^(TodoWrite|TaskCreate|TaskUpdate|update_plan)$/,"할 일 정리"],[/^AskUserQuestion$/,"질문"],
-    [/thread_(list|read)$/,"스레드 보기"],[/thread_(start|message)$/,"스레드에 맡기기"],[/thread_done$/,"스레드 정리"],[/decision_(add|list)$/,"결정 사항"],[/task_(add|update|list)$/,"할 일 정리"],[/file_show$/,"파일 보여 주기"],[/folder_request$/,"폴더 요청"],[/(read_agent_inbox|report_agent_message)$/,"메시지 읽기"],[/^ToolSearch$/,"도구 찾기"]];
-export const verbOf = (tool: string) => verbs.find(([names]) => names.test(tool))?.[1] ?? tool.replace(/^mcp__/,"").replaceAll("__"," · ");
+    [commands,"명령 실행"],[/^(Grep|Glob|LS)$/,"찾아보기"],[/^(WebSearch|WebFetch|web_search)$/,"웹 찾아보기"],
+    [/^(Task|Agent|spawn_agent)$/,"일 나누기"],[/^(TodoWrite|TaskCreate|TaskUpdate|update_plan)$/,"할 일 정리"],[/^(AskUserQuestion|request_user_input)$/,"질문"],
+    [/^ToolSearch$/,"도구 찾기"],[/^EnterPlanMode$/,"계획 세우기"],[/^ExitPlanMode$/,"계획 보여 주기"],[/^Skill$/,"스킬 쓰기"]];
+const ownVerbs: [RegExp,string][] = [[/^thread_(list|read)$/,"스레드 보기"],[/^thread_(start|message)$/,"스레드에 맡기기"],[/^thread_done$/,"스레드 정리"],[/^decision_(add|list)$/,"결정 사항"],[/^task_(add|update|list)$/,"할 일 정리"],
+    [/^file_show$/,"파일 보여 주기"],[/^folder_request$/,"폴더 요청"],[/^(read_agent_inbox|report_agent_message)$/,"메시지 읽기"]];
+/** The name of a tool of CCC itself. Another server can have one that is called the same. */
+export const ownTool = (tool: string) => /^mcp__ccc_agent__(\w+)$/.exec(tool)?.[1];
+export const verbOf = (tool: string) => (ownTool(tool) === undefined ? verbs : ownVerbs).find(([names]) => names.test(ownTool(tool) ?? tool))?.[1] ?? tool.replace(/^mcp__/,"").replaceAll("__"," · ");
+/** What the agent does now. `last`: of the conversation. The number of a thread or task says nothing to the user. */
+export const doingNow = (last: TalkEntry | undefined) => last?.kind === "step" && last.state === "running" ? [verbOf(last.tool),/^[0-9a-f-]{36}$/.test(last.about) ? "" : last.about].filter(Boolean).join(" · ") : "생각하는 중";
 /** "파일 읽기 3 · 명령 실행 2", in the order in which each came first. */
 export function summary(steps: readonly Step[]) {
     const counts = new Map<string,number>();
@@ -37,18 +45,32 @@ export function summary(steps: readonly Step[]) {
 }
 
 /** A message that the user wrote here. `lost`: neither the server nor the conversation knows it any more. */
-export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** Where the user can do something about the failure. */ next?: Next }
+export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** Where the user can do something about the failure. */ next?: Next; /** A session was opened for it, so its CLI begins with it, unless the user says something else there first. */ opens?: true;
+    /** The one that the user had chosen for it, where a new session gets it. */ tool?: string;
+    /** The server has taken it. */ arrived?: true; /** The session that was opened for it, or goes on with it. */ session?: string;
+    /** An earlier page left it behind, so nobody waits for an answer to it any more. */ left?: true }
+/** Where the work of a session was cut off that was opened again at that time: before the first entry that came after it. */
+export function cutOff(entries: readonly TalkEntry[], opened: number) {
+    const i = entries.findIndex(e => e.at >= opened), before = i < 0 ? entries : entries.slice(0,i);
+    return isUnanswered(before) ? {next:entries[i]?.id} : undefined;
+}
+/** Whether nothing since `at` is missing: the part of the conversation that is known begins before it. */
+const reachesTo = ({entries = [],more}: Pick<Answer,"entries" | "more">, at: number) => !more || entries.some(e => e.at < at);
+/** The user said other words in a new session before the ones that it was opened for, for example while Codex asked whether it may trust the folder. Codex then never gets those. */
+export const beganOtherwise = (own: Own, {entries = [],more}: Pick<Answer,"entries" | "more">) =>
+    reachesTo({entries,more},own.at) && entries.some(e => saidIn(e) !== undefined && e.at >= own.at) && !finder(entries)(own.text,own.at);
 /** What still has to stand below the conversation: until its CLI has entered it, or longer if nobody can tell. */
-export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" | "entries">): (Own & {state: Reach | "sending" | "failed"})[] {
+export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" | "entries" | "more">): (Own & {state: Reach | "sending" | "failed"})[] {
     // The conversation can have it before its CLI says so.
     const has = finder(now.entries ?? []);
+    const begins = (at: number) => { const since = (now.entries ?? []).filter(e => e.at >= at); return since.length > 0 && (!reachesTo(now,at) || !since.some(e => saidIn(e) !== undefined)); };
     const mine = [...own], known = new Set(mine.map(o => o.id)), out: ReturnType<typeof pending> = [];
     // The others were written in another window.
     const all: Own[] = [...mine,...now.said.filter(s => !known.has(s.id)).map(({id,text,at}) => ({id,text,at,sent:true}))].sort((a,b) => a.at - b.at);
     for (const o of all) {
         const reach = now.said.find(s => s.id === o.id)?.reach;
         // One that waits or was refused is not in the conversation. An equal one is another message.
-        const isThere = !isApart(reach) && has(o.text,o.at);
+        const isThere = !isApart(reach) && (has(o.text,o.at) || !reach && o.opens && o.sent && begins(o.at));
         if (isThere || !reach && now.entered.includes(o.id)) continue;
         out.push({...o,state:reach ?? (o.failed !== undefined ? "failed" : o.sent ? "unsure" : "sending")});
     }

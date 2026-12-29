@@ -2,17 +2,19 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { appendFile, lstat, readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { isMountMarker } from "../../mount-marker.js";
+import { insteadOfGit } from "../../process/adapters/git-places.js";
 import { realPathAsync } from "../../real-path.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import type { FileChange, Layer, Operation, OperationKind, Row, Status } from "../domain/model.js";
+import type { FileChange, Followed, Layer, Operation, OperationKind, Row, Status } from "../domain/model.js";
 import { rowLimit } from "../domain/limits.js";
 import { conflicted, parseRaw, parseStatus2, parseTodo, type Entry } from "../domain/porcelain.js";
 import { surviving } from "./lock.js";
-import { clear, digest, fileState, isOwnDirectory } from "./files.js";
+import { clear, digest, fileState, isOwnDirectory, text as fileText } from "./files.js";
 import { maybe, read, text, type Source, type Trusted } from "./run.js";
 import { commandsOf, hooksOf } from "./hooks.js";
 import { unaskedPlace } from "./links.js";
-import { commandsId, commandsIn, notAllowed, settingsOf, submoduleCommands, submoduleNames, trust, viewOf, type Setting } from "./settings.js";
+import { commandsId, commandsIn, lastValue, notAllowed, settingsOf, submoduleCommands, submoduleNames, trust, viewOf, type Setting } from "./settings.js";
 
 export { digest, fileState } from "./files.js";
 
@@ -62,6 +64,8 @@ export const noRepository = (inside?: string) => new ServerError("not-a-reposito
 export async function openRepository(folder: string): Promise<Repository> {
     const cwd = await realPathAsync(folder), marker = await lstat(join(cwd,".git")).catch(() => undefined);
     if (!marker?.isFile() && !marker?.isDirectory()) throw noRepository(await repositoryAbove(cwd));
+    const away = insteadOfGit(cwd,{GIT_CEILING_DIRECTORIES:dirname(cwd)})?.away;
+    if (away) throw new ServerError("not-readable","이 저장소의 Git 파일이 다른 컴퓨터의 폴더를 가리켜서 열지 않았습니다. 터미널에서 이 항목을 고치거나 지운 뒤 다시 여세요: " + clear(away));
     const [paths,settings] = await Promise.all([
         read({cwd},["rev-parse","--path-format=absolute","--git-dir","--git-common-dir"],{codes:[0,128]}),
         settingsOf(cwd),
@@ -201,6 +205,36 @@ export async function operation(repo: Repository, branch: string): Promise<Opera
     return {kind:left.kind,branch,waiting:true,...(unsure ? {unsure} : {}),...(next ? {other:next,current:await commit(next)} : {})};
 }
 
+/** Whether somebody went back from this commit on purpose: the folder had it, and the repository recorded it already when the folder left it. */
+async function isTakenBack(repo: Repository, place: {cwd: string}, path: string, recorded: string) {
+    if (await maybe(place,["merge-base","--fork-point","HEAD",recorded]) !== recorded) return false;
+    const moves = fileText(await text(place,["rev-parse","--path-format=absolute","--git-path","logs/HEAD"]).then(name => name.trimEnd()),16 * 1024 * 1024);
+    const time = /> (\d+) [+-]\d{4}(\t.*)?$/.exec(moves.trimEnd())?.[1];
+    return time !== undefined && await maybe(repo,["rev-parse","--verify","--quiet",`HEAD@{${time}}:${path}`]) === recorded;
+}
+/** A folder with a commit of its own, or one that was taken back on purpose, is work of the user. */
+async function isBehind(repo: Repository, {path,entry}: Unseen) {
+    const place = {cwd:join(repo.cwd,path)}, recorded = entry.hashes[1], here = await maybe(place,["rev-parse","--verify","--quiet","HEAD"]);
+    if (!here) return false;
+    const {code} = await read(place,["merge-base","--is-ancestor",here,recorded],{codes:[0,1,128]});
+    // The folder does not have the recorded commit yet, so only the history of the repository tells whose commit it is at. That can be the one of another branch.
+    if (code === 128) return await text(repo,["log","--max-count=1","--format=%H","--ignore-submodules=dirty","--find-object=" + here,"--branches","HEAD","--",path],{timeout:5000}) !== "";
+    return code === 0 && !await isTakenBack(repo,place,path,recorded);
+}
+const submodulesLooked = 50;
+/** The submodules among these that wait for `git submodule update`, as after every Pull of an update. */
+async function waitingSubmodules(repo: Repository, rows: Unseen[]) {
+    const found = rows.filter(row => row.submodule && row.layer === "unstaged" && row.code === "M").slice(0,submodulesLooked);
+    const behind = await Promise.all(found.map(row => isBehind(repo,row).catch(() => false)));
+    return new Set(found.filter((_,i) => behind[i]).map(row => row.id));
+}
+/** Where the user has told Git to send a branch. An address in place of a name is nothing that the panel can show. */
+export function pushRemote({settings}: Repository, branch: string, names: string[]) {
+    const name = lastValue(settings,"branch." + branch + ".pushremote") ?? lastValue(settings,"remote.pushdefault");
+    return name !== undefined && names.includes(name) ? name : undefined;
+}
+export const remoteNames = async (repo: Repository) => (await text(repo,["remote"])).split("\n").filter(Boolean);
+
 /** Adds what identifies the present content of each row. */
 export const identify = (repo: Repository, rows: Unseen[]) => Promise.all(rows.map(async (row): Promise<Item> => {
     const {modes,hashes} = row.entry, file = row.layer === "staged" ? "" : await fileState(repo.cwd,row.path);
@@ -214,7 +248,22 @@ export async function staged(repo: Repository, head: string): Promise<FileChange
     return parseRaw(out.toString("utf8")).map(({code,path,from,modes,hashes}) => ({id:rowId("staged",path),seen:digest(code,from ?? "",...modes,...hashes,""),path,code,...(from ? {from} : {})}));
 }
 
-export async function snapshot(repo: Repository): Promise<Snapshot> {
+/** The mark that the user wants the work of a branch to go to one of another name. It is among the settings of the branch, so Git
+ *  renames and deletes it with the branch, and it only counts for what the branch followed then. */
+export const meantFor = (branch: string, {remote,merge}: Followed): [key: string, value: string] => ["branch." + branch + ".cccpush",remote + " " + merge];
+/** What a branch follows, as its own settings say. */
+export function followedBy({settings}: Repository, branch: string): Followed | undefined {
+    const [remote,merge] = ["remote","merge"].map(key => lastValue(settings,"branch." + branch + "." + key));
+    return remote && merge ? {remote,merge} : undefined;
+}
+function isMeant(repo: Repository, branch: string) {
+    const followed = followedBy(repo,branch);
+    if (!followed) return false;
+    const [key,value] = meantFor(branch,followed);
+    return lastValue(repo.settings,key) === value;
+}
+/** `again`: how often it may begin anew when the repository changes while it looks. */
+export async function snapshot(repo: Repository, again = 3): Promise<Snapshot> {
     const look = (renames: string) => read(repo,["status","--porcelain=v2","-z","--branch",renames,"--untracked-files=all","--ignore-submodules=dirty"],{limit:32 * 1024 * 1024});
     const [first,refs,config,index] = await Promise.all([
         look("--find-renames"),
@@ -224,7 +273,11 @@ export async function snapshot(repo: Repository): Promise<Snapshot> {
     ]);
     // Git takes a deleted file for the source of a similar one with a conflict, and then does not list it at all.
     const parse = ({out,truncated}: typeof first) => parseStatus2(out.toString("utf8"),truncated), found = parse(first);
-    const again = found.entries.some(entry => conflicted(entry.code)) ? await look("--no-renames") : undefined, raw = again ?? first, status = again ? parse(again) : found;
+    const plain = found.entries.some(entry => conflicted(entry.code)) ? await look("--no-renames") : undefined;
+    // Without renames the list is longer. If it is cut, the conflicts can be missing in it, and the first one tells more.
+    const raw = plain && !plain.truncated ? plain : first, status = raw === first ? found : parse(raw);
+    // Somebody has solved the last conflict in between. The rows would name a renamed file twice, and the stage would be the one from before.
+    if (again && raw !== first && !status.entries.some(entry => conflicted(entry.code))) return snapshot(repo,again - 1);
     const all: Unseen[] = [], rows: Unseen[] = [], listed: Partial<Record<Layer,number>> = {};
     let conflicts = 0, truncated = status.truncated;
     for (const entry of status.entries) {
@@ -234,19 +287,21 @@ export async function snapshot(repo: Repository): Promise<Snapshot> {
             all.push(row);
             if ((listed[layer] = (listed[layer] ?? 0) + 1) > rowLimit) truncated = true; else rows.push(row);
         };
-        if (code === "??") add("untracked","?");
+        // Not of the user, and gone in a moment.
+        if (code === "??") { if (!isMountMarker(path)) add("untracked","?"); }
         else if (conflicted(code)) { conflicts++; add("conflict","U"); }
         else {
             if (code[0] !== ".") add("staged",code[0],code[0] === "R" || code[0] === "C" ? from : undefined);
             if (code[1] !== ".") add("unstaged",code[1],code[1] === "R" || code[1] === "C" ? from : undefined);
         }
     }
-    const changes = await identify(repo,rows), running = surviving(repo.commonDir)?.cwd === repo.cwd, {untrusted} = repo;
+    const waiting = await waitingSubmodules(repo,rows), sent = status.branch ? pushRemote(repo,status.branch,await remoteNames(repo)) : undefined;
+    const changes = (await identify(repo,rows)).map(row => waiting.has(row.id) ? {...row,behind:true} : row), running = surviving(repo.commonDir)?.cwd === repo.cwd, {untrusted} = repo;
     const active = await operation(repo,status.branch);
     const refsHash = digest(refs.out,config,status.head,status.branch);
-    return {repository:repo.name,common:repo.common,branch:status.branch,detached:status.detached,head:status.head,index,upstream:status.upstream,ahead:status.ahead,behind:status.behind,
+    return {repository:repo.name,common:repo.common,branch:status.branch,detached:status.detached,head:status.head,index,upstream:status.upstream,...(isMeant(repo,status.branch) ? {meant:true} : {}),ahead:status.ahead,behind:status.behind,...(sent ? {pushRemote:sent} : {}),
         changes,all,unlisted:status.unlisted,unlistedNew:status.unlistedNew,conflicts,truncated,operation:active,...(running ? {running} : {}),...(untrusted ? {untrusted} : {}),refs:refsHash,
-        stamp:digest(refsHash,index,raw.out,JSON.stringify([active,running,untrusted]),...changes.map(c => c.seen))};
+        stamp:digest(refsHash,index,raw.out,JSON.stringify([active,running,untrusted,sent,...waiting]),...changes.map(c => c.seen))};
 }
 export const publicStatus = ({changes,all:_all,unlistedNew:_unlistedNew,...rest}: Snapshot): Status => ({...rest,changes:changes.map(({entry:_entry,...row}) => row)});
 
@@ -260,6 +315,9 @@ export async function requireCommit(repo: Repository, name: string) {
     if (!sha) throw new ServerError("missing","커밋이나 브랜치가 더 이상 없습니다. 현재 상태를 다시 확인하세요.");
     return sha;
 }
+/** A clone of only the newest commits (`--depth`). Git takes the oldest of them for first commits, with every file as their own. */
+export const isShallow = (repo: Repository) => existsSync(join(repo.commonDir,"shallow"));
+export const isCutOff = (repo: Repository, sha: string) => isShallow(repo) && fileText(join(repo.commonDir,"shallow"),16 * 1024 * 1024).split("\n").includes(sha);
 export const isAncestor = async (repo: Repository, older: string, newer: string) =>
     (await read(repo,["merge-base","--is-ancestor",older,newer],{codes:[0,1]})).code === 0;
 /** Known to be on a remote, as of the last fetch or push. */

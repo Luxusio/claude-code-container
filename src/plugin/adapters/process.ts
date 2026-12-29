@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { Socket } from "node:net";
 import { fileURLToPath } from "node:url";
+import { withoutLocalProxy } from "../../local-connections.js";
 import { endTree } from "../../process-tree.js";
 import { PluginError, type Described, type SettingDefinition } from "../domain/index.js";
 import type { Stored } from "../ports/index.js";
@@ -46,14 +47,26 @@ export interface ProcessOptions {
     /** Reported once, also for a process that never became ready. */
     exited(reason: {code: string; message: string}): void;
 }
+/** Node.js uses a proxy of the environment only when told to, and then does not even start with an address that it cannot read. */
+function nodeReadsProxy(env: Record<string,string>) {
+    const addresses = Object.entries(env).filter(([name,value]) => value && /^https?_proxy$/i.test(name)).map(([,value]) => value);
+    return addresses.length > 0 && addresses.every(address => {
+        try {
+            const {protocol,username,password,pathname,search,hash} = new URL(address);
+            decodeURIComponent(username + password);
+            return (protocol === "http:" || protocol === "https:") && pathname === "/" && !search && !hash;
+        } catch { return false; }
+    });
+}
 /** The user's keys and CCC's own variables stay out. Network settings are needed to reach company services.
  *  Windows names the search path `Path`. Beside another `PATH` only one of the two would count, so it has one name everywhere. */
 export function environment(): Record<string,string> {
     const keep = /^(PATH|HOME|USER|LOGNAME|LANG|LC_\w+|TZ|TMPDIR|TEMP|TMP|USERPROFILE|APPDATA|LOCALAPPDATA|SystemRoot|ComSpec|PATHEXT|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|https?_proxy|no_proxy|all_proxy)$/i;
     const kept = Object.entries(process.env).filter((entry): entry is [string,string] => keep.test(entry[0]) && entry[1] !== undefined)
         .map(([key,value]) => [key.toUpperCase() === "PATH" ? "PATH" : key,value]);
+    const env = withoutLocalProxy(Object.fromEntries(kept) as Record<string,string>);
     // Python would write what it compiled next to the code. The copy would no longer be what the user installed.
-    return {...Object.fromEntries(kept) as Record<string,string>,PYTHONDONTWRITEBYTECODE:"1"};
+    return {...env,...(nodeReadsProxy(env) ? {NODE_USE_ENV_PROXY:"1"} : {}),PYTHONDONTWRITEBYTECODE:"1"};
 }
 
 /** It named the error itself. What it printed before that explains the error. */

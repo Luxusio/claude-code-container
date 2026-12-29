@@ -17,7 +17,7 @@ import { controls, isControl } from "../domain/control.js";
 import { answered, isEmpty, looked, nothingBefore, unasked, type Before } from "../domain/first-look.js";
 import { tooOften } from "../domain/frequency.js";
 import { AutomationError, canonical, type Json, type JsonObject } from "../domain/json.js";
-import { activeVersion, allSteps, type Catalog, type Definition, type Rule, type TriggerInfo, opensWork } from "../domain/rule.js";
+import { activeVersion, allSteps, countsFrom, type Catalog, type Definition, type Rule, type TriggerInfo, opensWork } from "../domain/rule.js";
 import { isUntouched, status, subject, trackedIssue, type Run, type Target } from "../domain/run.js";
 import { dueNow, nextDue, schedule } from "../domain/schedule.js";
 import type { Schema } from "../domain/schema.js";
@@ -148,7 +148,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         archived() { const all = allProjects(); return all && new Set(all.filter(p => p.archived).map(p => p.id)); }});
     const engine = createEngine({runs,code,operation,invalid,now,uuid:stableUuid,report,aborter,settings,limit:rules.limit,breathe:() => new Promise(setImmediate),
         raise(run,{id,key,...notice}) {
-            try { services.inbox?.raise({key,...notice,...(run.project ? {project:run.project} : {}),source:{feature:"automation",id}}); return true; } catch (error) { report(error); return false; }
+            try { services.inbox?.raise({key,...notice,...(run.project ? {project:run.project} : {}),source:{feature:"automation",id},about:{run:run.id}}); return true; } catch (error) { report(error); return false; }
         },
         close(key) { try { services.inbox?.close(key); } catch (error) { report(error); } },
         changed(run) {
@@ -166,9 +166,9 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     const overtaken = (rule: string) => waitingRuns(rule).filter(r => r.event.type === "schedule" && isUntouched(r));
     /** Tells that a rule missed something. False if the Inbox could not store it. */
     function tellAbout(rule: Rule, what: "full" | "dropped" | "trigger", text: string) {
-        const place = rule.project ? {project:rule.project} : {}, source = {feature:"automation",id:rule.id + "|" + what};
+        const place = rule.project ? {project:rule.project} : {}, source = {feature:"automation",id:rule.id + "|" + what}, about = {automation:rule.id};
         try {
-            services.inbox?.raise({key:"automation:" + what + ":" + rule.id,kind:"failed",title:rule.name,...place,source,text});
+            services.inbox?.raise({key:"automation:" + what + ":" + rule.id,kind:"failed",title:rule.name,...place,source,about,text});
             return true;
         } catch (error) {
             report(error);
@@ -182,17 +182,21 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     }
     /** Turns off a rule that suddenly starts far more often than usual, before it spends the usage of the user. True if it did. */
     function calmed(rule: Rule) {
-        const often = tooOften(runs.list().filter(r => r.rule === rule.id && r.event.type !== "manual" && !r.backlog).map(r => r.createdAt),now(),rule.on ?? 0);
+        const often = tooOften(runs.list().filter(r => r.rule === rule.id && r.event.type !== "manual" && !r.backlog).map(r => r.createdAt),now(),countsFrom(rule,rule.on ?? 0));
         if (!often) return false;
         const why = `한 시간에 ${often.count}번 시작해 멈췄습니다. ` + (often.usual ? `그전에는 많아도 한 시간에 ${often.usual}번이었습니다. ` : "")
             + "이미 시작한 실행은 계속하고, 꺼져 있는 동안 온 이벤트로는 시작하지 않습니다. 이만큼 실행하는 것이 맞으면 다시 켜세요.";
         rules.stop(rule.id,why);
-        services.inbox?.raise({key:"automation:often:" + rule.id,kind:"failed",title:rule.name,...(rule.project ? {project:rule.project} : {}),source:{feature:"automation",id:rule.id + "|often"},text:why});
+        services.inbox?.raise({key:"automation:often:" + rule.id,kind:"failed",title:rule.name,...(rule.project ? {project:rule.project} : {}),source:{feature:"automation",id:rule.id + "|often"},about:{automation:rule.id},text:why});
         publishRules();
         return true;
     }
     /** The trigger does not offer this event again, so the user has to know. */
     const tooLarge = (rule: Rule, more = "", at = moment()) => tellAbout(rule,"dropped",`${at}에 ${maxEvent / 1024}KB보다 큰 이벤트를 받지 못했습니다. 이 이벤트로는 실행하지 않습니다.${more}`);
+    /** Whether the rule heard this event before that time. A memory that cannot be read must not hold up the event: its ID keeps a run from starting twice. */
+    function heardBefore(rule: string, event: string, time: number) {
+        try { return pastEvents.read(rule).some(e => e.id === event && e.at < time); } catch (error) { report(error); return false; }
+    }
     function begin(event: Incoming, chainOf: () => string[] = () => [], only?: string, off = false, backlog = false) {
         const text = JSON.stringify(event.data ?? {});
         if (!event.id || event.id.length > 500) throw new AutomationError("invalid","이벤트 ID가 없거나 너무 깁니다.");
@@ -256,10 +260,12 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         if (feeding) return;
         feeding = true;
         try {
-            for (let next = reported.shift(); next; next = reported.shift()) {
+            while (reported.length) {
+                // Also before the first one: the dates of a whole report tell whether the clock is right.
+                await new Promise(setImmediate);
+                const next = reported.shift()!;
                 // One event that cannot be taken must not keep the others from starting.
                 try { next.take(); } catch (error) { postpone(next,error); }
-                await new Promise(setImmediate);
             }
         } finally { feeding = false; }
     }
@@ -298,7 +304,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     function askBefore(rule: Rule, {asked}: Before) {
         try {
             if (!asked.length) services.inbox?.close(beforeKey(rule.id));
-            else services.inbox?.raise({key:beforeKey(rule.id),kind:"question",title:rule.name,...(rule.project ? {project:rule.project} : {}),source:{feature:"automation",id:rule.id + "|before"},
+            else services.inbox?.raise({key:beforeKey(rule.id),kind:"question",title:rule.name,...(rule.project ? {project:rule.project} : {}),source:{feature:"automation",id:rule.id + "|before"},about:{automation:rule.id},
                 text:`이미 있던 ${asked[0].startsWith("issue.") ? "이슈" : "이벤트"} ${asked.length}개도 시작할까요? 답할 때까지 시작하지 않습니다. 새로 오는 것은 그대로 시작합니다.`,
                 choices:[{id:"all",label:"모두 시작"},{id:"new",label:"새로 오는 것만"}]});
             unheard.delete(rule.id);
@@ -348,7 +354,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             const values = valuesFor(trigger,given.settings);
             // The settings of the plugin changed since the user turned the rule on.
             if (values.secret && values.sent.some(s => s.kept) && rules.unread(rule,active).some(r => r.sent)) values.problems.push(unconfirmed);
-            const key = JSON.stringify([rule.active,trigger.plugin.revision ?? trigger.plugin.version,values]);
+            const key = JSON.stringify([rule.active,rule.on,trigger.plugin.revision ?? trigger.plugin.version,values]);
             wanted.set(rule.id,{key,rule,trigger,type:given.type,values});
         }
         for (const [id,{key,abort}] of watchers) if (wanted.get(id)?.key !== key) {
@@ -371,9 +377,14 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     function begins(id: string, {key,rule,trigger,type,values}: Watched) {
         if (values.problems.length) return troubled(rule,values.problems[0],0);
         const abort = new AbortController(), {signal} = abort;
-        const current = () => !signal.aborted && !stopped;
+        const current = () => !signal.aborted && !stopped, start = canonical(rule.versions.find(v => v.version === rule.active)!.definition.trigger as unknown as Json);
+        /** The rule, as long as it has been on with this start. Its trigger may begin again meanwhile, and does not report the same twice. */
+        const meant = () => {
+            const now = stopped ? undefined : rules.list().find(r => r.id === id), active = now && activeVersion(now);
+            return now?.enabled && now.on === rule.on && !rules.resting(now) && active && canonical(active.definition.trigger as unknown as Json) === start ? now : undefined;
+        };
         watchers.set(id,{key,abort});
-        let heard = false;
+        let heard = false, newest = 0;
         /** When it last looked at everything. What it reports later was not there then. */
         let complete: number | undefined;
         /** What the first look finds. A trigger that tells its state has looked once when it says that all is well. One of an installed plugin never says it. */
@@ -387,11 +398,15 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             trigger.watch(values.values,event => {
                 const incoming = {id:type + ":" + event.id,type,data:event.data as Json};
                 const there = first !== undefined, since = complete;
+                if (event.at !== undefined) newest = Math.max(newest,event.at);
                 if (first && event.at === undefined) { first.push(incoming); return; }
                 later(failed => {
                     // What was there before the user turned the rule on is not new.
-                    const from = current() ? rules.list().find(r => r.id === id) : undefined;
-                    if (!from || event.at !== undefined && event.at < (from.on ?? from.since)) return;
+                    const from = meant();
+                    if (!from || event.at !== undefined && rules.isOld(from,event.at,newest)) return;
+                    // It was heard before the user changed the rule, and did not start it then. A rule that is on goes on being on with a new version.
+                    const changed = Math.max(from.since,activeVersion(from)!.at);
+                    if (trigger.plugin.revision && event.at !== undefined && event.at < changed && heardBefore(id,incoming.id,changed)) return;
                     const {asked,declined} = beforeOf(id);
                     if (!asked.includes(incoming.id) && !declined.includes(incoming.id)) offer(rule,incoming,{there,backlog:false,since},failed);
                 });
@@ -438,8 +453,9 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         for (const rule of rules.list()) {
             const trigger = activeVersion(rule)?.definition.trigger;
             if (!rule.enabled || trigger?.type !== "schedule" || rules.resting(rule)) continue;
+            const from = countsFrom(rule,rule.since);
             try {
-                const found = dueNow(schedule(trigger.settings),rule.since,now(),zoned);
+                const found = dueNow(schedule(trigger.settings),from,now(),zoned);
                 const key = found && rule.active + ":" + found.due;
                 if (!found || handled.get(rule.id) === key) continue;
                 // The due time is the event ID. After a restart the same time finds the run it already has.
@@ -447,7 +463,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 handled.set(rule.id,key!);
             } catch (error) {
                 if ((error as {code?: string}).code !== "busy") { report(error); continue; }
-                handled.set(rule.id,rule.active + ":" + dueNow(schedule(trigger.settings),rule.since,now(),zoned)?.due);
+                handled.set(rule.id,rule.active + ":" + dueNow(schedule(trigger.settings),from,now(),zoned)?.due);
             }
         }
     }
@@ -562,7 +578,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         if (!places) return;
         // Nobody noted what happened while no rule followed a folder.
         for (const id of states.keys()) if (!places.some(f => f.checkout === id)) states.delete(id);
-        if (!places.length || now() - lookedAt < gitEvery) return;
+        if (!places.length || Math.abs(now() - lookedAt) < gitEvery) return;
         looking = true;
         await lookAt(places);
         looking = false; lookedAt = now();
@@ -604,14 +620,16 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     }
 
     const hookAddress = (rule: string, origin = context.origin()) => origin + "/hooks/automation/" + rule, movedKey = (rule: string) => "automation:webhook:" + rule;
+    /** Whether senders that know this address still reach CCC. */
+    const reaches = (told: string) => told === context.origin() || context.origins?.().includes(told) === true;
     /** The server keeps its port. When another program took it, senders would fail without a word. */
     function addresses() {
         for (const rule of rules.list()) if (hasSecret(rule.id)) try {
             const told = toldOrigin(rule.id);
             if (!told) tellOrigin(rule.id,context.origin());
-            else if (told === context.origin()) services.inbox?.close(movedKey(rule.id));
+            else if (reaches(told)) services.inbox?.close(movedKey(rule.id));
             else if (rule.enabled && activeVersion(rule)?.definition.trigger.type === "webhook") services.inbox?.raise({key:movedKey(rule.id),kind:"failed",title:rule.name,...(rule.project ? {project:rule.project} : {}),
-                source:{feature:"automation",id:rule.id + "|address"},text:"이전 포트를 쓸 수 없어 Webhook 주소가 바뀌었습니다. 보내는 쪽의 주소를 바꾸세요: " + hookAddress(rule.id)});
+                source:{feature:"automation",id:rule.id + "|address"},about:{automation:rule.id},text:"이전 포트를 쓸 수 없어 Webhook 주소가 바뀌었습니다. 보내는 쪽의 주소를 바꾸세요: " + hookAddress(rule.id)});
         } catch (error) { report(error); }
     }
     let timer: NodeJS.Timeout | undefined, unsubscribe: (() => void)[] = [], failure = "";
@@ -642,8 +660,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             if (watchers.delete(id)) watch();
         }
         for (const trouble of troubles.values()) tell(trouble);
-        if (refusedAt !== undefined && now() - refusedAt >= starts) watch();
-        if (unsure && now() - sessionsAt >= gitEvery) void missedSessions().catch(report);
+        if (refusedAt !== undefined && Math.abs(now() - refusedAt) >= starts) watch();
+        if (unsure && Math.abs(now() - sessionsAt) >= gitEvery) void missedSessions().catch(report);
         void engine.tick();
         const running = new Set(open.read().map(s => s.id));
         runs.trim(r => Object.values(r.activities).some(a => running.has(String((a.output as {session?: unknown} | null | undefined)?.session))));
@@ -712,7 +730,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         webhook: {
             address(rule: string) {
                 const told = hasSecret(rule) ? toldOrigin(rule) : undefined;
-                return {url:hookAddress(rule),ready:hasSecret(rule),...(told && told !== context.origin() ? {before:hookAddress(rule,told)} : {})};
+                return {url:hookAddress(rule),ready:hasSecret(rule),...(told && !reaches(told) ? {before:hookAddress(rule,told)} : {})};
             },
             renew(rule: string) { const secret = renewSecret(rule,context.origin()); services.inbox?.close(movedKey(rule)); return {url:hookAddress(rule),secret}; },
             /** The user gave the sender the new address. */
@@ -730,6 +748,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 const rule = rules.list().find(r => r.id === path);
                 if (!rule?.enabled || activeVersion(rule)?.definition.trigger.type !== "webhook") return {status:409,body:{code:"disabled"}};
                 if (rules.resting(rule)) return {status:409,body:{code:"archived"}};
+                // GitHub sends this once for a new webhook, to see whether somebody answers.
+                if (headers["x-github-event"] === "ping") return {status:200,body:{}};
                 let data: Json;
                 try { data = body.length ? JSON.parse(body.toString("utf8")) as Json : {}; } catch { return {status:400,body:{code:"invalid"}}; }
                 try { return {status:202,body:begin({id:"webhook:" + sender.delivery,type:"webhook",data},undefined,path)}; }

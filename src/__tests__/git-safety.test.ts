@@ -294,6 +294,28 @@ it("finds conflict markers anywhere in a large file", async () => {
     box.put("big",lines.join("\n") + "\n<<<<<< six\nx <<<<<<< inside\n"); expect((await f.preview({kind:"resolve",file:row.id,choice:"file"})).confirm).toBeUndefined();
 });
 
+it.each(["is looked at","asks","sends"])("ends a push on request while it %s", async when => {
+    let quiet = when !== "sends";
+    const held: Socket[] = [], server = createServer(from => {
+        held.push(from); from.on("error",() => {});
+        if (quiet) return;
+        // The first connection asks, and only the one that sends gets no answer.
+        const child = spawn("git",["daemon","--inetd","--export-all","--enable=receive-pack","--base-path=" + box.home]);
+        from.pipe(child.stdin); child.stdout.pipe(from); child.stdin.on("error",() => {});
+    }).listen(0,"127.0.0.1"); await new Promise(r => server.once("listening",r));
+    try {
+        const there = join(box.home,"there"); save("a","1\n"); box.git("clone","-q","--bare",box.root,there); box.git("remote","add","origin",`git://127.0.0.1:${(server.address() as AddressInfo).port}/there`); save("a","2\n");
+        const request = {kind:"push",remote:"origin",target:"main"} as const, seen = quiet ? {} : (await f.preview(request)).ids, before = held.length, id = randomUUID();
+        const pushing = (when === "is looked at" ? f.api("gitPreview",{request,requestId:id}) : f.run(request,seen,id)).then(() => ({code:"done"}),(e: {code: string}) => e);
+        if (!quiet) { await expect.poll(() => held.length).toBe(before + 1); quiet = true; }
+        await expect.poll(() => held.length,{timeout:20000}).toBe(before + (when === "sends" ? 2 : 1));
+        expect(await f.api("gitCancel",{requestId:id})).toEqual({stopped:true});
+        const from = performance.now(), {code} = await pushing;
+        expect([code,performance.now() - from < 5000]).toEqual([when === "sends" ? "unconfirmed" : "cancelled",true]);
+        expect(box.git("rev-parse","HEAD~")).toBe(execFileSync("git",["rev-parse","main"],{cwd:there,encoding:"utf8"}).trim());
+    } finally { for (const s of held) s.destroy(); server.close(); }
+});
+
 it("does not let a silent remote hold up local work, and stops it on request", async () => {
     const sockets: Socket[] = [], server = createServer(s => { s.on("error",() => {}); sockets.push(s); }).listen(0,"127.0.0.1"); await new Promise(r => server.once("listening",r));
     try {
@@ -308,6 +330,8 @@ it("does not let a silent remote hold up local work, and stops it on request", a
             return change(box.root,["commit","-q","--allow-empty","-m","x"],{idle:1500,closed:closed({commonDir:join(box.root,".git"),gitDir:join(box.root,".git")},({path}) => new Error(path))});
         };
         expect(await run("sleep 20")).toMatchObject({timedOut:true}); expect(await run("for i in 1 2 3 4 5; do printf \"$i%%\\r\"; sleep 0.6; done; echo end")).toMatchObject({code:0,timedOut:false,output:"end"});
+        // Tools write their colors into a file too, on Windows nearly all of them.
+        expect(await run("printf '\\033[31merror\\033[39m \\033[0;1mprice.js\\033[0m\\n'; exit 1")).toMatchObject({code:1,output:"error price.js"});
     } finally { server.close(); for (const s of sockets) s.destroy(); }
 });
 
@@ -340,6 +364,18 @@ exec "${real}" "$@"
     chmodSync(join(bin,"git"),0o755);
     process.env.PATH = bin + delimiter + path;
 }
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("says that a commit changed nothing where nobody may write", async () => {
+    save("a","1\n");
+    box.put("a","2\n"); box.git("add","a");
+    const before = box.git("rev-parse","HEAD"), request: Request = {kind:"commit",message:"two"}, {ids} = await f.preview(request), id = randomUUID();
+    chmodSync(join(box.root,".git"),0o555);
+    try {
+        const error = await f.run(request,ids,id).catch(error => error as Error & {code: string});
+        expect([(error as {code?: string}).code,String(error)]).toEqual(["disk",expect.stringMatching(/바뀐 것은 없습니다\. .*권한을 확인/)]);
+    } finally { chmodSync(join(box.root,".git"),0o755); }
+    expect([box.git("rev-parse","HEAD"),box.git("diff","--cached","--name-only")]).toEqual([before,"a"]);
+    expect(await f.run(request,ids,randomUUID())).toMatchObject({state:"done"});
+});
 it.each(["log","rev-parse"])("does not call a commit failed because Git gave no answer after it (%s)", async question => {
     const start = save("a","1\n");
     box.put("a","2\n");
@@ -392,4 +428,25 @@ it.skipIf(process.platform === "win32")("does not write through a folder that be
     save("d/f","base\n"); box.git("switch","-qc","side"); save("d/f","side\n"); box.git("switch","-q","main"); save("d/f","main\n"); await f.go({kind:"merge",source:"refs/heads/side",mode:"ff"});
     const away = join(box.home,"away"); renameSync(join(box.root,"d"),away); symlinkSync(away,join(box.root,"d")); const before = readFileSync(join(away,"f"),"utf8");
     await expect(settle()).rejects.toMatchObject({code:expect.any(String)}); expect(readFileSync(join(away,"f"),"utf8")).toBe(before);
+});
+
+it("does not go to a commit whose file would take the place of a folder with newly staged files", async () => {
+    save("d/a","1\n"); save("k","1\n"); box.git("switch","-qc","other"); box.git("rm","-rq","d"); const tip = save("d","file\n"); box.git("switch","-q","main");
+    const all = [{kind:"switch",branch:"refs/heads/other"},{kind:"branch-create",name:"new",from:tip,switch:true},{kind:"merge",source:"refs/heads/other",mode:"ff"}] as const;
+    box.put("d/new","only here\n"); box.git("add","d/new"); box.git("mv","k","d/k");
+    for (const request of all) await expect(f.go(request),request.kind).rejects.toMatchObject({code:"staged",message:expect.stringContaining("d/k, d/new")});
+    expect([box.get("d/new"),box.get("d/k")]).toEqual(["only here\n","1\n"]);
+    box.git("reset","-q","--hard"); box.put("e/new","1\n"); box.git("add","e/new");
+    expect((await f.go(all[0])).state).toBe("done"); expect([box.get("d"),box.get("e/new")]).toEqual(["file\n","1\n"]);
+});
+
+it("names the commits that aborting a rebase takes away, without the copies of those that come back", async () => {
+    save("f","base\n"); box.git("switch","-qc","side"); save("one","1\n"); save("f","side\n"); const before = box.git("rev-parse","HEAD");
+    box.git("switch","-q","main"); save("f","main\n"); box.git("switch","-q","side");
+    expect((await f.go({kind:"rebase",onto:"refs/heads/main"})).state).toBe("conflict");
+    expect((await f.preview({kind:"abort"})).facts).toMatchObject({lost:[],commitCount:0});
+    save("f","both\n","solved"); save("more","1\n","made in between");
+    const {facts} = await f.preview({kind:"abort"});
+    expect([facts.lost?.map(commit => commit.subject),facts.commitCount]).toEqual([["made in between","solved"],2]);
+    await f.go({kind:"abort"}); expect(box.git("rev-parse","HEAD")).toBe(before);
 });

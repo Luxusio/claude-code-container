@@ -3,7 +3,8 @@
 import {createInterface} from "readline";
 import {homedir} from "os";
 import {join} from "path";
-import {normalizeProfile, profileClaudeDir, profileClaudeJsonFile, profileCodexDir} from "./home-layout.js";
+import {cccHome, normalizeProfile, profileClaudeDir, profileClaudeJsonFile, profileCodexDir} from "./home-layout.js";
+import {withoutLocalProxy} from "./local-connections.js";
 import {writeOwnedNativeEnvFile} from "./session/adapters/session-env-file.js";
 import {planForwardedEnvironment, type ForwardedEnvPlan} from "./tooling/application/environment-forwarding.js";
 
@@ -14,7 +15,7 @@ export type {ForwardedEnvPlan} from "./tooling/application/environment-forwardin
 export const CLI_VERSION: string = "__CLI_VERSION__";
 
 // === Shared Constants ===
-export const DATA_DIR = join(homedir(), ".ccc");
+export const DATA_DIR = cccHome();
 export const CLIPBOARD_FILES_CONTAINER_DIR = "/run/ccc/clipboard-files";
 
 function useMountedCredentialPaths(): boolean {
@@ -72,7 +73,8 @@ export function collectForwardedEnv(
     env: NodeJS.ProcessEnv,
     options: { byteLimit?: number } = {},
 ): ForwardedEnvPlan {
-    return planForwardedEnvironment(env, estimateEnvEntryBytes, options);
+    // The container is Linux, whatever this computer is.
+    return planForwardedEnvironment(withoutLocalProxy(env, false), estimateEnvEntryBytes, options);
 }
 
 /**
@@ -92,6 +94,11 @@ export async function prompt(question: string, lowercase: boolean = false): Prom
     const rl = createInterface({input: process.stdin, output: process.stdout.isTTY ? process.stdout : process.stderr});
     return new Promise((resolve) => {
         rl.on("close", () => resolve(undefined));
+        // While a question is open, Ctrl+C arrives as a key and not as a signal. It ends the command all the same.
+        rl.on("SIGINT", () => {
+            rl.close();
+            if (!process.emit("SIGINT", "SIGINT")) process.exit(130);
+        });
         rl.question(question, (answer) => {
             const result = answer.trim();
             resolve(lowercase ? result.toLowerCase() : result);

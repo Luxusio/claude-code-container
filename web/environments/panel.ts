@@ -6,12 +6,13 @@ import type { Project } from "../app/store";
 import { createIntent } from "../app/change";
 import { RequestError, type App, type Panel, type PanelModule, type Scope, type ServerEvent } from "../app/contract";
 import { explain } from "../app/errors";
+import { folderName } from "../app/dom";
 import { createReading, type Reader } from "../app/reading";
 import { button, details, dot, field, form, h, iconButton, notice, section, select, setButton, setOptions, toggle, type Option, type Tone } from "../ui";
 import { containerActions, containerStates, containerStatus, type ContainerWork } from "./parts/container";
 import { confirmEnd, named, type Consent, type Container, type Ending, type Review } from "./end";
 import { repairable, repairLabel, repairs } from "./repair";
-import { explainCode } from "./words";
+import { explainCode, whyFailed } from "./words";
 
 /** What the user chose. Without `profile` nobody picked one. */
 type List = Answers["environmentList"];
@@ -203,7 +204,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         pickers.hidden = !projects.length;
         update(pickProject,[projects.map(p => [p.id,p.name]),project],() => setOptions(pickProject,projects.map(p => ({value:p.id,label:p.name})),project));
         folderField.hidden = folders.length < 2;
-        update(pickCheckout,[folders,checkout],() => setOptions(pickCheckout,folders.map(c => ({value:c.id,label:c.path})),checkout ?? folders[0]?.id));
+        // A path cut at its end would name every working copy the same.
+        const names = folders.map(c => folderName(c.path)), labelOf = (path: string) => names.filter(name => name === folderName(path)).length > 1 ? path : folderName(path);
+        update(pickCheckout,[folders,checkout],() => setOptions(pickCheckout,folders.map(c => ({value:c.id,label:labelOf(c.path)})),checkout ?? folders[0]?.id));
         const profiles = (offered?.profiles ?? []).map(name => ({name})), shown = shownProfile() ?? "default";
         if (offered) update(pickProfile,[profiles,shown],() => setProfiles(pickProfile,profiles,shown));
         profileField.hidden = !offered || only(offered,shown);
@@ -225,13 +228,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             update(list,own,() => list.replaceChildren(...own.map(([text,tone]) => h("li",{},dot(tone),h("span",{},text)))));
         more.hidden = !state || trouble;
         update(notes,[state?.mise,folders.length > 1,!!state],() => notes.replaceChildren(...state ? further(state,folders.length > 1) : []));
-        prepare.hidden = !(now?.state === "none" || now?.state === "stopped" && !now.outdated && !differs(state!));
+        prepare.hidden = !(now?.state === "none" || (now?.empty || now?.state === "stopped") && !refused(state!));
         access.hidden = !state;
         const openedNow = state?.folders ?? [];
         update(opened,[openedNow,target(),now?.state === "running"],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(openedFolder)] : []));
         const choice = docker.querySelector("input")!;
         if (state && choice.getAttribute("aria-busy") !== "true") { choice.checked = state.newSocket; choice.disabled = state.socketAlways; }
-        keep.hidden = !(now?.state === "running" && !now.kept);
+        keep.hidden = !(now?.state === "running" && !now.kept && !now.empty);
         stop.hidden = now?.state !== "running";
         replace.hidden = !now?.id;
         const work = running(), blocked = work ? "컨테이너 " + containerActions[work.action] + " 작업이 끝난 뒤 누를 수 있습니다." : "";
@@ -247,19 +250,25 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function problems(): HTMLElement[] {
         const found: HTMLElement[] = [], state = states.value(), operation = state?.operation, now = state?.container;
         // The state of the container says that it has to be replaced, and the button stands there.
-        const told = operation?.code === "replace-needed" && (now?.outdated || state && differs(state));
+        const told = operation?.code === "replace-needed" && state && refused(state);
         if (operation && !told && (operation.state === "failed" || operation.state === "unconfirmed")) {
-            const about = explainCode(operation.code ?? "prepare-failed"), again = operation.code === "replace-needed" && now?.id;
+            const about = explainCode(operation.code ?? "prepare-failed");
+            const next = operation.code === "replace-needed" && now?.id ? {label:"교체 내용 확인",run:() => ask("replace")}
+                : operation.code === "container-restart" && now?.state === "running" ? {label:"컨테이너 중지",run:() => ask("stop")} : undefined;
             const ended = about.kind === "unsure" ? about : {...about,title:"지난 " + containerActions[operation.action] + " 작업을 끝내지 못했습니다"};
-            const said = notice(ended,{check:load,...(again ? {next:{label:"교체 내용 확인",run:() => ask("replace")}} : {})});
+            const said = notice(ended,{check:load,...(next ? {next} : {})});
+            const why = whyFailed(operation);
+            if (why) said.append(h("p",{},why));
             // What Docker or CCC said, for whoever wants to look for the cause.
-            if (operation.message) said.append(details("자세히",[h("p",{class:"ui-quiet"},operation.message)]));
+            else if (operation.message) said.append(details("자세히",[h("p",{class:"ui-quiet"},operation.message)]));
             found.push(said);
         }
         if (now?.state === "unverified") found.push(notice({kind:"state",title:"컨테이너를 확인하지 못했습니다",
             text:"같은 이름의 컨테이너가 있지만 이 프로젝트의 것인지 확인하지 못했습니다. CCC는 이 컨테이너를 바꾸지 않습니다."}));
         return found;
     }
+    /** It controls Docker although the user does not allow it. Everything else is used as it is. */
+    const refused = ({container:{socket},newSocket}: State) => socket === true && !newSocket;
     /** The container was made with the other choice about Docker. */
     const differs = ({container:{id,socket},newSocket}: State) => id !== undefined && socket !== undefined && socket !== newSocket;
     function told(state: State): [text: string, tone: Tone, calm?: true][] {
@@ -267,8 +276,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const after = now.kept === undefined ? "세션이 모두 끝난 뒤에도 계속 실행될지 확인하지 못했습니다."
             : now.kept ? "세션이 모두 끝나도 계속 실행됩니다. 필요 없으면 직접 중지하세요." : "CCC 세션이 모두 끝나면 함께 중지됩니다.";
         if (now.state === "running") found.push(["실행 중인 세션 " + sessions.length + "개",sessions.length ? "good" : "off"],[after,"off"]);
-        if (now.outdated) found.push([now.state === "running" ? "더 새로운 이미지가 있습니다. 지금 세션은 계속 쓸 수 있습니다. 새 이미지는 교체해야 적용됩니다."
-            : "이미지가 오래됐습니다. 시작하려면 교체하세요.","wait"]);
+        if (now.empty) found.push(["지금 프로젝트 폴더가 컨테이너에 연결되어 있지 않습니다. 준비를 누르면 연결합니다.","wait"]);
+        if (now.outdated) found.push(["더 새로운 이미지가 있습니다. 지금 컨테이너도 그대로 쓸 수 있습니다. 새 이미지는 교체해야 적용됩니다.","off"]);
         if (now.socket) found.push(["지금 컨테이너는 이 컴퓨터의 Docker 전체를 제어할 수 있습니다."
             + (newSocket ? "" : " 끄려면 교체하세요. 그 전에는 새 세션을 시작하지 않습니다."),"wait"]);
         else if (differs(state)) found.push(["지금 컨테이너에서는 아직 Docker를 쓸 수 없습니다. 교체하면 쓸 수 있습니다.","wait"]);
@@ -278,7 +287,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function further({mise}: State, several: boolean): HTMLElement[] {
         const tools = mise ? [h("p",{class:"ui-quiet"},"도구 버전 파일 " + mise + "이 있습니다. 준비할 때 이 파일을 신뢰하거나 실행하지 않습니다."),
             details("이 파일의 도구를 쓰려면",[h("div",{class:"env-more"},
-                h("p",{},"내용을 확인한 뒤 Shell 세션에서 mise trust와 mise install을 실행하세요. 웹의 Claude, Codex, Antigravity 세션은 신뢰하기 전에는 이 파일을 무시합니다."),
+                h("p",{},"내용을 확인한 뒤 터미널 세션에서 mise trust와 mise install을 실행하세요. 웹의 Claude, Codex, Antigravity 세션은 신뢰하기 전에는 이 파일을 무시합니다."),
                 h("p",{},"터미널에서 직접 실행한 ccc는 이 파일을 신뢰하고 도구를 설치합니다."))])]
             : [h("p",{class:"ui-quiet"},"mise.toml이 없습니다. 이미지에 있는 도구를 사용합니다.")];
         return several ? [...tools,details("컨테이너는 폴더 하나만 연결합니다",[h("div",{class:"env-more"},
@@ -288,8 +297,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function drawLeft(left: Left[]) {
         update(remains,left,() => {
             const held = remains.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
-            remains.replaceChildren(...left.length ? [section("연결이 끊긴 폴더의 컨테이너",[h("div",{class:"env-body"},...left.map(leftRow))],
-            {hint:"폴더의 연결을 해제했거나 폴더가 이동 또는 삭제됐지만 컨테이너는 계속 실행 중이거나 실행 중일 수 있습니다."})] : []);
+            remains.replaceChildren(...left.length ? [section("목록에 없는 폴더의 컨테이너",[h("div",{class:"env-body"},...left.map(leftRow))],
+            {hint:"폴더의 연결을 해제했거나, 폴더가 이동 또는 삭제됐거나, 프로젝트를 보관했지만 컨테이너는 계속 실행 중이거나 실행 중일 수 있습니다."})] : []);
             if (held) (remains.querySelector<HTMLElement>(`[data-key="${CSS.escape(held)}"]`) ?? status.text).focus({preventScroll:true});
         });
     }

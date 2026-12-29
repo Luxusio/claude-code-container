@@ -27,9 +27,11 @@ afterEach(() => {
     rmSync(home,{recursive:true,force:true});
 });
 async function server(folder = "/nowhere") {
-    const starts: {requestId: string; prompt: {text: string}}[] = [];
+    const starts: {requestId: string; prompt: {text: string}}[] = [], ended: object[] = [];
     const sessions: Listed[] = [], services: FeatureContext["services"] = {}, events = createEvents(Date.now,e => { throw e; }), report = vi.fn();
     let readable = true;
+    /** What happens elsewhere while a new session starts. */
+    const meanwhile: {act?: () => Promise<unknown>} = {};
     const host = coordinator(() => () => {},20000,undefined,{tasks:{tools:(server,session) => services.tasks!.tools(server,project,session),
         briefing:(session,first) => services.tasks!.briefing(project,session,first)}});
     hosts.push(host);
@@ -37,16 +39,18 @@ async function server(folder = "/nowhere") {
     await once(host.server,"listening");
     const url = "http://127.0.0.1:" + (host.server.address() as {port: number}).port;
     const feature = createTaskFeature({events,services,report,projects:{list:() => [{id:project,checkouts:[{id:"c1",path:folder}]}]},agents:() => [{project,registry:host.registry}],
+        owner:{call:async (method: string, input: object) => { ended.push({method,...input}); return {}; }},
         sessions:{list:async () => { if (!readable) throw new Error("no owner"); return {sessions}; },
             start:async (request: typeof starts[number]) => {
                 starts.push(request);
+                await meanwhile.act?.();
                 const id = "given-" + request.requestId;
                 if (!sessions.some(s => s.id === id)) sessions.push({id,state:"running"});
                 return {id};
             }}} as unknown as FeatureContext);
     const call = async <T>(name: string, input: object) => { const a = feature.actions![name]; return await a.run(a.input.parse(input) as never) as T; };
     const post = async (key: string, path: string, body: object) => (await fetch(url + path,{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify(body)})).json();
-    return {host,sessions,starts,report,events,call,unreadable() { readable = false; },
+    return {host,sessions,starts,ended,meanwhile,report,events,call,unreadable() { readable = false; },
         list:async () => (await call<{tasks: Row[]}>("taskList",{project})).tasks,
         async agent(provider: "claude" | "codex" = "claude", parent?: string) {
             const {id,key} = host.open(provider);
@@ -223,7 +227,9 @@ it("gives a task to the tool the user usually works with", async () => {
 
 it("offers a task that was opened again to a new session, once the earlier one has ended", () => {
     const at = (state: "todo" | "doing", session?: string) => ({shown:{state},session});
-    expect([mayGive(at("todo"),false),mayGive(at("todo","s1"),false),mayGive(at("todo","s1"),true),mayGive(at("doing","s1"),false)]).toEqual([true,true,false,false]);
+    expect([mayGive(at("todo"),false),mayGive(at("todo","s1"),false),mayGive(at("todo","s1"),true),mayGive(at("doing","s1"),false),
+        mayGive({shown:{state:"attention",why:"ended"},session:"s1"},false),mayGive({shown:{state:"attention",why:"blocked"},session:"s1"},false),
+        mayGive({shown:{state:"attention",why:"blocked"},session:"s1"},true)]).toEqual([true,true,false,false,true,true,false]);
 });
 
 it("gives a task to one session, however often it is pressed, and to another one after that has ended", async () => {
@@ -242,6 +248,23 @@ it("gives a task to one session, however often it is pressed, and to another one
     expect((await give(now.revision)).task.session).not.toBe(first.task.session);
 });
 
+it("keeps what the user or another session did with a task while its new session was starting", async () => {
+    const s = await server(), other = await s.agent();
+    for (const act of [(t: Row) => s.call("taskChange",{project,id:t.id,revision:t.revision,state:"done"}),
+        (t: Row) => other.use("task_update",{id:t.id,revision:t.revision,state:"doing"})]) {
+        const {task} = await s.call<{task: Row}>("taskAdd",{project,title:"정리",requestId:randomUUID()});
+        s.meanwhile.act = () => act(task);
+        await expect(s.call("taskGive",{project,id:task.id,revision:task.revision})).rejects.toMatchObject({code:"changed"});
+        delete s.meanwhile.act;
+        // The new one would report on it as well, and so open it again.
+        const {requestId} = s.starts.at(-1)!;
+        expect(s.ended.splice(0)).toEqual([{method:"claim",project,id:"given-" + requestId,client:expect.any(String),open:[]},{method:"stop",project,id:"given-" + requestId,client:expect.any(String)}]);
+        const now = (await s.list()).find(t => t.id === task.id)!;
+        expect(now.session?.startsWith("given-") ?? false).toBe(false);
+        expect(now.state).not.toBe("todo");
+    }
+});
+
 it("keeps the reason of a task that waits while something else of it changes", async () => {
     const s = await server(), a = await s.agent(), {id} = await a.use("task_add",{title:"배포",steps:["준비"]});
     await a.use("task_update",{id,revision:1,state:"blocked",reason:"암호가 필요합니다"});
@@ -253,7 +276,7 @@ it("keeps the reason of a task that waits while something else of it changes", a
 it("keeps a picture that is being copied while other pictures are cleaned up", async () => {
     let stored: Task[] = [], arrive: () => void = () => undefined, files = new Set<string>(), count = 0;
     const tasks = createTasks({store:() => ({read:() => structuredClone(stored),update:change => { const next = structuredClone(stored), result = change(next); stored = next; return result; }}),
-        look:async () => undefined,now:() => 1,id:randomUUID,changed() {},begin:async () => "",
+        look:async () => undefined,now:() => 1,id:randomUUID,changed() {},begin:async () => "",end:async () => {},
         images:{copy:async (_p,_s,file) => { files.add(file); if (file === "slow") await new Promise<void>(done => { arrive = done; }); return file; },keep(_p,used) { count++; files = new Set([...files].filter(f => used.has(f))); }}});
     const by = {kind:"agent",session:"s"} as const, one = await tasks.add(project,by,{title:"하나"}), two = await tasks.add(project,by,{title:"둘"});
     const picture = (file: string) => [{type:"images" as const,images:[{file}]}], shown = await tasks.show(project,"s",one.id,one.revision,picture("old"));

@@ -127,7 +127,7 @@ await sandbox(async ({serve,home}) => {
 
         // A shell says what it cannot do, and can still have children.
         await page.evaluate(scope => window.panel.setScope(scope),{project,session:shell.id});
-        await shows("Shell에는 메시지를 받을 통로가 없습니다.");
+        await shows("터미널에는 메시지를 받을 통로가 없습니다.");
         await shows("스스로 다른 세션을 만들 수 없습니다.");
         assert(!await box.isVisible());
         if (process.argv[2]) await page.screenshot({path:join(process.argv[2],"messages-panel-shell.png"),fullPage:true});

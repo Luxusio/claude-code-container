@@ -7,6 +7,7 @@ import { createReading } from "../app/reading";
 import type { Session } from "../app/store";
 import { badge, button, checkbox, empty, h, input, select, setButton, setOptions, textarea, timeText,
     type Child, type Tone, details } from "../ui";
+import { unsendable } from "../ui/atoms/input";
 import { helperWords, sessionWords } from "../../src/agent/domain/index.js";
 import { isJob, runtimes, sessionState, toolName as nameOf } from "../sessions/parts/state";
 import "../ui/molecules/layout.css";
@@ -46,31 +47,36 @@ const stateBadge = (s: Session) => { const {label,tone} = sessionState(s); retur
 const quiet = (text: string) => h("p",{class:"ui-quiet"},text);
 const options = (names: Record<string,string>) => Object.entries(names).map(([value,label]) => ({value,label}));
 
+interface Choice { runtime: string; mode: string; environment?: string }
+
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
-    let scope = first, visible = false;
+    /** `scope`: the page of a project shows its main conversation, so the messages there are those of that session. */
+    let given = first, scope = first, visible = false;
     const {store} = page();
     /** Unsent text of every session. The fields themselves are never drawn again, so an open composition is safe. */
-    const drafts = createDrafts<{message: string; task: string; permit?: Permit}>({
+    const drafts = createDrafts<{message: string; task: string; permit?: Permit; /** With what the user started the child, whose answer never came. */ choice?: Choice}>({
         fresh:() => ({message:"",task:""}),
         written:d => !!(d.message.trim() || d.task.trim() || d.permit),
-        join:(a,b) => ({message:joinTexts(a.message,b.message),task:joinTexts(a.task,b.task),permit:a.permit ?? b.permit}),
+        join:(a,b) => ({message:joinTexts(a.message,b.message),task:joinTexts(a.task,b.task),permit:a.permit ?? b.permit,choice:b.choice ?? a.choice}),
         moved:(_,to) => { if (to === key()) restore(); },
+        kept:{name:"messages",out:d => d.message.trim() || d.task.trim() ? {message:d.message,task:d.task,choice:d.task.trim() ? d.choice : undefined} : undefined,unkept:d => !!d.permit,
+            in(value) { const {message = "",task = "",choice} = (value ?? {}) as Partial<{message: string; task: string; choice: Choice}>; return {message,task,choice}; }},
     });
     /** A repeated attempt with the same content is the same request. */
-    const wishes = createIntents();
+    const wishes = createIntents("messages");
     /** The last question about each result that is shown. An answer to an earlier one does not count. */
     const asked = new Map<string,object>();
     const results = new Map<string,string>(), working = new Set<string>();
     const key = () => scope.session ?? "";
     const draft = () => drafts.of(key()), edited = () => !!drafts.known(key())?.permit;
 
-    const channel = quiet(""), message = textarea({label:"보낼 메시지",max:8192,placeholder:"이 세션에 보낼 메시지",
-        oninput(value) { draft().message = value; enable(); }});
+    const channel = quiet(""), message = textarea({label:"보낼 메시지",placeholder:"이 세션에 보낼 메시지",
+        oninput(value) { draft().message = value; drafts.save(); enable(); }});
     const send = button("보내기",() => { void sendMessage(); },{kind:"main"});
     const compose = h("div",{class:"msgs-list"},message,h("div",{class:"ui-actions"},send));
     const messages = h("div",{class:"msgs-list"}), children = h("div",{class:"msgs-list"}), helpers = h("div",{class:"msgs-list"}),
         links = h("div",{class:"msgs-list"});
-    const task = textarea({label:"자식 세션이 할 일",max:8192,placeholder:"자식 세션이 할 일",oninput(value) { draft().task = value; enable(); }});
+    const task = textarea({label:"자식 세션이 할 일",placeholder:"자식 세션이 할 일",oninput(value) { draft().task = value; drafts.save(); enable(); }});
     const runtime = select(agents.map(value => ({value,label:runtimes[value]})),{label:"도구",onchange:enable});
     const mode = select([{value:"job",label:"한 번 실행"},{value:"terminal",label:"대화형 터미널"}],{label:"방식",onchange:enable});
     const place = select([{value:"",label:"부모와 같은 곳"},...options(places)],{label:"실행 위치"});
@@ -107,7 +113,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
 
     /** What is below `problem`: nothing while the first answer is on its way. */
     let below: HTMLElement | undefined;
-    const noSession = empty("세션을 선택하세요.");
+    const noSession = empty("세션을 선택하세요."), noTalk = empty("아직 열린 대화가 없습니다. 말을 걸면 여기에 메시지와 권한이 나옵니다.");
     function showBelow(next: HTMLElement | undefined) {
         if (next === below) return;
         below = next;
@@ -144,14 +150,15 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const known = drafts.known(key());
         message.value = known?.message ?? "";
         task.value = known?.task ?? "";
+        if (known?.choice) [runtime.value,mode.value,place.value] = [known.choice.runtime,known.choice.mode,known.choice.environment ?? ""];
         if (known?.permit) showPermit(known.permit);
     }
     function enable() {
         const busy = working.has(key()), interactive = mode.value === "terminal" && runtime.value === "antigravity";
         const once = interactive ? "Antigravity는 한 번 실행만 할 수 있습니다." : "", numbers = depth.control.checkValidity() && count.control.checkValidity();
         setText(startNote,once);
-        setButton(send,{busy,blocked:message.value.trim() ? "" : "보낼 메시지를 입력하세요."});
-        setButton(start,{busy,blocked:once || (task.value.trim() ? "" : "자식 세션이 할 일을 입력하세요.")});
+        setButton(send,{busy,blocked:unsendable(message.value,8192,"보낼 메시지를 입력하세요.")});
+        setButton(start,{busy,blocked:once || unsendable(task.value,8192,"자식 세션이 할 일을 입력하세요.")});
         setButton(connect,{busy,blocked:peer.value ? "" : "연결할 세션을 고르세요."});
         setButton(save,{busy,blocked:!edited() ? "바꾼 권한이 없습니다." : numbers ? "" : "단계는 0~3, 개수는 0~8로 입력하세요."});
     }
@@ -171,7 +178,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function draw() {
         const view = conversation.value(), self = view && store.session(scope.project,key());
         // Before the first answer `problem` says what happens. A session that was removed has nothing to say.
-        if (!view || !self) return showBelow(!scope.session || view !== undefined ? noSession : undefined);
+        if (!view || !self) return showBelow(!scope.session ? given.project && !given.session ? noTalk : noSession : view !== undefined ? noSession : undefined);
         // Each of the two answers may be the newer one. Nothing reaches a program that has ended.
         const receives = (known: Known, listed: Session) => known.receives && sessionState(listed).life === "running";
         const s = {...view.session,receives:receives(view.session,self)}, tool = self.refs.runtime;
@@ -184,7 +191,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             : !s.receives ? sessionState(self).label + ". 메시지를 받을 수 없습니다."
             : "입력 중인 글은 건드리지 않습니다. 다음에 입력을 보내거나 세션이 메시지함을 읽을 때 전달됩니다." + (s.queued ? " 지금 " + s.queued + "개가 기다립니다." : ""));
         compose.hidden = !s.receives;
-        const name = (id: string) => id === "operator" ? "나" : id === "main-agent" ? "메인 에이전트" : id === s.id ? "이 세션" : store.session(scope.project,id)?.title ?? distantName(id) ?? "제거된 세션";
+        const name = (id: string) => id === "operator" ? "나" : id === "main-agent" ? "메인 에이전트" : id === "ccc" ? "CCC" : id === s.id ? "이 세션" : store.session(scope.project,id)?.title ?? distantName(id) ?? "제거된 세션";
         const bodyOf = (m: Message) => !ended(m) ? m.text : store.session(scope.project,m.from)?.agent?.phase === "unknown"
             ? "CCC가 결과를 확인할 수 없다고 알렸습니다." : "CCC가 작업이 끝났다고 알렸습니다.";
         const why = ({state,reason = ""}: Message) => state === "unconfirmed" ? "도구가 가져갔지만 읽었는지 알 수 없습니다. " + (unsure[reason] ?? "")
@@ -246,6 +253,18 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         enable();
     }
     const reading = createReading(app);
+    reading.reader<string,{session?: string}>({
+        place:problem,
+        of:() => given.session ? undefined : given.project,
+        read:async (project,signal) => ({session:(await app.request<{main?: {session?: string}}>("threadRead",{project},signal)).main?.session}),
+        events:["thread.changed","session.started","session.ended"],
+        about:e => !e.project || e.project === given.project,
+        draw(value) {
+            scope = given.session ? given : {...given,session:value?.session};
+            reading.moved();
+            draw();
+        },
+    });
     /** Null: the session was removed. */
     const conversation = reading.reader<{project: string; session: string},View | null>({
         place:problem,
@@ -290,7 +309,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** Removes what was sent, unless the user went on writing. */
     function sent(id: string, field: "message" | "task", text: string) {
         const d = drafts.known(id);
-        if (d?.[field] === text) d[field] = "";
+        if (field === "task" && d) d.choice = undefined;
+        if (d?.[field] === text) { d[field] = ""; drafts.save(); }
         const element = field === "message" ? message : task;
         if (id === key() && element.value === text) element.value = "";
         enable();
@@ -298,14 +318,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function sendMessage() {
         const text = message.value, id = key();
         await act("메시지","보냈습니다.",async (send,target) => {
-            await wishes("message" + id).run(text,requestId => send("messageSend",{...target,text,requestId}));
+            await wishes("message " + id).run(text,requestId => send("messageSend",{...target,text,requestId}));
             sent(id,"message",text);
         });
     }
     async function startChild() {
         const text = task.value, id = key(), choice = {runtime:runtime.value,mode:mode.value,...(place.value ? {environment:place.value} : {})};
+        drafts.of(id).choice = choice;
+        drafts.save();
         await act("작업 위임","시작했습니다.",async (send,target) => {
-            await wishes("task" + id).run([text,choice],requestId => send("delegateStart",{...target,...choice,task:text,requestId}));
+            await wishes("task " + id).run([text,choice],requestId => send("delegateStart",{...target,...choice,task:text,requestId}));
             sent(id,"task",text);
         });
     }
@@ -325,7 +347,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             await act("작업 " + child.listed.title,"취소했습니다.",(send,{project}) => send("delegateCancel",{project,session:child.id}));
     }
     async function permit() {
-        const own = draft(), meant = own.permit;
+        const own = drafts.hold(key()), meant = own().permit;
         const create: Create = {enabled:boxOf(allowed).checked,depth:Number(depth.control.value),children:Number(count.control.value),
             runtimes:chosen(tools),environments:chosen(spots)};
         const view = conversation.value();
@@ -339,7 +361,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (!saved) return;
         if (saved.value.reduced && !saved.told) app.say(lessSaved);
         // What was changed meanwhile is not saved.
-        if (own.permit === meant) own.permit = undefined;
+        if (own().permit === meant) own().permit = undefined;
         if (id === key()) draw();
     }
     const unwatch = [
@@ -356,7 +378,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             // The list may have changed meanwhile, also if the next answer is the same.
             if (next) draw();
         },
-        setScope(next) { scope = next; },
+        setScope(next) {
+            const same = next.project === given.project && !next.session && !given.session;
+            given = next;
+            if (!same) scope = next;
+        },
         dirty:() => drafts.written(),
         dispose() {
             visible = false;

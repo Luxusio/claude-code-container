@@ -40,9 +40,9 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         const runtime = target.runtime ?? "", environment = target.environment ?? "";
         const where = Object.entries(places).map(([value,label]) => ({value,label}));
         return h("div",{class:"ig-grid"},
-            field("CLI",select([...none,...clis],{value:runtime,onchange:put("runtime")})).root,
+            field("AI 도구",select([...none,...clis],{value:runtime,onchange:put("runtime")})).root,
             field("실행 위치",select([...none,...where],{value:environment,onchange:put("environment")}),
-                {hint:"이 컴퓨터에서 실행하면 CCC가 격리하지 않습니다. CLI가 내 파일과 로그인을 그대로 사용합니다."}).root,
+                {hint:"이 컴퓨터에서 실행하면 CCC가 격리하지 않습니다. AI 도구가 내 파일과 로그인을 그대로 사용합니다."}).root,
             field("프로필",input({code:true,max:64,value:target.profile,placeholder:usual || "default",oninput:v => put("profile")(v.trim())}),
                 {hint:"이 컴퓨터에서 실행하면 default만 사용합니다."}).root,
             field("시작 명령 (선택)",input({code:true,max:2000,value:target.prompt,placeholder:usual || "예: /talos:develop {{issue.key}}",oninput:put("prompt")}),

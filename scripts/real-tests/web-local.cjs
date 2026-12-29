@@ -33,10 +33,19 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     await page.locator("dialog input[name=path]").fill(two);
     await page.locator("dialog [data-action=use-folder]").click();
     assert.equal(await page.locator("dialog .project-name input").inputValue(),"two","the folder names the project");
+    // The list shows the project before the answer that made it arrives. It is new all the same.
+    const slowly = async route => {
+        if (route.request().postDataJSON()?.action !== "projectOpen") return route.fallback();
+        const response = await route.fetch();
+        await page.locator(".tree .project button").getByText("two",{exact:true}).waitFor();
+        await route.fulfill({response});
+    };
+    await page.route("**/api",slowly);
     await page.locator("dialog button[type=submit]").click();
-    await page.locator("dialog").getByRole("heading",{name:"two에 새 세션"}).waitFor();
-    await page.keyboard.press("Escape");
+    // The project shows its main conversation, without a dialog before it.
     await page.locator("dialog").waitFor({state:"detached"});
+    await page.unroute("**/api",slowly);
+    assert.equal(await page.getByText(/이미 추가한 폴더/).count(),0);
     await page.locator(".tree .project button[aria-current]").getByText("two",{exact:true}).waitFor();
     await t.start(page,"one");
     // This computer is the usual place. The dialog has said what it allows, and the screen has the room for the terminal.

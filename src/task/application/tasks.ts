@@ -17,11 +17,13 @@ interface Ports {
     };
     /** Opens a session with this work. The same request gives the same session. */
     begin(project: string, task: Task, tool: "claude" | "codex" | undefined, request: string): Promise<string>;
+    /** Ends a session that `begin` opened. */
+    end(project: string, session: string): Promise<void>;
 }
 export interface Addition { title: string; steps?: NewStep[]; /** The session that adds it begins with it at once. */ start?: boolean; request?: string }
 export type ShownTask = Task & {shown: Shown};
 
-export function createTasks({store,look,now,id,changed,images,begin}: Ports) {
+export function createTasks({store,look,now,id,changed,images,begin,end}: Ports) {
     const find = (tasks: Task[], id: string) => {
         const task = tasks.find(t => t.id === id);
         if (!task) throw new TaskError("not-found","There is no such task. Read the list again.");
@@ -119,12 +121,22 @@ export function createTasks({store,look,now,id,changed,images,begin}: Ports) {
             if (before.session && seen?.runs(seen.now(before.session)) !== false && before.state !== "todo") return shown(before,seen);
             if (before.revision !== revision) throw new TaskError("changed","The task was changed meanwhile.");
             const session = await begin(project,before,tool,task + "|" + revision);
-            const done = store(project).update(tasks => {
+            const given = () => store(project).update(tasks => {
                 const found = find(tasks,task);
                 // Its agent may have reported already.
-                if (found.session !== session) give(found,session,{at:now(),by:{kind:"user"}});
+                if (found.session === session) return structuredClone(found);
+                // The user finished it meanwhile, or another session took it.
+                if (found.state !== before.state || found.session !== before.session) throw new TaskError("changed","The task was changed meanwhile.");
+                give(found,session,{at:now(),by:{kind:"user"}});
                 return structuredClone(found);
             });
+            let done: Task;
+            try { done = given(); }
+            catch (error) {
+                // Its agent would work on what is finished or taken, and open the task again with its first report.
+                if (error instanceof TaskError) await end(project,session);
+                throw error;
+            }
             changed(project,done);
             return shown(done,await look(project));
         },

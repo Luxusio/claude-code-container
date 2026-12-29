@@ -15,6 +15,7 @@ export class StandInElement extends EventTarget {
         this.children = [];
         this.append(...nodes);
     }
+    before(...nodes: StandInElement[]) { for (const n of nodes) this.parent?.insertBefore(n,this); }
     after(...nodes: StandInElement[]) {
         if (!this.parent) return;
         for (const n of nodes) n.parent = this.parent;
@@ -34,6 +35,7 @@ export class StandInElement extends EventTarget {
     setAttribute(name: string, value: string) { this.attributes.set(name,value); }
     getAttribute(name: string) { return this.attributes.get(name) ?? null; }
     removeAttribute(name: string) { this.attributes.delete(name); }
+    toggleAttribute(name: string, on = !this.attributes.has(name)) { if (on) this.attributes.set(name,""); else this.attributes.delete(name); return on; }
     get classList() {
         const names = () => this.className.split(" ").filter(Boolean);
         return {
@@ -42,6 +44,10 @@ export class StandInElement extends EventTarget {
             toggle:(name: string, on: boolean) => { this.className = [...names().filter(n => n !== name),...(on ? [name] : [])].join(" "); },
         };
     }
+    get childNodes() { return this.children; }
+    get firstChild() { return (this.children[0] ?? null) as StandInElement | null; }
+    get nextSibling(): StandInElement | null { return (this.parent?.children[this.parent.children.indexOf(this) + 1] ?? null) as StandInElement | null; }
+    hasChildNodes() { return this.children.length > 0; }
     contains(other: unknown) { return other === this || this.all.includes(other as StandInElement); }
     matches() { return false; }
     checkValidity() { return true; }
@@ -58,6 +64,7 @@ export class StandInElement extends EventTarget {
     }
     focus() { /* nobody types here */ }
     showPopover() { /* nothing is drawn */ }
+    scrollIntoView() { /* nothing is drawn */ }
     hidePopover() { /* nothing is drawn */ }
     getBoundingClientRect() { return {left:0,top:0,bottom:0,width:0,height:0}; }
     get textContent(): string { return this.children.map(c => typeof c === "string" ? c : c.textContent).join(""); }

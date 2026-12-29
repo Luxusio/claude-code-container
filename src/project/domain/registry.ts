@@ -18,10 +18,11 @@ export interface Project { id: string; name: string; createdAt: number; archived
     trusted?: true; checkouts: Checkout[] }
 export interface Registry { version: 1; projects: Project[] }
 export interface Folder extends KnownFolder { name: string }
-export type CheckoutState = "ready" | "missing" | "replaced";
+/** `away`: its drive does not answer or was not asked yet, so nobody knows what is there. The folder counts as neither gone nor usable. */
+export type CheckoutState = "ready" | "missing" | "replaced" | "away";
 export type Observe = (path: string) => FolderIdentity | undefined;
 
-export type ProjectErrorCode = "unknown-project" | "unknown-checkout" | "folder-missing" | "folder-replaced" | "folder-outside"
+export type ProjectErrorCode = "unknown-project" | "unknown-checkout" | "folder-missing" | "folder-away" | "folder-replaced" | "folder-outside"
     | "folder-taken" | "folder-connected" | "folder-invalid" | "folder-unreadable" | "folder-not-shown" | "name-invalid" | "archived" | "in-use" | "state-newer" | "state-unreadable";
 export class ProjectError extends CccError {
     declare readonly code: ProjectErrorCode;

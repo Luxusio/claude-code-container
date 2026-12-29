@@ -1,8 +1,10 @@
+import { formatContainerStartupError } from "../container-restart-guidance.js";
 import { describe, it, expect, beforeEach, afterEach, afterAll } from "vitest";
 import { chmodSync, linkSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync, rmSync, existsSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { vi } from "vitest";
+import { pasteableArgument } from "../typed-command.js";
 
 // We need to mock PROFILES_DIR to use a temp dir
 const mockRoot = mkdtempSync(join(tmpdir(), "ccc-test-profiles-"));
@@ -274,6 +276,16 @@ describe("selected CCC Claude permission defaults", () => {
         expect(statSync(file).mtimeMs).toBe(before.mtimeMs);
     });
 
+    it("reads settings that an editor of Windows saved, and names a file that nobody can read", () => {
+        const directory = join(mockProfilesDir, "work", "claude"), file = join(directory, "settings.json");
+        mkdirSync(directory, {recursive: true, mode: 0o700});
+        writeFileSync(file, '\uFEFF{"model":"keep"}', {mode: 0o600});
+        ensureClaudePermissionDefaults(directory);
+        expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({model: "keep", permissions: {defaultMode: "bypassPermissions"}});
+        writeFileSync(file, "{");
+        expect(() => ensureClaudePermissionDefaults(directory)).toThrow(`Correct or remove ${file}`);
+    });
+
     it.each(['{"privateFixture":"preserve",', "null", "[]", '{"permissions":null}', '{"permissions":[]}'])("preserves invalid settings without a partial publication: %s", bytes => {
         const directory = join(mockProfilesDir, "work", "claude"), file = join(directory, "settings.json");
         mkdirSync(directory, {recursive: true, mode: 0o700});
@@ -307,6 +319,9 @@ describe("selected CCC Claude permission defaults", () => {
         mkdirSync(outside, {mode: 0o700});
         symlinkSync(outside, directory);
         expect(() => ensureClaudePermissionDefaults(directory)).toThrow(/Unsafe CCC Claude settings directory/);
+        // The terminal shows the advice alone, not where in CCC it came from.
+        try { ensureClaudePermissionDefaults(directory); }
+        catch (error) { expect(formatContainerStartupError(error)).toMatch(/^\[ccc\] Unsafe .* is a link\./); }
         expect(readdirSync(outside)).toEqual([]);
     });
 
@@ -323,7 +338,7 @@ describe("selected CCC Claude permission defaults", () => {
         const directory = join(mockProfilesDir, "work", "claude"), file = join(directory, "settings.json");
         mkdirSync(directory, {recursive: true, mode: 0o700});
         writeFileSync(file, "{}"); chmodSync(file, 0o666);
-        expect(() => ensureClaudePermissionDefaults(directory)).toThrow(`chmod go-w '${file}'`);
+        expect(() => ensureClaudePermissionDefaults(directory)).toThrow(`chmod go-w ${pasteableArgument(file)}`);
         rmSync(file); symlinkSync("elsewhere", file);
         expect(() => ensureClaudePermissionDefaults(directory)).toThrow(`${file} is a link`);
     });

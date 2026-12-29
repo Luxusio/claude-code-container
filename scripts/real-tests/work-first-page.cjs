@@ -5,12 +5,13 @@ const { execFileSync } = require("node:child_process");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center, choose } = require("./web-support.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 sandbox(async t => {
     const root = t.folder("work/shop-api");
     for (const name of ["work/notes","Documents",".hidden"]) t.folder(name);
     const git = (...args) => execFileSync("git",args,{cwd:root,encoding:"utf8",env:{
-        PATH:"/usr/bin:/bin",HOME:t.home,GIT_AUTHOR_NAME:"t",GIT_AUTHOR_EMAIL:"t@example.com",
+        PATH:"/usr/bin:/bin",...trialHome(t.home),GIT_AUTHOR_NAME:"t",GIT_AUTHOR_EMAIL:"t@example.com",
         GIT_COMMITTER_NAME:"t",GIT_COMMITTER_EMAIL:"t@example.com"}});
     git("init","-qb","main");
     for (const n of [1,2,3]) { writeFileSync(join(root,"order.ts"),"value " + n + "\n"); git("add","."); git("commit","-qm","commit " + n); }
@@ -54,11 +55,19 @@ sandbox(async t => {
     const path = l(".folders input"), chosen = await path.inputValue();
     await path.fill(join(t.home,"nowhere"));
     await l(".start button[type=submit]").click();
-    await l(".start .ui-notice").waitFor();
+    await l(".start .ui-notice").getByText(/경로에 폴더가 없습니다/).waitFor();
+    await t.delay(600); // the list looks for the typed folder too
+    assert.equal(await l(".start .ui-notice").count(),1);
     assert.deepEqual((await server.api("projectList")).projects,[]);
     await path.fill(chosen);
+    assert.equal(await l(".start .ui-notice").count(),0,"it was about the other path");
     await tabTo("shop-api에서 시작");
     await press("Enter");
+    // The main conversation is there at once, and takes what is typed.
+    await l(".thread-main").waitFor();
+    await t.until(() => page.evaluate(() => !!document.activeElement.closest(".thread-main") && document.activeElement.matches("textarea")),"the focus in the main conversation");
+    assert.equal(await l("dialog").count(),0);
+    await t.newSession(page,"shop-api");
     await l("dialog").waitFor();
     await l("dialog .why").getByText(/이 컴퓨터를 골랐습니다/).waitFor();
     assert.equal(await l("dialog .further").evaluate(e => e.open),false,"one line says where it runs, nobody has to choose");
@@ -137,7 +146,7 @@ sandbox(async t => {
     await field.waitFor({state:"detached"});
     // Going to a session leads straight into its terminal.
     await press("Control+k");
-    await page.keyboard.type("shell");
+    await page.keyboard.type("터미널");
     await press("Enter");
     await t.until(() => page.evaluate(() => !!document.activeElement.closest(".term-screen")),"typing goes to the chosen session");
     console.log("PASS the command list");
@@ -193,4 +202,29 @@ sandbox(async t => {
     await l("body.menu").waitFor({state:"detached"});
     assert.equal(await page.evaluate(() => !!document.activeElement.closest(".content")),true);
     console.log("PASS a choice from the command list in a narrow window");
+
+    // Going back shows something else too, so the side bar goes away for it.
+    await l('main>header [data-tip="사이드바"]').click();
+    await l("body.menu>aside").waitFor();
+    await page.goBack();
+    await l("body.menu").waitFor({state:"detached"});
+    console.log("PASS going back in a narrow window");
+
+    // The keys move what the command shows: a panel beside the session, and the part of a page that scrolls.
+    await page.setViewportSize({width:1440,height:260});
+    await t.show(page,session.id);
+    await press("Meta+k");
+    await field.waitFor();
+    await page.keyboard.type("Git");
+    await press("Enter");
+    await t.until(() => page.evaluate(() => !!document.activeElement.closest('.dock-panel[data-panel="git"]')),"the keys are in the opened panel");
+    await press("Meta+k");
+    await field.waitFor();
+    await page.keyboard.type("일반 설정");
+    await press("Enter");
+    await t.until(() => page.evaluate(() => !!document.activeElement.closest(".content .page")),"the keys are in the page");
+    await t.until(() => page.evaluate(() => [...document.querySelectorAll(".section-panel")].some(e => e.checkVisibility() && e.scrollHeight > e.clientHeight)),"settings that do not fit");
+    await press("PageDown");
+    await t.until(() => page.evaluate(() => [...document.querySelectorAll(".section-panel")].some(e => e.scrollTop > 0)),"the page moves");
+    console.log("PASS the keys after a choice from the command list");
 });

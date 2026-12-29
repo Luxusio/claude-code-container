@@ -32,6 +32,64 @@ describe("lists of an agent", () => {
     });
 });
 
+describe("the text of an agent", () => {
+    beforeEach(standInPage);
+    afterEach(() => { vi.unstubAllGlobals(); });
+    const all = (text: string, tag: string) => markdown(text).flatMap(e => [inPage(e),...inPage(e).all]).filter(e => e.tag === tag);
+    const links = (text: string) => all(text,"a").map(e => [e.textContent,(e as unknown as {href: string}).href]);
+    const texts = (text: string, tag: string) => all(text,tag).map(e => e.textContent);
+    const same = (address: string) => [address,address];
+
+    it.each([
+        ["http://localhost:3000에서 확인하세요",same("http://localhost:3000")],
+        ["https://example.com/a?b=1를 여세요.",same("https://example.com/a?b=1")],
+        ["(https://example.com/a).",same("https://example.com/a")],
+        ["https://example.com/Foo_(bar), 그리고",same("https://example.com/Foo_(bar)")],
+        ["[문서](https://example.com/Foo_(bar))를 보세요",["문서","https://example.com/Foo_(bar)"]],
+        ["[목록[0]](https://example.com/a)",["목록[0]","https://example.com/a"]],
+        ["[한국](https://example.com/한국)은",["한국","https://example.com/한국"]],
+        ["<https://example.com/한국>은",same("https://example.com/한국")],
+        ["https://ko.wikipedia.org/wiki/대한민국 참고",same("https://ko.wikipedia.org/wiki/대한민국")],
+        ["https://ko.wikipedia.org/wiki/수원_(도시)#역사, 그리고",same("https://ko.wikipedia.org/wiki/수원_(도시)#역사")],
+        ["https://example.com/문서2탄/a-나.html를",same("https://example.com/문서2탄/a-나.html")],
+        ["https://example.com/?q=서울&b=2로",same("https://example.com/?q=서울&b=2")],
+        ["https://www.한글.한국/a에서",same("https://www.한글.한국/a")],
+        ["https://example.com/a(참고)",same("https://example.com/a")],
+    ])("ends an address where it ends: %s",(text,link) => { expect(links(text)).toEqual([link]); });
+
+    it("names a file without the marks around it, and leaves what is no file", () => {
+        const plain = (text: string) => texts(text,"p")[0];
+        expect(plain("[예산안_2026.xlsx](예산안_2026.xlsx)을 고쳤습니다. [view.ts](web/view.ts:12)도요.")).toBe("예산안_2026.xlsx을 고쳤습니다. view.ts도요.");
+        expect(plain("[표](C:\\일\\표.xlsx)")).toBe("표");
+        for (const text of ["list[0](a.b)","[ ](x)","[누르기](javascript:alert.call)","[할 일](나중에)"]) expect(plain(text)).toBe(text);
+        expect(links("[예산안](예산안.xlsx)")).toEqual([]);
+    });
+    it("shows a fence within one line as code, and goes on behind it", () => {
+        expect(texts("```npm test```\n\n**다음**","code")).toEqual(["npm test"]);
+        expect(texts("```npm test```\n\n**다음**","strong")).toEqual(["다음"]);
+        expect(texts("```js\na\n````\n끝","pre")).toEqual(["a"]);
+        expect(texts("````md\n```\na\n```\n````\n끝","pre")).toEqual(["```\na\n```"]);
+        expect(texts("`` a`b `` 와 `c`","code")).toEqual(["a`b","c"]);
+    });
+    it("keeps every cell and every row of a table", () => {
+        const table = "| 값 | 뜻 |\n|---|:-:|\n| a \\| b | 둘 중 하나 |\n| - | - |";
+        expect(texts(table,"td")).toEqual(["a | b","둘 중 하나","-","-"]);
+        expect(texts(table,"th")).toEqual(["값","뜻"]);
+    });
+    it("shows bold text over two lines and around code, and leaves other stars", () => {
+        expect(texts("**두 줄에\n걸친 말**은","strong")).toEqual(["두 줄에\n걸친 말"]);
+        expect(texts("**`src/**/*.ts` 전부** 끝","strong")).toEqual(["src/**/*.ts 전부"]);
+        for (const code of ["f(**a)\ng(**b)","2**3\n4**5","f(x,**a)\ng(x,**b)","f(**a) + g(**b)"]) expect(texts(code,"strong")).toEqual([]);
+        expect(texts("f(**a)는 **굵게** 하고 **10**개, (**말**)","strong")).toEqual(["굵게","10","말"]);
+        expect(texts("**/*.ts\n**/*.js","p")).toEqual(["**/*.ts\n**/*.js"]);
+    });
+    it("is read in a moment, whatever stands in it", () => {
+        const at = performance.now();
+        for (const part of ["**a ","[a","[[a](","[a](","[a](b","`a","https://","https://(","https://가","/가a","_(가","https://a.","<https://a","**`","` `` "]) markdown(part.repeat(10_000));
+        expect(performance.now() - at).toBeLessThan(5000);
+    });
+});
+
 it("reads the folders that people type on Windows", () => {
     const home = "C:\\Users\\kim";
     expect(typedFolder("d:",home)).toEqual({path:"D:\\"});

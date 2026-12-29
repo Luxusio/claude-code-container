@@ -12,7 +12,7 @@ import type { SavedMessage } from "../domain/message.js";
 import type { AgentFact, AgentHost, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
 import { createAsks } from "../application/asks.js";
-import { asWords, isCommand } from "../../slash-words.js";
+import { asWords, isCommand } from "../../slash/domain/index.js";
 import { wakingWords } from "../domain/message.js";
 import { createSaid, type SaidStore } from "../application/said.js";
 import { isCoordinatorHost } from "./launch.js";
@@ -45,7 +45,7 @@ function windowName(minutes: number | undefined) {
     if (minutes === 7 * 24 * 60) return "주간";
     return minutes % (24 * 60) === 0 ? minutes / (24 * 60) + "일" : minutes % 60 === 0 ? minutes / 60 + "시간" : minutes + "분";
 }
-const asking = z.object({id:z.uuid(),use:z.string().max(200).optional(),tool:z.string().min(1).max(200),about:z.record(z.string().max(100),z.string().max(20000)),cut:z.boolean().optional(),agent:z.string().max(200).optional(),
+const asking = z.object({id:z.uuid(),key:z.string().regex(/^[a-f0-9]{64}$/).optional(),use:z.string().max(200).optional(),tool:z.string().min(1).max(200),about:z.record(z.string().max(100),z.string().max(20000)),cut:z.boolean().optional(),agent:z.string().max(200).optional(),
     choices:z.array(z.object({question:z.string().min(1).max(4000),header:z.string().max(200).optional(),many:z.boolean().optional(),
         options:z.array(z.object({label:z.string().min(1).max(1000),description:z.string().max(4000).optional()})).max(12)})).min(1).max(8).optional()});
 const firstLine = z.object({line:z.string().min(1).max(200)});
@@ -63,7 +63,7 @@ export const savedState = z.object({
         /** Missing for the agents of an earlier version, which report none. */
         assigned:z.object({fields:z.array(z.object({name:z.string(),title:z.string(),type:z.enum(["text","number","boolean","choice"]),choices:z.array(z.string()).optional()})).max(maximumFields),
             at:z.number(),asked:z.boolean().optional(),quiet:z.number().optional(),question:z.string().optional(), asking: z.string().optional(),wrong:z.number().optional(),reported:z.number().optional(),cancelled:z.boolean().optional()}).optional(),
-        activity:z.object({state:z.enum(activityStates),since:z.number()}).optional(),prompted:z.number().optional(),turn:z.enum(["given","user","other"]).optional(),starting:z.boolean().optional()})).max(256),
+        activity:z.object({state:z.enum(activityStates),since:z.number()}).optional(),prompted:z.number().optional(),wrote:z.number().optional(),turn:z.enum(["given","user","other"]).optional(),starting:z.boolean().optional()})).max(256),
     /** States without texts. Missing in the state of earlier versions. */
     messages:z.array(z.object({id:z.string(),from:z.string(),to:z.string(),state:z.enum(["queued","received","processed","failed","undeliverable","unconfirmed"]),
         reason:z.enum(["ended","unlinked","expired","lost"]).optional(),at:z.number(),changed:z.number(),meaning:z.string(),handed:z.boolean().optional()})).default([]),
@@ -171,7 +171,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     /** The last turns whose end each main agent reported. */
     const ended = new Map<string, string[]>();
     /** What CLIs ask the user in their terminals and here. */
-    const asks = createAsks(Date.now);
+    const asks = createAsks(Date.now, id => around.fact?.({kind:"session",id}));
     /** Prompts that CCC sent through the link, and whether the user wrote them. */
     const sent = new Map<string, Map<string, boolean>>();
     function noted(id: string, order: unknown) {
@@ -183,8 +183,13 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         sent.set(id, known);
         return order;
     }
+    /** In tenths of a percent, rounded down. Only a limit that is used up completely has nothing left. */
+    const left = (used: number) => used >= 100 ? 0 : Math.max(0.1,Math.floor((100 - used) * 10) / 10);
     /** Nobody types into the main agent, so there only a prompt that CCC knows is from the user. Agents of an earlier version do not send what tells it. */
     const wrote = (id: string, prompt: string | undefined, isMain: boolean) => prompt !== undefined && (sent.get(id)?.get(prompt) ?? !isMain);
+    /** The port that agents know, if another process holds it for this server. */
+    let held: number | undefined;
+    const portNow = () => { const address = server.address(); return held ?? (address && typeof address === "object" ? address.port : undefined); };
     /** The state that is stored for certain. */
     let previous = "";
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -211,11 +216,11 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     /** `again`: the stored copy is gone, so write it although nothing changed. False: it could not be stored and is tried again soon. */
     function save(again = false): boolean {
         if (!ready) return true;
-        const address = server.address();
-        if (!continuity || detached || !address || typeof address === "string") return true;
+        const port = portNow();
+        if (!continuity || detached || port === undefined) return true;
         // Before the records, which would otherwise wait without their texts after a restart.
         if (unkept) try { keep(unkept); } catch { /* It is tried again. */ }
-        const state: SavedCoordinator = {port:address.port, keys:Array.from(keys,([hash,id]) => ({hash,id})),
+        const state: SavedCoordinator = {port, keys:Array.from(keys,([hash,id]) => ({hash,id})),
             sessions:registry.saved() as SavedSession[], messages:registry.savedMessages() as SavedMessage[], external:Object.fromEntries(external), commitRule:saving.saved()};
         const text = JSON.stringify(state);
         if (text === previous && !again) return true;
@@ -310,7 +315,9 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     async function nextOf(id: string, busy: boolean, signal: AbortSignal) {
         for (let isFirst = true;; isFirst = false) {
             // The words of the user go before what other sessions sent.
+            const isNew = isFirst && !signal.aborted && !said.read(id).listens;
             const own = signal.aborted ? undefined : said.asked(id, busy);
+            if (isNew) registry.listens(id);
             // Between two turns nothing is asked. Only just now the CLI said that it is: later it may have begun a turn by itself, whose question stays.
             if (!busy && isFirst && !signal.aborted) asks.settle(id, ask => ask.agent === undefined || !helps(id, ask.agent));
             if (own) return own;
@@ -340,7 +347,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         const authorization = req.headers.authorization ?? "";
         const key = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
         const caller = keys.get(digest(key));
-        if ((!caller && key !== admin) || req.headers.origin || !isCoordinatorHost(req.headers.host, req.socket.localPort) || req.method !== "POST") {
+        if ((!caller && key !== admin) || req.headers.origin || !isCoordinatorHost(req.headers.host, held ?? req.socket.localPort) || req.method !== "POST") {
             res.writeHead(403).end();
             return;
         }
@@ -414,17 +421,18 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             }
             if (caller && req.url === "/activity") {
                 const {event, type, prompt, tool} = activityEvent.parse(data);
-                registry.heard(caller, event, type, event === "UserPromptSubmit" && wrote(caller, prompt, await main?.is(caller) === true), tool);
+                registry.heard(caller, event, type, event === "UserPromptSubmit" && prompt !== undefined ? wrote(caller, prompt, await main?.is(caller) === true) : undefined, tool);
                 // The hook sends the first line of a prompt only if a name is still missing.
                 return reply(event === "UserPromptSubmit" && naming?.wanted(caller) ? {name: true} : {});
             }
             if (caller && req.url === "/asking") {
-                const ask = asking.parse(data), gone = new AbortController();
+                const {key: use, ...ask} = asking.parse(data), gone = new AbortController();
                 let answered = false;
                 res.on("close", () => { gone.abort(); if (!answered) setImmediate(() => { asks.gone(caller, ask.id); }); });
                 const answer = await asks.wait(caller, ask, AbortSignal.any([gone.signal, AbortSignal.timeout(linkMs)]));
                 if (gone.signal.aborted) return;
                 answered = true;
+                if (answer.decision || answer.over) registry.answered(caller, use);
                 return reply(answer);
             }
             if (caller && req.url === "/stopping") {
@@ -458,7 +466,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             if (caller && req.url === "/limits") {
                 const {five_hour,seven_day} = limitsEvent.parse(data);
                 const windows = [{label:"5시간",of:five_hour},{label:"주간",of:seven_day}].flatMap(({label,of}) => of
-                    ? [{label,remaining:Math.floor((100 - of.used_percentage) * 10) / 10,...(of.resets_at === undefined ? {} : {reset:of.resets_at * 1000})}] : []);
+                    ? [{label,remaining:left(of.used_percentage),...(of.resets_at === undefined ? {} : {reset:of.resets_at * 1000})}] : []);
                 if (windows.length) limits?.(caller, windows);
                 return reply({});
             }
@@ -529,6 +537,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     return {server, admin, registry, /** What the user writes to a session outside of its terminal. */ said, asks, external: () => Array.from(external), close, save,
         /** Terminals of the user whose `ccc agent open` does not listen now. It may be reconnecting, or it was ended without saying so. */
         silent: () => Array.from(external).filter(([id]) => !signals.has(id)),
+        /** Agents reach this server through a port that another process holds. */
+        behind(port: number) { held = port; },
         /** Identity for a terminal that this server starts itself. */
         open(provider: Provider, parent?: string, environment?: string, request?: string, place?: Place, beginning?: Beginning) {
             return admit(registry.open(provider, parent, environment, request, place, beginning));

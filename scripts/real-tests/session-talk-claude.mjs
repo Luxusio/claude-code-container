@@ -69,7 +69,7 @@ await sandbox(async ({serve,home,root,env}) => {
         await until(async () => !await log.locator(".talk-choice").count(),"the question goes away");
         console.log("PASS a question answered in the terminal goes away in the conversation");
 
-        await page.locator("input[type=file]").setInputFiles([{name:"화면 그림.png",mimeType:"image/png",buffer:picture(300,160)}]);
+        await page.locator(".term input[type=file]").setInputFiles([{name:"화면 그림.png",mimeType:"image/png",buffer:picture(300,160)}]);
         await until(async () => await page.locator(".talk-files .talk-file").count() && !await page.locator(".talk-files").getByText("전달하는 중").count(),"upload");
         await say("이 그림 봐 줘");
         await log.getByText("결과를 받았습니다. image").waitFor();

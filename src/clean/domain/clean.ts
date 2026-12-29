@@ -35,7 +35,7 @@ export type CleanInventoryResult<T> =
 
 /** Cleanup decisions supplied to the outward progress renderer. */
 export type CleanProgress =
-    | { kind: "nothing-to-clean" | "containers-to-stop" | "containers-to-remove" | "images-to-remove" | "volumes-to-remove" | "dry-run" | "aborted" }
+    | { kind: "nothing-to-clean" | "containers-to-stop" | "containers-to-remove" | "images-to-remove" | "volumes-to-remove" | "dry-run" | "aborted" | "unanswered" }
     | { kind: "container-selected"; name: string; status: string }
     | { kind: "image-selected"; repository: string; id: string; size: string }
     | { kind: "volume-selected"; name: string }
@@ -53,6 +53,6 @@ export type CleanFailure =
 
 /** Expected cleanup completion, independent of the caller's process lifetime. */
 export type CleanOutcome =
-    | { kind: "nothing-to-clean" | "dry-run" | "aborted" }
+    | { kind: "nothing-to-clean" | "dry-run" | "aborted" | "unanswered" }
     | { kind: "completed"; removed: number }
     | { kind: "failed"; failure: CleanFailure; removed: number };

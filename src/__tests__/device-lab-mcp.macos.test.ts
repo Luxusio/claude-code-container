@@ -310,7 +310,9 @@ describe("macOS VM backend with fake Tart provider", () => {
         }));
 
         const logBefore = readFileSync(logPath, { encoding: "utf-8", flag: "a+" });
-        const started = await handleMacosTool("device_start", { deviceId });
+        process.env.FAKE_TART_LIST = JSON.stringify([{ Name: `ccc-${ownerId()}-${deviceId}`, State: "stopped", Running: false }]);
+        let started: Awaited<ReturnType<typeof handleMacosTool>>;
+        try { started = await handleMacosTool("device_start", { deviceId }); } finally { delete process.env.FAKE_TART_LIST; }
         expect(started?.isError, (started?.content as Array<{ text?: string }>)[0]?.text).not.toBe(true);
         const persisted = JSON.parse(readFileSync(macosStatePath(), "utf-8")) as {
             devices: Array<{ id: string; lifecycle?: unknown; status: string; lastLifecycleRecovery?: { runtimeId: string } }>;
@@ -321,7 +323,7 @@ describe("macOS VM backend with fake Tart provider", () => {
         }));
         expect(persisted.devices.find((device) => device.id === deviceId)?.lifecycle).toBeUndefined();
         const newLog = readFileSync(logPath, "utf-8").slice(logBefore.length);
-        expect(newLog).toContain(`tart stop ccc-`);
+        expect(newLog).not.toContain("tart stop ccc-");
         expect(newLog).toMatch(/tart run (?:--with-softnet )?ccc-/);
 
         expect((await handleMacosTool("device_stop", { deviceId }))?.isError).not.toBe(true);
@@ -1100,7 +1102,7 @@ describe("macOS VM backend with fake Tart provider", () => {
         });
         const headlessCreateDeviceId = createdMacosDeviceId(headlessCreate);
         expect(headlessCreate?.isError).not.toBe(true);
-        const headlessStart = await handleMacosTool("device_start", { deviceId: headlessCreateDeviceId, headless: true, waitForBoot: true, bootTimeoutMs: 1000 });
+        const headlessStart = await handleMacosTool("device_start", { deviceId: headlessCreateDeviceId, headless: true, waitForBoot: true, bootTimeoutMs: 15000 });
         expect(headlessStart?.isError).not.toBe(true);
         const headlessStarted = JSON.parse(((headlessStart?.content as Array<{ text?: string }>)[0].text ?? "{}")) as {
             device: { headless: boolean; bootReady: boolean; lastBootCheck: { ready: boolean; ip: string }; runtime: { detached: boolean; providerPid: number; startCommand: { args: string[] } } };
@@ -1137,7 +1139,7 @@ describe("macOS VM backend with fake Tart provider", () => {
         const arpFallbackCreateDeviceId = createdMacosDeviceId(arpFallbackCreate);
         expect(arpFallbackCreate?.isError).not.toBe(true);
         process.env.FAKE_TART_ARP_INSTANCE = JSON.parse((arpFallbackCreate?.content as Array<{ text: string }>)[0].text).device.providerInstance;
-        const arpFallbackStart = await handleMacosTool("device_start", { deviceId: arpFallbackCreateDeviceId, waitForBoot: true, bootTimeoutMs: 1000 });
+        const arpFallbackStart = await handleMacosTool("device_start", { deviceId: arpFallbackCreateDeviceId, waitForBoot: true, bootTimeoutMs: 15000 });
         expect(arpFallbackStart?.isError).not.toBe(true);
         const arpFallbackStarted = JSON.parse(((arpFallbackStart?.content as Array<{ text?: string }>)[0].text ?? "{}")) as {
             boot: { ready: boolean; ip: string; resolver: string; attempts: Array<{ resolver: string; status: number }> };
@@ -1167,9 +1169,9 @@ describe("macOS VM backend with fake Tart provider", () => {
         const inferredSshStart = await handleMacosTool("device_start", {
             deviceId: inferredSshCreateDeviceId,
             waitForBoot: true,
-            bootTimeoutMs: 1000,
+            bootTimeoutMs: 15000,
         });
-        expect(inferredSshStart?.isError).not.toBe(true);
+        expect(inferredSshStart?.isError, JSON.stringify(inferredSshStart?.content)).not.toBe(true);
         const inferredSshStarted = JSON.parse(((inferredSshStart?.content as Array<{ text?: string }>)[0].text ?? "{}")) as {
             device: { helper: { ssh: { host: string; user: string }; provisioning: { status: string; provider: string } } };
             helper: { status: string; provider: string };

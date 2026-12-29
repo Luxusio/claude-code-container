@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { namedPlace } from "../../real-path.js";
 import {
     assertDirectoryIdentity, assertFileIdentity, assertPathIdentity, captureDirectoryIdentity, captureFileIdentity,
     capturePathIdentity, type DirectoryIdentity, type FileIdentity, pathExistsStrict,
@@ -31,7 +32,7 @@ export function captureNestedRepositoryIdentity(
         if (!match) {
             throw new Error(`Nested Git repository metadata is invalid: ${repositoryPath}`);
         }
-        gitDirectoryPath = resolve(repositoryPath, match[1].trim());
+        gitDirectoryPath = namedPlace(repositoryPath, match[1].trim());
     }
     const gitDirectory = captureDirectoryIdentity(gitDirectoryPath);
     const commonDirectoryPath = join(gitDirectoryPath, "commondir");
@@ -46,7 +47,7 @@ export function captureNestedRepositoryIdentity(
         if (!commonDirectoryValue) {
             throw new Error(`Nested Git repository common directory is invalid: ${repositoryPath}`);
         }
-        resolvedCommonDirectory = resolve(gitDirectoryPath, commonDirectoryValue);
+        resolvedCommonDirectory = namedPlace(gitDirectoryPath, commonDirectoryValue, repositoryPath);
     }
     return {
         directory: captureDirectoryIdentity(repositoryPath),
@@ -75,7 +76,7 @@ export function assertNestedRepositoryIdentity(
         if (!match) {
             throw new Error(`Nested Git repository metadata changed: ${repositoryPath}`);
         }
-        gitDirectoryPath = resolve(repositoryPath, match[1].trim());
+        gitDirectoryPath = namedPlace(repositoryPath, match[1].trim());
     }
     assertDirectoryIdentity(gitDirectoryPath, identity.gitDirectory);
     let resolvedCommonDirectory = gitDirectoryPath;
@@ -89,7 +90,7 @@ export function assertNestedRepositoryIdentity(
         if (currentContent !== identity.commonDirectoryFile.content) {
             throw new Error(`Nested Git repository common directory changed: ${repositoryPath}`);
         }
-        resolvedCommonDirectory = resolve(gitDirectoryPath, currentContent.trim());
+        resolvedCommonDirectory = namedPlace(gitDirectoryPath, currentContent.trim(), repositoryPath);
     } else if (pathExistsStrict(join(gitDirectoryPath, "commondir"))) {
         throw new Error(`Nested Git repository common directory changed: ${repositoryPath}`);
     }
@@ -140,16 +141,17 @@ export function sanitizedGitRepositoryEnvironment(): NodeJS.ProcessEnv {
     return environment;
 }
 
-export function withPinnedNestedRepository<T>(
-    identity: NestedRepositoryIdentity,
-    operation: () => T,
-): T {
+export const withPinnedNestedRepository = <T>(identity: NestedRepositoryIdentity, operation: () => T): T =>
+    withGitRepositorySelectors(pinnedRepositoryEnvironment(identity), operation);
+
+/** Also for the questions that the host's Git asks before the command itself. */
+export function withGitRepositorySelectors<T>(selectors: NodeJS.ProcessEnv, operation: () => T): T {
     const previous = new Map<string, string | undefined>();
     for (const key of GIT_REPOSITORY_SELECTOR_ENVIRONMENT) {
         previous.set(key, process.env[key]);
         delete process.env[key];
     }
-    Object.assign(process.env, pinnedRepositoryEnvironment(identity));
+    Object.assign(process.env, selectors);
     try {
         return operation();
     } finally {

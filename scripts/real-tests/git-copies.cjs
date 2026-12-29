@@ -6,10 +6,11 @@ const { execFileSync } = require("node:child_process");
 const { chmodSync, existsSync, renameSync, rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 sandbox(async t => {
     const root = t.folder("app"), lib = t.folder("lib"), tools = t.folder("tools");
-    const env = {HOME:t.home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"};
+    const env = {...trialHome(t.home),PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"};
     const git = (cwd, ...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
     writeFileSync(join(t.home,".gitconfig"),"[user]\n\tname = T\n\temail = t@example.org\n[init]\n\tdefaultBranch = main\n[protocol \"file\"]\n\tallow = always\n");
     for (const folder of [lib,tools,root]) {
@@ -43,8 +44,8 @@ sandbox(async t => {
     await panel.getByRole("tab",{name:"브랜치"}).click();
     const copyRow = name => panel.locator(".git-refs .git-row",{hasText:"app--" + name});
     const menu = async (row, item) => {
-        await row.hover();
-        await row.getByRole("button",{name:"메뉴"}).click();
+        // The button of the row is only there below the pointer, and a notice that comes or goes above moves the rows.
+        await row.click({button:"right"});
         await page.getByRole("menuitem",{name:item,exact:true}).click();
     };
     const branch = name => panel.locator(".git-refs .git-row").filter({hasText:name}).first();

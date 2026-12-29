@@ -432,6 +432,25 @@ describe('collectForwardedEnv', () => {
         expect(Object.fromEntries(collectForwardedEnv({ HOME: '/home/me', ...kept }).forwarded)).toEqual(kept);
     });
 
+    it('leaves out options and commands that name files of a Windows computer', () => {
+        const env = {
+            NODE_OPTIONS: '--max-old-space-size=4096 --require C:\\tools\\hook.js', JAVA_TOOL_OPTIONS: '-javaagent:C:/tools/agent.jar',
+            JAVA_OPTS: '-Dkey="\\\\server\\share\\key"', PERL5OPT: '-IC:\\lib', GIT_SSH_COMMAND: 'ssh -i "C:\\keys\\id"', EDITOR: '"C:\\Program Files\\editor.exe" --wait',
+        };
+        expect(collectForwardedEnv(env).forwarded).toEqual([]);
+        expect(collectForwardedEnv({ GIT_SSH_COMMAND: 'ssh -i /keys/id' }).forwarded).toEqual([]);
+        const kept = { NODE_OPTIONS: '--title=a:b', JAVA_OPTS: '-Dproxy=http://proxy.example/x', GIT_SSH_COMMAND: 'ssh -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=5' };
+        expect(Object.fromEntries(collectForwardedEnv(kept).forwarded)).toEqual(kept);
+    });
+
+    it('keeps the proxy of the user away from connections to this computer', () => {
+        const local = '127.0.0.1,::1,localhost,host.docker.internal', of = (env: NodeJS.ProcessEnv) => Object.fromEntries(collectForwardedEnv(env).forwarded);
+        expect(of({ HTTP_PROXY: 'http://proxy:1' })).toEqual({ HTTP_PROXY: 'http://proxy:1', NO_PROXY: local, no_proxy: local });
+        expect(of({ https_proxy: 'http://proxy:1', NO_PROXY: '.corp, localhost' })).toMatchObject({ NO_PROXY: '.corp,localhost,127.0.0.1,::1,host.docker.internal', no_proxy: '.corp,localhost,127.0.0.1,::1,host.docker.internal' });
+        expect(of({ ALL_PROXY: 'http://proxy:1', no_proxy: '*' })).toMatchObject({ NO_PROXY: '*', no_proxy: '*' });
+        for (const env of [{ NO_PROXY: '.corp' }, { HTTP_PROXY: '' }]) expect(of(env)).toEqual(env);
+    });
+
     it('uses the default byte limit when none is provided', () => {
         const env = {
             SMALL: '1',
@@ -519,6 +538,25 @@ describe('prompt', () => {
         mockQuestion.mockImplementation((_q: string, cb: (answer: string) => void) => cb(''));
         mockOn.mockReset();
         await expect(prompt('Enter value: ')).resolves.toBe('');
+    });
+
+    it('ends the command at Ctrl+C instead of going on without an answer', () => {
+        mockQuestion.mockImplementation(() => {});
+        mockOn.mockImplementation((event: string, cb: () => void) => { if (event === 'SIGINT') cb(); });
+        const others = process.listeners('SIGINT'), cleanup = vi.fn();
+        process.removeAllListeners('SIGINT');
+        const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+        try {
+            void prompt('Create? ');
+            expect(exit).toHaveBeenCalledExactlyOnceWith(130);
+            // Whoever cleans up at the signal ends the command itself.
+            process.once('SIGINT', cleanup);
+            void prompt('Create? ');
+            expect([cleanup.mock.calls.length, exit.mock.calls.length]).toEqual([1, 1]);
+        } finally {
+            exit.mockRestore();
+            for (const listener of others) process.on('SIGINT', listener);
+        }
     });
 
     it('resolves with user answer even when rl.close() triggers close event synchronously', async () => {

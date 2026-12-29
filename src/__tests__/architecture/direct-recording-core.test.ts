@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -383,20 +383,68 @@ describe("direct recording generation and artifact outcomes", () => {
         expect(allowed).toEqual([120000, 700]);
     });
 
-    it("reports missing-helper-record Sandbox status without throwing or clearing active metadata", async () => {
+    it.each(["device_record_video_status", "device_record_video_stop", "device_record_video_start"])("lets a Sandbox record again when its helper knows nothing of the recording, on %s", async name => {
         const previous = { active: true, runtimeId: "previous-runtime", sessionId: "owned-session", localPath: destination };
         const { state, common } = repository(previous);
         const ports: SandboxRecordingPorts = {
             ...common, kind: "windows-sandbox",
-            helper: async () => ({ response: { ok: true }, helper: { downloads: "/owned/downloads" } }),
+            helper: async (_device, action) => ({ response: action === "record_stop" ? { ok: false, error: "No recording active: owned-session" }
+                : action === "record_start" ? { ok: true, recording: { active: true } } : { ok: true }, helper: {} }),
             archivePath: () => null, copyArchive: unexpected,
         };
-
-        expect(await createDirectRecordingApplication(ports).request("device_record_video_status", { deviceId: id })).toEqual({
-            kind: "success", value: { deviceId: id, recording: previous, provider: "windows-helper-frame-archive", helper: "Windows helper recording output is missing or unsafe" },
-        });
-        expect(state.device.recording).toEqual(previous);
+        const outcome = await createDirectRecordingApplication(ports).request(name, { deviceId: id });
+        if (name === "device_record_video_start") {
+            expect(outcome).toMatchObject({ kind: "success", value: { recording: { active: true, sessionId: "recording-allocated-runtime" } } });
+        } else {
+            expect(state.device.recording).toBeNull();
+            const said = expect.stringContaining(`recording for ${id} ended without a video`);
+            expect(outcome).toMatchObject(name === "device_record_video_stop" ? { kind: "failure", message: said } : { kind: "success", value: { recording: null, helper: said } });
+        }
         expect(state.files.get(destination)).toBe("previous destination");
+    });
+
+    it.each([
+        ["a helper that does not answer", async () => ({ error: "Windows Sandbox helper did not respond" })],
+        ["a helper whose archive is unsafe", async () => ({ response: { ok: true, recording: { active: false } }, helper: {} })],
+    ])("keeps the recording of %s until force is given", async (_name, helper) => {
+        const previous = { active: true, runtimeId: "previous-runtime", sessionId: "owned-session", localPath: destination };
+        const { state, common } = repository(previous);
+        const ports: SandboxRecordingPorts = { ...common, kind: "windows-sandbox", helper, archivePath: () => null, copyArchive: unexpected };
+        const application = createDirectRecordingApplication(ports);
+        expect(await application.request("device_record_video_stop", { deviceId: id })).toMatchObject({ kind: "failure", message: expect.stringContaining("With force:true") });
+        expect(state.device.recording).toEqual(previous);
+        expect(await application.request("device_record_video_stop", { deviceId: id, force: true })).toMatchObject({ kind: "success", value: { stopped: true, warning: "recording-file-left-on-device" } });
+        expect(state.device.recording).toBeNull();
+    });
+
+    describe("a macOS recording whose connection was lost", () => {
+        function macos(observeGuest: MacosRecordingPorts["observeGuest"]) {
+            const { state, common, stage } = repository({ active: false, runtimeId: "previous-runtime", pid: 17, remotePath: remote, localPath: destination });
+            let left = 10000;
+            const fallbackStop = vi.fn(() => undefined);
+            const ports: MacosRecordingPorts = {
+                ...common, ...processLeaves, ...settledGuest, kind: "macos-vm", prepareWorkspace: () => undefined, fallbackStop, observeGuest,
+                budget: () => ({ remaining: () => left, requestTimeout: () => 3000, pause: async () => { left -= 1000; } }),
+                target: device => ({ kind: "ready", device, target: { kind: "ssh", executable: "/allocated/ssh", prefix: [], target: "owner@selected-guest", scp: "/allocated/scp", scpPrefix: [] } }),
+                createStage: () => ({ ok: true, stage }), copyRecording: () => ({ ok: true, detail: "", output: { stdout: "", stderr: "" } }), commitStage: () => ({ ok: true }), removeRecording: () => undefined,
+            };
+            return { state, fallbackStop, application: createDirectRecordingApplication(ports) };
+        }
+        it("ends the recorder that went on in the guest", async () => {
+            let running = true;
+            const f = macos(() => ({ status: running ? "running" : "absent" }));
+            f.fallbackStop.mockImplementation(() => { running = false; return undefined; });
+            expect(await f.application.request("device_record_video_stop", { deviceId: id })).toMatchObject({ kind: "success", value: { stopped: true } });
+            expect(f.fallbackStop).toHaveBeenCalledTimes(1);
+            expect(f.state.device.recording).toBeNull();
+        });
+        it("gives the video up with force when the guest is out of reach", async () => {
+            const f = macos(() => ({ status: "unavailable" }));
+            expect(await f.application.request("device_record_video_stop", { deviceId: id })).toMatchObject({ kind: "failure", message: expect.stringContaining("With force:true") });
+            expect(f.state.device.recording).not.toBeNull();
+            expect(await f.application.request("device_record_video_stop", { deviceId: id, force: true })).toMatchObject({ kind: "success", value: { warning: "recording-file-left-on-device" } });
+            expect(f.state.device.recording).toBeNull();
+        });
     });
 });
 
@@ -409,6 +457,7 @@ describe("a direct recording that went wrong", () => {
         let left = 2;
         const ports: MacosRecordingPorts = {
             ...common, ...processLeaves, ...settledGuest, kind: "macos-vm", prepareWorkspace: () => undefined, target: ssh, fallbackStop: unexpected,
+            budget: () => ({ ...settledGuest.budget(), remaining: () => 9000 }),
             observeGuest: () => { effects.push("guest"); return { status: left-- > 0 ? "running" : "absent" }; },
             createStage: () => ({ ok: true, stage }), commitStage: () => ({ ok: true }),
             copyRecording: () => { effects.push("copy"); return { ok: true, detail: "", output: {} }; }, removeRecording: () => { effects.push("remove"); return undefined; },

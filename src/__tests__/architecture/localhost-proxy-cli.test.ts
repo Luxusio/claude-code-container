@@ -60,6 +60,7 @@ vi.mock("../../session.js", async original => {
         return { lockFile, existingId: f.running ? "old-id" : null };
     },
     beginSessionStartupInHeldLifecycleLock: () => actual.setSessionCleanupEnabled(false),
+    withdrawSessionStartupInHeldLifecycleLock: () => undefined,
     recordSessionOwnStartInHeldLifecycleLock: (id: string) => { actual.setSessionContainerId(id); actual.setSessionCleanupEnabled(true); },
     publishSessionReadyInHeldLifecycleLock: (id: string, handoff: { startedByInvocation: boolean }) => { actual.setSessionContainerId(id); actual.setSessionCleanupEnabled(handoff.startedByInvocation); },
     confirmSessionOwnership: f.confirm,
@@ -68,7 +69,7 @@ vi.mock("../../session.js", async original => {
     withContainerLifecycleLock: (_key: string, operation: () => unknown) => operation(),
     withContainerSetupLockAsync: async (_key: string, operation: () => unknown) => operation(),
 }; });
-vi.mock("../../container/adapters/setup-record.js", () => ({ observeContainerSetup: () => ({ state: f.running ? "complete" : "begun", begin: vi.fn(), finish: vi.fn() }) }));
+vi.mock("../../container/adapters/setup-record.js", () => ({ observeContainerSetup: () => ({ state: f.running ? "complete" : "begun", begin: vi.fn(), finish: vi.fn(), postpone: vi.fn() }) }));
 vi.mock("../../container-setup.js", () => ({
     CLAUDE_BIN_PATH: "/home/ccc/.local/bin/claude", ensureUvAvailable: () => f.events.push("uv"),
     ensureClaudeInContainer: (id: string) => { expect(id).toBe("final-id"); f.events.push("claude-ready"); },

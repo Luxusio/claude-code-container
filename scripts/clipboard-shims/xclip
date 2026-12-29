@@ -46,20 +46,27 @@ SELECTION=""
 TARGET=""
 OUTPUT=0
 INPUT=0
+TRIM=0
+FILES=0
 
-while [ $# -gt 0 ]; do
+# xclip takes the beginning of an option for the option. What only matters to a program that keeps the clipboard itself is left out.
+_left=$#
+while [ "$_left" -gt 0 ]; do
+    _left=$((_left - 1))
     case "$1" in
-        -selection)
-            [ $# -ge 2 ] || { echo "xclip: missing selection" >&2; exit 1; }
+        -se|-sel|-sele|-selec|-select|-selecti|-selectio|-selection)
+            [ "$_left" -ge 1 ] || { echo "xclip: missing selection" >&2; exit 1; }
             SELECTION="$2"
             shift 2
+            _left=$((_left - 1))
             ;;
-        -t|-target)
-            [ $# -ge 2 ] || { echo "xclip: missing target" >&2; exit 1; }
+        -t|-ta|-tar|-targ|-targe|-target)
+            [ "$_left" -ge 1 ] || { echo "xclip: missing target" >&2; exit 1; }
             TARGET="$2"
             shift 2
+            _left=$((_left - 1))
             ;;
-        -o|-out)
+        -o|-ou|-out)
             OUTPUT=1
             shift
             ;;
@@ -67,15 +74,33 @@ while [ $# -gt 0 ]; do
             INPUT=1
             shift
             ;;
-        *)
+        -r|-rm|-rmlastnl)
+            TRIM=1
+            shift
+            ;;
+        -q|-quiet|-si|-silent|-verb|-verbose|-noutf8|-sensitive)
+            shift
+            ;;
+        -l|-loops|-d|-display|-wait)
+            [ "$_left" -ge 1 ] || { echo "xclip: missing value" >&2; exit 1; }
+            shift 2
+            _left=$((_left - 1))
+            ;;
+        -*)
             echo "xclip: unsupported clipboard option" >&2
             exit 1
+            ;;
+        *)
+            # A file to copy. It goes behind the options that are still to be read.
+            set -- "$@" "$1"
+            FILES=$((FILES + 1))
+            shift
             ;;
     esac
 done
 
 case "$SELECTION" in
-    clipboard|c) ;;
+    c*) ;;
     *) echo "xclip: only clipboard selection is supported" >&2; exit 1 ;;
 esac
 [ "$INPUT" = 0 ] || [ "$OUTPUT" = 0 ] || {
@@ -83,11 +108,22 @@ esac
     exit 1
 }
 
+# Without one line break at the end.
+_without_last_break() {
+    _text=$(cat; printf .)
+    _text=${_text%.}
+    printf '%s' "${_text%
+}"
+}
+
 # Helper: fetch text endpoint, fail if empty
 _fetch_text() {
-    _data=$(curl -sf --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" "$1" 2>/dev/null) || { echo "xclip: clipboard server error" >&2; exit 1; }
-    [ -n "$_data" ] || { echo "xclip: clipboard is empty" >&2; exit 1; }
-    printf '%s' "$_data"
+    # Through a file: a shell variable loses the line breaks at the end.
+    _tmp=$(mktemp) || exit 1
+    trap 'rm -f "$_tmp"' EXIT
+    curl -sf --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" -o "$_tmp" "$1" 2>/dev/null || { echo "xclip: clipboard server error" >&2; exit 1; }
+    [ -s "$_tmp" ] || { echo "xclip: clipboard is empty" >&2; exit 1; }
+    if [ "$TRIM" = 1 ]; then _without_last_break < "$_tmp"; else cat -- "$_tmp"; fi
 }
 
 # A client that is older than its image has no converter beside it.
@@ -98,7 +134,7 @@ _png="$(dirname "$0")/ccc-clipboard-png"
 _fetch_binary() {
     _tmp=$(mktemp)
     trap 'rm -f "$_tmp"' EXIT
-    if curl -sf --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" -o "$_tmp" "$1" 2>/dev/null && [ -s "$_tmp" ]; then
+    if curl -sf --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" -o "$_tmp" "$1" 2>/dev/null && [ -s "$_tmp" ]; then
         "$2" "$_tmp"
     else
         echo "xclip: clipboard is empty or server error" >&2
@@ -135,7 +171,19 @@ case "$TARGET" in
     ""|UTF8_STRING|STRING|text/plain|text/plain\;charset=utf-8|text/plain\;\ charset=utf-8|text/plain\;charset=UTF-8|text/plain\;\ charset=UTF-8) ;;
     *) echo "xclip: only UTF-8 text copy is supported" >&2; exit 1 ;;
 esac
-_status=$(curl -fs --connect-timeout 3 --max-time 10 \
+_copied() {
+    [ "$FILES" != 0 ] || { cat; return; }
+    for _file in "$@"; do
+        # A socket cannot be opened by this name.
+        case "$_file" in /dev/stdin|/dev/fd/0) cat ;; *) cat -- "$_file" ;; esac
+    done
+}
+if [ "$FILES" != 0 ]; then
+    for _file in "$@"; do
+        [ -r "$_file" ] && [ ! -d "$_file" ] || { echo "xclip: $_file: cannot be read" >&2; exit 1; }
+    done
+fi
+_status=$(if [ "$TRIM" = 1 ]; then _copied "$@" | _without_last_break; else _copied "$@"; fi | curl -fs --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 3 --max-time 10 \
     -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" \
     -H "Content-Type: text/plain;charset=utf-8" \
     --data-binary @- -o /dev/null -w '%{http_code}' \

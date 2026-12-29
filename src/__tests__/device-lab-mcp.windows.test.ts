@@ -771,6 +771,7 @@ require('node:module').syncBuiltinESMExports();`);
             ["key", { key: "Ctrl++" }, "key", { key: "Ctrl++", keys: "^{+}" }],
             ["key", { key: "+" }, "key", { key: "+", keys: "{+}" }],
             ["type", { text: "literal+" }, "typed", { text: "literal+", keys: "literal{+}" }],
+            ["type", { text: "one\ntwo\r\nthree\r" }, "typed", { text: "one\ntwo\r\nthree\r", keys: "one{ENTER}two{ENTER}three{ENTER}" }],
             ["scroll", { x: 7, y: 8, direction: "up", amount: 2 }, "scrolled", { x: 7, y: 8, direction: "up", amount: 2 }],
             ["cursor_position", {}, "cursor", null],
         ] as const) {
@@ -1786,6 +1787,8 @@ require('node:module').syncBuiltinESMExports();`);
             expect(text).not.toContain("runAs=Default");
             expect(text).not.toContain("runAs=implicit");
 
+            // Nobody waits for the viewer, so it can write its line later than the others.
+            await vi.waitFor(() => expect(readFileSync(logPath, "utf-8").slice(logBefore.length)).toContain("wsb connect --id"), 10000);
             const log = readFileSync(logPath, "utf-8");
             const newLog = log.slice(logBefore.length);
             // Start already created the viewer; missing readiness and login failure must not reconnect.

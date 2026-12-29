@@ -75,16 +75,17 @@ it("removes the oldest ended session for a new one, but never an archived one", 
     };
     const kept = ended(), first = ended();
     manager.complete("p",kept,true);
-    for (let i = 0; i < 15; i++) ended();
+    for (let i = 0; i < 16; i++) ended();
     const now = () => manager.list("p").sessions.map(s => s.id);
-    expect(now()).toHaveLength(16);
+    // The archived one takes no place.
+    expect(now()).toHaveLength(17);
     expect(now()).toContain(kept);
     expect(now()).not.toContain(first);
     for (const id of now()) manager.complete("p",id,true);
-    expect(ended).toThrow(expect.objectContaining({code:"history-full"}));
-    expect(now()).toHaveLength(16);
-    manager.complete("p",kept,false);
     ended();
+    expect(now()).toHaveLength(18);
+    manager.complete("p",kept,false);
+    for (let i = 0; i < 15; i++) ended();
     expect(now()).not.toContain(kept);
 });
 

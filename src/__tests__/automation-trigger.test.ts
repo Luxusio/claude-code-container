@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AutomationTrigger } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -319,7 +319,7 @@ it("lets an event fill in arguments only after the whole name of a command", () 
 
 it("knows what every refusal of a start means", () => {
     const starts: TerminalErrorCode[] = ["limit","history-full","busy","closing",
-        "owner-not-started","owner-unresponsive","owner-incompatible","restart-needed","terminals-exhausted","undelivered"];
+        "owner-not-started","owner-library-missing","owner-unresponsive","owner-incompatible","restart-needed","terminals-exhausted","undelivered"];
     expect(starts.filter(code => !refusal(code))).toEqual([]);
     expect(["busy","owner-not-started","undelivered","older-server","unsupported","limit"].map(code => refusal(code)!.means))
         .toEqual(["again","again","again","user","final","event"]);
@@ -473,6 +473,69 @@ it("takes the question back when the rule is turned off, and asks again when it 
     expect([question().length,runsOf(s,rule).length]).toEqual([1,0]);
     s.remove(rule);
     expect(question()).toEqual([]);
+});
+
+it("keeps what its trigger reported just before it began again, while the rule stays on", async () => {
+    const s = create(), offered = vi.fn<AutomationTrigger["watch"]>();
+    watch.mockImplementation(offered);
+    await s.open();
+    const rule = fake(), own = () => runsOf(s,rule).map(r => r.event.id), at = () => s.rules.read(rule);
+    offered.mock.lastCall![3]!();
+    const again = () => { s.rules.save(rule,at().revision,{name:"다른 이름",project,draft:{...s.rules.definitionOf(at())!,limit:7}}); s.rules.activate(rule,at().revision); s.publishRules(); };
+    // Both are reported before CCC has taken the first of them.
+    for (const id of ["a","b"]) offered.mock.lastCall![1]({id,data:{}});
+    const {signal} = {signal:offered.mock.lastCall![2]};
+    again();
+    expect(signal.aborted).toBe(true);
+    await vi.waitFor(() => expect(own().sort()).toEqual(["fake/issues:a","fake/issues:b"]));
+    offered.mock.lastCall![3]!();
+    for (const id of ["c","d"]) offered.mock.lastCall![1]({id,data:{}});
+    s.rules.enable(rule,false); s.publishRules();
+    await new Promise(done => setTimeout(done,30));
+    expect(own()).not.toContain("fake/issues:d");
+    await s.engine.idle();
+});
+
+it("starts for an event from before the last change of the rule although the memory of the rule is damaged", async () => {
+    const {contributions} = context.services, get = contributions!.get.bind(contributions);
+    // Only a trigger of an installed plugin has a revision, and tells when something happened.
+    contributions!.get = ((...args: Parameters<typeof get>) => { const found = get(...args); return found && {...found,plugin:{...found.plugin,revision:"r1"}}; }) as never;
+    const s = create();
+    let emit!: Parameters<AutomationTrigger["watch"]>[1];
+    watch.mockImplementation((...args) => { [,emit] = args; });
+    await s.open();
+    const rule = fake(), at = () => s.rules.read(rule), before = clock + 500;
+    clock += 1000;
+    s.rules.save(rule,at().revision,{name:"규칙",draft:{...s.rules.definitionOf(at())!,limit:7}}); s.rules.activate(rule,at().revision); s.publishRules();
+    mkdirSync(join(home,".ccc/server/automation-events"),{recursive:true});
+    writeFileSync(join(home,".ccc/server/automation-events",rule + ".json"),"{damaged");
+    emit({id:"a",at:before,data:{}});
+    await vi.waitFor(() => expect(runsOf(s,rule).map(r => r.event.id)).toEqual(["fake/issues:a"]));
+    expect(report).toHaveBeenCalled();
+    report.mockReset();
+    await s.engine.idle();
+});
+
+it("starts nothing for what a rule has heard before an agent changed it, while it stays on", async () => {
+    const {contributions} = context.services, get = contributions!.get.bind(contributions);
+    contributions!.get = ((...args: Parameters<typeof get>) => { const found = get(...args); return found && {...found,plugin:{...found.plugin,revision:"r1"}}; }) as never;
+    const s = create();
+    let emit!: Parameters<AutomationTrigger["watch"]>[1];
+    watch.mockImplementation((...args) => { [,emit] = args; });
+    await s.open();
+    const never = {...draft("fake/issues",{query:"x"}),when:[{value:"{{event.id}}",is:"equals" as const,to:"other"}]}, rule = enable(s,never), before = clock + 500;
+    clock += 1000;
+    emit({id:"heard",at:before,data:{}});
+    await vi.waitFor(() => expect(pastEvents.read(rule)).toHaveLength(1));
+    expect(runsOf(s,rule)).toEqual([]);
+    clock += 1000;
+    s.rules.byAgent({id:rule,revision:s.rules.read(rule).revision},{session:randomUUID(),words:"모두",confined:false},{draft:draft("fake/issues",{query:"x"})}); s.publishRules();
+    expect(s.rules.read(rule)).toMatchObject({enabled:true,active:2});
+    // The trigger began again, and tells what it told last once more. The second one was never stored.
+    emit({id:"heard",at:before,data:{}}); emit({id:"lost",at:before,data:{}});
+    await vi.waitFor(() => expect(runsOf(s,rule).map(r => r.event.id)).toEqual(["fake/issues:lost"]));
+    await taken(s);
+    expect(runsOf(s,rule)).toHaveLength(1);
 });
 
 it("goes on with the other events when one cannot be stored, and tries that one again", async () => {

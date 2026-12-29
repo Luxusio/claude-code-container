@@ -2,6 +2,7 @@ import type { ShownNow } from "../../talk/application/shown.js";
 import type { RunState, SessionWork } from "../../board/domain/index.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Blocked } from "../../account/domain/index.js";
+import type { Undeleted } from "../../environment/domain/environment.js";
 import type { Registry } from "../../agent/application/registry.js";
 import type { createAsks } from "../../agent/application/asks.js";
 import type { SaidHere } from "../../agent/application/said.js";
@@ -59,6 +60,8 @@ export interface TalkService {
     shown(project: string, of: {session?: string; conversation?: string}): ShownNow[];
     /** Paths of the copies that CCC keeps of what a session showed since then. */
     since(project: string, session: string, at: number): string[];
+    /** Whether Claude Code of this computer still has this conversation. */
+    isKept(conversation: string): Promise<boolean>;
 }
 /** src/thread. The main session of a project and its threads, as the coordinator meets them. */
 export interface ThreadService {
@@ -80,7 +83,11 @@ export interface IssueService {
     item(connection: string, key: string): Promise<string>;
     /** The services that the user has connected, without addresses and tokens. */
     connections?(): {id: string; name: string; kind: string; issues: boolean; mergeRequests: boolean}[];
+    /** Those of these items that a start of the integration works on. `session` is missing while it is being opened. Asks no service. */
+    working?(items: string[]): Promise<Map<string,IssueWork>>;
 }
+/** `auto`: nobody pressed a button. */
+export interface IssueWork { session?: {project: string; session: string}; auto?: boolean; link?: {key: string; url: string} }
 /** `item`: the same for the same issue, also through another connection. */
 export interface TrackedIssue { item: string; key: string; title: string; status: string; url: string }
 
@@ -97,6 +104,8 @@ export interface BoardService {
      *  `since`: the event was not there at that time, or the user agreed to it then, so a start before does not count for it. Unknown: it counts as new.
      *  The run that it returns is then what the lists show for the issue, unless there is one already. */
     automatic(rule: string, issue: {connection: string; key: string; url?: string}, event: {id: string; there?: boolean; since?: number}, start: () => string | undefined): Promise<void>;
+    /** Those of these items that something started from a list works on. */
+    working?(items: string[]): Promise<Map<string,IssueWork>>;
 }
 
 /** Connects agents to the servers of the plugins that are on in their project. */
@@ -183,6 +192,9 @@ export interface EnvironmentService {
      *  Throws like the start for a choice that never works: `invalid`, `unsupported` (Local with a CCC profile), `archived`, or a folder that is gone. */
     ready(request: {project: string; checkout?: string} & Partial<EnvironmentChoice>): Promise<EnvironmentChoice & ({ready: true}
         | {ready: false; reason: "none" | "stopped" | "busy" | "unavailable" | "unverified" | "profile-missing" | "replace-needed"; /** For `unavailable`: what a start would be refused with. */ code?: string})>;
+    /** Deletes containers of a folder that was removed, unless one runs again. Work of connected accounts moves to the profile first.
+     *  Answers those that stay. */
+    discard(path: string, names: string[]): Promise<Undeleted[]>;
     /** Offers a session its tool to ask for a folder of the computer. The caller has checked who asks. */
     tools(server: McpServer, project: string, session: string): void;
 }
@@ -228,7 +240,7 @@ export interface AccountService {
     /** Room for one more session, or why work has to wait. Never calls a model. */
     capacity(profile: string, runtime: string): Promise<{available: true} | ({available: false} & Blocked)>;
     /** Remaining limits of one connected account, as `accountOf` names it. Undefined if they cannot be read now. */
-    usageOf?(account: string): Promise<Pick<UsageRow, "state" | "windows"> | undefined>;
+    usageOf?(account: string): Promise<Pick<UsageRow, "state" | "windows"> & {/** When its CLI told this. */ checkedAt?: number} | undefined>;
     /** Remaining limits for the usage widget. Never calls a model. Without it the widget has none. */
     usage?(): Promise<UsageRow[]>;
 }
@@ -270,6 +282,8 @@ export interface NewNotice {
     choices?: {id: string; label: string}[];
     reply?: boolean;
     source: {feature: string; id: string};
+    /** Only of the automations: what it is about, so that the page opens exactly this. */
+    about?: {automation?: string; run?: string};
     /** Who caused it, if that can be many times. One origin cannot push the notices of others out. */
     origin?: string;
 }

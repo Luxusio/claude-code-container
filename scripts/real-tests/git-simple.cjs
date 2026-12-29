@@ -6,11 +6,12 @@ const { execFileSync } = require("node:child_process");
 const { writeFileSync, readFileSync, existsSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 const pictures = process.argv[2];
 sandbox(async t => {
     writeFileSync(join(t.home,".gitconfig"),"[user]\n\tname = 김 기획\n\temail = plan@example.org\n[init]\n\tdefaultBranch = main\n");
-    const env = {...process.env,HOME:t.home,GIT_CONFIG_NOSYSTEM:"1"};
+    const env = {...process.env,...trialHome(t.home),GIT_CONFIG_NOSYSTEM:"1"};
     const root = t.folder("shop"), git = (...args) => execFileSync("git",args,{cwd:root,env,encoding:"utf8"}).trim();
     const put = (name,text) => writeFileSync(join(root,name),text), read = name => readFileSync(join(root,name),"utf8");
     // Git takes a file away for a moment before it writes the new one.
@@ -141,6 +142,26 @@ sandbox(async t => {
     assert.deepEqual(wide,[]);
     await shot("narrow");
     await page.setViewportSize({width:1440,height:900});
+
+    // A submodule that a colleague has updated only waits for an update here. Saving must not put the old one back.
+    const library = t.folder("library"), inLibrary = (...args) => execFileSync("git",args,{cwd:library,env,encoding:"utf8"}).trim();
+    inLibrary("init","-q"); inLibrary("commit","-q","--allow-empty","-m","1");
+    git("commit","-qam","가격 다시"); git("-c","protocol.file.allow=always","submodule","--quiet","add",library,"공용"); git("commit","-qm","공용");
+    inLibrary("commit","-q","--allow-empty","-m","2");
+    const updated = inLibrary("rev-parse","HEAD"), link = () => git("rev-parse","HEAD:공용");
+    git("update-index","--cacheinfo","160000," + updated + ",공용"); git("commit","-qm","공용 업데이트");
+    await work();
+    await until(async () => (await names()).join() === "공용","the submodule");
+    await rows.filter({hasText:"공용"}).getByText("업데이트 전").waitFor();
+    await box.fill("가격 확정");
+    await button("업데이트 전인 서브모듈뿐이라 저장할 변경이 없습니다.").waitFor();
+    put("가격표.csv","상품,가격\n컵,6000\n접시,12000\n");
+    await until(async () => (await names()).length === 2,"the submodule and a file");
+    await button("변경 저장").click();
+    await until(() => git("log","-1","--format=%s") === "가격 확정","saved beside the submodule");
+    assert.deepEqual([link(),git("-c","core.quotePath=false","show","--format=","--name-only","HEAD")],[updated,"가격표.csv"]);
+    await shot("submodule");
+    put("가격표.csv","상품,가격\n컵,5000\n접시,12000\n"); git("rm","-qf","공용"); git("commit","-qm","공용 없이");
 
     // A folder without Git says so, and offers to begin with it.
     await server.api("projectOpen",{path:plain});

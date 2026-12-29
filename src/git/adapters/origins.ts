@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { sameSpelling } from "../../real-path.js";
 import { iterateWorkspaceSourceBasenames } from "../domain/copy-names.js";
-import { line, readLink, real } from "./files.js";
+import { line, named, readLink, real } from "./files.js";
 
 /** Another working tree of a repository. `origin`: the folder it was made from. `branch`: missing if it is on none.
  *  `sure`: both sides say so. Otherwise the repository no longer knows it, and only the folder itself names its origin. */
@@ -29,7 +29,7 @@ export function treeOf(path: string): Tree | undefined {
     // Its registration was removed, for example by `git worktree prune`, but the folder is still here.
     let target: string | undefined;
     try { target = /^gitdir: (.+)$/.exec(line(join(path,".git")))?.[1]; } catch { return undefined; }
-    const common = target && real(resolve(path,target,"..",".."));
+    const common = target && named(path,target + "/../..");
     if (!common || basename(dirname(resolve(path,target!))) !== "worktrees") return undefined;
     const origin = mainOf(common);
     return origin === undefined || sameSpelling(origin,path) ? undefined : {origin,sure:false};
@@ -56,18 +56,18 @@ function workspaceOf(path: string): Tree | undefined {
 /** The working trees that were made from this folder and are still there. */
 export function treesOf(path: string): string[] {
     const link = readLink(path);
-    if (link.kind === "repository") return registered(link.common).filter(tree => { const t = treeOf(tree); return t !== undefined && sameSpelling(t.origin,path); });
+    if (link.kind === "repository") return registered(link.common,path).filter(tree => { const t = treeOf(tree); return t !== undefined && sameSpelling(t.origin,path); });
     if (link.kind !== "none") return [];
-    const all = foldersIn(path).flatMap(folder => { const one = readLink(folder); return one.kind === "repository" ? registered(one.common) : []; });
+    const all = foldersIn(path).flatMap(folder => { const one = readLink(folder); return one.kind === "repository" ? registered(one.common,folder) : []; });
     return [...new Set(all.map(tree => dirname(tree)))].filter(folder => { const t = treeOf(folder); return t !== undefined && sameSpelling(t.origin,path); });
 }
-function registered(common: string) {
+function registered(common: string, tree: string) {
     const place = join(common,"worktrees");
     let names: string[];
     try { names = readdirSync(place); } catch { return []; }
     return names.flatMap(name => {
         try {
-            const folder = real(dirname(resolve(place,name,line(join(place,name,"gitdir")))));
+            const folder = named(join(place,name),dirname(line(join(place,name,"gitdir"))),tree);
             return folder === undefined ? [] : [folder];
         } catch { return []; }
     });

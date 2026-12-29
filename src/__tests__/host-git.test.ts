@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { hostGit } from "../git/adapters/host-git.js";
+import { hostGit, requireGit } from "../git/adapters/host-git.js";
 import { realProgram } from "./helpers/programs.js";
 
 let home: string, root: string;
@@ -48,4 +48,15 @@ it.skipIf(process.platform === "win32")("changes nothing through a link that lea
     expect(run("rev-parse", "main").status).toBe(0);
     rmSync(logs);
     expect(run("branch", "--no-track", "new", "main").status).toBe(0);
+});
+
+it.skipIf(process.platform === "win32")("tells before a workspace that Git is missing or does not run", () => {
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    expect(requireGit).not.toThrow();
+    vi.stubEnv("PATH", bin);
+    expect(requireGit).toThrow(expect.objectContaining({ code: "git-missing", message: expect.stringContaining("https://git-scm.com/downloads") }));
+    writeFileSync(join(bin, "git"), "#!/bin/sh\necho 'Library not loaded' >&2\nexit 1\n");
+    chmodSync(join(bin, "git"), 0o755);
+    expect(requireGit).toThrow(expect.objectContaining({ code: "git-failed", message: expect.stringContaining("does not run (Library not loaded)") }));
 });

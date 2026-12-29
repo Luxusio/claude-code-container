@@ -1,11 +1,12 @@
 import { realPath } from "../../real-path.js";
 import { randomUUID } from "node:crypto";
-import { homedir } from "node:os";
-import { containerHooks } from "../../agent/adapters/claude-link.js";
+import { claudeLink, codexLink, containerHooks } from "../../agent/adapters/claude-link.js";
 import { nativeArguments } from "../../agent/adapters/native.js";
 import { agentIdentity, guestUrl } from "../../agent/adapters/launch.js";
 import { isProvider } from "../../agent/domain/session.js";
+import { linkedCodexVariable } from "../../environment/domain/environment.js";
 import { kindOf } from "../../failure/domain/index.js";
+import { tooWideForProject } from "../../folder-access.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { listSessions, openTerminal, ownerClient, fenceInput, type OwnerClient, type OwnerLauncher } from "../../terminal/adapters/owner-client.js";
 import { hasWindow, inWindow, windowSize } from "../../terminal/adapters/window.js";
@@ -17,12 +18,15 @@ import { runningServer, startTyped, type TypedSession } from "../adapters/state.
 import { labelOf, named } from "./session-title.js";
 import { referencesOf, resolveFolders } from "./session-place.js";
 
-/** The same `ccc` command again, in a terminal that every window can show. `link`: how its CLI reaches the server. */
+/** The same `ccc` command again, in a terminal that every window can show. `link`: how its CLI reaches the server, and takes what the user writes
+ *  in the page. The program of CCC that does this for Codex does not know every option a user can type, so `ccc codex` alone goes through it. */
 export function typedCommand({program,before,tool,words,env,runtime,profile}: TypedSession, cwd: string, link?: {port: number; key: string}): Command {
     const [file,...start] = program;
     const own = link && isProvider(runtime) ? {url:guestUrl(link.port),key:link.key} : undefined;
-    const [,...options] = own && isProvider(runtime) ? nativeArguments(runtime,own.url,undefined,undefined,[],{hooks:containerHooks(runtime,profile)}) : [""];
-    return {file,args:[...start,...before,tool,...options,...words],cwd,mode:"pty",env:{...env,...(own ? agentIdentity(own.key,own.url) : {})}};
+    const [,...options] = own && isProvider(runtime) ? nativeArguments(runtime,own.url,undefined,undefined,[],
+        {hooks:containerHooks(runtime,profile),skills:runtime === "claude" ? [claudeLink(profile)] : []}) : [""];
+    const linked: Record<string,string> = own && runtime === "codex" && !words.length ? {[linkedCodexVariable]:codexLink(profile)} : {};
+    return {file,args:[...start,...before,tool,...options,...words],cwd,mode:"pty",env:{...env,...(own ? agentIdentity(own.key,own.url) : {}),...linked}};
 }
 export const typedReferences = (place: ReturnType<typeof resolveFolders>, {profile,runtime}: TypedSession) =>
     referencesOf(place,{environment:"docker",profile,runtime,origin:"user"});
@@ -68,8 +72,8 @@ export type Typed = Pick<TypedSession,"program" | "folder" | "before" | "tool" |
  *  or undefined if nothing was opened and the command should do its work itself, as it did before there were sessions. */
 export async function openTyped(typed: Typed, launcher?: OwnerLauncher): Promise<number | undefined> {
     const folder = realPath(typed.folder);
-    // The whole home folder is no project.
-    if (!hasWindow() || folder === realPath(homedir())) return undefined;
+    // The command itself says that such a folder is no project.
+    if (!hasWindow() || tooWideForProject(folder)) return undefined;
     const client = randomUUID(), env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string,string] => e[1] !== undefined));
     const request: TypedSession = {...typed,folder,env,client,...windowSize(),requestId:randomUUID()}, owner = ownerClient(launcher ? {launcher} : {});
     try {

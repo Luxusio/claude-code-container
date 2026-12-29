@@ -16,21 +16,25 @@ export const waitingNotifications = ["permission_prompt","elicitation_dialog","e
  *  user allowed it. Hooks of an earlier version, and Codex in part, do not say it. */
 export interface ToolUse { key: string; agent?: string; took?: number }
 /** What a CLI asks the user about now. Several tools can run and ask at the same time. */
-export interface Asked { since: number; tools: ToolUse[] }
+export interface Asked { since: number; tools: ToolUse[]; /** How many the user has answered, without a word about which ones. Their tools still run. */ answered?: number }
+const open = (asked: Asked) => asked.tools.length > (asked.answered ?? 0) ? asked : undefined;
+/** What is still asked after the user has answered. `key`: which one. Codex does not say it. */
+export const askedAfter = (asked: Asked, key: string | undefined) =>
+    open(key === undefined ? {...asked,answered:(asked.answered ?? 0) + 1} : {...asked,tools:asked.tools.filter(t => t.key !== key)});
 /** What is still asked after a tool has ended. Undefined: nothing. A tool that ran beside the question says nothing about the answer. */
-export function stillAsked({since,tools}: Asked, ended: ToolUse | undefined, now: number): Asked | undefined {
+export function stillAsked({since,tools,answered = 0}: Asked, ended: ToolUse | undefined, now: number): Asked | undefined {
     if (!ended) return undefined;
     if (tools.some(t => t.key === ended.key)) {
         const left = tools.filter(t => t.key !== ended.key);
-        return left.length ? {since,tools:left} : undefined;
+        return open({since,tools:left,answered:Math.max(0,answered - 1)});
     }
     const isBeside = tools.length > 0 && tools.every(t => t.agent !== ended.agent) || ended.took !== undefined && now - ended.took < since;
-    return isBeside ? {since,tools} : undefined;
+    return isBeside ? {since,tools,answered} : undefined;
 }
-/** What is still asked after a helper has ended. Nobody answers its questions any more. The same ones if none was its own. */
+/** What is still asked after a helper has ended. An answer without a word about its question may have been for the helper. Nobody answers its questions any more. The same ones if none was its own. */
 export function askedWithout(asked: Asked, helper: string): Asked | undefined {
     const left = asked.tools.filter(t => t.agent !== helper);
-    return left.length === asked.tools.length ? asked : left.length ? {...asked,tools:left} : undefined;
+    return left.length === asked.tools.length ? asked : open({...asked,tools:left,answered:Math.max(0,(asked.answered ?? 0) - (asked.tools.length - left.length))});
 }
 /** The state after an event. The events of one session can arrive late or in another order. */
 export function follow(state: ActivityState | undefined, event: ActivityEvent, notification = ""): ActivityState | undefined {

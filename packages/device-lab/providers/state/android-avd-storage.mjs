@@ -1,7 +1,8 @@
 import { randomBytes } from "crypto";
-import { existsSync, lstatSync, mkdirSync, promises as asyncFs, readFileSync, readdirSync, realpathSync, renameSync, rmSync } from "fs";
+import { existsSync, mkdirSync, promises as asyncFs, readFileSync, readdirSync, realpathSync, renameSync, rmSync } from "fs";
 import { homedir } from "os";
 import { join, relative, resolve, sep } from "path";
+import { sameFile, statOfPath, statOfPathAsync } from "../adapters/state/file-identity.mjs";
 
 function comparablePath(path, platform = process.platform) {
     const normalized = resolve(path);
@@ -13,9 +14,7 @@ function fileIdentity(metadata) {
 }
 
 function matchesIdentity(metadata, identity) {
-    return !metadata.isSymbolicLink()
-        && metadata.dev === identity.dev
-        && metadata.ino === identity.ino;
+    return !metadata.isSymbolicLink() && sameFile(metadata, identity);
 }
 
 function assertDirectory(path, label, metadata) {
@@ -33,13 +32,13 @@ function directoryIdentity(path, label, metadata, canonical, options) {
 
 function stableDirectory(path, label, options = {}) {
     if (!existsSync(path)) return false;
-    const metadata = lstatSync(path);
+    const metadata = statOfPath(path);
     assertDirectory(path, label, metadata);
     return directoryIdentity(path, label, metadata, realpathSync.native(path), options);
 }
 
 function sameIdentity(path, identity) {
-    return matchesIdentity(lstatSync(path), identity);
+    return matchesIdentity(statOfPath(path), identity);
 }
 
 function pathWithin(root, candidate) {
@@ -80,7 +79,7 @@ function assertSafeRemovalTree(path, rootIdentity, mountPoints, options = {}) {
     const pending = [path];
     while (pending.length > 0) {
         const current = pending.pop();
-        const metadata = lstatSync(current);
+        const metadata = statOfPath(current);
         // Avoid resolving a symbolic target, including a broken link.
         const canonical = metadata.isSymbolicLink() ? current : realpathSync.native(current);
         assertSafeRemovalPath(current, metadata, canonical, rootIdentity, mountPoints, options);
@@ -126,6 +125,13 @@ export function ownedAndroidAvdName(name, ownerId, suffixPattern = "[A-Za-z0-9._
     if (!/^[a-f0-9]{16}$/.test(String(ownerId || ""))) return false;
     if (typeof name !== "string" || name.length > 128) return false;
     return new RegExp(`^ccc-${ownerId}-${suffixPattern}$`).test(name);
+}
+
+/** The name says that CCC made this AVD for another project. The disks of some computers ignore upper and lower case.
+ * @param {unknown} name @param {unknown} ownerId */
+export function androidAvdNameOfAnotherOwner(name, ownerId) {
+    const owner = typeof name === "string" ? /^ccc-([a-f0-9]{16})-/i.exec(name)?.[1] : undefined;
+    return owner !== undefined && owner.toLowerCase() !== ownerId;
 }
 
 function artifactCandidate(root, entry, ownerId, options) {
@@ -192,7 +198,7 @@ export function listOwnedAndroidAvdArtifacts(ownerId, options = {}) {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
         const candidate = artifactCandidate(root, entry, ownerId, options);
         if (!candidate) continue;
-        const metadata = lstatSync(candidate.path);
+        const metadata = statOfPath(candidate.path);
         const canonical = metadata.isSymbolicLink() ? candidate.path : realpathSync.native(candidate.path);
         admitArtifact(names, candidate, metadata, canonical, root, rootIdentity, mountPoints, options);
     }
@@ -244,7 +250,7 @@ export function removeOwnedAndroidAvdArtifacts(name, ownerId, options = {}) {
                 throw new Error("Android AVD quarantine path is unavailable");
             }
             mkdirSync(quarantine);
-            const quarantineIdentity = lstatSync(quarantine);
+            const quarantineIdentity = statOfPath(quarantine);
             if (!quarantineIdentity.isDirectory()
                 || quarantineIdentity.isSymbolicLink()
                 || quarantineIdentity.dev !== artifact.rootIdentity.dev) {
@@ -315,7 +321,7 @@ export function removeOwnedAndroidAvdArtifacts(name, ownerId, options = {}) {
 
 async function pathMetadata(path) {
     try {
-        return await asyncFs.lstat(path);
+        return await statOfPathAsync(path);
     } catch (error) {
         if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
         throw error;
@@ -356,7 +362,7 @@ async function assertSafeRemovalTreeAsync(path, rootIdentity, mountPoints, optio
     const pending = [path];
     while (pending.length > 0) {
         const current = pending.pop();
-        const metadata = await asyncFs.lstat(current);
+        const metadata = await statOfPathAsync(current);
         const canonical = metadata.isSymbolicLink() ? current : await asyncFs.realpath(current);
         assertSafeRemovalPath(current, metadata, canonical, rootIdentity, mountPoints, options);
         if (metadata.isDirectory()) {
@@ -398,7 +404,7 @@ export async function listOwnedAndroidAvdArtifactsAsync(ownerId, options = {}) {
     for (const entry of await asyncFs.readdir(root, { withFileTypes: true })) {
         const candidate = artifactCandidate(root, entry, ownerId, options);
         if (!candidate) continue;
-        const metadata = await asyncFs.lstat(candidate.path);
+        const metadata = await statOfPathAsync(candidate.path);
         const canonical = metadata.isSymbolicLink() ? candidate.path : await asyncFs.realpath(candidate.path);
         admitArtifact(names, candidate, metadata, canonical, root, rootIdentity, mountPoints, options);
         await assertArtifactIdentitiesAsync({ root, rootIdentity }, [
@@ -429,7 +435,7 @@ function assertNativeMutationFence(artifact, entries, options, destination) {
     if (destination) {
         // A broken symbolic successor is still an occupied lexical destination.
         try {
-            lstatSync(destination);
+            statOfPath(destination);
         } catch (error) {
             if (error.code === "ENOENT") return;
             throw error;
@@ -506,7 +512,7 @@ export async function removeOwnedAndroidAvdArtifactsAsync(name, ownerId, options
         await assertArtifactIdentitiesAsync(artifact, sources, options);
         assertNativeMutationFence(artifact, sources, options, quarantine);
         await asyncFs.mkdir(quarantine);
-        const quarantineIdentity = await asyncFs.lstat(quarantine);
+        const quarantineIdentity = await statOfPathAsync(quarantine);
         // Never remove a path through a root that changed during mkdir/lstat.
         await assertArtifactIdentitiesAsync(artifact, [], options);
         if (!quarantineIdentity.isDirectory() || quarantineIdentity.isSymbolicLink()

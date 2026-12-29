@@ -76,7 +76,10 @@ const issue = (n: number) => ({key:"team/app#" + n,title:"<b>" + n,url:"https://
 const lines = (file: string) => existsSync(file) ? readFileSync(file,"utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
 const stored = (file = service) => ({...JSON.parse(readFileSync(file,"utf8")),calls:lines(file + ".calls"),merges:lines(file + ".merges")}) as {calls: [string,Record<string,unknown>][]; merges: object[]; issues: {key: string}[]; crash?: boolean};
 /** Read by the plugin only, so the test may change it while the plugin works. */
-const faults = (value: {away?: boolean; refused?: boolean; /** An error without a code. */ broken?: boolean; /** The answer to a creation is lost, and it is not carried out yet. In every repository or in one. */ lost?: boolean | string; denied?: boolean | string; slowly?: number; /** Nothing answers. */ down?: boolean; /** Created without an answer, visible from now on. */ late?: object[]; slow?: number; /** Only an answer about the issue itself, or also a search, names the new key. */ moved?: Record<string,string>; listed?: Record<string,string>}) => { writeFileSync(service + ".next",JSON.stringify(value)); renameSync(service + ".next",service + ".faults"); };
+const faults = (value: {away?: boolean; refused?: boolean; /** An error without a code. */ broken?: boolean; /** The answer to a creation is lost, and it is not carried out yet. In every repository or in one. */ lost?: boolean | string; denied?: boolean | string; slowly?: number; /** Nothing answers. */ down?: boolean; /** Created without an answer, visible from now on. */ late?: object[]; slow?: number; /** Only an answer about the issue itself, or also a search, names the new key. */ moved?: Record<string,string>; listed?: Record<string,string>}) => { writeFileSync(service + ".next",JSON.stringify(value));
+    // Windows refuses this while the stand-in service reads the earlier one.
+    for (let left = 50;; left--) try { renameSync(service + ".next",service + ".faults"); break; }
+    catch (error) { if (!left || (error as NodeJS.ErrnoException).code !== "EPERM") throw error; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20); } };
 const change = (apply: (state: ReturnType<typeof stored>) => void) => { 
     const state = stored(), known = state.merges.length;
     apply(state);
@@ -598,6 +601,19 @@ it("passes on nothing that a plugin says about an address with a login", async (
     await w.call("pluginSettings",{plugin:id,values:{address:"nothing"},secrets:{}});
     await expect(w.call("integrationConnectionTest",{id:c.id})).rejects.toThrow("Failed to parse URL");
 });
+it("tells an automation whose connection was removed that it is gone, not that it has to be named",async () => {
+    const w = await serve([]);
+    await install(w);
+    const id = await connect(w);
+    await connect(w,secret,"Other");
+    const draft = {trigger:{type:"issue.assigned",settings:{connection:id,query:"",everySeconds:30}},limit:1,steps:[{id:"note",type:"transform",input:{key:"x"}}]};
+    const made = await w.call("automationCreate",{requestId:randomUUID(),name:"One",project:w.project,draft});
+    await w.call("automationActivate",{rule:made.id,revision:made.revision});
+    await w.call("integrationConnectionRemove",{id});
+    const trouble = async () => (await w.call("automationList")).rules[0].trouble;
+    await until(async () => await trouble(),"the automation tells it");
+    expect(await trouble()).toContain("고른 연결이 없습니다");
+});
 it("runs an issue from its assignment to its merge request with the real engine, once, also across a restart", async () => {
     let w = await serve([]);
     await install(w);
@@ -715,7 +731,7 @@ it("tells the inbox once when automatic issues wait for an account, or for a pro
     w.refusal.code = "runtime-missing";
     await map(w,{},1);
     await until(async () => await waiting("environment") === 6,"wait for the program");
-    expect(await notices()).toMatchObject([{kind:"question",text:expect.stringContaining("CLI가 이 컴퓨터에 없습니다")}]);
+    expect(await notices()).toMatchObject([{kind:"question",text:expect.stringContaining("AI 도구가 이 컴퓨터에 없습니다")}]);
     expect((await w.call("integrationState")).records.every((r: any) => r.plan?.project === w.project)).toBe(true);
     expect(w.report.mock.calls).toEqual([]);
     // One after the other leaves. The notice stays until nobody waits for it.

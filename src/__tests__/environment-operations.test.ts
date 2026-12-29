@@ -6,6 +6,7 @@ import { untilEnded } from "../environment/application/keeper.js";
 import { operationStore } from "../environment/adapters/state.js";
 import { affected, changedFiles, record, unseen, type Operation } from "../environment/domain/environment.js";
 import { environmentFeature } from "../environment/presentation/feature.js";
+import { drives } from "../project/adapters/drives.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
@@ -29,7 +30,7 @@ beforeEach(() => {
 import {appendFileSync,existsSync,readFileSync} from "node:fs";
 const [mode,value]=process.argv.slice(2);
 if(mode==="run") appendFileSync(${JSON.stringify(join(home,"jobs"))},value+"\\n");
-else if(mode==="files") console.log(JSON.stringify({total:1,moved:false,groups:[{path:"/tmp",count:1}]}));
+else if(mode==="files") console.log(value==="${other}" ? JSON.stringify({total:0,moved:false,groups:[]}) : JSON.stringify({total:1,moved:false,groups:[{path:"/tmp",count:1}]}));
 else console.log(readFileSync(${JSON.stringify(join(home,"container.json"))},"utf8"));`);
     container({state:"none",claims:[]});
     project = nativeProjects().open(join(home,"app")).project.id;
@@ -37,7 +38,8 @@ else console.log(readFileSync(${JSON.stringify(join(home,"container.json"))},"ut
 afterEach(() => {
     for (const feature of features.splice(0)) void feature.stop?.();
     vi.unstubAllEnvs();
-    rmSync(home,{recursive:true,force:true});
+    // The process of a job goes on for a moment and writes into it.
+    rmSync(home,{recursive:true,force:true,maxRetries:10,retryDelay:50});
 });
 const container = (value: object) => writeFileSync(join(home,"container.json"),JSON.stringify(value));
 const jobs = () => { try { return readFileSync(join(home,"jobs"),"utf8").trim().split("\n").map(line => JSON.parse(line)); } catch { return []; } };
@@ -93,6 +95,10 @@ it("hides ~/.gitconfig from the files to lose only where CCC writes it again", (
     const diff = "C /home/ccc/.gitconfig\nA /tmp/x";
     expect(changedFiles(diff,[]).total).toBe(2);
     expect(changedFiles(diff,[],["/home/ccc/.gitconfig"])).toEqual({total:1,moved:false,groups:[{path:"/tmp",count:1}]});
+});
+
+it("does not list the links that CCC makes for mise", () => {
+    expect(changedFiles(["C /home","A /home/ccc/.cache/mise","A /home/ccc/.local/state/mise/incomplete-installs","A /home/ccc/.cache/other"].join("\n"),[]).total).toBe(1);
 });
 
 it("keeps one operation per container and never forgets a running one", () => {
@@ -199,6 +205,9 @@ it("lets an agent on this computer repair Docker, and only that", async () => {
     container({state:"unavailable",reason:"engine-unavailable",claims:[]});
     await repair();
     expect((start.mock.lastCall![0].prompt as {text: string}).text).toContain("응답하지 않습니다");
+    container({state:"unavailable",reason:"engine-forbidden",claims:[]});
+    await repair();
+    expect((start.mock.lastCall![0].prompt as {text: string}).text).toContain("권한이 없습니다");
 });
 
 it("starts one preparation per request, blocks a second one and follows it across servers", async () => {
@@ -236,6 +245,9 @@ it("stops and replaces only what the user has seen", async () => {
     const stop = await ask("environmentReview",{project,purpose:"stop"});
     expect(stop).toEqual({container:{state:"running",id,kept:true},sessions:[{key:session,claims:["web"],session,title:"Shell",tool:"shell",from:"page",conversation:"lost"}]});
     expect((await ask("environmentReview",{project,purpose:"replace"})).files).toEqual({total:1,moved:false,groups:[{path:"/tmp",count:1}]});
+    // The files are read before CCC knows whether it is still the same container.
+    container({state:"running",id:other,kept:true,claims:[]});
+    expect((await ask("environmentReview",{project,purpose:"replace"})).files.total).toBe(0);
 
     container({state:"running",id,kept:true,claims:[{key:"web",session},{key:"own",pid:5,tool:"claude"},{key:"late",tool:"claude"}]});
     const late = await ask("environmentStop",{project,requestId:randomUUID(),container:id,accepted:[session]});
@@ -277,6 +289,10 @@ it("does not disconnect a folder under its running container, and lists the cont
     expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBe("environment-running");
     expect(projects.list()[0].checkouts).toHaveLength(2);
     expect(await ask("environmentLeft")).toEqual({containers:[]});
+    // Its drive does not answer, so the folder is still connected and its container not left over.
+    const away = vi.spyOn(drives,"isAway").mockImplementation(path => path === join(home,"api"));
+    expect(await ask("environmentLeft")).toEqual({containers:[]});
+    away.mockRestore();
 
     rmSync(join(home,"api"),{recursive:true});
     expect((await ask("environmentStop",{project,checkout:api,requestId:randomUUID(),container:id,accepted:[]})).refused).toBe("folder-missing");
@@ -294,6 +310,24 @@ it("does not disconnect a folder under its running container, and lists the cont
     expect(await ask("environmentLeft")).toEqual({containers:[]});
     expect(operationStore().read()).toEqual([]);
     expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
+});
+
+it("lists the kept container of an archived project until it is stopped", async () => {
+    const {ask} = server(), projects = nativeProjects();
+    await ask("environmentPrepare",{project,requestId:randomUUID()});
+    await vi.waitFor(() => expect(jobs()).toHaveLength(1),5000);
+    operationStore().update(all => { all[0].state = "done"; });
+    container({state:"running",id,kept:true,claims:[]});
+    expect(await ask("environmentLeft")).toEqual({containers:[]});
+    projects.archive(project,true);
+    const {containers:[found]} = await ask("environmentLeft"), requestId = randomUUID();
+    expect(found).toMatchObject({container:{state:"running",id},sessions:[]});
+    expect((await ask("environmentStopLeft",{name:found.name,requestId,container:id,accepted:[]})).operation).toBe(requestId);
+    operationStore().update(all => { for (const operation of all) operation.state = "done"; });
+    container({state:"stopped",id,kept:false,claims:[]});
+    expect(await ask("environmentLeft")).toEqual({containers:[]});
+    projects.archive(project,false);
+    expect((await ask("environmentState",{project})).container).toMatchObject({state:"stopped"});
 });
 
 it("disconnects a folder although nobody can look at its container, and lists that once it can be seen", async () => {
@@ -378,6 +412,15 @@ it.each([["environments/panel","env"],["environments/parts/container","container
         // Shared parts may be placed, but only inside of the own ones.
         expect(rules.flatMap(rule => rule.split(/,(?![^(]*\))/)).filter(part => !part.trim().startsWith("." + own))).toEqual([]);
     });
+
+it("starts no session in a running container without the project folder of today, but lists it as running", async () => {
+    const {ask} = server(), at = {project,environment:"docker"};
+    container({state:"running",empty:true,id,kept:true,claims:[]});
+    expect(await ask("environmentReady",at)).toMatchObject({ready:false,reason:"stopped"});
+    expect((await ask("environmentState",{project})).container).toMatchObject({state:"running",empty:true});
+    container({state:"running",id,kept:true,claims:[]});
+    expect(await ask("environmentReady",at)).toMatchObject({ready:true});
+});
 
 it("only looks where nothing changes", () => {
     server();

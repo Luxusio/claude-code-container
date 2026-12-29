@@ -1,16 +1,17 @@
-import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 import { probeDeviceRuntimeProcessLiveness, readStableProcessStartAsync, recordedDeviceRuntimeStartEnded } from "@ccc/device-lab/device-lab-process-identity.js";
-import { nativeFolders } from "../../project/adapters/folders.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import { featureDirectory, jsonStore } from "../../server/adapters/json-store.js";
+import { featureDirectory } from "../../server/adapters/json-store.js";
+import { notAllowed, permitted } from "./allowed.js";
 import { correctMarker, digest, fileState, line, readLink, text, within } from "./files.js";
-import { apart, isHook } from "./hooks.js";
-import { read, text as answer } from "./run.js";
+import { apart } from "./hooks.js";
+import { read, text as answer } from "./question.js";
 import { bringBack, forget, keepApart, keptOf, MovedOn } from "./stopped.js";
+
+export { commandsId, notAllowed, trust } from "./allowed.js";
 
 /**
  * Anything that can write in a repository, for example a session in a container, can name programs in its settings, and
@@ -75,10 +76,10 @@ const partsOf = (key: string) => /^([^.]+)\.(?:(.*)\.)?([^.]+)$/s.exec(key) ?? [
 const hidden = "•••";
 /** An address without its login and without the values of its query. */
 const openAddress = (value: string) => value.replace(/(:\/\/)[^/?#]*@/g,"$1" + hidden + "@").replace(/^[^/?#:@]*:[^/?#]*@/,hidden + "@")
-    .replace(/([?&][^=&#]*=)[^&#]+/g,"$1" + hidden);
+    .replace(/([?&][^?=&#]*=)[^&#]+/g,"$1" + hidden);
 /** Only plain words of an address or of a printed text are left out of a command, so that no part of a program can hide there. */
 const openCommand = (value: string) => value.replace(/(:\/\/)[\w.~%:+=-]+@/g,"$1" + hidden + "@")
-    .replace(/(\b(?:echo|printf)\b[^;&|`$()<>\n]*?password=)[^\s"'\\;&|`$()<>]+/g,"$1" + hidden);
+    .replace(/(\b(?:echo|printf)\b(?:(?!\b(?:echo|printf)\b)[^;&|`$()<>\n])*?password=)[^\s"'\\;&|`$()<>]+/g,"$1" + hidden);
 const openKey = (key: string) => {
     const [,section,sub,name] = partsOf(key);
     return sub === undefined ? key : [section,openAddress(sub),name].join(".");
@@ -148,31 +149,6 @@ export async function submoduleNames(cwd: string): Promise<string[]> {
     return [...new Set(out.toString("utf8").split("\0").flatMap(entry => /^submodule\.(.*)\.[^.\n]+(?:\n|$)/s.exec(entry)?.[1] ?? []))];
 }
 
-/** By the shared Git directory: a digest of each setting that the user has allowed there. */
-const store = jsonStore<Record<string,string>>({file:"git/trust.json",version:1,initial:() => ({}),schema:z.record(z.string(),z.string())});
-/** The directory itself and not its path, where another repository can be later. Undefined if it cannot be read: then nothing is allowed. */
-function permissionKey(common: string) {
-    const found = nativeFolders.observe(common);
-    return found && digest("directory",found.inode,found.born);
-}
-function permitted(common: string) {
-    const key = permissionKey(common);
-    return new Set(key ? store.read()[key]?.split(" ") : []);
-}
-export const commandsId = (commands: Setting[]) => digest(...commands.flat() as string[]);
-/** A session can make as many files as it wants, so for a hook, a link or a command of a rebase only the whole hash counts. */
-const permission = (command: Setting) => isHook(command) || command[0].startsWith("\0") ? createHash("sha256").update(command[0] + "\0" + command[2]).digest("hex") : commandsId([command]);
-/** Working copies of one repository can have different commands, so each one is remembered on its own. */
-export function notAllowed(common: string, commands: Setting[]) {
-    if (!commands.length) return [];
-    const known = permitted(common);
-    return commands.filter(command => !known.has(permission(command)));
-}
-export function trust(common: string, commands: Setting[]) {
-    const key = permissionKey(common);
-    if (!key) throw new ServerError("not-readable","저장소의 .git 폴더를 읽을 수 없어 허용을 저장하지 못했습니다.");
-    store.update(all => { all[key] = [...new Set([...all[key]?.split(" ") ?? [],...commands.map(permission)])].join(" "); });
-}
 /** What Git may see. Of a filter or hook that is not allowed nothing is left: `required` or an event without its command would make Git give up. */
 function without(own: Setting[], refused: Setting[]) {
     const keys = new Set(refused.map(([key]) => key));
@@ -307,14 +283,17 @@ export function clearPlaces(folder: string) {
         // An earlier server can have had the number of this one.
         if (!pid || mine.has(name)) continue;
         const processes = new Map([[pid,""]]);
+        let isOlder = false;
         try {
+            // Then its server had the number that this one has now.
+            isOlder = pid === process.pid && lstatSync(join(folder,name)).mtimeMs < performance.timeOrigin;
             for (const note of readdirSync(join(folder,name))) {
                 const found = /^process-(\d+)$/.exec(note);
                 if (found) processes.set(Number(found[1]),text(join(folder,name,note)));
             }
         } catch { continue; /* It belongs to somebody else, or is just gone. */ }
         // Git goes on without the server that started it. Until both have ended, there can be something to bring back.
-        if (![...processes].every(([number,started]) => hasEnded(number,started))) {
+        if (![...processes].every(([number,started]) => (isOlder && number === pid) || hasEnded(number,started))) {
             isDone = false;
             continue;
         }

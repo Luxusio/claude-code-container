@@ -3,6 +3,7 @@ import { canonicalProjectPath, projectPathsEquivalent, projectIdentityPath, hash
 import { getContainerName } from '../docker.js'
 import { MISE_VOLUME_NAME, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, EXCLUDE_ENV_KEYS } from '../utils.js'
 import { runWorktreeLifecycleOperation } from '../workspace/composition/worktree-lifecycle.js'
+import { workspaceMark } from '../workspace/adapters/workspace-command.js'
 import { main, parseArgs, workspaceRemovalFailureNote, informationalCommand, unknownArgument, buildToolInvocation, withWorkspaceRemovalLifecycleLock, removeWorkspaceContainerByIdentity, removeManagedWorkspaceContainerByIdentity, removeWorkspaceContainers, listWorkspaceContainerNames, prepareWorkspaceContainerRemovalPlan, removePreparedWorkspaceContainers, workspaceRemovalCompleted, workspaceRemovalAdvice, removeWorkspaceThenContainers, strandedBranchNotice } from '../index.js'
 import { getDefaultTool, getToolByName } from '../tool-registry.js'
 import { attachContainerExecClipboardImage, resolveContainerExecTools } from '../container/application/container-exec.js'
@@ -686,9 +687,26 @@ describe('parseArgs', () => {
   it.each([
     [['rm', '@feature', '-f'], ['rm', '-f'], 2],
     [['--env', 'A=B', '@feature', 'claude', '@file'], ['--env', 'A=B', 'claude', '@file'], 2],
+    [['--workspace', 'feature', 'rm', '-f'], ['rm', '-f'], 2],
+    [['--workspace=feature', 'claude'], ['claude'], 0],
+    [['rm', '--workspace', '@feature'], ['rm'], 1],
   ])('finds the workspace of a command of ccc: %j', (args, filteredArgs, own) => {
     expect(parseArgs(args)).toEqual({ worktreeArg: '@feature', filteredArgs, own })
   })
+})
+
+it('takes --workspace of ccc only before another program, and without a branch as the list', () => {
+  expect(parseArgs(['npm', 'install', '--workspace', 'web']).worktreeArg).toBeUndefined()
+  expect(parseArgs(['--workspace'])).toEqual({ worktreeArg: '@', filteredArgs: [], own: 0 })
+})
+
+it('quotes the mark of a workspace where PowerShell would drop it', () => {
+  expect(workspaceMark('feature', 'win32')).toBe('"@feature"')
+  expect(workspaceMark('feature', 'linux')).toBe('@feature')
+  expect(workspaceMark('<branch>', 'win32')).toBe('"@<branch>"')
+  expect(workspaceMark('<branch>', 'linux')).toBe('@<branch>')
+  // A name that a shell would take apart.
+  for (const platform of ['win32', 'linux'] as const) expect(workspaceMark('a;b$(c)', platform)).toBe("'@a;b$(c)'")
 })
 
 describe('informationalCommand', () => {
@@ -724,7 +742,8 @@ describe('informationalCommand', () => {
     expect(unknownArgument(['profile', 'rm', 'work', 'home'])).toBe('home')
     expect(unknownArgument(['update', 'codexx'])).toBe('codexx')
     expect(unknownArgument(['update', 'codex', 'gemini'])).toBe('gemini')
-    for (const known of [['update'], ['update', 'codex'], ['rm', '-f'], ['stop', '--force'], ['clean', '--volumes', '--all', '--dry-run', '--yes'], ['profile', 'rm', 'work'], ['npm', 'x']]) expect(unknownArgument(known)).toBeUndefined()
+    expect(unknownArgument(['shell', '-c', 'ls'])).toBe('-c')
+    for (const known of [['shell'], ['update'], ['update', 'codex'], ['rm', '-f'], ['rm', '--yes'], ['stop', '--force'], ['clean', '--volumes', '--all', '--dry-run', '--yes'], ['profile', 'rm', 'work'], ['npm', 'x']]) expect(unknownArgument(known)).toBeUndefined()
   })
 })
 
@@ -904,12 +923,11 @@ describe('workspaceRemovalFailureNote', () => {
 
   it('names the state the remedy leaves behind, because the remedy alone is a new dead end', () => {
     // Measured: following "delete the directory yourself" leaves a registration in the source
-    // still holding the branch, marked prunable. `ccc rm` then answers "Workspace not found"
-    // and the next `ccc @<branch>` walks into the registration bug this whole task is about.
-    // With the prune, the same sequence ends in a working workspace — run end to end.
+    // still holding the branch. `ccc @<branch>` takes it over, or names the commands — run end to end.
     const note = workspaceRemovalFailureNote(ownership, true)!
-    expect(note).toContain('git worktree prune')
-    expect(note, 'and why they should bother').toContain('will refuse')
+    expect(note).toMatch(/run `ccc ("?)@<branch>\1` in the source folder/)
+    expect(note, 'and what it does').toContain('names the commands that free it')
+    expect(note, 'and nothing that forgets other working trees').not.toContain('prune')
   })
 
   it('does not claim which layout the operator is in', () => {
@@ -975,15 +993,15 @@ describe('strandedBranchNotice escaping', () => {
   // because `terminalSafe`'s own `replace` resets `lastIndex`.)
   it('escapes a control character instead of emitting it, every time', () => {
     const notice = strandedBranchNotice('feat', [
-      { repository: '/src/ap\u001bi', lockedPaths: ['/project/x\u001b[31m/api'] },
-      { repository: '/src/web', lockedPaths: ['/project/x\u001b[31m/web'] },
+      { repository: '/src/ap\u001bi', held: [{ path: '/project/x\u001b[31m/api', locked: true }] },
+      { repository: '/src/web', held: [{ path: '/project/x\u001b[31m/web', locked: true }] },
     ])
 
     expect(notice).not.toContain('\u001b')
     expect(
       notice.match(/\\u001b/g) ?? [],
-      'the repository three times — listing, unlock, prune — and each path twice',
-    ).toHaveLength(7)
+      'the repository three times — listing, unlock, remove — and each path three times',
+    ).toHaveLength(9)
   })
 
   // And leaves an ordinary path alone, byte for byte. Escaping unconditionally would
@@ -992,7 +1010,7 @@ describe('strandedBranchNotice escaping', () => {
   it('keeps a Windows path intact, without JSON-doubling it', () => {
     const repository = 'C:\\Users\\kj\\catchy'
     const notice = strandedBranchNotice('feat', [
-      { repository, lockedPaths: [] },
+      { repository, held: [{ path: '/project/x', locked: false }] },
     ])
     const command = notice.split('\n').find((line) => line.trim().startsWith('git -C')) ?? ''
 

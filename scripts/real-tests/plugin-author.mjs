@@ -9,12 +9,13 @@ import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync,
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { materializeUnixInstallPayload } from "../install.js";
+import { trialHome } from "./trial-home.cjs";
 
 const {sandbox} = createRequire(import.meta.url)("./web-support.cjs");
 const source = process.cwd();
 
 await sandbox(async t => {
-    const env = {HOME:t.home,PATH:dirname(process.execPath) + ":/usr/bin:/bin"};
+    const env = {...trialHome(t.home),PATH:dirname(process.execPath) + ":/usr/bin:/bin"};
     const run = (cwd, ...args) => spawnSync(process.execPath,args,{cwd,env,encoding:"utf8"});
 
     // Both ways to install contain the same kit.

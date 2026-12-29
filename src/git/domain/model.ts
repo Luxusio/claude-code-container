@@ -13,6 +13,8 @@ export interface Row {
     code: string;
     layer: Layer;
     submodule?: boolean;
+    /** The folder of this submodule is only not yet at the commit that is recorded for it. To record its present one would undo somebody's update. */
+    behind?: boolean;
 }
 export interface Operation {
     kind: OperationKind;
@@ -30,6 +32,8 @@ export interface Operation {
     /** Nobody can tell whether `current` was applied: another program committed since Git stopped there. */
     unsure?: boolean;
 }
+/** What a branch follows, in the words of its settings: the remote, or `.` for this repository, and the name of the branch there. */
+export interface Followed { remote: string; merge: string }
 export interface Status {
     repository: string;
     /** Same value for all worktrees of one repository. */
@@ -39,8 +43,12 @@ export interface Status {
     head: string;
     index: string;
     upstream?: string;
+    /** The user said that the work of this branch goes on to its upstream, although that has another name. */
+    meant?: boolean;
     ahead?: number;
     behind?: number;
+    /** Where the user has told Git to send this branch, if not to the remote that it follows. */
+    pushRemote?: string;
     changes: Row[];
     conflicts: number;
     /** The list ends at a limit. */
@@ -106,6 +114,10 @@ export interface Worktree {
     branch?: string;
     locked?: string;
     missing: boolean;
+    /** Its drive does not answer, so nobody knows whether the folder is there. */
+    away?: true;
+    /** `away` because it lies on another computer, which CCC does not contact unasked. */
+    elsewhere?: true;
     /** Registered inside a container. Only that container knows whether the folder exists. */
     container: boolean;
     /** Branches that an unfinished rebase or bisect in this copy will still move. */
@@ -122,17 +134,19 @@ export interface LostCommit extends CommitInfo { stash: boolean }
 export interface ReflogEntry { sha: string; name: string; action: string; at: number; subject: string; lost: boolean }
 
 export interface ConflictSide { label: string; exists: boolean; text?: string; binary?: boolean; tooLarge?: boolean }
-export interface Conflict { id: string; seen: string; path: string; kind: string; base: ConflictSide; ours: ConflictSide; theirs: ConflictSide; result: ConflictSide & {editable: boolean; crlf: boolean} }
+export interface Conflict { id: string; seen: string; path: string; kind: string; /** How many characters the marks have, if not 7. */ markers?: number; base: ConflictSide; ours: ConflictSide; theirs: ConflictSide; result: ConflictSide & {editable: boolean; crlf: boolean} }
 
 /** One thing the user can ask for. Commits are named by their full ID, branches by their full ref. */
 export type Request =
     | {kind: "stage" | "unstage"; files: string[]}
     | {kind: "stage-lines" | "unstage-lines"; file: string; lines: number[]}
     | {kind: "commit"; message: string; amend?: boolean; rewrite?: boolean}
-    | {kind: "fetch"; remote: string}
+    | {kind: "fetch"; remote: string; /** A branch there that the user wants to have. */ branch?: string}
     /** `unattended`: nobody looks at it. No hook of this repository runs then, because a session can write hooks. The page cannot ask for it. */
     | {kind: "push"; remote: string; target: string; upstream?: boolean; rewrite?: boolean; unattended?: boolean}
-    | {kind: "branch-create"; name: string; from: string; track?: string; switch?: boolean; loose?: boolean}
+    /** `track`: begins at this remote branch and follows it. `follow`: begins at `from` and follows this remote branch. `restore`: what
+     *  the deleted branch followed. The branch comes back even if that is not there any more. */
+    | {kind: "branch-create"; name: string; from: string; track?: string; follow?: string; restore?: Followed; switch?: boolean; loose?: boolean}
     | {kind: "branch-rename"; branch: string; name: string}
     | {kind: "branch-delete"; branch: string; unmerged?: boolean}
     | {kind: "switch"; branch: string; loose?: boolean}
@@ -184,7 +198,7 @@ export interface Preview {
         conflicts?: string[];
         path?: string;
         remoteUrl?: string;
-        /** Files that are lost: ignored ones of a working copy, or edits that Git was told to hide. */
+        /** Files that are lost: staged ones that Git ignores as soon as they are not staged, ignored ones of a working copy, or edits that Git was told to hide. */
         ignored?: string[];
         /** Tags in submodules and clones of a working copy that alone hold commits. */
         tags?: string[];
@@ -194,6 +208,8 @@ export interface Outcome {
     state: "done" | "conflict";
     head?: string;
     branch?: string;
+    /** What a deleted branch followed. */
+    upstream?: Followed;
     checkout?: string;
     /** The commit holds something else than the confirmed index, for example after a hook. */
     altered?: FileChange[];
@@ -203,4 +219,6 @@ export interface PointState { checkout: string; name: string; head?: string; bra
     submodules: {path: string; recorded: string; actual?: string; state: "same" | "different" | "missing" | "unreadable" | "skipped"}[] }
 /** Git state that the user recorded at a moment of a conversation. */
 export interface Point { id: string; project: string; session: string; at: number; note: string; states: PointState[] }
-export interface RepositorySummary { checkout: string; name: string; path: string; problem?: string; common?: string; branch?: string; detached?: boolean; head?: string; changes?: number; truncated?: boolean; ahead?: number; behind?: number; operation?: OperationKind; sessions: number }
+export interface RepositorySummary { checkout: string; name: string; path: string; problem?: string; common?: string; branch?: string; detached?: boolean; head?: string; changes?: number; truncated?: boolean; ahead?: number; behind?: number; operation?: OperationKind; sessions: number;
+    /** CCC made this branch for a shared copy, because another folder has the one that it stands for. Its work belongs to `upstream`. */
+    standIn?: {branch: string; upstream: string} }

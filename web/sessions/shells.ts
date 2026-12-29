@@ -18,11 +18,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, chosen = "", drawn = "", wanted: (() => Promise<Session>) | undefined;
     const {store} = page();
     const surface = createSurface(app);
-    const tabs = h("div",{class:"tabs",ariaLabel:"이 세션의 셸"});
-    const add = button("새 셸",() => open(),{icon:"plus",data:{action:"start"}});
+    const tabs = h("div",{class:"tabs",ariaLabel:"이 세션의 터미널"});
+    const add = button("새 터미널",() => open(),{icon:"plus",data:{action:"start"}});
     // All shells share this button. It does not wait for one of them, so the others can still be ended.
     const end = button("닫기",() => void stop(),{kind:"quiet",data:{action:"stop"}});
-    const empty = nothing("이 세션의 작업 폴더에서 셸을 엽니다. 이 컴퓨터의 사용자 권한 전체로 실행되며 CCC가 접근 범위를 제한할 수 없습니다.");
+    const empty = nothing("이 세션의 작업 폴더에서 터미널을 엽니다. 이 컴퓨터의 사용자 권한 전체로 실행되며 CCC가 접근 범위를 제한할 수 없습니다.");
     root.append(h("div",{class:"term"},h("div",{class:"bar"},add,tabs,end),empty,...surface.nodes));
 
     const shells = () => scope.project ? store.sessions(scope.project).filter(s => s.source === "ccc" && s.refs.runtime === "shell" && !archived(s) && s.parent === scope.session && scope.session) : [];
@@ -37,7 +37,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             tabs.replaceChildren(...list.map(s => button(s.title + ending(s),() => { chosen = s.id; draw(true); },
                 {kind:"quiet",data:{session:s.id},pressed:s.id === chosen})));
         }
-        setButton(add,{blocked:scope.session ? "" : "세션을 먼저 선택하세요."});
+        setButton(add,{blocked:scope.session ? "" : "터미널은 스레드 안에서 열립니다. 스레드의 ⋯ 메뉴에서 ‘터미널로 보기’를 누르세요."});
         end.hidden = empty.hidden = false;
         if (current) empty.hidden = true; else end.hidden = true;
         if (current) setButton(end,{label:closes(current) ? "닫기" : stopLabel(current)});
@@ -49,7 +49,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         // Pressing again after a lost answer repeats the same request instead of opening another shell.
         wanted ??= startSession({project,checkout,environment:"local",runtime:"shell",parent:session});
         try {
-            const {value:started} = await app.change({about:"새 셸",of:{project,session},done:() => "열었습니다.",run:wanted});
+            const {value:started} = await app.change({about:"새 터미널",of:{project,session},done:() => "열었습니다.",run:wanted});
             wanted = undefined;
             if (scope.session === session) { chosen = started.id; draw(true); }
         } catch (error) { app.failed(error); }

@@ -1,17 +1,19 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { z } from "zod";
 import type { SessionWork } from "../../board/domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { StartSession } from "../../server/composition/sessions.js";
-import { asWords, commandWords, isCommand } from "../../slash-words.js";
+import { commandWords, isCommand, onlyWords } from "../../slash/domain/index.js";
 import { AgentError } from "../../agent/domain/session.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { startWork } from "../../server/presentation/start-work.js";
 import { family, homeId, homeOfFolder } from "../../project/domain/index.js";
 import { keptFile } from "../../talk/adapters/attachments.js";
 import { keptTalks } from "../../talk/adapters/kept.js";
+import { spoken } from "../../talk/domain/index.js";
 import { createHandover } from "../../talk/presentation/attach.js";
+import { localTime } from "../adapters/local-time.js";
 import { threadStore, type ThreadStore } from "../adapters/store.js";
 import { createThreads, type ListedSession, type PastTalk } from "../application/index.js";
 import { fitsCommand, mainTitle, together } from "../domain/index.js";
@@ -20,13 +22,16 @@ import { registerThreadTools } from "./tools.js";
 /** What can change how the work of a thread goes. */
 const facts = new Set(["task.changed","agent.activity","session.ended","session.started","inbox.changed","delegate.changed"]);
 const project = z.uuid(), thread = z.string().min(1).max(200), size = {cols:120,rows:32};
-const words = typed(z.string().trim().min(1).max(32_000),"1자부터 32,000자까지 보낼 수 있습니다.");
+const words = typed(z.string().transform(spoken).pipe(z.string().min(1).max(32_000)),"1자부터 32,000자까지 보낼 수 있습니다.");
 /** A CLI that was opened just now first asks for its work after this time at the latest. In Docker its container may have to start. */
 const opensWithin = 90_000;
+const isOver = (s: {state: string} | undefined) => s?.state === "exited" || s?.state === "lost";
+/** The number of a request that is made again because the session of the first one ended too early. The same one each time, so that this happens once too. */
+const nextId = (id: string) => createHash("sha256").update("again " + id).digest("hex").replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/,"$1-$2-4$3-8$4-$5");
 
 /** The main session of each project, and all its other conversations as threads. */
 export const createThreadFeature: FeatureFactory = context => {
-    const {projects,sessions,services,events,report} = context, handover = createHandover(projects,project => family(project,known())), client = randomUUID(), stores = new Map<string,ThreadStore>();
+    const {projects,sessions,services,events,report} = context, handover = createHandover(projects,project => family(project,known())), stores = new Map<string,ThreadStore>();
     /** Every event asks where its project belongs, and Git tells that from files. Another project or folder counts at once: the user has just opened it. */
     let listed: {at: number; key: string; all: ReturnType<typeof projects.shown>} | undefined;
     const known = () => {
@@ -37,13 +42,13 @@ export const createThreadFeature: FeatureFactory = context => {
     const home = (project: string) => homeId(project,known());
     const store = (project: string) => { const found = stores.get(project) ?? threadStore(project); stores.set(project,found); return found; };
     const registry = (project: string) => services.delegation?.registry(project);
-    const threads = createThreads({store,registry,report,now:Date.now,time:at => new Date(at).toISOString().slice(0,16),id:randomUUID,kept:keptTalks(),later:(ms,run) => { setTimeout(run,ms).unref(); },
+    const threads = createThreads({store,registry,report,now:Date.now,time:localTime,id:randomUUID,kept:keptTalks(),later:(ms,run) => { setTimeout(run,ms).unref(); },
         changed:project => { events.publish({type:"thread.changed",project}); },
         list:async project => (await Promise.all(family(project,known()).map(async id => ((await sessions.list(id)).sessions as ListedSession[]).map(s => id === project ? s : {...s,project:id})))).flat(),
         async past(project) {
             const {folders,incomplete} = await sessions.pastFolders(), all = known();
             const own = folders.filter(f => { const at = f.loose ? undefined : homeOfFolder(f,all); return f.loose ? f.project === project : at && "project" in at && at.project.id === project; });
-            return {incomplete,talks:own.flatMap(({talks,loose:_loose,checkout,...folder}) => talks.map((talk): PastTalk => ({...talk,...(checkout === undefined ? {} : {checkout}),
+            return {incomplete,older:own.some(f => f.older),talks:own.flatMap(({talks,loose:_loose,older:_older,checkout,...folder}) => talks.map((talk): PastTalk => ({...talk,...(checkout === undefined ? {} : {checkout}),
                 ...(folder.project === undefined || folder.project === project ? {} : {project:folder.project}),...(folder.origin === undefined ? {} : {folder})})))};
         },
         conversations:ids => services.accounts?.conversationsOf?.(ids) ?? new Map<string,string>(),
@@ -56,14 +61,19 @@ export const createThreadFeature: FeatureFactory = context => {
             const open = (s: ListedSession) => services.delegation?.asks(of(s))?.pending(s.id) === true;
             return all.map(s => ({...(found.get(s.id) ?? {session:s.id,project:of(s),asks:false,tasks:[]}),...(open(s) ? {asks:true} : {}),begun:s.mode === "pipe" || registry(of(s))?.prompted(s.id) !== undefined}));
         },
-        place:project => usual(project).environment,
-        begin:async request => (await opening(request.project,request.project,() => startWork(context,{...request,text:asWords(request.text),client}))).session,
+        begin:async request => (await opening(request.project,request.project,() => startWork(context,{...request,text:onlyWords(request.text)}))).session,
         resume:(project,from,requestId) => again(project,from,requestId),
         shown:(project,session,since) => services.talk?.since(project,session,since) ?? [],
-        hand:(project,from,text) => handover(project,from ? placeOf(project,from) : {project,...usual(project)},text),
+        hand:(project,from,text) => handover(project,"environment" in from ? {project,...from} : placeOf(project,from),text),
         rest:async (project,session) => await services.delegation?.rest(project,session) ?? false,
         ask:(project,from,text,requestId) => asked(project,from,text,requestId),
         asks:(project,session) => services.delegation?.asks(project)?.read(session) ?? [],
+        question(project,session,ask,decided) {
+            const asks = services.delegation?.asks(project);
+            asks?.ask(session,ask,decided);
+            if (asks) events.publish({type:"thread.changed",project:home(project)});
+            return asks !== undefined;
+        },
     });
     services.threads = {
         tools(server,own,session) {
@@ -100,7 +110,7 @@ export const createThreadFeature: FeatureFactory = context => {
     async function again(project: string, {session,talk}: {session?: ListedSession; talk?: PastTalk}, requestId: string, more: Partial<Pick<StartSession,"title" | "prompt">> = {}) {
         const {project:own} = placeOf(project,{session,talk}), at = talk ? {checkout:talk.checkout,environment:talk.environment,profile:talk.profile,conversation:talk.id}
             : {checkout:session!.refs.cwdRef,environment:session!.refs.environment as "local" | "docker",profile:session!.refs.profile,folder:session!.refs.folder,checkouts:session!.refs.checkouts?.filter(c => c !== session!.refs.cwdRef),resumeOf:session!.id};
-        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",client,...size,requestId,linked:true,...more}));
+        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",...size,requestId,linked:true,...more}));
         return id;
     }
     /** One turn of Antigravity in its conversation. */
@@ -108,7 +118,7 @@ export const createThreadFeature: FeatureFactory = context => {
         const at = placeOf(project,from), {session,talk} = from, id = talk?.id ?? services.accounts?.conversationsOf?.([session!.id]).get(session!.id);
         if (id === undefined) throw new ServerError("conversation-gone","The conversation of this session is not known.");
         const place = {project:at.project,checkout:at.checkout,environment:at.environment as "local" | "docker",...(at.environment === "docker" ? {profile:at.profile} : {})};
-        return (await sessions.start({...place,runtime:"antigravity",conversation:id,origin:"user",client,...size,requestId,prompt:{text,mode:"job"}})).id;
+        return (await sessions.start({...place,runtime:"antigravity",conversation:id,origin:"user",...size,requestId,prompt:{text,mode:"job"}})).id;
     }
     const given = (text: string) => fitsCommand(text) ? {prompt:{text,mode:"terminal" as const}} : {};
     /** Opens the main session with the words of the user: the earlier conversation where that is possible, else a new one. */
@@ -120,9 +130,8 @@ export const createThreadFeature: FeatureFactory = context => {
         if (goesOn) id = await again(project,goesOn,requestId,more);
         else {
             if (environment !== "docker" && environment !== "local") throw new ServerError("unsupported","이 프로젝트의 실행 환경에서는 메인 대화를 할 수 없습니다. 실행 환경을 이 컴퓨터나 Docker로 바꾸세요.");
-            ({id} = await opening(project,project,() => sessions.start({project,runtime:tool,origin:"user",client,...size,requestId,linked:true,...more,environment,...(environment === "docker" ? {profile} : {})})));
+            ({id} = await opening(project,project,() => sessions.start({project,runtime:tool,origin:"user",...size,requestId,linked:true,...more,environment,...(environment === "docker" ? {profile} : {})})));
         }
-        opened.set(id,Date.now());
         threads.setMain(project,id,tool,conversation);
         if (!fitsCommand(text)) await enter(project,id,text,requestId);
         return id;
@@ -133,6 +142,7 @@ export const createThreadFeature: FeatureFactory = context => {
     async function inThread(project: string, id: string, words: string, requestId: string) {
         const found = await threads.thread(project,id);
         if (!found.app && found.tool === "antigravity") {
+            if (found.runs && !found.asked) throw new ServerError("in-terminal","이 대화는 터미널에서 열려 있습니다. 그 터미널에서 이어가거나 먼저 종료하세요.");
             if (found.runs) throw new ServerError("still-asked","Antigravity가 아직 앞의 말에 답하고 있습니다. 답이 온 뒤 다시 보내세요.");
             const at = placeOf(project,found.from);
             return {session:await asked(project,found.from,await handover(project,at,words),requestId),project:at.project};
@@ -140,29 +150,34 @@ export const createThreadFeature: FeatureFactory = context => {
         if (found.app || found.tool !== "claude" && found.tool !== "codex") throw new ServerError("unsupported","이 스레드에는 여기서 말을 보낼 수 없습니다. 그 도구에서 이어가세요.");
         noCommand(found.tool,words);
         const at = placeOf(project,found.from), text = await handover(project,at,words);
+        // Two programs would write to it, and the new one would take no words.
+        if (found.open && !found.runs) throw new ServerError("conversation-open","이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요.");
         if (found.runs) { await enter(at.project,found.session!,text,requestId); return {session:found.session!,project:at.project}; }
         const session = await again(project,found.from,requestId,given(text));
-        opened.set(session,Date.now());
         if (!fitsCommand(text)) await enter(at.project,session,text,requestId);
         return {session,project:at.project};
     }
     /** Says it in the session that runs, also if its CLI is still opening. */
     async function enter(project: string, id: string, text: string, requestId: string) {
-        for (const until = Date.now() + opensWithin;;) {
+        // Whoever opened it: a copy, one that was restored, or one that the user started takes its time as well.
+        const own = async () => ((await sessions.list(project)).sessions as ListedSession[]).find(s => s.id === id);
+        const until = ((await own())?.createdAt ?? 0) + opensWithin;
+        for (let tries = 1; ; tries++) {
             const said = services.delegation?.said(project);
             if (!said) throw new ServerError("older-server","이 프로젝트의 세션을 맡은 서버가 없습니다. 이전 버전의 CCC 서버를 종료하세요.");
-            const isNew = (opened.get(id) ?? 0) + opensWithin > Date.now();
-            if (said.read(id).listens || !isNew || Date.now() > until) try { said.say(id,requestId,text); return; }
+            if (said.read(id).listens || Date.now() > until) try { said.say(id,requestId,text); return; }
             catch (error) {
                 if (!(error instanceof AgentError)) throw error;
                 throw new ServerError(error.code,error.code === "no-channel" ? "이 대화가 지금 말을 받지 못합니다. 터미널 화면에서 무엇을 기다리는지 확인하세요."
                     : error.code === "is-command" ? commandWords : error.code === "inbox-full" ? "기다리는 메시지가 너무 많습니다. 답이 온 뒤 다시 보내세요." : error.message);
             }
             await pause(300);
+            // Now and then, because it can end before it takes anything.
+            if (tries % 5 === 0 && isOver(await own())) throw new ServerError("ended","답하기 전에 프로그램이 끝났습니다. 이 대화를 터미널로 보면 까닭이 있습니다.");
         }
     }
-    /** When a main session was opened here, and what each request led to. A repeated request says nothing twice. */
-    const opened = new Map<string,number>(), done = new Map<string,Promise<{session: string; project: string}>>(), turns = new Map<string,Promise<unknown>>();
+    /** What each request led to. A repeated request says nothing twice. */
+    const done = new Map<string,Promise<{session: string; project: string}>>(), turns = new Map<string,Promise<unknown>>();
     /** The session that a request has opened already, perhaps for a server that ended before it could answer. Its first words went with it. */
     async function openedBy(project: string, requestId: string) {
         for (const id of family(project,known())) for (const s of (await sessions.list(id)).sessions)
@@ -174,31 +189,33 @@ export const createThreadFeature: FeatureFactory = context => {
         const known = done.get(requestId);
         if (known) return known;
         const place = project + " " + (thread ?? "");
-        const own = (turns.get(place) ?? Promise.resolve()).catch(() => { /* Its sender heard of it. */ }).then(async () => {
-            const made = await openedBy(project,requestId);
-            if (made) {
-                const {session} = made;
-                if (thread === undefined && !threads.isMain(project,session.id)) threads.setMain(project,session.id,tool);
-                // Longer words did not fit into its command line. Under the same number the session takes them once.
-                const words = await handover(project,placeOf(made.project,{session}),text);
-                if (session.state === "running" && !fitsCommand(words)) { opened.set(session.id,Date.now()); await enter(made.project,session.id,words,requestId); }
-                return {session:session.id,project:made.project};
-            }
-            if (thread !== undefined) return inThread(project,thread,text,requestId);
-            noCommand(tool,text);
-            const earlier = await threads.earlier(project);
-            if (earlier?.session && earlier.runs && earlier.tool === tool) { await enter(project,earlier.session.id,await handover(project,placeOf(project,earlier),text),requestId); return {session:earlier.session.id,project}; }
-            const session = await begin(project,tool,text,requestId,earlier,here);
-            return {session,project};
-        });
+        const own = (turns.get(place) ?? Promise.resolve()).catch(() => { /* Its sender heard of it. */ }).then(() => sayOnce(project,thread,tool,text,requestId,here));
         turns.set(place,own);
         done.set(requestId,own);
         // It can be tried again with the same number.
         own.catch(() => done.delete(requestId));
         for (const old of [...done.keys()].slice(0,-200)) done.delete(old);
         for (const old of [...turns.keys()].slice(0,-200)) turns.delete(old);
-        for (const old of [...opened.keys()].slice(0,-200)) opened.delete(old);
         return own;
+    }
+    async function sayOnce(project: string, thread: string | undefined, tool: "claude" | "codex", text: string, requestId: string, here: boolean): Promise<{session: string; project: string}> {
+        const made = await openedBy(project,requestId);
+        if (made) {
+            const {session} = made;
+            // Longer words did not fit into its command line. Under the same number the session takes them once.
+            const words = await handover(project,placeOf(made.project,{session}),text);
+            // It ended before it took them. Sent again, they open another session.
+            if (isOver(session) && session.mode !== "pipe" && !await threads.took(session,words)) return sayOnce(project,thread,tool,text,nextId(requestId),here);
+            if (thread === undefined && !threads.isMain(project,session.id)) threads.setMain(project,session.id,tool);
+            if (session.state === "running" && !fitsCommand(words)) await enter(made.project,session.id,words,requestId);
+            return {session:session.id,project:made.project};
+        }
+        if (thread !== undefined) return inThread(project,thread,text,requestId);
+        noCommand(tool,text);
+        const earlier = await threads.earlier(project);
+        if (earlier?.session && earlier.runs && earlier.tool === tool) { await enter(project,earlier.session.id,await handover(project,placeOf(project,earlier),text),requestId); return {session:earlier.session.id,project}; }
+        const session = await begin(project,tool,text,requestId,earlier,here);
+        return {session,project};
     }
     let stop: (() => void) | undefined;
     return {
@@ -226,7 +243,7 @@ export const createThreadFeature: FeatureFactory = context => {
                 if (has(at) && (facts.has(e.type) || threads.awaits(at))) threads.notice(at);
             });
             // What the last server wanted to look at later is only in the notes.
-            for (const id of new Set(projects.list().map(p => home(p.id)))) if (has(id)) threads.notice(id);
+            for (const id of new Set(projects.list().map(p => home(p.id)))) if (has(id)) { threads.notice(id); void threads.askAgain(id).catch(report); }
         },
         stop() { stop?.(); },
     };

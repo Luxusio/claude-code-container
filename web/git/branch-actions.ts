@@ -1,10 +1,16 @@
-import type { Branch, Request, Status, Worktree } from "../../src/git/domain/model";
-import { checkbox, field, input, select, type MenuItem } from "../ui";
+import type { Branch, Followed, RepositorySummary, Request, Status, Worktree } from "../../src/git/domain/model";
+import { placeOfNext, steps } from "../app/errors";
+import { checkbox, field, h, input, select, type MenuItem } from "../ui";
 import type { Git } from "./git";
+import type { SheetOptions } from "./sheet";
 
 type MergeMode = "ff" | "no-ff" | "ff-only";
 export const pullWays = [{value:"ff-only",label:"빨리 감기만"},{value:"ff",label:"병합"},{value:"rebase",label:"내 커밋을 위로 옮기기 (rebase)"}];
 const mergeWays = [{value:"ff",label:"가능하면 빨리 감기"},{value:"no-ff",label:"항상 병합 커밋 생성"},{value:"ff-only",label:"빨리 감기만"}];
+
+/** The remote branch was chosen for the branch of that time and belongs to no other. Tells why it cannot be used any more. */
+export const otherBranch = ({branch}: Record<string,string>, {branch:old}: Status, undone: string, press: string) => branch === undefined || branch === old ? undefined
+    : `그 사이 현재 브랜치가 ${old}에서 ${branch || "브랜치 없는 상태"}(으)로 바뀌어 ${undone} 않았습니다. 이 창을 닫고 ${press} 다시 누르세요.`;
 
 /** What can be done with branches and working copies. Everything is shown before it runs. */
 export class BranchActions {
@@ -17,7 +23,12 @@ export class BranchActions {
     /** Works on a remote branch: on the local one of that name, or on a new one that follows it. */
     follow(remote: Branch) {
         const {refs} = this.git.folder, at = refs?.remoteNames.filter(n => remote.name.startsWith(n + "/")).sort((a,b) => b.length - a.length)[0];
-        const name = remote.name.slice((at ?? remote.name.split("/")[0]).length + 1), own = refs?.branches.find(b => b.name === name);
+        const from = at ?? remote.name.split("/")[0], name = remote.name.slice(from.length + 1), other = from + "-" + name;
+        const named = refs?.branches.find(b => b.name === name), elsewhere = named?.upstream && named.upstream !== remote.ref;
+        // The name may belong to the work with another remote, for example in a fork.
+        const own = elsewhere ? refs?.branches.find(b => b.name === other && b.upstream === remote.ref) : named;
+        if (named && elsewhere && !own) return this.create(remote.sha,{name:other,follow:remote.ref,change:true,
+            note:`이 컴퓨터의 ${name} 브랜치는 ${named.upstream!.replace(/^refs\/(heads|remotes)\//,"")}을(를) 따라갑니다. ${remote.name}에서 작업하려면 다른 이름으로 만드세요.`});
         if (own) return own.current ? this.git.message.say("이미 이 브랜치에서 작업 중입니다.") : this.switchTo(own);
         return this.git.ask({title:"로컬 브랜치로 만들어 전환",action:"만들기",quick:true,
             request:() => ({kind:"branch-create",name,from:remote.sha,track:remote.ref,switch:true})});
@@ -36,15 +47,16 @@ export class BranchActions {
                 refresh();
             }})).root]});
     }
-    /** `track`: the remote branch that the new one follows. */
-    create(from: string, {name = "",track,change = false}: {name?: string; track?: string; change?: boolean} = {}) {
+    /** `follow`: the remote branch that the new one follows. `restore`: what a deleted one followed. `note`: why the user is asked. */
+    create(from: string, {name = "",follow,restore,change = false,note}: {name?: string; follow?: string; restore?: Followed; change?: boolean; note?: string} = {}) {
         let wanted = name, go = change;
         return this.git.ask({
             title:"새 브랜치",
             about:from,
             action:"만들기",
-            request:() => wanted.trim() ? {kind:"branch-create",name:wanted.trim(),from,...(track ? {track} : {}),...(go ? {switch:true} : {})} : undefined,
+            request:() => wanted.trim() ? {kind:"branch-create",name:wanted.trim(),from,...(follow ? {follow} : {}),...(restore ? {restore} : {}),...(go ? {switch:true} : {})} : undefined,
             fields:refresh => [
+                ...(note ? [h("p",{},note)] : []),
                 field("이름",input({value:name,code:true,max:250,oninput(text) {
                     wanted = text;
                     refresh();
@@ -75,25 +87,43 @@ export class BranchActions {
             action:"삭제",
             danger:true,
             request:() => ({kind:"branch-delete",branch:branch.ref}),
-            says:({head = ""}) => ({text:`${branch.name} 브랜치를 삭제했습니다. 마지막 커밋은 ${head}입니다.`,
-                next:{label:"되살리기",run:() => this.create(head,{name:branch.name})}}),
+            says:({head = "",upstream}) => ({text:`${branch.name} 브랜치를 삭제했습니다. 마지막 커밋은 ${head}입니다.`,
+                next:{label:"되살리기",run:() => this.create(head,{name:branch.name,restore:upstream})}}),
+        });
+    }
+    /** Brings the work of a copy into the folder that it came from. */
+    bring(branch: string) {
+        const {app,folder,message} = this.git, {project} = folder.scope, {checkout} = folder, note = h("p",{hidden:true});
+        // What this panel knows of the other folders is older than the copy, or than the work in it.
+        void app.request<{repositories: RepositorySummary[]}>("gitRepositories",{project}).then(({repositories}) => {
+            // Another repository of the project can have a branch of the same name.
+            const own = repositories.find(r => r.checkout === checkout)?.common, copy = repositories.find(r => r.branch === branch && r.common === own && r.checkout !== checkout);
+            if (!copy?.changes) return;
+            note.textContent = `${copy.name} 폴더에서 아직 커밋하지 않은 변경 ${copy.changes}개는 합쳐지지 않습니다. 함께 합치려면 그 폴더에서 먼저 커밋하세요.`;
+            note.hidden = false;
+        }).catch(() => undefined); // It is only a hint: a copy with such changes is not cleaned up.
+        return this.merge("refs/heads/" + branch,branch,undefined,undefined,{
+            note,
+            says:() => ({text:`${branch} 브랜치를 합쳤습니다. 작업 사본이 더 필요 없으면 저장소 화면에서 정리하세요.`,
+                next:{label:"저장소 열기",run() { message.clear(); app.open("repositories",{project}); }}}),
         });
     }
     /** `pull`: the state of the folder that this is a pull for. `way`: the user has chosen it already. */
-    merge(source: string, name: string, pull?: Status, way?: string) {
+    merge(source: string, name: string, pull?: Status, way?: string, {note,says}: {note?: Node; says?: SheetOptions["says"]} = {}) {
         const ahead = !!pull?.ahead;
         const how = select(pull ? pullWays : mergeWays,{value:way ?? (ahead ? "ff" : undefined)});
         return this.git.ask({
             // There is only one way as long as nothing was committed here.
             quick:!!pull && (!ahead || way !== undefined),
-            ...(pull ? {shown:{ids:{head:pull.head,branch:pull.branch}}} : {}),
+            ...(pull ? {shown:{ids:{head:pull.head,branch:pull.branch}},over:({ids}) => otherBranch(ids,pull,"합치지","Pull을")} : {}),
             title:pull ? "Pull: " + name : "병합: " + name,
             action:pull ? "적용" : "병합",
             request:(): Request => how.value === "rebase" ? {kind:"rebase",onto:source} : {kind:"merge",source,mode:how.value as MergeMode},
             fields:refresh => {
                 how.addEventListener("change",refresh);
-                return [field("방식",how).root];
+                return [...(note ? [note] : []),field("방식",how).root];
             },
+            says,
         });
     }
     /** The two ways to bring this branch and another commit together. */
@@ -114,7 +144,7 @@ export class BranchActions {
                 wanted = text;
                 refresh();
             }}),{hint:"비우면 브랜치 없이 커밋만 엽니다."}).root],
-            says:() => ({text:"작업 사본을 만들고 프로젝트에 연결했습니다. 저장소 목록에서 선택할 수 있습니다."}),
+            says:() => ({text:"작업 사본을 만들고 프로젝트에 연결했습니다. 거기서 AI와 일하려면 새 스레드를 만들 때 ‘작업 사본’에서 고르세요."}),
             done:({checkout}) => {
                 if (checkout) void folder.loadRepositories();
                 void folder.loadReferences();
@@ -122,11 +152,17 @@ export class BranchActions {
         });
     }
     removeWorktree(tree: Worktree) {
-        const {folder} = this.git;
-        return this.git.ask({title:"작업 사본 제거",action:"제거",danger:true,request:() => ({kind:"worktree-remove",worktree:tree.id}),done:() => {
-            void folder.loadRepositories();
-            void folder.loadReferences();
-        }});
+        const {folder,app} = this.git;
+        return this.git.ask({title:"작업 사본 제거",action:"제거",danger:true,request:() => ({kind:"worktree-remove",worktree:tree.id}),
+            way(code) {
+                const next = code === "environment-running" ? steps[code] : undefined;
+                return typeof next === "object" ? {label:next.label,run:() => app.open(next.panel,placeOfNext(next,{project:tree.project ?? folder.scope.project,checkout:tree.checkout}))} : undefined;
+            },
+            done:() => {
+                void folder.loadRepositories();
+                void folder.loadReferences();
+            },
+        });
     }
     async lockWorktree({id,path,locked}: Worktree) {
         await this.git.run({kind:"worktree-lock",worktree:id,locked:locked === undefined},{worktree:path,locked:locked ?? "open"});

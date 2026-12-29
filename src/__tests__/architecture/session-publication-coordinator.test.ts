@@ -37,6 +37,7 @@ function fixture() {
                 return dispatch;
             },
             beginStartupInHeldLifecycleLock() { events.push(`startup:${name}`); },
+            withdrawStartupInHeldLifecycleLock() { events.push(`withdrawn:${name}`); },
             recordOwnStartInHeldLifecycleLock(id) { events.push(`own-start:${name}:${id}`); },
             async release() { throw new Error("coordinator must not release ownership"); },
             assertOwnership() { events.push(`assert:${name}`); },
@@ -193,6 +194,8 @@ describe("session publication coordinator", () => {
         const f = fixture();
         f.app.beginStartupInHeldLifecycleLock(f.owner);
         expect(f.events).toEqual(["startup:first", "cleanup:false"]);
+        f.app.withdrawStartupInHeldLifecycleLock(f.owner);
+        expect(f.events.slice(2)).toEqual(["withdrawn:first"]);
         expect(f.prepared).toEqual([]);
     });
 
@@ -229,4 +232,17 @@ describe("session publication coordinator", () => {
         await f.app.confirm();
         expect(f.dispatched).toHaveLength(2);
     });
+});
+
+it("lets the cleanup of a signal wait until the guardian has answered", async () => {
+    const f = fixture(), held = f.holdNext();
+    expect(f.app.unanswered()).toBeNull();
+    f.app.recordOwnStartInHeldLifecycleLock(f.owner, "a");
+    let answered = false;
+    const waiting = f.app.unanswered()!.then(() => { answered = true; expect(f.cleanup.at(-1)).toBe(true); });
+    await held.started;
+    expect(answered).toBe(false);
+    held.acknowledgement.reject(new Error("guardian gone"));
+    await waiting;
+    expect(f.app.unanswered()).toBeNull();
 });

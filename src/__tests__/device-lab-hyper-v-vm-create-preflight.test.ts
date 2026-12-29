@@ -9,13 +9,13 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-    assertHyperVDiskCapacity,
     assertHyperVHostCapacity,
     assertClonedDiskMatches,
     cloneHyperVBaseImage,
     hyperVHostCapacityRefusal,
     hyperVSourceIdentityRefusal,
 } from "@ccc/device-lab/device-lab/broker/hyper-v/vm-create-preflight.js";
+import { assertHyperVDiskCapacity } from "../../packages/device-lab/src/device-lab/broker/hyper-v/image-store.js";
 
 // The clone and its rollback have only ever been provable on Windows: the one test that
 // executes them is skipIf(platform !== "win32") and has never run in this repo's CI or on a

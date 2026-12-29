@@ -1,12 +1,14 @@
-import { readdirSync, readFileSync, renameSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { slashes } from "../../git/adapters/files.js";
 import { hostGit } from "../../git/adapters/host-git.js";
+import { namedPlace } from "../../real-path.js";
 import {
     assertDirectoryIdentity, assertFileIdentity, captureDirectoryIdentity, captureFileIdentity, type DirectoryIdentity,
-    type FileIdentity, observedRealpath, pathExistsStrict, sameObservedPath,
+    type FileIdentity, observedRealpath, pathExistsStrict, sameObservedPath, spellingOfGit,
 } from "./file-identity.js";
 import {
-    captureWorktreeMetadata, normalizeWorktreeMetadataFile, portableWorktreeBackpointer, portableWorktreeGitDirectory,
+    captureWorktreeMetadata, gitDirectoryForRemoval, normalizeWorktreeMetadataFile, portableWorktreeBackpointer,
     worktreeMetadataMatches, type WorktreeMetadataPublication,
 } from "./git-link-files.js";
 import { isSourceWorktreeManagementRoot, isValidWorktree, managementGitdirBackpointer } from "./git-links.js";
@@ -14,7 +16,7 @@ import { currentRef, currentRefArguments, managedHeadIs, worktreeRegistryEntryMa
 import { isBranchMissing, noticeLostCommit } from "./lost-commits.js";
 import {
     assertQuarantinedIdentity, createPrivateQuarantine, deleteRest, type QuarantineLocation, removePrivateQuarantine,
-    rollbackQuarantinedPath, UndeletableRestError,
+    moveAside, rollbackQuarantinedPath, UndeletableRestError,
 } from "./quarantine.js";
 import {
     assertNestedRepositoryIdentity, captureNestedRepositoryIdentity, pinnedNestedRepositoryEnvironment,
@@ -31,6 +33,8 @@ export function removeRegisteredWorktree(
     sourceEnvironment?: NodeJS.ProcessEnv,
     mutationGuard?: () => void,
     quarantinedContentGuard?: (quarantinedPath: string) => void,
+    /** Whether the next command may delete edits as well, if this one is killed. */
+    mayLoseEdits = force,
 ): void {
     mutationGuard?.();
     const sourceIdentity = captureNestedRepositoryIdentity(sourceRepository);
@@ -132,14 +136,14 @@ export function removeRegisteredWorktree(
             registration: managementDirectory,
             gitFile: originalGitFile.content.toString("utf-8"),
             gitdir: originalGitdir.content.toString("utf-8"),
-            force,
+            force: mayLoseEdits,
         },
     });
     try {
         assertTargetGeneration();
         assertDirectoryIdentity(worktreePath, expectedIdentity);
         assertDirectoryIdentity(dirname(worktreePath), parentIdentity);
-        renameSync(worktreePath, quarantine.path);
+        moveAside(worktreePath, quarantine.path);
         assertSource();
         assertDirectoryIdentity(quarantine.directory, quarantine.directoryIdentity);
         relocateTargetIdentity(quarantine.path);
@@ -147,7 +151,7 @@ export function removeRegisteredWorktree(
         // two admitted target links, retaining the exact generations for rollback.
         gitFilePublication = normalizeWorktreeMetadataFile(
             join(currentPath, ".git"),
-            `gitdir: ${portableWorktreeGitDirectory(currentIdentity.realpath, managementDirectory)}\n`,
+            `gitdir: ${gitDirectoryForRemoval(currentIdentity.realpath, managementDirectory)}\n`,
             currentGitFile.identity,
             currentGitFile.content,
         );
@@ -180,7 +184,7 @@ export function removeRegisteredWorktree(
             throw new Error(`Worktree registration ownership changed before deletion: ${worktreePath}`);
         }
         assertTargetGeneration();
-        const args = ["worktree", "remove", quarantine.path];
+        const args = ["worktree", "remove", slashes(spellingOfGit(quarantine.path))];
         if (force) args.push("--force");
         quarantine.note.change({ state: "deleting" });
         const removed = hostGit(
@@ -210,10 +214,8 @@ export function removeRegisteredWorktree(
     } catch (error) {
         if (error instanceof UndeletableRestError) throw error;
         try {
-            if (pathExistsStrict(quarantine.path)) {
-                quarantine.note.change({ state: "aside" });
-                assertTargetGeneration();
-            }
+            if (pathExistsStrict(quarantine.path)) assertTargetGeneration();
+            // The folder goes back before anything is written, because the disk may be full.
             const restored = rollbackQuarantinedPath(
                 worktreePath,
                 quarantine,
@@ -259,6 +261,8 @@ export function removeRegisteredWorktree(
                 throw new Error("Worktree path was recreated; original content remains in its private quarantine");
             }
         } catch (rollbackError) {
+            // The next command puts it back.
+            try { if (pathExistsStrict(quarantine.path)) quarantine.note.change({ state: "aside" }); } catch { /* Without it, only edits keep it from being deleted. */ }
             throw new Error(
                 `${(error as Error).message}; quarantine rollback failed: ${(rollbackError as Error).message}`,
                 { cause: error },
@@ -304,7 +308,7 @@ function captureWorktreeManagementIdentity(
     if (!match) {
         throw new Error(`Worktree registration metadata is invalid: ${worktreePath}`);
     }
-    return captureDirectoryIdentity(resolve(worktreePath, match[1].trim()));
+    return captureDirectoryIdentity(namedPlace(worktreePath, match[1].trim()));
 }
 
 function worktreeManagementBackpointersMatch(
@@ -318,13 +322,13 @@ function worktreeManagementBackpointersMatch(
         const content = readFileSync(gitFile, "utf-8").trim();
         const match = content.match(/^gitdir:\s*(.+)$/);
         if (!match) return false;
-        const resolvedManagement = resolve(worktreePath, match[1].trim());
+        const resolvedManagement = namedPlace(worktreePath, match[1].trim());
         assertDirectoryIdentity(resolvedManagement, fence.managementIdentity);
         const managementGitdir = join(fence.managementIdentity.realpath, "gitdir");
         const managementHead = join(fence.managementIdentity.realpath, "HEAD");
         assertFileIdentity(managementGitdir, fence.managementGitdirIdentity);
         assertFileIdentity(managementHead, fence.managementHeadIdentity);
-        const registeredGitFile = managementGitdirBackpointer(managementGitdir);
+        const registeredGitFile = managementGitdirBackpointer(managementGitdir, worktreePath);
         if (!sameObservedPath(registeredGitFile, gitFile)
             || !managedHeadIs(fence.managementIdentity.realpath, fence.expectedRef, fence.expectedOid)) {
             return false;
@@ -369,13 +373,13 @@ export function refreshWorktreeRegistrationFenceFileIdentities(
         throw new Error(`Worktree registration metadata is invalid: ${worktreePath}`);
     }
     assertDirectoryIdentity(
-        resolve(worktreePath, match[1].trim()),
+        namedPlace(worktreePath, match[1].trim()),
         fence.managementIdentity,
     );
     const managementGitdir = join(fence.managementIdentity.realpath, "gitdir");
     const managementHead = join(fence.managementIdentity.realpath, "HEAD");
     if (!sameObservedPath(
-        managementGitdirBackpointer(managementGitdir),
+        managementGitdirBackpointer(managementGitdir, worktreePath),
         gitFile,
     ) || !managedHeadIs(fence.managementIdentity.realpath, fence.expectedRef, fence.expectedOid)) {
         throw new Error(`Worktree registration backpointer changed: ${worktreePath}`);
@@ -401,7 +405,7 @@ export function refreshMissingWorktreeRegistrationFenceFileIdentities(
     const managementHead = join(fence.managementIdentity.realpath, "HEAD");
     assertDirectoryIdentity(fence.managementIdentity.realpath, fence.managementIdentity);
     if (!sameObservedPath(
-        managementGitdirBackpointer(managementGitdir),
+        managementGitdirBackpointer(managementGitdir, worktreePath),
         join(worktreePath, ".git"),
     ) || !managedHeadIs(fence.managementIdentity.realpath, fence.expectedRef, fence.expectedOid)) {
         throw new Error(`Missing worktree registration backpointer changed: ${worktreePath}`);
@@ -428,7 +432,7 @@ export function missingWorktreeManagementMatches(
         const managementHead = join(fence.managementIdentity.realpath, "HEAD");
         assertFileIdentity(managementGitdir, fence.managementGitdirIdentity);
         assertFileIdentity(managementHead, fence.managementHeadIdentity);
-        const registeredGitFile = managementGitdirBackpointer(managementGitdir);
+        const registeredGitFile = managementGitdirBackpointer(managementGitdir, worktreePath);
         if (!sameObservedPath(registeredGitFile, join(worktreePath, ".git"))
             || !managedHeadIs(fence.managementIdentity.realpath, fence.expectedRef, fence.expectedOid)) {
             return false;
@@ -458,7 +462,7 @@ export function missingWorktreeManagementMatches(
             .filter((candidate) => {
                 try {
                     return sameObservedPath(
-                        managementGitdirBackpointer(join(candidate, "gitdir")),
+                        managementGitdirBackpointer(join(candidate, "gitdir"), worktreePath),
                         join(worktreePath, ".git"),
                     );
                 } catch {

@@ -12,8 +12,9 @@ import { createServer } from "http";
 import type { AddressInfo } from "net";
 import { dirname, join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchIosAppiumJson, IOS_APPIUM_RESPONSE_LIMIT_BYTES, listIosDevices } from "@ccc/device-lab/providers/backends/ios-simulator.mjs";
+import { fetchIosAppiumJson, IOS_APPIUM_RESPONSE_LIMIT_BYTES, listIosDevices, performIosAppiumEffect } from "@ccc/device-lab/providers/backends/ios-simulator.mjs";
 import { exerciseStaleExternalIosSession, cleanupFakeIosMcpContext, createFakeIosMcpContext, TIMEOUT, type FakeIosMcpContext } from "./helpers/fake-ios-mcp-fixture.js";
+import { fakeIosScreenInfo } from "./helpers/fake-png.js";
 
 function simulatorObservationContracts(ports: IosObservationPorts): void {
     createDeviceObservation(ports).owned({ identityOnly: true });
@@ -36,6 +37,18 @@ async function recorderWrote(path: string) {
 }
 
 describe("direct iOS Appium HTTP transport", () => {
+    it("hands over the description of a screen without a picture", async () => {
+        const server = createServer((req, res) => {
+            res.statusCode = req.url!.endsWith("/screenshot") ? 500 : 200;
+            res.end(JSON.stringify({ value: req.url!.endsWith("/source") ? '<Text x="10" y="20"/>' : req.url!.endsWith("/execute/sync") ? fakeIosScreenInfo : { message: "unable to capture screen" } }));
+        });
+        await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+        const serverUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        try {
+            expect(await performIosAppiumEffect({ kind: "source", serverUrl, sessionId: "locked", pixels: true })).toEqual({ source: '<Text x="30" y="60"/>' });
+        } finally { server.closeAllConnections(); server.close(); }
+    });
+
     it("bounds an accepted request whose server never responds", async () => {
         const server = createServer(() => {});
         await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -793,6 +806,8 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS simulator life
             `appium-http GET /session/${externalReuse.previousSessionId}/timeouts`,
             "appium-http POST /session",
             "appium-http GET /session/IOS-SESSION-2/source",
+            "appium-http POST /session/IOS-SESSION-2/execute/sync",
+            "appium-http GET /session/IOS-SESSION-2/screenshot",
         ]);
         expect(externalReuse.log).not.toContain("appium server --port");
         expect(externalReuse.log).not.toContain("appium-server-sigint");

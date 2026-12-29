@@ -1,9 +1,11 @@
 import { repairWindowsCodexPrivateState } from "./credentials/adapters/windows-credential-access.js";
-import { lstatSync, realpathSync } from "fs";
-import { dirname, isAbsolute, resolve, sep } from "path";
+import { lstatSync, readFileSync, realpathSync } from "fs";
+import { dirname, isAbsolute, join, resolve, sep } from "path";
+import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { getCodexDir } from "./utils.js";
 import { bindMountSpec, selinuxRunArgs, getRuntimeInfo, runtimeCli, runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation } from "./container-runtime.js";
-import { cccHome } from "./home-layout.js";
+import { CccError } from "./failure/domain/index.js";
+import { cccHome, runDir } from "./home-layout.js";
 import { beginRuntimeBindCreation, settleRuntimeBindCreation, withRuntimeBindGuard } from "./runtime/adapters/runtime-bind-authority.js";
 import type { RuntimeBindGuard } from "./runtime/ports/runtime-bind-authority.js";
 import { createCodexStateOwnershipMigration } from "./credentials/application/codex-state-ownership.js";
@@ -161,11 +163,25 @@ function observePreviousContainer(previous: PreviousContainer): PreviousCodexSta
     };
 }
 
+const knownAccounts = () => join(runDir(), "image-accounts.json");
+/** An image never changes, so it is asked only once whose account is in it. */
 function observePreviousAccount(image: string) {
-    const account = checked(["run", "--rm", "--network", "none", "--user", "root", "--entrypoint", "/bin/sh", image,
+    let known: Record<string, unknown> = {};
+    try {
+        const saved: unknown = JSON.parse(readFileSync(knownAccounts(), "utf8"));
+        if (saved && typeof saved === "object" && !Array.isArray(saved)) known = saved as Record<string, unknown>;
+    } catch { /* Not asked yet, or it is asked again. */ }
+    const before = known[image];
+    const remembered = typeof before === "string" && /^(\d+):(\d+)$/.test(before);
+    const account = remembered ? before : checked(["run", "--rm", "--network", "none", "--user", "root", "--entrypoint", "/bin/sh", image,
         "-c", 'set -eu; printf "%s:%s" "$(id -u ccc)" "$(id -g ccc)"']);
     const match = /^(\d+):(\d+)$/.exec(account);
     if (!match) throw new Error("Cannot establish previous ccc UID/GID for Codex state migration.");
+    if (!remembered && /^sha256:[a-f0-9]{64}$/.test(image)) {
+        // Only the last few images: nobody removes them from here.
+        try { writeJsonFileAtomically(knownAccounts(), Object.fromEntries([...Object.entries(known).slice(-19), [image, account]])); }
+        catch { /* A disk that is full is no reason to refuse the start. */ }
+    }
     return { uid: Number(match[1]), gid: Number(match[2]) };
 }
 
@@ -289,7 +305,7 @@ export function assertCodexStateAccessible(containerName: string, profile?: stri
             if (getRuntimeInfo().dockerDesktop) repairWindowsCodexPrivateState(runtimeCli(), containerName, runtimeSpawnSync);
             checked(["exec", "-w", "/home/ccc", containerName, "python3", "-I", "-c", codexStateAccessScript]);
         } catch (error) {
-            throw new Error(`${error instanceof Error ? error.message : error}\nCCC-managed Codex state (${CODEX_DIR}) is inaccessible. Stop containers using it and repair its confirmed previous UID/GID ownership. Project-folder chown does not repair this separate store; CCC will not guess the previous owner.`);
+            throw new CccError("not-permitted", `${error instanceof Error ? error.message : error}\nCCC-managed Codex state (${CODEX_DIR}) is inaccessible. Stop containers using it and repair its confirmed previous UID/GID ownership. Project-folder chown does not repair this separate store; CCC will not guess the previous owner.`);
         }
     });
 }

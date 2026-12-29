@@ -7,7 +7,7 @@ import { createReading } from "../app/reading";
 import { toolFor, type Tool } from "../app/tool";
 import { skillName, type Skill } from "../automation/skills";
 import { homes } from "../home/homes";
-import { button, dialog, field, h, loading, notice, row, select, setButton, textarea } from "../ui";
+import { button, dialog, draftOf, field, h, loading, notice, row, select, setButton, textarea } from "../ui";
 import { editApplet, picture } from "./edit";
 import { createSave, widgetType, type Applet, type AppletDraft } from "./model";
 
@@ -91,7 +91,7 @@ export async function makeApplet(app: App, first = ""): Promise<void> {
             } finally { setButton(go,{busy:false}); }
         }},words,h("div",{class:"applet-examples"},...examples.map(e => button(e,() => { words.value = e; check(); words.focus(); }))),
         ...(projects.length > 1 ? [field("프로젝트",at).root] : []),problem,h("div",{class:"ui-actions end"},button("취소",() => close()),go)),list];
-    },{wide:true});
+    },{wide:true,draft:draftOf(first)});
     if (chosen) await addFromSkill(app,chosen.skill,chosen.project);
 }
 
@@ -109,7 +109,10 @@ export function mountMaking(root: HTMLElement, app: App, making: Making, {replac
             if (!s) return body.replaceChildren();
             // The agent that designs it says nothing about who will do the work.
             const draft = s.draft && {...s.draft,runtime:usual()};
-            if (draft) return body.replaceChildren(picture(draft),h("div",{class:"applet-foot"},button("버리기",remove,{kind:"quiet"}),
+            if (draft) return body.replaceChildren(picture(draft),
+                // An agent wrote it, and a press on the button will do it.
+                h("div",{class:"applet-work"},h("h3",{},"맡길 일"),h("p",{},"skill" in draft.work ? "스킬 " + skillName(draft.work.skill) + "을(를) 실행합니다." : draft.work.task)),
+                h("div",{class:"applet-foot"},button("버리기",remove,{kind:"quiet"}),
                 button("고치기",() => void editApplet(app,draft,{title:"홈에 앱 추가",about:session,action:"홈에 추가",open:true,save:add})),
                 button("홈에 추가",async () => { try { await add(draft); } catch (error) { if (!(error instanceof RequestError && error.code === "trust-needed")) app.failed(error); } },{kind:"main"})));
             if (s.state === "running" || s.state === undefined) return body.replaceChildren(h("p",{class:"applet-said"},text),s.waiting ? notice({kind:"input",text:"AI가 확인을 기다립니다. 세션에서 답하면 이어서 만듭니다."}) : loading("AI가 앱을 만들고 있습니다"),

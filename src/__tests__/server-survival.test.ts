@@ -10,7 +10,8 @@ import { delegatedJobs } from "../server/adapters/jobs.js";
 import { claimLiveness, runningCommands } from "../server/adapters/other-terminals.js";
 import { agentCommand, fitting, windowsCommandLength } from "../server/composition/agent-start.js";
 import { sessionClosing } from "../server/composition/closing.js";
-import { restoreSessions } from "../server/composition/restoring.js";
+import { ProjectError } from "../project/domain/registry.js";
+import { lossesWhileRunning, restoreSessions } from "../server/composition/restoring.js";
 import { createSessions } from "../server/composition/sessions.js";
 import { bootedAt, lastWindowsStart } from "../system/adapters/booted.js";
 import { parentWatch, replaceServer } from "../system/adapters/supervisor.js";
@@ -127,7 +128,7 @@ describe("opening again what ended with the computer",() => {
     const lost = () => ({id:randomUUID(),project,source:"ccc",state:"lost",mode:"pty",createdAt:1,cols:80,rows:24,refs:{environment:"local",runtime:"shell",profile:"default",cwdRef:randomUUID(),checkouts:[]}});
     function restoring(all: ReturnType<typeof lost>[], start: (request: {requestId: string}) => unknown, closing = () => false) {
         const report = vi.fn(), sessions = {list:async () => ({sessions:all}),start:vi.fn(async (request: any) => start(request)),remove:async () => ({})};
-        return {report,sessions,run:() => restoreSessions({projects:() => [project],sessions:sessions as never,restored:restoredSessions(),client,enabled:() => true,closing,report,booted:async () => 0})};
+        return {report,sessions,run:() => restoreSessions({projects:() => [project],sessions:sessions as never,restored:restoredSessions(),enabled:() => true,closing,report,booted:async () => 0})};
     }
     it("gives the next server those that this one did not get to",async () => {
         const all = [lost(),lost(),lost()];
@@ -140,6 +141,60 @@ describe("opening again what ended with the computer",() => {
         await second.run();
         expect(second.sessions.start.mock.calls.map(([r]) => r.requestId)).toEqual(all.slice(1).map(s => s.id));
     });
+    it("opens later only what was lost before it could read a project, not what failed while the server ran",async () => {
+        const good = randomUUID(), early = lost(), late = lost(), report = vi.fn(), started = vi.fn(async (_request: {requestId: string}) => ({id:randomUUID()})), restored = restoredSessions();
+        let all: ReturnType<typeof lost>[] | undefined = [], now = 1000000;
+        const losses = lossesWhileRunning({sessions:{list:async () => list(project)} as never,restored,report,now:() => now});
+        /** Like the real one, it tells the lost ones at every reading. */
+        async function list(id: string) {
+            if (id !== good && !all) throw new Error("x");
+            const found = id === good ? [] : all!;
+            losses.lost(id,found.map(s => s.id));
+            return {sessions:found};
+        }
+        const run = () => restoreSessions({projects:() => [project,good],sessions:{list,start:started,remove:async () => ({})} as never,restored,enabled:() => true,closing:() => false,report,
+            now:() => now,finished:found => { losses.begin(found); },booted:async () => 7});
+        await run();
+        all = undefined;
+        await run();
+        losses.look();
+        all = [early];
+        losses.look();
+        await list(project);
+        now += 3600000; all = [early,late];
+        await list(project);
+        now += 3600000; losses.look();
+        await run();
+        expect(started.mock.calls.map(([r]) => r.requestId)).toEqual([early.id]);
+    });
+    it("opens nothing days later, also of a project that it could read only after its start",async () => {
+        const old = lost(), report = vi.fn(), start = vi.fn(), restored = restoredSessions();
+        for (const first of [true,false]) {
+            let now = 1000000;
+            const list = async () => { losses.lost(project,[old.id]); return {sessions:[old]}; };
+            const losses = lossesWhileRunning({sessions:{list} as never,restored,report,now:() => now});
+            restored.untried(old.id);
+            losses.begin({booted:7,unread:new Set([project]),first});
+            losses.look();
+            expect(Object.keys(restored.all())).toEqual(first ? [old.id] : []);
+            now += 86400000; losses.look();
+            expect(restored.all()[old.id]).toEqual({project,at:first ? 1000000 : now});
+        }
+        await restoreSessions({projects:() => [project],sessions:{list:async () => ({sessions:[old]}),start} as never,restored,enabled:() => true,closing:() => false,report,booted:async () => 7});
+        expect(start).not.toHaveBeenCalled();
+    });
+    it("opens nothing that an earlier version showed as lost, also if a project could not be read at the first start",async () => {
+        const report = vi.fn(), finished = vi.fn();
+        await restoreSessions({projects:() => [project],sessions:{list:async () => { throw new Error("x"); }} as never,restored:restoredSessions(),enabled:() => true,closing:() => false,report,finished,booted:async () => 7});
+        expect([finished.mock.calls,report.mock.calls.length]).toEqual([[[{booted:7,unread:new Set([project]),first:true}]],1]);
+    });
+    it("tells which lost sessions go on, so that nobody has to look after them",async () => {
+        const all = [lost(),lost()], goesOn = vi.fn();
+        await restoring([],() => ({})).run();
+        const {sessions,report} = restoring(all,({requestId}) => { if (requestId === all[0].id) throw new Error("x"); return {id:randomUUID()}; });
+        await restoreSessions({projects:() => [project],sessions:sessions as never,restored:restoredSessions(),enabled:() => true,closing:() => false,report,goesOn,booted:async () => 0});
+        expect(goesOn.mock.calls).toEqual([[all[1].id]]);
+    });
     it("tries each only once",async () => {
         const all = [lost()];
         await restoring([],() => ({})).run();
@@ -147,6 +202,14 @@ describe("opening again what ended with the computer",() => {
         await first.run();
         await second.run();
         expect([first.report.mock.calls.length,second.sessions.start.mock.calls.length]).toEqual([1,0]);
+    });
+    it("tries one again whose drive did not answer",async () => {
+        const all = [lost()];
+        await restoring([],() => ({})).run();
+        await restoring(all,() => { throw new ProjectError("folder-away","x"); }).run();
+        const second = restoring(all,() => ({id:randomUUID()}));
+        await second.run();
+        expect(second.sessions.start).toHaveBeenCalledOnce();
     });
     it("counts as here before although it found nothing at its first start",async () => {
         await restoring([],() => ({})).run();

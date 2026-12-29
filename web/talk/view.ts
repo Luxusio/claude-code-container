@@ -1,27 +1,32 @@
 import { mention } from "../../src/talk/domain/find.js";
 import type { ShownNow } from "../../src/talk/application/shown.js";
 import { markedName, pinsIn, withPins, type Pin, type ShownFile } from "../../src/talk/domain/shown.js";
-import { isPicture, nameOf, withFiles, filesIn } from "../../src/talk/domain/files.js";
-import type { App } from "../app/contract";
+import { orderIn } from "../../src/board/domain/handed.js";
+import { saidWords } from "../../src/slash/domain/index.js";
+import { isPicture, nameOf, spoken, withFiles, filesIn } from "../../src/talk/domain/files.js";
+import type { App, Send } from "../app/contract";
 import { keepPut, setText } from "../app/dom";
 import { createDrafts, joinTexts } from "../app/drafts";
+import { settled } from "../app/written";
 import { explain, type Next } from "../app/errors";
 import { nextButton } from "../app/failure";
 import { runtimes, sessionState } from "../app/labels";
 import type { Session } from "../app/store";
 import { RequestError } from "../app/contract";
 import { page } from "../app/page";
+import { meansFiles } from "../app/pasted";
+import { scopeOf } from "../app/where";
 import { markdown } from "../assistant/markdown";
 import { button, iconButton, setButton } from "../ui/atoms/button";
 import { icon } from "../ui/atoms/icon";
 import { setTip } from "../ui/atoms/tip";
-import { textarea } from "../ui/atoms/input";
+import { textarea, tooLong } from "../ui/atoms/input";
 import { h } from "../ui/element";
 import { loading } from "../ui/molecules/empty";
 import { details } from "../ui/molecules/layout";
-import { askCard } from "./ask";
+import { answerAsk, askCard } from "./ask";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
-import { parts, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
+import { parts, beganOtherwise, cutOff, doingNow, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
 import { wrapped } from "./wrapped";
 import "../assistant/panel.css";
 import "./view.css";
@@ -30,17 +35,95 @@ import { files as fileInput } from "../ui/atoms/file";
 
 /** A file that the user gives along. `path`: where the agent finds it, once it is there. */
 interface Given { id: string; name: string; path?: string; failed?: string; next?: Next; url?: string; stop: AbortController }
+/** Something waits in the message box. */
+const isWritten = ({draft,files}: Room) => !!draft.trim() || files.length > 0;
 /** What one session has here. It stays while the user looks at another one. */
-interface Room { answer?: Answer; listened?: boolean; draft: string; files: Given[]; own: Map<string,Own>; /** Where the user was reading. Missing: at the end. */ at?: number; /** Of its session. */ project?: string }
+interface Room { answer?: Answer; listened?: boolean; draft: string; files: Given[]; own: Map<string,Own>; /** Where the user was reading. Missing: at the end. */ at?: number; /** Of its session. */ project?: string;
+    /** When its present session began to show this conversation, if the page has another key for it. What an earlier session knew of it is older. */ since?: number }
 export interface Source { title: string; say(id: string, text: string): Promise<unknown> }
 /** Where something goes that the user says: the conversation in which they said it, whatever they look at when it is sent. */
-interface Target { mine: Room; of: {project: string; session?: string}; open?: Opening }
+interface Target { mine: () => Room; of: {project: string; session?: string}; open?: Opening }
 const stateOf = ({own,answer}: Room) => pending(own.values(),answer ?? {said:[],entered:[]});
+/** Something of the user is only here: it was never sent, or never arrived. */
+const isLeft = (r: Room) => isWritten(r) || stateOf(r).some(o => o.state === "failed");
 const waitMs = 15_000;
+/** Why Codex gave no answer, and what helps. */
+const failures: Record<Extract<Part,{kind: "failed"}>["why"],string> = {
+    limit:"Codex의 사용량 한도에 도달해 답하지 못했습니다. 한도가 풀린 뒤 다시 보내세요.",
+    login:"Codex의 로그인이 풀려 답하지 못했습니다. 계정 및 설정에서 로그인한 뒤 다시 보내세요.",
+    connection:"AI 서버와 연결이 끊겨 답하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 보내세요.",
+    other:"Codex가 답하지 못했습니다. 다시 보내고, 계속되면 까닭을 확인하세요."};
 /** What tells a file from all others, in the path of any of its copies. */
 const keyOf = (path: string) => path.split(/[/\\]/).slice(-2).join("/");
 /** The server finds its copy by the end of a path. */
 const pathOf = (f: ShownFile) => "/shown/" + f.id + "/" + f.name;
+/** What of a room outlives the page. For what the server has taken, the server answers, unless a session was only just opened for it. */
+function roomOut({draft,files,own,since}: Room) {
+    const given = files.flatMap(({name,path}) => path ? [{name,path}] : []), said = [...own.values()].filter(o => !(o.sent || o.arrived) || o.opens).map(({next:_,arrived,left:_left,...o}) => ({...o,sent:o.sent || arrived === true}));
+    return draft.trim() || given.length || said.length ? {draft,files:given,own:said,since} : undefined;
+}
+function roomIn(value: unknown): Room | undefined {
+    const {draft = "",files = [],own = [],since} = (value ?? {}) as Partial<{since: number; draft: string; files: {name: string; path: string}[]; own: Own[]}>;
+    return {since,draft,files:files.map(f => ({...f,id:f.path,stop:new AbortController()})),
+        own:new Map(own.map(o => [o.id,{...o,left:true,...(o.sent || o.failed !== undefined ? {} : {failed:"CCC가 닫혀 보내지 못했습니다."})}]))};
+}
+type Moved = (from: string, to: string) => void;
+/** What the user wrote in each conversation, and what is known of it. One for all places of the page that show conversations: the same one can be the main one of its
+ *  project, a thread beside that, and a session by itself. */
+function createRooms() {
+    const views = new Set<Moved>(), store = createDrafts<Room>({fresh:() => ({draft:"",files:[],own:new Map<string,Own>()}),
+        written:isLeft,
+        join(a,b) {
+            for (const [id,own] of a.own) b.own.set(id,own);
+            b.files.unshift(...a.files);
+            return Object.assign(b,{...a,...b,answer:b.answer ?? a.answer,listened:a.listened || b.listened,since:Math.max(a.since ?? 0,b.since ?? 0) || undefined,draft:joinTexts(a.draft,b.draft)});
+        },
+        kept:{name:"talk",out:roomOut,in:roomIn,unkept:r => r.files.some(f => !f.path)},
+        moved(from,to) {
+            // Words that an earlier page kept under a session can come in when its conversation is known already.
+            const key = from === to ? keyOfSession(to) : to;
+            if (key !== to) { store.move(to,key); return; }
+            for (const moved of views) moved(from,to);
+        }});
+    const pins = createDrafts<Pin[]>({fresh:() => [],written:all => all.some(p => p.text.trim()),
+        // The viewer writes into the list that it was given.
+        join(a,b) { b.unshift(...a); return b; },
+        kept:{name:"pins",out(all) { const some = all.filter(p => p.text.trim()).map(p => ({...p})); return some.length ? some : undefined; },in:value => value as Pin[]}});
+    const rooms: typeof store = {...store,save() { store.save(); names.save(); }};
+    /** By session: the conversation that it shows, if the page has another key for that. A session that goes on with it takes this along.
+     *  Kept as long as something of the user is kept there, or the page of the session would not find that after a reload. */
+    const laterKeys = new Map<string,string>(), names = createDrafts<{key: string; since: number; /** Its words may be known a moment later than this. */ found?: true}>({fresh:() => ({key:"",since:0}),written:() => false,join:(a,b) => a.since > b.since ? a : b,
+        kept:{name:"talk-of",out({key,since,found}) { const its = store.known(key); return (its ? roomOut(its) : found) ? {key,since} : undefined; },in:value => ({...value as {key: string; since: number},found:true})},
+        moved(from,session) {
+            const name = names.known(session);
+            if (from !== session || !name) return;
+            name.key = laterKeys.get(name.key) ?? name.key;
+            if (keyOfSession(session) !== name.key) { names.forget(session); return; }
+            store.move(session,name.key);
+            for (const moved of views) moved(session,name.key);
+        }});
+    /** A name can come from an earlier page or a closed window, and another session may show the conversation since then. */
+    function keyOfSession(session: string) {
+        const name = names.known(session);
+        return name && name.since >= (store.known(name.key)?.since ?? 0) ? name.key : session;
+    }
+    return {rooms,pins,views,keyOfSession,
+        /** This session shows the conversation with that key now, and the one before it does no longer. */
+        shows(session: string, key: string) {
+            if (keyOfSession(session) === key) return;
+            const its = store.of(key), since = its.since = Math.max(Date.now(),(its.since ?? 0) + 1);
+            names.keep((_,name) => name.key !== key);
+            names.set(session,{key,since});
+            rooms.move(session,key);
+            names.save();
+            // Whether its session is still listed says nothing about the conversation.
+            delete rooms.known(key)?.project;
+        },
+        move(from: string, to: string) { laterKeys.set(from,to); names.each(name => { if (name.key === from) name.key = to; }); rooms.move(from,to); },
+        end() { rooms.each(r => { r.files.forEach(release); }); rooms.end(); pins.end(); names.end(); }};
+}
+let shared: ReturnType<typeof createRooms> | undefined;
+function release(f: Given) { f.stop.abort(); if (f.url && !f.path) URL.revokeObjectURL(f.url); }
 const sizeOf = (bytes: number) => bytes >= 1024 * 1024 ? (bytes / 1024 / 1024).toFixed(1) + "MB" : Math.max(1,Math.round(bytes / 1024)) + "KB";
 /** A conversation that the user can go on with although no session shows it now: their next words open one. */
 export interface Opening {
@@ -54,13 +137,18 @@ export interface Opening {
     entries?: Answer["entries"];
     more?: boolean;
     shown?: Answer["shown"];
+    /** What was said cannot be sent before the user has decided something that is shown below. */
+    held?: boolean;
     /** Why the user cannot go on in it now. Stands in place of the message box. */
     cannot?: string;
     /** What the user can do about that. */
     ways?: readonly {label: string; title?: string; run(): unknown}[];
     /** Beside the button that sends. */
     tools?: HTMLElement;
-    say(id: string, text: string): Promise<unknown>;
+    /** Which one a new session would use now. */
+    tool?: string;
+    /** `send`: of the change that this is a part of, which also tells the end. Answers with the session that got the words. */
+    say(id: string, text: string, send: Send, tool?: string): Promise<string>;
 }
 
 /** The conversation of one session, as its CLI keeps it, and the place to go on with it. */
@@ -68,60 +156,90 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Stand above and below the place where the user writes. */ above?: HTMLElement; below?: HTMLElement;
     /** Shown below steps that did something elsewhere. `key` changes with what they say. */ cards?(steps: Extract<Part,{kind: "steps"}>["steps"]): {key: string; elements(): HTMLElement[]} | undefined;
     /** The conversation that a file shown here came from. What the user says about it goes there. */ source?(session: string): Source | undefined}) {
-    const rooms = createDrafts<Room>({fresh:() => ({draft:"",files:[],own:new Map<string,Own>()}),
-        written:r => !!r.draft.trim() || r.files.length > 0 || stateOf(r).some(o => o.state === "failed"),
-        // What is on its way finds both of them.
-        join(a,b) {
-            for (const [id,own] of a.own) b.own.set(id,own);
-            b.files.unshift(...a.files);
-            Object.assign(b,{answer:b.answer ?? a.answer,listened:a.listened || b.listened,draft:joinTexts(a.draft,b.draft)});
-            return Object.assign(a,b);
-        },
-        // What is on screen has only another name, so nobody is disturbed who is typing.
-        moved(from,to) {
-            if (opening?.key === from) opening = {...opening,key:to};
-            if (hereId() === to && field.value !== room().draft) field.value = room().draft;
-        }});
+    const conversations = shared ??= createRooms(), {rooms,pins:drafts,keyOfSession} = conversations;
+    /** The conversation that is drawn here. */
+    let here = "";
+    // What is on screen has only another name, so nobody is disturbed who is typing.
+    const moved: Moved = (from,to) => {
+        if (opening?.key === from) opening = {...opening,key:to};
+        if (here === from) here = to;
+        if (here !== to) return;
+        if (field.value !== room().draft) field.value = room().draft;
+        if (from === to) { drawFiles(); draw(); }
+    };
+    conversations.views.add(moved);
     const cards = new Map<string,{key: string; element: HTMLElement}>(), pictures = new Map<string,Promise<string | undefined>>();
-    const drafts = createDrafts<Pin[]>({fresh:() => [],written:pins => pins.some(p => p.text.trim()),join:(a,b) => [...a,...b]});
-    let session: Session | undefined, opening: Opening | undefined, visible = false, takesWords = false, asking: AbortController | undefined;
+    let session: Session | undefined, opening: Opening | undefined, visible = false, takesWords = false, shut = false, asking: AbortController | undefined;
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"대화"}}), status = h("span",{class:"talk-status",attrs:{role:"status"}});
     const stop = button("멈추기",() => act("멈추기","talkStop",{}),{kind:"quiet"}), look = button("터미널에서 답하기",acts.terminal);
     const files = h("div",{class:"talk-files",hidden:true});
-    const field = textarea({rows:1,max:32_000,label:"세션에 할 말",placeholder:"무엇을 할까요?",oninput() { room().draft = field.value; ready(); void suggest(); }});
+    const field = textarea({rows:1,label:"세션에 할 말",placeholder:"무엇을 할까요?",oninput() { room().draft = field.value; rooms.save(); ready(); void suggest(); }});
     const names = h("div",{class:"talk-names",id:"talk-names",hidden:true,attrs:{role:"listbox","aria-label":"프로젝트 파일"}});
     field.setAttribute("aria-controls","talk-names");
     const chosen = fileInput({multiple:true,onchange:list => { give(list); chosen.value = ""; }}), add = iconButton("attach","파일 첨부",() => chosen.click());
     const submit = iconButton("up","보내기",() => void write());
     submit.classList.add("talk-send");
     const tools = h("span",{class:"talk-tools",hidden:true});
-    const why = h("span",{class:"ui-quiet"},""), typeThere = button("터미널에서 입력하기",acts.terminal), ways = h("span",{class:"talk-ways"}), closed = h("div",{class:"talk-closed",hidden:true},why,typeThere,ways);
-    const compose = h("div",{class:"talk-compose"},names,files,h("div",{class:"talk-write"},add,field,tools,submit),chosen);
-    const root = h("div",{class:"session-talk",hidden:true},h("div",{class:"talk-page"},log,h("div",{class:"talk-now talk-doing"},status,look,stop),acts.above,compose,acts.below,closed));
+    const why = h("span",{class:"ui-quiet"},""), typeThere = button("터미널에서 입력하기",acts.terminal), ways = h("span",{class:"talk-ways"}), closed = h("div",{class:"talk-closed",hidden:true,data:{clear:""}},why,typeThere,ways);
+    const over = h("p",{class:"ui-problem",hidden:true,attrs:{role:"status"}});
+    const compose = h("div",{class:"talk-compose",data:{clear:""}},names,files,over,h("div",{class:"talk-write"},add,field,tools,submit),chosen);
+    const root = h("div",{class:"session-talk",hidden:true},h("div",{class:"talk-page"},log,h("div",{class:"talk-now talk-doing",data:{clear:""}},status,look,stop),acts.above,compose,acts.below,closed));
 
-    const hereId = () => opening?.key ?? session?.id ?? "", room = () => rooms.of(hereId());
-    const at = () => ({project:session!.project,session:session!.id}), target = (): Target => ({mine:room(),of:about(),open:opening}), about = () => session ? at() : {project:opening!.project};
+    const hereId = () => opening?.key ?? (session ? keyOfSession(session.id) : ""), room = () => rooms.of(hereId());
+    const at = () => ({project:session!.project,session:session!.id}), target = (): Target => ({mine:rooms.hold(hereId()),of:about(),open:opening}), about = () => session ? at() : {project:opening!.project};
+    /** Where the shown session works, for what helps after a failure. */
+    const place = () => session ? scopeOf(session) : opening && {project:opening.project};
 
+    /** What CCC itself asks. No terminal shows that, so it stands above the terminal while the user looks at that. */
+    const own = h("div",{class:"talk-above",hidden:true}), ownCards = new Map<string,HTMLElement>();
+    const cardOf = (ask: NonNullable<Answer["asks"]>[number]) => askCard(ask,{terminal:acts.terminal,decide:(allow,answers) => act("물음에 답하기","talkAnswer",{id:ask.id,allow,...(answers ? {answers} : {})})});
+    function drawOwn() {
+        const open = session && root.hidden ? room().answer?.asks?.filter(a => a.own) ?? [] : [];
+        for (const id of ownCards.keys()) if (!open.some(a => a.id === id)) ownCards.delete(id);
+        for (const ask of open) if (!ownCards.has(ask.id)) ownCards.set(ask.id,cardOf(ask));
+        own.hidden = !open.length;
+        if (own.children.length !== open.length || open.some((a,i) => own.children[i] !== ownCards.get(a.id))) own.replaceChildren(...open.map(a => ownCards.get(a.id)!));
+    }
+
+    /** The waits grow while the server is away. Once it is back, nothing is waited for. */
+    function untilNext(ms: number, signal: AbortSignal) {
+        return new Promise<void>(done => {
+            const end = () => { clearTimeout(timer); stop(); signal.removeEventListener("abort",end); done(); };
+            const timer = setTimeout(end,ms), stop = page().connection.onChange(({online}) => { if (online) end(); });
+            signal.addEventListener("abort",end);
+        });
+    }
     /** One question after the other, each answered when something is new. */
     async function follow(of: Session) {
-        const own = asking = new AbortController(), {signal} = own, mine = room();
+        const own = asking = new AbortController(), {signal} = own, held = rooms.hold(hereId());
         for (let first = true, pause = 1000; !signal.aborted; first = false) {
             try {
-                const answer = await app.request<Answer>("talkRead",{project:of.project,session:of.id,...(mine.answer ? {known:mine.answer.state} : {}),wait:first ? 0 : waitMs},signal);
+                // The answer leaves out what has not changed since then.
+                const before = held().answer, answer = await app.request<Answer>("talkRead",{project:of.project,session:of.id,...(before ? {known:before.state} : {}),wait:first ? 0 : waitMs},signal);
                 if (signal.aborted) return;
-                mine.answer = {...answer,entries:answer.entries ?? mine.answer?.entries ?? [],more:answer.more ?? mine.answer?.more,missed:answer.missed ?? mine.answer?.missed,asks:answer.asks ?? mine.answer?.asks,shown:answer.shown ?? mine.answer?.shown};
+                const mine = held();
+                mine.answer = {...answer,entries:answer.entries ?? before?.entries ?? [],more:answer.more ?? before?.more,missed:answer.missed ?? before?.missed,asks:answer.asks ?? before?.asks,shown:answer.shown ?? before?.shown};
                 mine.listened ||= answer.listens;
                 // The answer to it was lost, but the server has it.
                 for (const s of answer.said) { const own = mine.own.get(s.id); if (own) { own.sent = true; delete own.failed; } }
                 for (const id of answer.entered) if (!answer.said.some(s => s.id === id)) mine.own.delete(id);
+                // The conversation shows only its last part, so what arrived must not be looked for again later.
+                for (const own of mine.own.values()) if (own.opens && beganOtherwise(own,mine.answer)) delete own.opens;
+                const left = new Set(pending(mine.own.values(),mine.answer).map(o => o.id));
+                for (const own of mine.own.values()) if (own.sent && !left.has(own.id)) mine.own.delete(own.id);
+                rooms.save();
                 pause = 1000;
                 draw();
+                drawOwn();
                 acts.changed();
             } catch (error) {
                 if (signal.aborted) return;
                 // The page says by itself that the server is away. Everything else comes back with the next question.
-                if (first && !mine.answer) app.failed(error,{about:"대화를 읽지 못했습니다."});
-                await new Promise(done => setTimeout(done,pause = Math.min(pause * 2,30_000)));
+                const {store} = page();
+                // The list is older than the server. A new one leads to the session that goes on with this one, or says that it is gone.
+                if (error instanceof RequestError && error.code === "not-found") await store.loadSessions(of.project).catch(() => undefined);
+                if (first && !held().answer && store.session(of.project,of.id)) app.failed(error,{about:"대화를 읽지 못했습니다."});
+                await untilNext(pause = Math.min(pause * 2,30_000),signal);
             }
         }
     }
@@ -129,12 +247,17 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     async function act(about: string, action: string, params: object, {of}: Target = target()) {
         // Nothing of it reached a session.
         if (of.session === undefined) return true;
-        try { await app.change({about,of,done:() => undefined,run:send => send(action,{...of,...params})}); return true; }
+        try { await app.change({about,of,done:() => undefined,run:send => action === "talkAnswer" ? answerAsk(app,send,{...of,...params}) : send(action,{...of,...params})}); return true; }
         catch (error) { app.failed(error); return false; }
     }
+    /** Whether nothing can be said now. Not while the conversation is still being read. */
+    function shutTo(is: boolean) { if (is !== shut) { shut = is; ready(); } }
     function ready() {
-        const {files:given} = room();
-        setButton(submit,{blocked:given.some(f => f.failed !== undefined) ? "전달하지 못한 파일이 있습니다. 그 파일을 뺀 뒤 보내세요." : given.some(f => !f.path) ? "파일을 전달하는 중입니다." : field.value.trim() || given.length ? "" : "할 말을 입력하세요."});
+        // The paths of the files go with the words.
+        const {files:given} = room(), long = tooLong(withFiles(spoken(field.value),given.flatMap(f => f.path ? [f.path] : [])),32_000);
+        setText(over,long);
+        over.hidden = !long;
+        setButton(submit,{blocked:shut ? "지금은 이 대화에 보낼 수 없습니다. 쓰던 글은 그대로 둡니다." : given.some(f => f.failed !== undefined) ? "전달하지 못한 파일이 있습니다. 그 파일을 뺀 뒤 보내세요." : given.some(f => !f.path) ? "파일을 전달하는 중입니다." : long || (field.value.trim() || given.length ? "" : "할 말을 입력하세요.")});
     }
     /** Files of the project for what is typed after an `@`. */
     let asked = 0;
@@ -156,74 +279,97 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const word = mention(field.value,field.selectionStart);
         if (word) field.setRangeText("@" + path + " ",word.from,field.selectionStart,"end");
         room().draft = field.value;
+        rooms.save();
         drop();
         ready();
         field.focus();
     }
     /** Without its picture, unless the conversation shows that by now. */
-    function release(f: Given) { f.stop.abort(); if (f.url && !f.path) URL.revokeObjectURL(f.url); }
-    function takeOut(f: Given) { const mine = room(); release(f); mine.files = mine.files.filter(o => o !== f); }
+    function takeOut(f: Given) { const mine = room(); release(f); mine.files = mine.files.filter(o => o !== f); rooms.save(); }
     function drawFiles() {
         const given = room().files;
         files.hidden = !given.length;
         files.replaceChildren(...given.map(f => h("div",{class:"talk-file",data:{file:f.name},tip:f.failed ?? f.name},f.url ? h("img",{src:f.url,alt:""}) : false,h("span",{class:"clip"},f.name),
-            f.failed !== undefined ? h("small",{class:"warn"},f.failed) : !f.path && h("small",{},"전달하는 중"),nextButton(app,f.next),iconButton("close",f.name + " 빼기",() => { takeOut(f); drawFiles(); field.focus(); }))));
+            f.failed !== undefined ? h("small",{class:"warn"},f.failed) : !f.path && h("small",{},"전달하는 중"),nextButton(app,f.next,place()),iconButton("close",f.name + " 빼기",() => { takeOut(f); drawFiles(); field.focus(); }))));
         ready();
     }
     function give(all: readonly File[]) {
         if (!session && !opening || !all.length) return;
-        const mine = room(), {project} = about();
+        const held = rooms.hold(hereId()), {project} = about();
         for (const file of all) {
             const one: Given = {id:crypto.randomUUID(),name:file.name || "사진.png",stop:new AbortController(),...(file.type.startsWith("image/") ? {url:URL.createObjectURL(file)} : {})};
-            mine.files.push(one);
+            held().files.push(one);
             page().connection.file(project,one.name,file,one.stop.signal).then(({path}) => {
                 if (one.stop.signal.aborted) return;
                 one.path = path;
+                rooms.save();
                 if (one.url) pictures.set(keyOf(path),Promise.resolve(one.url));
-            },error => { ({text:one.failed = "전달하지 못했습니다.",next:one.next} = explain(error) ?? {}); }).finally(() => { if (room() === mine) drawFiles(); });
+            },error => { ({text:one.failed = "전달하지 못했습니다.",next:one.next} = explain(error) ?? {}); }).finally(() => { if (room() === held()) drawFiles(); });
         }
         drawFiles();
         field.focus();
     }
     async function write() {
-        const to = target(), {mine} = to, text = field.value.trim(), paths = mine.files.flatMap(f => f.path ? [f.path] : []);
+        const to = target(), mine = to.mine(), text = spoken(field.value), paths = mine.files.flatMap(f => f.path ? [f.path] : []);
         if (!session && !opening || submit.getAttribute("aria-disabled") === "true" || !text && !paths.length) return;
         field.value = mine.draft = "";
+        drop();
         mine.files = [];
         drawFiles();
-        await say(crypto.randomUUID(),withFiles(text,paths),to);
+        await sayNew(withFiles(text,paths),to);
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
-    async function say(id: string, text: string, {mine,of,open}: Target) {
-        const own: Own = {id,text,at:Date.now(),sent:false};
-        mine.own.set(id,own);
-        draw(room() === mine);
+    async function say(id: string, text: string, {mine,of,open}: Target, tool = mine().own.get(id)?.tool ?? open?.tool) {
+        const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true,tool} : {})};
+        mine().own.set(id,own);
+        rooms.save();
+        draw(room() === mine());
+        // If the page ends now, the next one must not offer the words as if they had never been sent.
+        await settled();
+        let failure: ReturnType<typeof explain>;
         try {
-            await app.change({about:"세션에 보낸 말",of,done:() => undefined,run:send => open ? open.say(id,text) : send("talkSay",{...of,requestId:id,text})});
+            const {value} = await app.change<unknown>({about:"세션에 보낸 말",of,shown:() => visible && !root.hidden && room() === mine(),done:() => undefined,async run(send) {
+                try { return await (open ? open.say(id,text,send,tool) : send("talkSay",{...of,requestId:id,text})); }
+                // Read here, because a failure that the page has told elsewhere has no words any more.
+                catch (error) { failure = explain(error); throw error; }
+            }});
+            own.arrived = true;
+            if (open) own.session = value as string;
+            rooms.save();
             // The next answer of the server tells where it is, so until then it counts as being sent.
             // A CLI that was opened for it needs some time until its conversation has it.
             setTimeout(() => { own.sent = true; draw(); },open ? 60_000 : 1500);
         } catch (error) {
-            const {text:why = "",next} = explain(error) ?? {};
+            const {text:why = "",next} = failure ?? {};
             if (error instanceof RequestError && error.code === "is-command") own.isCommand = true;
-            Object.assign(own,{failed:"보내지 못했습니다. " + why,next});
+            Object.assign(own,{failed:error instanceof RequestError && error.code === "aborted" ? "보내지 않았습니다." : "보내지 못했습니다. " + why,next});
+            rooms.save();
         }
         draw();
     }
+    const sayNew = (text: string, to: Target, tool?: string) => say(crypto.randomUUID(),text,to,tool);
     /** Whether nobody gets it any more. What the server never got needs nothing of it. */
-    async function takeBack(own: ReturnType<typeof pending>[number], {mine,of}: Target) {
+    /** `ended`: the program that it was given to ended without it, so nobody can have it. */
+    async function takeBack(own: ReturnType<typeof pending>[number], {mine,of}: Target, ended: boolean) {
         if (of.session !== undefined) try {
             const {value:{taken}} = await app.change({about:"보낸 말 지우기",of,done:() => undefined,run:send => send<{taken: boolean}>("talkUnsay",{...of,requestId:own.id})});
-            if (!taken && own.state !== "failed") { app.say("그 사이에 전달되어 지울 수 없습니다."); return false; }
+            // One that nobody knows any more is only here.
+            if (!taken && !ended && own.state !== "failed" && (own.state !== "unsure" || mine().answer?.said.some(s => s.id === own.id))) { app.say("그 사이에 전달되어 지울 수 없습니다."); return false; }
+            // The page may not have read yet what the program entered before it ended.
+            if (ended) {
+                const {entries = [],...now} = await app.request<Answer>("talkRead",{project:of.project,session:of.session,wait:0});
+                if (!pending([own],{...now,entries}).some(o => o.id === own.id)) { app.say("이미 전달된 말입니다."); return false; }
+            }
         } catch (error) { app.failed(error); return false; }
-        mine.own.delete(own.id);
+        mine().own.delete(own.id);
+        rooms.save();
         return true;
     }
     /** What did not arrive. With an id that the server may have, the same is asked for once more, and nothing has to be taken back.
      *  Otherwise it is a new message, and the old one goes first: if it cannot be taken back, nothing is said. */
-    async function repeat(own: ReturnType<typeof pending>[number], to: Target) {
+    async function repeat(own: ReturnType<typeof pending>[number], to: Target, ended: boolean) {
         if (own.state === "failed") return say(own.id,own.text,to);
-        if (await takeBack(own,to)) await say(crypto.randomUUID(),own.text,to);
+        if (await takeBack(own,to,ended)) await sayNew(own.text,to,own.tool);
     }
     const bytesOf = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0));
     const urlOf = (path: string) => {
@@ -249,15 +395,18 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Pictures that stand together, each a button that opens it. */
     function inRow(all: Seen[], from?: string) {
         return all.map(({path,pins},at) => {
+            // What an earlier page wrote about it is there then before the picture is opened.
+            drafts.known(keyOf(path));
             const place = bare({class:"talk-picture",tip:nameOf(path) + "\n크게 보고 코멘트 남기기",ariaLabel:nameOf(path) + " 크게 보기" + (pins.length ? ", 코멘트 " + pins.length + "개" : ""),disabled:true,onclick:() => void open()},nameOf(path));
             async function open() {
                 const urls = await Promise.all(all.map(p => urlOf(p.path))), there = all.flatMap((p,i) => urls[i] ? [{...p,url:urls[i]!}] : []);
                 openPictures(app,there.map(p => {
                     const key = keyOf(p.path), draft = drafts.of(key);
                     return {key,name:nameOf(p.path),url:p.url,pins:p.pins,draft};
-                }),there.findIndex(p => p.path === path),receiver(from));
+                }),there.findIndex(p => p.path === path),receiver(from),drafts.save);
             }
-            void urlOf(path).then(url => { if (url) { place.disabled = false; place.replaceChildren(h("img",{src:url,alt:"",onload:toLast}),...pins.map((p,i) => pinMark(p,i + 1))); } });
+            sizes?.observe(place);
+            void urlOf(path).then(url => { if (url) { place.disabled = false; place.replaceChildren(h("img",{src:url,alt:""}),...pins.map((p,i) => pinMark(p,i + 1))); } });
             return place;
         });
     }
@@ -271,22 +420,50 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     function words(said: string, more = 0) {
         const comments = pinsIn(said);
         if (comments) return [h("div",{class:"talk-given"},...inRow([{path:comments.picture,pins:comments.pins}])),h("ol",{class:"talk-bubble talk-said"},...comments.pins.map(p => h("li",{},p.text)))];
-        const {text,paths} = filesIn(said), seen = inRow(paths.filter(isPicture).map(path => ({path,pins:[]})));
+        const {text:all,paths} = filesIn(saidWords(said)), {text,from} = orderIn(all), seen = inRow(paths.filter(isPicture).map(path => ({path,pins:[]})));
         return [(paths.length > 0 || more > 0) && h("div",{class:"talk-given"},...seen,...paths.filter(p => !isPicture(p)).map(p => file(p)),
-            !paths.length && h("span",{class:"talk-file"},"사진 " + more + "장")),!!text && h("div",{class:"talk-bubble"},text)];
+            !paths.length && h("span",{class:"talk-file"},"사진 " + more + "장")),!!text && h("div",{class:"talk-bubble"},text),from && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},from === "main" ? "메인 대화가 맡긴 일" : "메인 에이전트가 맡긴 일"))];
     }
+    /** Of a long path the end says which file it is. */
+    const aboutOf = (about: string) => { const [,folder,name] = /^((?:~|[A-Za-z]:)?[\\/](?:[^\\/\n]+[\\/])+)([^\\/\n]+)$/.exec(about) ?? []; return name ? [h("span",{class:"clip"},folder),name] : [about]; };
     function make(part: Part): HTMLElement {
         if (part.kind === "user") return h("div",{class:"talk-own"},...words(part.text,part.files));
         if (part.kind === "wrapped") return h("div",{class:"talk-wrapped"},...wrapped(part.raw,part.proof,words),!!part.files && h("span",{class:"talk-file"},"사진 " + part.files + "장"));
         if (part.kind === "answer") return h("div",{class:"talk-answer"},...markdown(part.text));
-        if (part.kind === "note") return h("div",{class:"talk-mark"},part.what === "woken" ? "다른 대화의 소식을 읽었습니다" : part.what === "summary" ? "앞의 대화를 요약했습니다" : "멈췄습니다");
+        if (part.kind === "note") return h("div",{class:"talk-mark"},part.what === "woken" ? "다른 대화의 소식을 읽었습니다" : part.what === "summary" ? "앞의 대화를 요약했습니다" : part.what === "left" ? "그 앞의 작업 일부는 터미널에 있습니다" : "멈췄습니다");
+        if (part.kind === "failed") return h("div",{class:"talk-mark"},failures[part.why] + " ",button("까닭 보기",acts.terminal,{kind:"quiet"}));
         const failed = part.steps.filter(s => s.state === "failed").length;
         return details(summary(part.steps) + (failed ? ` · 실패 ${failed}` : ""),[h("ul",{class:"talk-steps"},...part.steps.map(s =>
-            h("li",{data:{state:s.state}},h("span",{},verbOf(s.tool)),h("code",{class:"clip",tip:s.about},s.about),s.state === "failed" && h("small",{class:"warn"},"실패"))))]);
+            h("li",{data:{state:s.state}},h("span",{},verbOf(s.tool)),h("code",{class:"clip",tip:s.about},...aboutOf(s.about)),s.state === "failed" && h("small",{class:"warn"},"실패"))))]);
+    }
+    /** The CLI says that it waits a moment before the question itself is there. Until then nobody is sent to the terminal for it. */
+    let waitsFor = "", from = 0, again: ReturnType<typeof setTimeout> | undefined;
+    function isPatient(isUnknown: boolean) {
+        const what = session!.id + " " + session!.activity!.since;
+        if (what !== waitsFor) { waitsFor = what; from = Date.now(); }
+        const rest = from + 1500 - Date.now();
+        clearTimeout(again);
+        if (!isUnknown || rest <= 0) return true;
+        again = setTimeout(draw,rest);
+        return false;
+    }
+    /** Claude takes words only when nothing is open in its terminal, such as the list of `/model`, and nothing works there, such as `/compact` or a `!command`. Nobody says which. Usually that is at once. */
+    let handed: {id: string; at: number} | undefined;
+    function isHeld({id,state}: ReturnType<typeof pending>[number]) {
+        if (state !== "handed" || session?.refs.runtime !== "claude") return false;
+        if (handed?.id !== id) { handed = {id,at:Date.now()}; setTimeout(draw,5000); }
+        return Date.now() - handed.at >= 5000;
     }
     /** The user looks at the end, and stays there while pictures get their height or the box below grows. Only scrolling up ends that. */
     let stuck = true, top = 0;
-    const toLast = () => { if (stuck) log.scrollTop = log.scrollHeight; };
+    function toLast() {
+        if (stuck) log.scrollTop = log.scrollHeight;
+        // With less in it the page moves up by itself. Its event comes later, perhaps when a picture is there again, and must not look like the user.
+        top = log.scrollTop;
+    }
+    // A picture that grows leaves the size of the page as it is, so both are watched.
+    const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(toLast);
+    sizes?.observe(log);
     const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
     /** The place where the user was reading, until the conversation is drawn that they came back to. */
     let back: number | undefined;
@@ -296,7 +473,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const mine = room(), wanted: HTMLElement[] = [], used = new Set<string>();
         // What a session showed stays while no session does.
         const now = mine.answer ?? (opening?.entries && {state:"",entries:opening.entries,more:opening.more,shown:opening.shown,listens:false,busy:false,said:[],entered:[]});
-        if (!now) { if (!log.querySelector(".ui-loading")) { log.replaceChildren(loading("대화를 불러오는 중","talk")); setText(status,""); } look.hidden = stop.hidden = true; return; }
+        if (!now) { shutTo(false); if (!log.querySelector(".ui-loading")) { log.replaceChildren(loading("대화를 불러오는 중","talk")); setText(status,""); } look.hidden = stop.hidden = true; return; }
         const put = (id: string, key: string, build: () => HTMLElement) => {
             if (cards.get(id)?.key !== key) {
                 const isOpen = cards.get(id)?.element.querySelector("details")?.open, element = h("article",{class:"talk-entry talk-turn",data:{entry:id}},build());
@@ -310,40 +487,59 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (now.more) put("more","",() => h("div",{class:"talk-mark"},"더 앞의 대화는 터미널에 있습니다"));
         const files = [...now.shown ?? []];
         const showUntil = (at: number) => { while (files.length && files[0].at < at) { const s = files.shift()!; put("shown:" + s.id,JSON.stringify(s) + (s.by === undefined ? "" : acts.source?.(s.by)?.title ?? ""),() => given(s)); } };
-        for (const part of parts(now.entries ?? [])) {
+        const all = now.entries ?? [], isCut = session?.restored !== undefined && cutOff(all,session.createdAt ?? 0), behind = isCut ? all.findIndex(e => e.id === isCut.next) : -1;
+        const early = behind < 0 ? all : all.slice(0,behind);
+        /** Nothing else says that CCC opened the session again, and that nobody goes on with the work by itself. */
+        const markCut = () => {
+            if (!isCut) return;
+            const goesOn = behind < 0 && !mine.own.size && now.listens && !now.busy && session?.state === "running" && session.closed === undefined;
+            put("cut",String(goesOn),() => h("div",{class:"talk-mark"},"프로그램이 꺼져 하던 일이 여기서 끊겼습니다. ",goesOn && button("이어서 하기",() => sayNew("프로그램이 꺼져서 하던 일이 끊겼습니다. 어디까지 됐는지 확인하고 이어서 해 주세요.",target()),{kind:"quiet"})));
+        };
+        for (const part of [...parts(early),...behind < 0 ? [] : [undefined,...parts(all.slice(behind))]]) {
+            if (!part) { markCut(); continue; }
             showUntil(part.at);
             const more = part.kind === "steps" ? acts.cards?.(part.steps) : undefined;
             put(part.id,JSON.stringify(part) + (more?.key ?? ""),() => more ? h("div",{class:"talk-made"},make(part),...more.elements()) : make(part));
         }
         showUntil(Infinity);
+        if (behind < 0) markCut();
         const runs = session?.state === "running";
         // Until a closed session ends, only the user can take that back. What was typed stays for then.
-        const takes = runs && session?.closed === undefined, canSay = opening ? !opening.cannot && session?.closed === undefined : now.listens && takes;
+        const takes = runs && session?.closed === undefined, canSay = opening ? !opening.cannot && !(runs && session?.closed !== undefined) : now.listens && takes;
         takesWords = canSay;
+        shutTo(!canSay);
         // The first words go with the start of the program. Before it takes them it may ask something, like whether the user trusts the folder.
-        const waits = session?.activity?.state === "waiting", begins = runs && !now.asks?.length && (waits || session?.activity === undefined && Date.now() - (session?.createdAt ?? 0) < 300_000);
-        for (const own of pending(mine.own.values(),now)) put("own:" + own.id,own.state + canSay + begins + waits + (own.failed ?? ""),() => {
-            const drop = button("지우기",async () => { if (await takeBack(own,target())) draw(); },{kind:"quiet"});
-            const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target()),{kind:"quiet"});
-            const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
-                : own.state === "refused" ? ["세션이 이 말을 받지 않았습니다.",again,drop]
+        const asks = runs && session?.activity?.state === "waiting", waits = asks && isPatient(!now.asks?.length), begins = runs && !now.asks?.length && (asks || session?.activity === undefined && Date.now() - (session?.createdAt ?? 0) < 300_000);
+        const open = pending(mine.own.values(),now), isOpen = new Set(open.map(o => o.id)), arrived = [...mine.own.values()].filter(o => o.left && !isOpen.has(o.id));
+        // It had arrived before the earlier page ended.
+        for (const own of arrived) mine.own.delete(own.id);
+        if (arrived.length) rooms.save();
+        // Its program may end before it says a word, for example because it could not be installed. Then nothing more comes of what was said.
+        const isDead = (own: (typeof open)[number]) => (own.state === "sending" || own.state === "unsure") && own.session !== undefined && own.session === session?.id && (session.state === "exited" || session.state === "lost");
+        for (const own of open) put("own:" + own.id,own.state + isDead(own) + isHeld(own) + canSay + begins + waits + opening?.held + (own.failed ?? ""),() => {
+            // Whoever sees it go and closes the page at once must not find it again.
+            const drop = button("지우기",async () => { if (await takeBack(own,target(),isDead(own))) { await settled(); draw(); } },{kind:"quiet"});
+            const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target(),isDead(own)),{kind:"quiet"});
+            const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : isDead(own) ? ["답하기 전에 프로그램이 끝났습니다. 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
+                : own.state === "refused" ? ["세션이 이 말을 받지 않았습니다. 직접 만든 훅이 막았다면 터미널에 까닭이 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop]
                 : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
-                : own.state === "waiting" && now.busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? ["보내는 중"] : [];
+                : isHeld(own) ? ["아직 전달되지 않았습니다. 터미널에서 하는 일이 끝나거나 거기 열려 있는 목록이나 창을 닫으면 전달됩니다.",button("터미널 열기",acts.terminal,{kind:"quiet"})]
+                : own.state === "waiting" && now.busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? [opening?.held ? "아직 보내지 않았습니다. 아래에서 고르면 보냅니다." : own.opens ? "대화를 시작하는 중입니다. 처음에는 조금 걸릴 수 있습니다." : "보내는 중"] : [];
             return h("div",{class:"talk-own"},...words(own.text),note.length > 0 && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},note[0]),...note.slice(1)));
         });
-        for (const ask of now.asks ?? []) put("ask:" + ask.id,"",() => askCard(ask,{terminal:acts.terminal,decide:(allow,answers) => act("물음에 답하기","talkAnswer",{id:ask.id,allow,...(answers ? {answers} : {})})}));
+        for (const ask of now.asks ?? []) put("ask:" + ask.id,"",() => cardOf(ask));
         if (!wanted.length) put("empty","",() => h("div",{class:"talk-mark" + (opening ? " talk-first" : "")},opening?.empty ?? "아직 나눈 대화가 없습니다"));
         stuck ||= toEnd || !log.childElementCount;
         for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
         for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
         for (const [i,element] of wanted.entries()) if (log.children[i] !== element) keepPut(log,element,log.children[i] ?? null);
         if (back !== undefined) { stuck = false; log.scrollTop = back; back = undefined; } else toLast();
-        const doing = now.entries?.at(-1);
-        setText(status,!runs ? !session || opening ? "" : sessionState(session).label : waits ? now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다. 로그인이나 폴더 확인일 수 있습니다" : (now.listens ? now.busy : session!.activity?.state === "working")
-            ? doing?.kind === "step" && doing.state === "running" ? [verbOf(doing.tool),doing.about].filter(Boolean).join(" · ") : "생각하는 중" : "");
+        setText(status,!runs ? !session || opening ? "" : sessionState(session).label : waits ? now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다. 로그인, 폴더 확인, 도구 설정일 수 있습니다" : (now.listens ? now.busy : session!.activity?.state === "working")
+            && !open.some(isHeld) ? doingNow(now.entries?.at(-1)) : "");
         look.hidden = !waits || !runs || !!now.asks?.length;
         stop.hidden = !now.busy || waits || !runs;
-        compose.hidden = !canSay;
+        // What was typed stays in sight, also if it cannot be sent now.
+        compose.hidden = !canSay && !isWritten(mine);
         closed.hidden = opening ? !opening.cannot : now.listens || !takes;
         typeThere.hidden = !!opening;
         if (opening?.cannot) setText(why,opening.cannot);
@@ -354,18 +550,16 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         }
         if (!session || opening) return;
         setText(why,session.refs.runtime === "claude"
-            ? "Claude Code의 플러그인이 꺼져 있거나 이전 버전이라 여기서는 보낼 수 없습니다. 회사 설정이 막았을 수도 있습니다."
+            ? (mine.listened ? "Claude Code의 플러그인이" : "Claude Code가 아직 시작하는 중이거나, 플러그인이") + " 꺼져 있거나 이전 버전이라 여기서는 보낼 수 없습니다. 회사 설정이 막았을 수도 있습니다."
             : session.refs.runtime === "codex" ? "Codex가 아직 준비 중이거나 이전 버전이라 여기서는 보낼 수 없습니다."
             : `이 ${runtimes[session.refs.runtime] ?? "세션"} 세션에는 여기서 말을 보낼 수 없습니다.`);
     }
     log.addEventListener("scroll",() => { if (isAtEnd()) stuck = true; else if (log.scrollTop < top) stuck = false; top = log.scrollTop; });
-    if (typeof ResizeObserver !== "undefined") new ResizeObserver(toLast).observe(log);
     field.addEventListener("paste",event => {
-        const all = [...event.clipboardData?.files ?? []];
-        // Office programs add a picture of copied text, and the text is what the user wants then.
-        if (!all.length || event.clipboardData?.getData("text/plain").trim() && !all.some(f => event.clipboardData!.getData("text/plain").includes(f.name))) return;
+        const files = [...event.clipboardData?.files ?? []];
+        if (!meansFiles(event.clipboardData?.getData("text/plain") ?? "",files)) return;
         event.preventDefault();
-        give(all);
+        give(files);
     });
     root.addEventListener("dragover",event => { if (!compose.hidden && event.dataTransfer?.types.includes("Files")) { event.preventDefault(); root.dataset.drop = ""; } });
     root.addEventListener("dragleave",event => { if (!root.contains(event.relatedTarget as Node | null)) delete root.dataset.drop; });
@@ -388,6 +582,13 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         void write();
     });
     field.addEventListener("blur",drop);
+    /** Puts what the user wrote for this conversation into the box. */
+    function refresh() {
+        here = hereId();
+        if (field.value !== room().draft) field.value = room().draft;
+        drawFiles();
+        ready();
+    }
     let followed: string | undefined;
     /** Reads while the session is on screen, also behind its terminal: only the answer tells whether there is a conversation. */
     function sync() {
@@ -398,16 +599,22 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (session && wanted) void follow(session);
     }
     return {
-        root,
+        root,own,
         /** Its CLI has listened to the page, so nothing keeps the user in the terminal. While a server starts again the view stays as it is. */
-        listens:(id: string) => rooms.known(id)?.listened === true,
-        known:(id: string) => !!rooms.known(id)?.answer?.entries?.length,
+        listens:(id: string) => rooms.known(keyOfSession(id))?.listened === true,
+        /** Whether something that the user wrote there would be lost with it. */
+        written(id: string) { const mine = rooms.known(keyOfSession(id)); return !!mine && isLeft(mine); },
+        known:(id: string) => !!rooms.known(keyOfSession(id))?.answer?.entries?.length,
         show(next: Session | undefined, shown: boolean, focus = false, as?: Opening) {
-            const other = (as?.key ?? next?.id) !== (opening?.key ?? session?.id), appears = root.hidden && shown;
-            if (other && !root.hidden) room().at = stuck ? undefined : log.scrollTop;
+            if (next && as) conversations.shows(next.id,as.key);
+            const key = as?.key ?? (next ? keyOfSession(next.id) : ""), other = key !== here, appears = root.hidden && shown;
+            if (other && here && !root.hidden) rooms.of(here).at = stuck ? undefined : log.scrollTop;
             session = next;
             opening = as;
-            if (next && !as) room().project = next.project;
+            here = key;
+            // The user may have written or sent something at another place since.
+            if (!other && appears) refresh();
+            if (next && key === next.id) room().project = next.project;
             field.placeholder = as?.placeholder ?? "무엇을 할까요?";
             if (tools.firstElementChild !== (as?.tools ?? null)) tools.replaceChildren(...(as?.tools ? [as.tools] : []));
             tools.hidden = !as?.tools;
@@ -415,19 +622,19 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             if (other) {
                 cards.clear();
                 log.replaceChildren();
-                field.value = room().draft;
-                drawFiles();
+                refresh();
             }
             sync();
+            drawOwn();
             if (other) back = room().at;
             if (next || as) draw(back === undefined && (appears || other));
             if (focus && shown && !compose.hidden) field.focus();
         },
-        setVisible(next: boolean) { visible = next; sync(); if (next) draw(); },
+        setVisible(next: boolean) { visible = next; if (next && (session || opening)) refresh(); sync(); if (next) draw(); },
         /** The conversation has another key from now on, for example because its tool only now named it. */
-        move:(from: string, to: string) => { rooms.move(from,to); },
+        move:(from: string, to: string) => { conversations.move(from,to); },
         /** What was written for a session that the user removed cannot be reached any more, so it is no reason to ask. */
         dirty:() => rooms.written((id,{project}) => project === undefined || id === hereId() || page().store.listed(project) !== "read" || !!page().store.session(project,id)) || drafts.written(),
-        dispose() { asking?.abort(); rooms.each(r => { r.files.forEach(release); }); rooms.end(); drafts.end(); for (const p of pictures.values()) void p.then(url => { if (url) URL.revokeObjectURL(url); }); },
+        dispose() { asking?.abort(); clearTimeout(again); conversations.views.delete(moved); if (!conversations.views.size) { conversations.end(); shared = undefined; } for (const p of pictures.values()) void p.then(url => { if (url) URL.revokeObjectURL(url); }); },
     };
 }

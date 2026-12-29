@@ -2,12 +2,15 @@
 export const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 /** The name of a shortcut as the keyboard of the person has it. */
 export const shortcut = (key: string) => mac ? "⌘ " + key : "Ctrl+" + key;
+/** A phone has none, so there no text names a shortcut. */
+export const hasKeys = () => typeof matchMedia !== "function" || !matchMedia("(hover:none)").matches;
 
 /** Windows has one key, Ctrl, for the shortcuts of the page and for the control characters of a terminal. */
 export const windows = /Win/.test(navigator.platform);
-/** Whether the key with this letter was pressed. With a Korean layout some systems name the letter on the key instead. */
-export const isLetter = ({key,code}: KeyboardEvent, letter: string) => key.toLowerCase() === letter
-    || code === "Key" + letter.toUpperCase() && (key.charCodeAt(0) > 127 || key === "Process");
+/** The key of a shortcut. With a Korean layout some systems name the letter on the key instead of the Latin one. */
+export const shortcutKey = ({key,code}: KeyboardEvent) => /^Key[A-Z]$/.test(code) && (key.charCodeAt(0) > 127 || key === "Process") ? code[3].toLowerCase() : key;
+/** Whether the key with this letter was pressed. */
+export const isLetter = (event: KeyboardEvent, letter: string) => shortcutKey(event).toLowerCase() === letter;
 
 /** Arrow keys, Home and End among a list of buttons. True if the key was used. */
 export function moveFocus(event: KeyboardEvent, items: HTMLElement[]) {

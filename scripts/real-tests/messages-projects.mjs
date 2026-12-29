@@ -10,6 +10,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
+import { trialHome } from "./trial-home.cjs";
 
 const windows = process.platform === "win32", home = realpathSync.native(mkdtempSync(join(windows ? tmpdir() : "/tmp","ccc-p-")));
 const bin = join(home,"bin"), agents = join(home,"agents"), shop = join(home,"work","가게 shop"), api = join(home,"work","api");
@@ -25,7 +26,7 @@ for (const name of ["claude","codex"]) {
 }
 const system = windows ? Object.fromEntries(["SystemRoot","SystemDrive","ComSpec","PATHEXT","TEMP","TMP","NUMBER_OF_PROCESSORS","PROCESSOR_ARCHITECTURE"].flatMap(name => process.env[name] ? [[name,process.env[name]]] : [])) : {SHELL:"/bin/sh"};
 // Nothing here may reach a CLI, a container or the settings of this computer. Codex on Windows does not follow HOME.
-const env = {...system,HOME:home,CCC_PROGRAM_FOLDERS:"given",USERPROFILE:home,APPDATA:join(home,"AppData","Roaming"),LOCALAPPDATA:join(home,"AppData","Local"),CODEX_HOME:join(home,"codex"),LANG:"en_US.UTF-8",
+const env = {...system,...trialHome(home),CCC_PROGRAM_FOLDERS:"given",CODEX_HOME:join(home,"codex"),LANG:"en_US.UTF-8",
     CCC_PROFILE:"default",CCC_DEVICE_BROKER_AUTO_START:"0",DOCKER_HOST:"tcp://127.0.0.1:9",
     PATH:[bin,dirname(process.execPath),...(windows ? [join(process.env.SystemRoot,"System32"),join(process.env.SystemRoot,"System32","WindowsPowerShell","v1.0")] : ["/usr/bin","/bin","/usr/sbin","/sbin"])].join(delimiter)};
 async function until(check, what, timeout = 30000) {

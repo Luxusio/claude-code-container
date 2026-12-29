@@ -5,7 +5,7 @@ import { locksDir } from "../../home-layout.js";
 import { withSharedMutationLock, withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
 import { createNativeSessionClaims, ensureNativeSessionClaimsDirectory } from "../composition/session-claims.js";
 import { armNativeSessionOwnership, assertNativeSessionOwnership, validateNativeSessionOwnership } from "../composition/session-ownership.js";
-import { awaitsCleanupSuccessor } from "../adapters/session-cleanup.js";
+import { awaitsCleanupSuccessor, waitingSignalsHandled } from "../adapters/session-cleanup.js";
 import { captureNativeSessionOwnership, nativeSessionOwnershipMatches, removeCapturedNativeSessionOwnership } from "../adapters/session-ownership.js";
 import { createSessionAcquisition } from "../application/session-acquisition.js";
 import { createSessionPublicationCoordinator } from "../application/session-publication-coordinator.js";
@@ -115,6 +115,8 @@ function composeSession(events: SessionEvents) {
     let capturedOwnership: SessionOwnershipReceipt | null = null;
     let capturedRuntimeInvocation: NativeRuntimeInvocation | null = null;
     let disposeSessionCleanupSignals: (() => void) | null = null;
+    /** The cleanup of a signal waits for the guardian, and then ends this process. */
+    let endedBySignal = false;
 
     function detachCleanup() {
         const dispose = disposeSessionCleanupSignals;
@@ -308,8 +310,11 @@ function composeSession(events: SessionEvents) {
         }
     }
 
-    function confirmSessionOwnership(): Promise<void> {
-        return sessionPublication.confirm();
+    /** A signal that came while a program held this process ends the session here, before anything is taken from what that program answered. */
+    async function confirmSessionOwnership(): Promise<void> {
+        await waitingSignalsHandled();
+        await sessionPublication.confirm();
+        if (endedBySignal) await new Promise<never>(() => undefined);
     }
 
     function setSession(lockFile: string, projectPath: string, profile?: string, toolName?: string): void {
@@ -338,6 +343,11 @@ function composeSession(events: SessionEvents) {
     function beginSessionStartupInHeldLifecycleLock(): void {
         if (!ownership || acquiringOwnership) throw new Error("Session startup requires an armed ownership guardian.");
         sessionPublication.beginStartupInHeldLifecycleLock(ownership);
+    }
+
+    function withdrawSessionStartupInHeldLifecycleLock(): void {
+        if (!ownership || acquiringOwnership) throw new Error("Session startup requires an armed ownership guardian.");
+        sessionPublication.withdrawStartupInHeldLifecycleLock(ownership);
     }
 
     function recordSessionOwnStartInHeldLifecycleLock(containerId: string): void {
@@ -532,7 +542,12 @@ function composeSession(events: SessionEvents) {
         detachCleanup();
         const runtimeInvocation = capturedRuntimeInvocation;
         const cleanup = () => {
-            if (!acquiringOwnership) return cleanupSession();
+            if (!acquiringOwnership) {
+                const unanswered = sessionPublication.unanswered();
+                if (!unanswered) return cleanupSession();
+                endedBySignal = true;
+                return unanswered.then(cleanupSession);
+            }
             acquisitionCancellation ??= new Error("Host session ownership acquisition cancelled by signal.");
             return acquisitionSettled.then((outcome) => {
                 const failed = outcome.kind === "failed" && outcome.error !== outcome.cancellation;
@@ -558,6 +573,7 @@ function composeSession(events: SessionEvents) {
         setSession,
         setSessionCleanupEnabled,
         beginSessionStartupInHeldLifecycleLock,
+        withdrawSessionStartupInHeldLifecycleLock,
         recordSessionOwnStartInHeldLifecycleLock,
         publishSessionReadyInHeldLifecycleLock,
         setSessionContainerId,

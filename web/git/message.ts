@@ -4,14 +4,10 @@ import type { Choice } from "./choices";
 import { h, notice, type NoticeContent } from "../ui";
 import { RequestError } from "../app/contract";
 
-/** What Git or a hook wrote, for the user to read and copy. */
-export const outputOf = (error: unknown) => {
-    const output = error instanceof RequestError ? (error.details as {output?: unknown} | undefined)?.output : undefined;
-    return typeof output === "string" && output ? h("pre",{class:"git-output",tabIndex:0},output) : undefined;
-};
 interface More {
     /** `state` for what went differently than wanted. */
     kind?: "info" | "state";
+    /** Text for the user to read and copy. */
     output?: string;
     next?: {label: string; run(): unknown};
     /** What was read, if this is said after every reading. It is said once and goes when `done` is called for it. */
@@ -35,6 +31,8 @@ export interface Reading {
 /** The one line of the panel that says how the last action went. */
 export class Message {
     readonly root = h("div",{class:"git-notice",hidden:true});
+    /** Words of the user that went into no file. They stay until the user closes them, whatever else is said and whichever folder is shown. */
+    readonly returned = h("div",{class:"git-returned",hidden:true});
     /** The reading that the shown failure is about. */
     private about = "";
     /** Reads that again. */
@@ -43,17 +41,22 @@ export class Message {
     private choice: Choice = () => true;
     private text = "";
     private code = "";
+    /** How often something was said. */
+    private count = 0;
     /** Readings whose failure the user has heard of. */
     private readonly told = new Set<string>();
     /** What was said about a reading. */
     private readonly said = new Map<string,string>();
-    constructor(private readonly app: App, private readonly check: () => unknown) {}
+    constructor(private readonly app: App, private readonly check: () => unknown,
+        /** The user closes what is said. */
+        private readonly leave = () => { this.root.hidden = true; }) {}
     private show(content: NoticeContent, actions: Parameters<typeof notice>[1], output?: Node) {
+        this.count++;
         this.about = "";
         this.text = content.text;
         this.code = "";
         this.root.hidden = false;
-        this.root.replaceChildren(notice(content,{...actions,close:() => this.clear()}),...(output ? [output] : []));
+        this.root.replaceChildren(notice(content,{...actions,close:() => { this.leave(); this.clear(); }}),...(output ? [output] : []));
     }
     say(text: string, {kind = "info",output,next,about = ""}: More = {}) {
         if (about) {
@@ -65,12 +68,29 @@ export class Message {
         this.about = about;
         this.choice = () => true;
     }
+    /** Hands back what the user wrote, with the reason. This is the last place that has it. */
+    giveBack(text: string, words: string) {
+        // It was said that this edit cannot be saved, and now it is here.
+        this.done("edit");
+        const one = h("div",{},notice({kind:"state",text},{close:() => {
+            one.remove();
+            this.returned.hidden = !this.returned.childElementCount;
+        }}),h("pre",{class:"git-output",tabIndex:0},words));
+        this.returned.prepend(one);
+        this.returned.hidden = false;
+    }
     /** Says what is running. Returns the end of that, for a result that is not shown here. */
     progress(text: string) {
         this.say(text);
-        const line = this.root.firstChild;
-        return () => { if (this.root.firstChild === line) this.clear(); };
+        return this.present();
     }
+    /** Clears what is said here now, but nothing that is said later. */
+    present() {
+        const {count} = this;
+        return () => { if (this.count === count) this.clear(); };
+    }
+    /** The same, but what is said about something stays as long as that is so. */
+    refusal() { return this.about ? () => undefined : this.present(); }
     fail(error: unknown, {about = "",again,choice = () => true,repeat = false,why,next:step}: Reading = {}) {
         const shown = explain(error,"",why);
         if (!shown || (repeat && this.told.has(about))) return;
@@ -81,7 +101,7 @@ export class Message {
         if (same) return;
         const {next} = shown, repeated = again && (() => this.again?.());
         this.show(shown,{check:repeated ?? this.check,...(repeated ? {again:repeated} : {}),
-            next:next ? {label:next.label,run:() => this.app.open(next.panel,next.scope)} : step},outputOf(error));
+            next:next ? {label:next.label,run:() => this.app.open(next.panel,next.scope)} : step});
         this.about = about;
         this.said.delete(about);
         if (about) this.told.add(about);

@@ -1,9 +1,11 @@
 import { attend } from "./attend";
 import { createChange } from "./change";
 import { tabClient } from "./client";
+import { lookForLeft } from "./written";
+import { openRows } from "./written-rows";
 import { createConnection } from "./connection";
 import { RequestError, type App, type PanelEntry, type Scope } from "./contract";
-import { explain, setBuild } from "./errors";
+import { explain, placeOfNext, setBuild } from "./errors";
 // One by one: the list of all parts would bring every part into the first view. The styles that all parts share come with the page.
 import "../ui/atoms/atoms.css";
 import "../ui/molecules/molecules.css";
@@ -37,6 +39,10 @@ startTheme();
 const client = await tabClient();
 const {key = "",build = ""} = document.documentElement.dataset;
 delete document.documentElement.dataset.key;
+const findWritten = () => lookForLeft(client,() => openRows(key));
+// Before any part of the page shows a place to write.
+await findWritten();
+window.addEventListener("focus",() => void findWritten());
 setBuild(build);
 const connection = createConnection({key,build});
 const events = createEvents(connection);
@@ -91,7 +97,7 @@ const app: App = {
                 // The message can lie in a dialog, and the place where the user can do something is behind it.
                 if (!leaveDialog(made)) return;
                 close();
-                app.open(next.panel,next.scope ?? scope);
+                app.open(next.panel,placeOfNext(next,scope));
             }},
         });
         const close = toast(made,{stay:true,key:shown.incident ?? shown.kind + shown.text});
@@ -137,7 +143,7 @@ function create(run: (part: Awaited<ReturnType<typeof creating>>) => Promise<voi
     void creating().then(run).catch(failed).finally(() => { making = false; });
 }
 const newProject = (back?: Element | null) => create(m => m.createProject(app,back));
-const newSession = (project?: string, like?: Session, back?: Element | null, checkout?: string) => create(m => project ? m.createSession(app,project,like,back,checkout) : m.createLoose(app,back));
+const newSession = (project?: string, like?: Session, back?: Element | null) => create(m => project ? m.createSession(app,project,like,back) : m.createLoose(app,back));
 setPage({app,store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id),failed});
 
 const sidebar = createSidebar(app,store,{newProject,newSession});
@@ -179,7 +185,7 @@ document.body.append(sidebar.root,h("main",{},header,
 const pageScopes = new Map<string,Scope>();
 const pages = new Map<string,{root: HTMLElement; host: Host}>();
 const settings: Pick<PanelEntry,"id" | "load"> = {id:"settings",load:() => import("./settings")};
-let chosen = 0, dock: Dock | undefined, loadingDock: Promise<void> | undefined, pending: [id: string, scope?: Scope][] = [], visits = 0;
+let chosen = "", dock: Dock | undefined, loadingDock: Promise<void> | undefined, pending: [id: string, scope?: Scope][] = [], visits = 0;
 /** In a narrow window the side bar covers what the user has just chosen. */
 const uncover = () => { document.body.classList.remove("menu"); };
 function openTool(id: string, scope?: Scope) {
@@ -237,13 +243,14 @@ function drawStart(shown: boolean) {
     started = shown;
     if (!shown) return startRoot.replaceChildren();
     load(() => import("./start")).then(m => {
-        if (started) m.mountStart(startRoot,app,{open:path => creating().then(c => c.openProject(app,path)),newSession:(project,checkout) => newSession(project,undefined,undefined,checkout)});
+        if (started) m.mountStart(startRoot,app,{open:path => creating().then(c => c.openProject(app,path)),newSession:() => newSession()});
     }).catch(error => { started = false; failed(error); }); // the next drawing tries again
 }
 function draw() {
-    if (chosen !== store.visits()) uncover();
-    chosen = store.visits();
-    const view = store.view(), asked = "page" in view ? view.page : undefined;
+    const view = store.view(), choice = JSON.stringify([store.visits(),view]);
+    if (chosen !== choice) uncover();
+    chosen = choice;
+    const asked = "page" in view ? view.page : undefined;
     const known = store.known(), empty = known && store.projects().every(p => p.archived || p.loose && store.known(p.id) && !store.sessions(p.id).length), fresh = store.isFresh();
     // Nothing to do here yet, and no notice either: the start screen says more than an empty list.
     const starting = empty && asked === "home" && (!attention || fresh);
@@ -355,13 +362,20 @@ document.addEventListener("keydown",event => {
         if (back instanceof HTMLElement) back.blur();
         const inSession = !!toolbar && !toolbar.root.hidden, offered = tools.filter(t => toolbar?.offers(t.id));
         const open = (m: Finder) => m.openCommands([...m.sessionCommands(store,(project,back) => newSession(project,undefined,back)),
-            ...m.pageCommands(store,{...(inSession ? {tools:offered,external} : {tools:[],external:[]}),openTool,newProject})],back);
+            ...m.pageCommands(store,{...(inSession ? {tools:offered,external} : {tools:[],external:[]}),openTool,newProject})],sidebar.talks(),back);
         // At once if it can be. Then the first letters are not lost.
         if (finder) open(finder); else loadFinder().then(open).catch(failed);
     }
     if (event.key === "Escape" && !typing && !event.isComposing) uncover();
 },true);
 document.querySelector(".content")!.addEventListener("pointerdown",uncover);
+// A file that is let go where nothing takes it would be opened by the browser, in a new tab or in place of this page. The code editor takes one.
+document.addEventListener("dragover",event => {
+    if (event.defaultPrevented || (event.target as Element).closest?.(".cm-editor") || !event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "none";
+});
+document.addEventListener("drop",event => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); });
 window.addEventListener("beforeunload",event => { if (dock?.dirty() || [...pages.values()].some(p => p.host.dirty())) event.preventDefault(); });
 
 draw();

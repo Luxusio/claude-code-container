@@ -78,6 +78,18 @@ it("serves one private address: known files, own origin, strict policy", async c
         // A foreign host name that resolves to this computer.
         const rebound = await new Promise(done => request(page.url + "/api",{method:"POST",headers:{Host:"evil.test",Origin:page.origin}},res => { res.resume(); done(res.statusCode); }).end("{}"));
         expect(rebound).toBe(404);
+        // Another name or port of the same server, as after `ssh -L`: a person learns what to do, and nobody learns the link.
+        const elsewhere = (url: string, headers = {}) => new Promise<{status?: number; text: string; headers: string}>(done => request(page.origin + url,{headers:{Host:"localhost:9000",...headers}},res => {
+            let text = "";
+            res.setEncoding("utf8").on("data",(d: string) => { text += d; }).on("end",() => done({status:res.statusCode,text,headers:JSON.stringify(res.headers)}));
+        }).end());
+        for (const url of ["/",path]) {
+            const told = await elsewhere(url);
+            expect(told.status).toBe(404);
+            expect(told.text).toMatch(new RegExp(`[가-힣].*ssh -N -L ${page.port}:127\\.0\\.0\\.1:${page.port} `,"s"));
+            for (const secret of [path,page.address.key,"<script"]) expect(told.text + told.headers).not.toContain(secret);
+        }
+        for (const answer of [await elsewhere("/assets/app.js"),await elsewhere(path,{Origin:"https://example.com"})]) expect(answer).toMatchObject({status:404,text:""});
         expect(api).not.toHaveBeenCalled();
         expect(image).not.toHaveBeenCalled();
         expect(await (await post(path + "/api")).json()).toEqual({ok:true});
@@ -145,6 +157,14 @@ it("keeps serving its own page after an update replaced the files", async () => 
 const stopped = async (page: {close(): Promise<void>}) => { await page.close(); await new Promise(done => setTimeout(done,50)); };
 const ready = async (options: Parameters<typeof startPage>[0] = {}) => { const page = await startPage({assets:assets(),...options}); page.serve({api:async () => ({status:200,body:{}})}); return page; };
 
+it("refuses a question that is none without a word in the log",async () => {
+    const page = await ready(), log = vi.spyOn(console,"error").mockImplementation(() => undefined);
+    try {
+        for (const body of ["","{","null","5"]) expect((await fetch(page.origin + "/probe",{method:"POST",headers:{Origin:page.origin,"Content-Type":"application/json"},body})).status).toBe(400);
+        expect(log).not.toHaveBeenCalled();
+    } finally { log.mockRestore(); await stopped(page); }
+});
+
 it("gives every server a new private path, and only a page with the key learns it, for its own port and question", async () => {
     const first = await ready(), challenge = "ab".repeat(32);
     const ask = async (origin: string, value: unknown = challenge) => fetch(origin + "/probe",{method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},body:JSON.stringify({challenge:value})});
@@ -173,6 +193,21 @@ it("gives every server a new private path, and only a page with the key learns i
     expect(next.origin + found.path).toBe(next.url);
     expect(found.instance).not.toBe(known.instance);
     await stopped(next);
+});
+
+it("serves the pages of every port that an earlier server had to use", async () => {
+    const usual = await ready(), second = await ready({address:usual.address}), third = await ready({address:second.address});
+    // The second one is open still, so the third needs one more.
+    expect(third.address.ports).toEqual([usual.port,third.port,second.port]);
+    for (const page of [usual,second,third]) await stopped(page);
+    const back = await ready({address:third.address});
+    expect(back.origins).toEqual([usual.origin,third.origin,second.origin]);
+    for (const origin of back.origins) expect((await fetch(origin + new URL(back.url).pathname)).status).toBe(200);
+    await stopped(back);
+    const many = [back.port,1,2,3];
+    const last = await ready({address:{...third.address,ports:many}});
+    expect(last.address.ports).toHaveLength(4);
+    await stopped(last);
 });
 
 it("uses another port while the usual one is taken, and returns to it", async () => {
@@ -204,8 +239,12 @@ it("uses another port while the usual one is taken, and returns to it", async ()
     mkdirSync(join(home,".ccc/server/state"),{recursive:true,mode:0o700});
     saveAddress(back.address);
     expect(savedAddress()).toEqual(back.address);
+    const file = join(home,".ccc/server/state/page.json"), many = {...back.address,ports:[1,2,3,4]};
+    saveAddress(many);
+    expect(savedAddress()).toEqual(many);
+    // An earlier version reads the first two.
+    expect(JSON.parse(readFileSync(file,"utf8")).ports).toEqual([1,2]);
     if (process.platform === "win32") return;
-    const file = join(home,".ccc/server/state/page.json");
     chmodSync(file,0o644);
     expect(savedAddress()).toBeUndefined();
 });

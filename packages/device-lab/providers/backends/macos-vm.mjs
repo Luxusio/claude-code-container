@@ -1,6 +1,7 @@
 import { macosTartSizeArguments } from "../domain/macos-vm-size.mjs";
 import { BOOT_MAXIMUM_MS } from "../domain/operation-limits.mjs";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
+import { sameOpenedFile, statOfOpened, statOfPath } from "../adapters/state/file-identity.mjs";
 import { usableVmKey } from "../adapters/vm-key.mjs";
 import { createDirectRecording } from "../adapters/direct-recording.mjs";
 import { macosImageProviderRefusal } from "../domain/macos-image-snapshots.mjs";
@@ -10,7 +11,7 @@ import { readPhysicalLeases as observationPhysicalLeases } from "../state/physic
 import { observationMacosHelper } from "../domain/device-observation.mjs";
 import { materializeMacosObservationPlan, observationMacosStartArgs } from "../adapters/macos-observation-plan.mjs";
 import { createMacosVmLifecycleApplication, waitForMacosGuestHelperReadiness } from "../application/lifecycle/macos-vm-lifecycle.mjs";
-import { macosProviderInstanceReferenced, managedProviderResource, snapshotProviderInstances, restoreRecoveryProviderInstances, macosSshTargetRefusal } from "../domain/lifecycle/macos-vm-lifecycle.mjs";
+import { macosProviderInstanceReferenced, managedProviderResource, macosSshTargetRefusal } from "../domain/lifecycle/macos-vm-lifecycle.mjs";
 import { reached, tartListArguments, tartMachineState } from "../domain/lifecycle/machine-state.mjs";
 import { instanceOfAnotherProject, macosRecordOwned } from "../domain/owned-instance.mjs";
 import { MACOS_WINDOW_JXA } from "./macos-window-focus.mjs";
@@ -37,7 +38,6 @@ import {
     constants as fsConstants,
     existsSync,
     fchmodSync,
-    fstatSync,
     lstatSync,
     mkdirSync,
     mkdtempSync,
@@ -51,6 +51,7 @@ import {
 } from "fs";
 import { constants as osConstants, homedir, tmpdir } from "os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
+import { cccHome } from "../state/ccc-home.mjs";
 
 const PROVIDERS = [
     {
@@ -359,14 +360,10 @@ function writeMacosExecutableArtifact(path, value, options = {}) {
                 offset += count;
             }
             try { fchmodSync(descriptor, 0o700); } catch { /* best effort on non-POSIX filesystems */ }
-            const opened = fstatSync(descriptor);
-            const current = lstatSync(temporaryPath);
+            const opened = statOfOpened(descriptor);
+            const current = statOfPath(temporaryPath);
             ensureMacosDirectory(directory);
-            if (!opened.isFile() || !current.isFile() || current.isSymbolicLink()
-                || opened.nlink !== 1 || current.nlink !== 1
-                || opened.size !== content.length || current.size !== content.length
-                || (opened.dev !== 0 && current.dev !== 0 && opened.dev !== current.dev)
-                || (opened.ino !== 0 && current.ino !== 0 && opened.ino !== current.ino)) {
+            if (!sameOpenedFile(opened, current, content.length)) {
                 throw new Error("macos-artifact-file-invalid");
             }
             closeSync(descriptor);
@@ -374,11 +371,8 @@ function writeMacosExecutableArtifact(path, value, options = {}) {
             ensureMacosDirectory(directory);
             renameSync(temporaryPath, path);
             renamed = true;
-            const installed = lstatSync(path);
-            if (!installed.isFile() || installed.isSymbolicLink() || installed.nlink !== 1
-                || installed.size !== content.length
-                || (opened.dev !== 0 && installed.dev !== 0 && opened.dev !== installed.dev)
-                || (opened.ino !== 0 && installed.ino !== 0 && opened.ino !== installed.ino)) {
+            const installed = statOfPath(path);
+            if (!sameOpenedFile(opened, installed, content.length)) {
                 throw new Error("macos-artifact-install-invalid");
             }
             return path;
@@ -491,7 +485,7 @@ function macosHostKeyArgs(device) {
 /** The key file for this VM that ssh is given, or no path when ssh may not have the one its record names. */
 function macosKey(device) {
     return usableVmKey(device.ssh.keyPath, { readable: join(homedir(), ".ssh"), project: process.cwd(),
-        copy: join(homedir(), ".ccc/device-broker-private/vm-keys", `${ownerId()}-${device.id}`) });
+        copy: join(cccHome(), "device-broker-private/vm-keys", `${ownerId()}-${device.id}`) });
 }
 
 function macosKeyRefusal(device) {
@@ -520,7 +514,7 @@ function sshBaseArgs(device, portFlag = "-p") {
 
 /** ssh runs this program on the computer, so it is kept where no container looks in. */
 export function materializeMacosSshAskpass(options = {}) {
-    const askpassPath = join(homedir(), ".ccc/device-broker-private", "ssh-askpass.sh");
+    const askpassPath = join(cccHome(), "device-broker-private", "ssh-askpass.sh");
     return writeMacosExecutableArtifact(
         askpassPath,
         "#!/bin/sh\nprintf '%s\\n' \"$CCC_MACOS_SSH_PASSWORD\"\n",

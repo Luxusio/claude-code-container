@@ -55,7 +55,7 @@ const schemas = {
     /** `open`: only if the window that holds the input is gone. These are the open tabs of the browser that asks. */
     sessionClaim:z.strictObject({...holder,open:z.array(z.uuid()).max(1000).optional()}),
     sessionFence:z.strictObject({...holder,lease:z.int().positive(),sequence:z.int().positive()}),
-    sessionInput:z.strictObject({...holder,data:z.string().min(1).max(16384),...lease,sequence:z.int().positive().optional()}),
+    sessionInput:z.strictObject({...holder,data:z.string().min(1).max(16384),...lease,sequence:z.int().positive().optional(),bytes:z.literal(true).optional()}),
     sessionResize:z.strictObject({...holder,...size,...lease}),
     sessionStop:z.strictObject({...holder,...lease}),
     /** Takes it out of the list. Its program ends a little later, and until then `sessionReopen` brings it back. */
@@ -163,9 +163,9 @@ export function sessionApi(ports: {
 
     const actions: { [K in keyof Input]: (input: Input[K]) => unknown } = {
         eventList,
-        projectList:({archived}) => ({projects:projects.shown(archived)}),
+        async projectList({archived}) { await projects.look(); return {projects:projects.shown(archived)}; },
         /** `opened`: the folder of the project that this path is. */
-        projectOpen:({path,name,loose}) => { const {project,checkout} = projects.open(path,name,loose); return published({...projects.list(true).find(p => p.id === project.id)!,opened:checkout.id}); },
+        projectOpen:({path,name,loose}) => { const {project} = projects.open(path,name,loose); return published(projects.list(true).find(p => p.id === project.id)!); },
         async projectCreate({name,requestId}) {
             async function create() {
                 const project = projects.create(name);
@@ -253,6 +253,7 @@ export function sessionApi(ports: {
         folderReveal:async ({project,checkout}) => { await revealFolder(projects.resolve(project,checkout).cwd); return {}; },
         folderBrowse:({path}) => browseFolders(projects.list(true),path),
     };
+    let lookedAt = 0;
     return async (request: unknown): Promise<{status: number; body: unknown}> => {
         // A name that CCC does not know came from outside and is not written to the log.
         const attempt: Attempt = {action:"unknown"};
@@ -264,6 +265,11 @@ export function sessionApi(ports: {
             attempt.action = action;
             const input = understood(feature?.input ?? schemas[action as keyof Input],params,attempt);
             if (input && typeof input === "object" && "project" in input && typeof input.project === "string") known(input.project);
+            // Nobody waits for this one. It is for whatever looks at the folders next, and that also says if the list cannot be read.
+            if (Date.now() - lookedAt > 3000) {
+                lookedAt = Date.now();
+                projects.look().catch(() => undefined);
+            }
             attempt.changes = kinds.get(action) === "action";
             const run = (feature ? feature.run : actions[action as keyof Input]) as (value: unknown) => unknown;
             return {status:200,body:await run(input) ?? {}};

@@ -19,6 +19,8 @@ interface Ports {
     elsewhere?: ElsewherePort;
     owner: OwnerClient;
     agentsOf(project: string): Coordinator["registry"] | undefined;
+    /** What CCC itself asks the user for its sessions. */
+    asksOf?(project: string): Pick<Coordinator["asks"],"since"> | undefined;
     conversations: Pick<Conversations,"of">;
     names?: SessionNames;
     closed?: Pick<ClosedSessions,"of">;
@@ -31,7 +33,7 @@ const hasEnded = ({state}: Terminal) => state === "exited" || state === "lost";
 const showsAgent = ({refs,mode}: Terminal) => isProvider(refs.runtime) && mode === "pty";
 
 /** One list of the terminals that CCC opened and of the agents that run elsewhere. */
-export function sessionList({projects,owner,agentsOf,conversations,names,closed,restored,lost,report,elsewhere:commandsIn}: Ports) {
+export function sessionList({projects,owner,agentsOf,asksOf,conversations,names,closed,restored,lost,report,elsewhere:commandsIn}: Ports) {
     /** What cannot be read must not hide the sessions. */
     function known<T>(read: () => Map<string,T> | undefined): Map<string,T> {
         try { return read() ?? new Map<string,T>(); }
@@ -42,7 +44,7 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
         const all = await listSessions(owner,project), registry = agentsOf(project);
         for (const s of all) if (hasEnded(s)) registry?.over(s.id);
         const gone = all.filter(s => s.state === "lost").map(s => s.id);
-        if (gone.length) try { lost?.(project,gone); } catch (error) { report?.(error); }
+        try { lost?.(project,gone); } catch (error) { report?.(error); }
         return all;
     }
     /** The same for a start. What cannot be read cannot be repeated either: the new owner sets that file aside and begins an empty list. */
@@ -59,9 +61,10 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
         const isFinished = (a: Agent) => a.mode === "terminal" && agentsOf(project)?.place(a.id)?.checkouts !== undefined && (a.over || a.phase === "completed");
         return agents.filter(a => !a.removed && !hosted.some(s => s.id === a.id) && !isFinished(a));
     }
+    const checkoutsOf = (project: string) => projects.list(true).find(p => p.id === project)?.checkouts ?? [];
     /** Before the terminals are read: a session that starts meanwhile would look like one of another terminal. */
     async function commands(project: string) {
-        const folders = projects.list(true).find(p => p.id === project)?.checkouts.filter(c => c.state === "ready") ?? [];
+        const folders = checkoutsOf(project).filter(c => c.state === "ready");
         if (!commandsIn) return [];
         try { return (await Promise.all(folders.map(async ({id,path}) => (await commandsIn(path)).map(command => ({...command,checkout:id}))))).flat(); }
         catch (error) { report?.(error); return []; }
@@ -77,8 +80,15 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
         const ofAgents = hosted.filter(showsAgent), known = ofAgents.length ? conversations.of(ofAgents) : new Map<string,string>();
         const ended = ofAgents.filter(hasEnded);
         const resumable = new Set(ended.filter(s => !reports(s.refs.runtime) || known.has(s.id)).map(s => s.id));
+        /** The newest session of each conversation. */
+        const newest = new Map<string,Terminal>();
+        for (const s of ofAgents) {
+            const conversation = known.get(s.id), other = conversation === undefined ? undefined : newest.get(conversation);
+            if (conversation !== undefined && (!other || other.createdAt < s.createdAt)) newest.set(conversation,s);
+        }
         return (s: Terminal, origin?: Beginning["origin"]) => {
-            const resume = resumable.has(s.id) ? {resumable:true as const} : {};
+            const later = hasEnded(s) && known.has(s.id) ? newest.get(known.get(s.id)!)! : s;
+            const resume = {...(resumable.has(s.id) ? {resumable:true as const} : {}),...(later.id !== s.id ? {goesOnIn:later.id} : {})};
             // An agent's own session is not theirs to copy.
             if (!showsAgent(s) || origin === "agent") return resume;
             return {...resume,fork:!forks(s.refs.runtime) ? "unsupported" as const : known.has(s.id) ? "ready" as const : "unknown" as const};
@@ -92,8 +102,9 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
         const isKnown = (c: typeof claimed[number]) => about.has(c.session) || hosted.some(s => s.id === c.session || s.pid === c.pid);
         const outside = claimed.filter(c => !isKnown(c));
         // An earlier server may know sessions that this one does not see, so nothing is forgotten then.
-        const listed = agentsOf(project) && new Set([...[...hosted,...elsewhere].map(s => s.id),...outside.map(c => c.session)]);
-        const given = names?.read(project,listed) ?? new Map<string,string>(), pinned = names?.pinned(project) ?? new Set<string>();
+        // Nor does anybody see the commands in a folder whose drive does not answer.
+        const listed = agentsOf(project) && !checkoutsOf(project).some(c => c.state === "away") && new Set([...[...hosted,...elsewhere].map(s => s.id),...outside.map(c => c.session)]);
+        const given = names?.read(project,listed || undefined) ?? new Map<string,string>(), pinned = names?.pinned(project) ?? new Set<string>();
         const shut = known(() => closed?.of(project,listed || undefined)), next = known(() => restored?.followed(project));
         const before = new Map([...next].map(([earlier,id]) => [id,earlier]));
         /** The session that goes on with one that the user knew. */
@@ -102,7 +113,7 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
 
         /** The owner's title ends with tool and number, which is all it says unless the session was started with a name. */
         function wording(id: string, title: string, live: boolean) {
-            const activity = live ? about.get(id)?.activity : undefined;
+            const asked = live ? asksOf?.(project)?.since(id) : undefined, activity = asked !== undefined ? {state:"waiting" as const,since:asked} : live ? about.get(id)?.activity : undefined;
             return {title:given.get(id) ?? title,label:title.split(" · ").at(-1)!,...(activity ? {activity} : {})};
         }
         /** Who asked, what it is a copy of, and the helpers inside its CLI. */

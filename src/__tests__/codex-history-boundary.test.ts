@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runtimePackages } from "../../scripts/workspace-build.mjs";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -50,7 +51,7 @@ it("package assembly removes stale executable history repair artifacts and prese
         "pack", "--dry-run", "--json", "--ignore-scripts", "--cache", join(root, "npm-cache"),
     ], {
         cwd: root, encoding: "utf8", timeout: 120000,
-        env: { ...process.env, HOME: root, USERPROFILE: root },
+        env: { ...process.env, ...trialHome(root) },
     });
     expect(packed.error).toBeUndefined();
     expect(packed.status, packed.stderr).toBe(0);

@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { trialHome } from "./trial-home.cjs";
 
 const base = process.env.CCC_TEST_IDENTITY_IMAGE;
 if (!base) { console.log('SKIP: set CCC_TEST_IDENTITY_IMAGE to an immutable CCC image ID'); process.exit(0); }
@@ -36,7 +37,7 @@ function prepare(name, identity, previous = base) {
         const { prepareLabStateOwnership } = await import(process.argv[1]);
         prepareLabStateOwnership(process.argv[2], process.argv[3], JSON.parse(process.argv[4]), process.argv[5] || undefined);
     `, new URL('../../dist/lab-state-ownership.js', import.meta.url).href, name, base, JSON.stringify(identity), previous || ''], {
-        encoding: 'utf8', timeout: 900000, env: { ...process.env, HOME: home, CCC_RUNTIME: 'docker', container: '' },
+        encoding: 'utf8', timeout: 900000, env: { ...process.env, ...trialHome(home), CCC_RUNTIME: 'docker', container: '' },
     });
     assert.equal(child.error, undefined, child.error?.message);
     return child;

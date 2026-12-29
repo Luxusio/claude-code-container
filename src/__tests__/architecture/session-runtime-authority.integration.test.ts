@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { NativeRuntimeInvocation } from "../../runtime/ports/container-runtime-invocation.js";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 // Use the normal build output, with an explicit override for isolated graphs.
 // This fixture never substitutes Source modules for genuine emitted code.
@@ -93,8 +94,7 @@ if (args[0] === 'context' && args[1] === 'inspect') {
     console.log(JSON.stringify({ Name: 'mutable', Endpoints: { docker: { Host: readFileSync(${JSON.stringify(alias)}, 'utf8'), SkipTLSVerify: false } },
         TLSMaterial: { docker: ['ca.pem', 'cert.pem', 'key.pem'] }, Storage: { TLSPath: ${JSON.stringify(join(root, "tls"))} } }));
 } else if (args[0] === '--version') console.log('Docker version 27.1.1');
-else if (args[0] === 'info' && args[2] === '{{.OperatingSystem}}') console.log('Linux');
-else if (args[0] === 'info' && args[2] === '{{json .SecurityOptions}}') console.log('[]');
+else if (args[0] === 'info' && args[2] === '{{json .}}') console.log(JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Linux', SecurityOptions: [] }));
 else if (args[0] === 'ps') {
     const requested = args[4]?.slice(3);
     if (!/^[a-f0-9]{64}$/.test(requested || '')
@@ -399,7 +399,7 @@ process.on('message', async message => {
         if (!mode.startsWith("recover") && mode !== "query") writeFileSync(alias, options.endpoint ?? endpointA);
         const child = spawn(process.execPath, [ownerScript, mode], {
             cwd: root,
-            env: { HOME: home, USERPROFILE: home, PATH: binA + ":" + dirname(process.execPath) + systemFolders + (options.extraPath ? ":" + options.extraPath : ""),
+            env: { ...trialHome(home), PATH: binA + ":" + dirname(process.execPath) + systemFolders + (options.extraPath ? ":" + options.extraPath : ""),
                 DOCKER_CONTEXT: "mutable", DOCKER_CONFIG: join(root, "config-a"),
                 TMPDIR: root, TMP: root, TEMP: root, CCC_DEVICE_BROKER_AUTO_START: "0",
                 ...(mode === "older-ack-failed" || mode === "guardian-race" || mode === "recover-race" || mode.startsWith("delayed-") ? {NODE_OPTIONS: "--require " + JSON.stringify(ipcFaultPreload)} : {}) },
@@ -892,7 +892,7 @@ process.on('message', async message => {
             : invalid === "oversized" ? { ...invocation, transport: { ...invocation.transport, host: "x".repeat(8193) } }
             : { ...invocation, version: "1" };
         const child = spawn(process.execPath, [join(distribution!, "session-ownership-guardian.js"), String(process.pid)], {
-            cwd: root, env: { HOME: home, USERPROFILE: home, PATH: binB, CCC_DEVICE_BROKER_AUTO_START: "0" },
+            cwd: root, env: { ...trialHome(home), PATH: binB, CCC_DEVICE_BROKER_AUTO_START: "0" },
             stdio: ["ignore", "pipe", "pipe", "ipc"],
         });
         const owner: Owner = { child, messages: [], output: "" };

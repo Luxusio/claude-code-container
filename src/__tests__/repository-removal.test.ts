@@ -1,7 +1,7 @@
 // A removal of a working copy against a session that starts, and a removal that ends half way. Real Git and files.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { describe, expect, it, vi } from "vitest";
@@ -10,11 +10,12 @@ import { foldersBeingRemoved } from "../git/adapters/lock.js";
 import type { Outcome, Preview, References } from "../git/domain/model.js";
 import { gitFeature } from "../git/presentation/feature.js";
 import { guard } from "../repository/adapters/store.js";
-import { nativeWorkingCopies } from "../repository/composition/working-copies.js";
+import { nativeWorkingCopies, watchCopies } from "../repository/composition/working-copies.js";
 import { featureDirectory } from "../server/adapters/json-store.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { createSessions, type SessionPorts, type StartSession } from "../server/composition/sessions.js";
+import { drives } from "../project/adapters/drives.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { Hold } from "../terminal/application/hold.js";
 import { client } from "./helpers/repository-client.js";
@@ -274,6 +275,18 @@ it("does not delete a branch after the user was told that it stays", async () =>
     expect(rest()).toEqual(nothing);
 });
 
+it("keeps a copy on the list whose folder went away after the user agreed to delete it", async () => {
+    const feature = client(), {project,copy,job,rest} = await made(feature), before = rest(), away = job.path + "-away";
+    const {head,contents,missing} = await feature.repositories.inspect(project,copy);
+    const clean = async () => feature.repositories.clean({requestId:id(),project,copy,head,contents,missing,deletesBranch:true});
+    renameSync(job.path,away);
+    await expect(clean()).rejects.toMatchObject({code:"changed"});
+    renameSync(away,job.path);
+    expect(rest()).toEqual(before);
+    await clean();
+    expect(rest()).toEqual(nothing);
+});
+
 it("leaves the branch alone after a complete removal in the Git panel, and a whole copy as it was", async () => {
     const feature = client(), {work,job,copy,codes} = await made(feature), panel = gitPanel(feature);
     breaking("exit 1");
@@ -511,4 +524,33 @@ it("keeps the branch and says that its end is unknown if a ref breaks while a re
     expect(await feature.repositories.clean({...request,requestId:id()})).toEqual({removed:job.path,branch:"unknown"});
     rmSync(join(work,".git/refs/heads/bad"));
     expect(git(work,"rev-parse","task")).toBe(tip);
+});
+
+it("removes and forgets nothing of a copy whose drive does not answer", async () => {
+    const feature = client([],undefined,idle as never), {repositories,projects} = feature, {project,work,job,copy,clean,rest} = await made(feature), panel = gitPanel(feature);
+    const before = rest(), seen = await repositories.inspect(project,copy), away = at("away");
+    // The system says of every file there that it cannot be read.
+    renameSync(job.path,away);
+    const drive = vi.spyOn(drives,"isAway").mockImplementation(path => path === job.path);
+    try {
+        expect((await refusal(clean())).code).toBe("folder-away");
+        expect((await refusal(repositories.clean({requestId:id(),project,copy,head:seen.head,contents:seen.contents}))).code).toBe("folder-away");
+        const {folders} = await repositories.overview(project);
+        expect(folders.find(f => f.checkout === job.checkout)).toMatchObject({state:"away",copy});
+        expect((await panel.look(job.path)).preview.blocked).toMatchObject({code:"folder-away"});
+        // Disconnected it is still no lost one.
+        projects.disconnect(project,job.checkout);
+        expect((await repositories.overview(project)).others).toMatchObject([{copy,missing:false,away:true}]);
+        // Its drive is asked all the same.
+        const include = vi.spyOn(drives,"include").mockImplementation(() => { /* only what is named counts here */ });
+        try {
+            watchCopies();
+            expect(include.mock.calls[0][0]()).toMatchObject([{path:job.path}]);
+        } finally { include.mockRestore(); }
+    } finally { drive.mockRestore(); }
+    renameSync(away,job.path);
+    projects.connect(project,job.path);
+    expect(rest()).toEqual(before);
+    expect((await repositories.overview(project)).folders.find(f => f.path === job.path)).toMatchObject({state:"ready",copy});
+    expect(git(work,"worktree","list").split("\n")).toHaveLength(2);
 });

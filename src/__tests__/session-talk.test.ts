@@ -12,16 +12,22 @@ import { createSaid, type SavedSaid } from "../agent/application/said.js";
 import { transcript } from "../talk/adapters/transcript.js";
 import { claudeLine } from "../talk/domain/claude.js";
 import { codexLine } from "../talk/domain/codex.js";
-import { talk } from "../talk/domain/entry.js";
+import { isUnanswered, talk } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
-import { filesIn, plainName, withFiles } from "../talk/domain/files.js";
-import { parts, pending, summary } from "../../web/talk/model.js";
+import { asWords, isCommand, saidWords } from "../slash/domain/index.js";
+import { filesIn, plainName, spoken, withFiles } from "../talk/domain/files.js";
+import { madeBy } from "../../web/threads/model.js";
+import { beganOtherwise, cutOff, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
 
 const at = "2026-12-24T01:00:00.000Z", folders: string[] = [];
 afterEach(() => { for (const f of folders.splice(0)) rmSync(f,{recursive:true,force:true}); });
 const claude = (type: string, content: unknown, more = {}) => claudeLine({type,uuid:"u1",timestamp:at,message:{content},...more});
 
 describe("a line of a conversation file", () => {
+    it("tells no number of a thread as what the agent does now", () => {
+        const step = (about: string) => doingNow({id:"s",at:1,kind:"step",tool:"mcp__ccc_agent__thread_message",about,state:"running"});
+        expect(step(randomUUID())).toBe("스레드에 맡기기"); expect(step("영수증")).toBe("스레드에 맡기기 · 영수증");
+    });
     it("of Claude is a message, an answer or a step", () => {
         expect(claude("user","고쳐 줘")).toMatchObject([{kind:"user",text:"고쳐 줘"}]);
         expect(claude("assistant",[{type:"thinking",thinking:"x"},{type:"text",text:"네"},{type:"tool_use",id:"t1",name:"Read",input:{file_path:"a.ts"}}]))
@@ -29,11 +35,31 @@ describe("a line of a conversation file", () => {
         expect(claude("user",[{type:"tool_result",tool_use_id:"t1",is_error:true}])).toEqual([{ends:"t1",failed:true}]);
         expect(claude("user",[{type:"text",text:"봐 줘"},{type:"image"}])).toMatchObject([{kind:"user",text:"봐 줘",files:1}]);
         expect(claude("user",[{type:"text",text:"[Request interrupted by user for tool use]"}])).toMatchObject([{kind:"note",what:"stopped"}]);
+        // As Claude Code 2.1.358 keeps the row of the plugin. Rows of others say nothing.
+        const row = (name: string) => claudeLine({type:"system",subtype:"informational",uuid:"u1",timestamp:at,content:"Stopped by the user in CCC",pluginRow:{plugin:name.split(".")[0],name}});
+        expect(row("ccc-link.stopped")).toMatchObject([{kind:"note",what:"stopped"}]); expect(row("notes.stopped")).toEqual([]);
+    });
+    it("of Claude that only fills a turn without an answer is none, but a failure is", () => {
+        const own = (more = {}) => claudeLine({type:"assistant",uuid:"u1",timestamp:at,message:{model:"<synthetic>",content:[{type:"text",text:"No response requested."}]},...more});
+        expect(own()).toEqual([]); expect(own({isApiErrorMessage:true})).toMatchObject([{kind:"answer"}]);
+    });
+    it("shows where work was cut off that began before the session was opened again", () => {
+        const user = {id:"a",at:1,kind:"user",text:"해 줘"} as const, step = {id:"b",at:2,kind:"step",tool:"Read",about:"",state:"running"} as const, answer = {id:"c",at:3,kind:"answer",text:"네"} as const, stopped = {id:"d",at:3,kind:"note",what:"stopped"} as const;
+        expect(cutOff([user,step],5)).toEqual({next:undefined}); expect(cutOff([user,step,{...answer,at:6}],5)).toEqual({next:"c"});
+        for (const all of [[],[user,answer],[user,step,stopped]]) expect(cutOff(all,5)).toBeUndefined();
     });
     it("of Claude that the user did not write is no message", () => {
         for (const more of [{isMeta:true},{isSidechain:true},{isCompactSummary:true}]) expect(claude("user","x",more)).toEqual([]);
         expect(claude("user","<local-command-caveat>x</local-command-caveat>")).toEqual([]);
+        const filled = (model: string, text: string) => claudeLine({type:"assistant",uuid:"a",timestamp:at,message:{role:"assistant",model,content:[{type:"text",text}]}});
+        expect(filled("<synthetic>","No response requested.")).toEqual([]);
+        expect([filled("<synthetic>","API Error: 500"),filled("claude-opus-5","No response requested.")]).toMatchObject([[{kind:"answer"}],[{kind:"answer"}]]);
         expect(claudeLine({type:"user"})).toEqual([{unknown:true}]);
+        // What Claude adds itself: the end of a turn that broke off says nothing, a failure does.
+        const own = (text: string) => claudeLine({type:"assistant",uuid:"u1",timestamp:at,message:{model:"<synthetic>",content:[{type:"text",text}]}});
+        expect(own("No response requested.")).toEqual([]);
+        expect(own("API Error: 500")).toMatchObject([{kind:"answer",text:"API Error: 500"}]);
+        expect(claude("assistant",[{type:"text",text:"No response requested."}])).toMatchObject([{kind:"answer"}]);
         expect(claude("assistant",[{type:"hologram"},{type:"text",text:"네"}])).toMatchObject([{unknown:true},{kind:"answer"}]);
         for (const odd of [null,1,"x",{},{type:"new-kind",uuid:"a",timestamp:at}]) expect(claudeLine(odd)).toEqual([]);
     });
@@ -54,8 +80,30 @@ describe("a line of a conversation file", () => {
         expect(line({type:"message",role:"assistant",content:[{type:"output_text",text:"네"}]})).toMatchObject([{kind:"answer",text:"네"}]);
         expect(line({type:"message",role:"developer",content:[{type:"input_text",text:"x"}]})).toEqual([]);
         expect(line({type:"function_call",call_id:"c",name:"shell",arguments:'{"command":["bash","-lc","npm test"]}'})).toMatchObject([{kind:"step",id:"c",about:"npm test"}]);
+        expect(line({type:"function_call",call_id:"q",name:"request_user_input",arguments:'{"questions":[{"id":"w","question":"어디에 올릴까요?"}]}'})).toMatchObject([{about:"어디에 올릴까요?"}]);
+        expect(verbOf("request_user_input")).toBe("질문");
         expect(line({type:"custom_tool_call",call_id:"d",name:"apply_patch",input:"*** Begin Patch\n*** Update File: a.ts\n"})).toMatchObject([{about:"a.ts"}]);
         expect(line({type:"function_call_output",call_id:"c",output:"ok"})).toEqual([{ends:"c",failed:false}]);
+        expect(line({type:"message",role:"assistant",content:[{type:"output_text",text:"<proposed_plan>\n# 계획\n- 하나\n</proposed_plan>"}]})).toMatchObject([{kind:"answer",text:"# 계획\n- 하나\n"}]);
+    });
+    it("of Codex says why no answer came", () => {
+        const why = (error?: object) => codexLine({timestamp:at,type:"event_msg",payload:{type:"task_complete",last_agent_message:null,error}},7);
+        expect(why()).toEqual([]);
+        // As Codex 0.180 writes them.
+        for (const [error,cause] of [[{message:"You’ve hit your usage limit.",codex_error_info:"usage_limit_exceeded"},"limit"],[{message:"unexpected status 401",codex_error_info:{http_connection_failed:{http_status_code:401}}},"login"],
+            [{message:"stream disconnected before completion: error sending request",codex_error_info:"other"},"connection"],[{message:"x",codex_error_info:{response_stream_disconnected:{http_status_code:null}}},"connection"],
+            [{message:"{}",codex_error_info:"other"},"other"],[{message:"x"},"other"]] as const) expect(why(error)).toMatchObject([{kind:"failed",why:cause}]);
+        // The user was told, so nothing is left to go on with after a restart.
+        expect(isUnanswered([{id:"1",at:1,kind:"user",text:"해 줘"},{id:"2",at:2,kind:"failed",why:"limit"}])).toBe(false);
+    });
+    it("of Codex tells the files of a patch, a command that failed, and no summary for itself", () => {
+        const all = talk(), take = (payload: object, type = "response_item") => { for (const told of codexLine({timestamp:at,type,payload},7)) all.take(told); };
+        const run = (id: string, item: object) => { take({type:"function_call",call_id:id,name:"exec_command",arguments:'{"cmd":"cat a"}'}); take({type:"item_completed",item:{id,...item}},"event_msg"); take({type:"function_call_output",call_id:id,output:"x"}); };
+        run("a",{type:"CommandExecution",status:"failed"}); run("b",{type:"CommandExecution",status:"completed"});
+        run("c",{type:"FileChange",status:"completed",changes:{"/shop/a.js":{},"/shop/b.js":{}}});
+        expect(all.read().entries.map(e => e.kind === "step" && [e.tool,e.about,e.state])).toEqual([["exec_command","cat a","failed"],["exec_command","cat a","done"],["apply_patch","a.js, b.js","done"]]);
+        take({type:"message",role:"assistant",content:[{type:"output_text",text:"요약"}]}); take({message:"Another language model …\n요약"},"compacted");
+        expect(all.read().entries.slice(3)).toMatchObject([{kind:"note",what:"summary"}]);
     });
     it("of a script of Codex says what the script did, and not that there was one", () => {
         const all = talk(), take = (payload: object, type = "response_item") => { for (const told of codexLine({timestamp:at,type,payload},7)) all.take(told); };
@@ -72,6 +120,21 @@ describe("a line of a conversation file", () => {
         script("b"); over("b","failed");
         expect(all.read().entries.map(e => e.kind === "step" && [e.tool,e.about,e.state])).toEqual([["mcp__ccc_agent__thread_start","할인율 적용","done"],["exec_command","git status","failed"],["apply_patch","cart.js","done"],["exec","","failed"]]);
     });
+});
+
+it("keeps the words of the user through a long piece of work, and says where steps are left out", () => {
+    const all = talk(3), step = (id: string) => { all.take({id,at:2,kind:"step",tool:"Bash",about:"",state:"running"}); }, ids = () => all.read().entries.map(e => e.id);
+    all.take({id:"asked",at:1,kind:"user",text:"해 줘"});
+    for (const id of ["1","2","3"]) step(id);
+    expect(all.read()).toMatchObject({entries:[{id:"asked"},{id:"1"},{id:"2"},{id:"3"}],more:false});
+    step("4"); step("5");
+    all.take({ends:"4",failed:false});
+    expect(all.read()).toMatchObject({entries:[{id:"asked"},{kind:"note",what:"left"},{id:"3"},{id:"4",state:"done"},{id:"5"}],more:false});
+    // Without the words before them older steps say nothing.
+    for (const id of ["a","b","c"]) all.take({id,at:3,kind:"answer",text:id});
+    expect(ids()).toEqual(["3","4","5","a","b","c"]);
+    all.take({id:"d",at:4,kind:"user",text:"d"});
+    expect(all.read()).toMatchObject({entries:[{id:"b"},{id:"c"},{id:"d"}],more:true});
 });
 
 describe("a conversation file", () => {
@@ -142,6 +205,7 @@ describe("attached files", () => {
         const said = withFiles("봐 줘",["/a/b/결제 화면.png","/a/c.pdf"]);
         expect(filesIn(said)).toEqual({text:"봐 줘",paths:["/a/b/결제 화면.png","/a/c.pdf"]});
         expect(filesIn(withFiles("",["/a"]))).toEqual({text:"",paths:["/a"]});
+        for (const [text,kept] of [["\n \r\n    if (a) {\n\t\tb();\n    }\n \n","    if (a) {\n\t\tb();\n    }"],["  말","  말"],[" \n\t\n",""]]) expect(spoken(text)).toBe(kept);
         expect(filesIn("Attached files:\nnothing")).toEqual({text:"Attached files:\nnothing",paths:[]});
     });
     it("get a name that stays in its folder", () => {
@@ -157,6 +221,8 @@ it("shows steps in a row as one line, and what was sent until the conversation h
     const all = parts([step("1","Read"),step("2","Read"),step("3","Bash"),{id:"4",at:2,kind:"answer",text:"x"},step("5","Edit")]);
     expect(all.map(p => p.kind)).toEqual(["steps","answer","steps"]);
     expect(all[0].kind === "steps" && summary(all[0].steps)).toBe("파일 읽기 2 · 명령 실행");
+    // Claude has a tool of its own for the shell of Windows.
+    expect(summary([step("1","Bash"),step("2","PowerShell")] as never)).toBe("명령 실행 2");
     const own = [{id:"a",text:"a",at:1,sent:true},{id:"b",text:"b",at:2,sent:true},{id:"c",text:"c",at:3,sent:false}];
     expect(pending(own,{entries:[],entered:["a"],said:[{id:"d",text:"d",at:4,reach:"waiting"}]}).map(o => o.id + o.state)).toEqual(["bunsure","csending","dwaiting"]);
 });
@@ -168,6 +234,35 @@ it("does not show a message twice when the conversation has it before its CLI sa
 it("still shows a message that its CLI refused, although an equal one is there", () => {
     const entries = [{id:"0",kind:"user" as const,at:6000,text:"계속",files:0}];
     expect(pending([{id:"a",text:"계속",at:5500,sent:true}],{entered:[],said:[{id:"a",text:"계속",at:5500,reach:"refused"}],entries}).map(o => o.state)).toEqual(["refused"]);
+});
+it("knows that the message arrived with which a session was opened, also after its beginning left the page", () => {
+    const own = {id:"a",text:"시작해 줘",at:5000,sent:true,opens:true as const}, step = {id:"9",kind:"step" as const,at:9000,tool:"Read",about:"",state:"done" as const};
+    expect(pending([own],{entered:[],said:[],entries:[step]})).toEqual([]);
+    expect(pending([own],{entered:[],said:[],entries:[{...step,at:4000}]}).map(o => o.state)).toEqual(["unsure"]);
+    // The user said something else there first. The page shows only the end of a long conversation, so it notes that while it sees the beginning.
+    const other = {id:"1",kind:"user" as const,at:6000,text:"다른 말",files:0}, now = {entered:[],said:[],entries:[other,step]};
+    expect(pending([own],now).map(o => o.state)).toEqual(["unsure"]); expect(beganOtherwise(own,now)).toBe(true);
+    expect(beganOtherwise(own,{entries:[{...other,text:own.text},{...other,id:"2"}]})).toBe(false); expect(beganOtherwise(own,{entries:[step]})).toBe(false);
+    // An earlier conversation that goes on is long, but nothing since then is missing if older entries are there.
+    const long = {entered:[],said:[],entries:[{...other,id:"0",at:1000},other,step],more:true};
+    expect(pending([own],long).map(o => o.state)).toEqual(["unsure"]); expect(beganOtherwise(own,long)).toBe(true);
+    expect(beganOtherwise(own,{entries:[other],more:true})).toBe(false); expect(pending([own],{...now,more:true})).toEqual([]);
+    expect(pending([own],{entered:[],said:[{...own,reach:"waiting"}],entries:[step]}).map(o => o.state)).toEqual(["waiting"]);
+});
+it("knows words again that got something before their slash", () => {
+    expect(saidWords(asWords("/tmp/shop.log 봐 줘"))).toBe("/tmp/shop.log 봐 줘"); expect(saidWords("Message: 안녕")).toBe("Message: 안녕");
+    // Otherwise the page would say of what arrived that nobody knows it, and offer to send it again.
+    const own = {id:"o",text:"/tmp/shop.log 봐 줘",at:5000,sent:true}, entry = {id:"1",kind:"user" as const,at:6000,text:"Message: /tmp/shop.log 봐 줘"};
+    expect(pending([own],{entered:[],said:[],entries:[entry]})).toEqual([]);
+});
+it("knows the commands of a user by any name, and no path", () => {
+    for (const text of ["/clear","/인사 길동","/team:deploy 운영","/팀:배포-2",("/인사").normalize("NFD")]) { expect(isCommand(text),text).toBe(true); expect(asWords(text)).toBe(text); }
+    for (const text of ["/tmp/shop.log 봐 줘","/가게/메모.txt","/메모.txt 봐 줘","/ 하나","1/인사"]) expect(isCommand(text),text).toBe(false);
+});
+it("names a tool of CCC only if it is one", () => {
+    expect(["mcp__ccc_agent__thread_start","mcp__other__thread_start","mcp__notes__file_show","Read"].map(verbOf)).toEqual(["스레드에 맡기기","other · thread_start","notes · file_show","파일 읽기"]);
+    const step = (tool: string) => ({id:tool,kind:"step" as const,at:1,tool,about:"일",state:"done" as const});
+    expect(madeBy([step("mcp__other__thread_start"),step("mcp__ccc_agent__thread_start")],[])).toHaveLength(1);
 });
 it("reads the waiting messages that an earlier version stored", () => {
     const home = temporaryHome(), id = randomUUID(), folder = join(home,".ccc/server/said"), said = [{id:"1",text:"일",at:1,reach:"waiting"}], report = vi.fn();
@@ -214,6 +309,13 @@ describe("what was said, over a restart of the server", () => {
         expect(after.read("s").said).toMatchObject([{id:"2",reach:"unsure"},{id:"3",reach:"handed"}]);
         after.settle("s",text => text === "text 2");
         expect(after.read("s")).toMatchObject({entered:["1","2"],said:[{id:"3"}]});
+    });
+    it("is no longer kept once its turn is over, so a sudden end of the server makes no doubt of it", () => {
+        const kept = store(), said = createSaid(() => 100_000,() => {},kept);
+        said.asked("s",false); said.say("s","1","text 1"); said.asked("s",false); said.entered("s",["1"]); said.asked("s",false);
+        const after = createSaid(() => 101_000,() => {},kept,() => false);
+        after.carry("s","next");
+        expect(after.read("next")).toMatchObject({said:[],entered:["1"]});
     });
     it("is refused if it cannot be stored", () => {
         const said = createSaid(() => 100_000,() => {},{read:() => ({}),keep(next) { if (next.s?.said.length) throw new Error("disk"); }});
@@ -288,6 +390,19 @@ describe("what a CLI asks", () => {
         await asks.answer("s","a",{allow:false});
         expect(decided).toHaveBeenLastCalledWith({allow:false});
         expect([asks.read("s"),asks.pending("s")]).toEqual([[],false]);
+    });
+    it("tells when CCC itself begins and ends to ask, and since when", async () => {
+        let now = 1000; const changed = vi.fn(), asks = createAsks(() => now,changed);
+        void asks.wait("s",choice,new AbortController().signal);
+        expect([asks.since("s"),changed.mock.calls.length]).toEqual([undefined,0]);
+        asks.ask("s",ask,() => undefined);
+        now = 2000; asks.ask("s",{...ask,id:"c"},() => undefined);
+        expect(asks.read("s").map(a => [a.id,"own" in a])).toEqual([["b",false],["a",true],["c",true]]);
+        expect(asks.since("s")).toBe(1000);
+        await asks.answer("s","a",{allow:true});
+        expect(asks.since("s")).toBe(2000);
+        await asks.answer("s","c",{allow:false});
+        expect([asks.since("s"),changed.mock.calls]).toEqual([undefined,[["s"],["s"],["s"],["s"]]]);
     });
     it("is gone when it was answered in the terminal, and stays while its hook only asks again", async () => {
         let now = 1000; const asks = createAsks(() => now), stop = new AbortController(), waiting = asks.wait("s",choice,stop.signal);

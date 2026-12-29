@@ -1,6 +1,5 @@
 export type MountVerification =
     | { kind: "verified"; via: "shape" | "source" | "identity" | "daemon" }
-    | { kind: "deferred"; reason: string; containerPath: string }
     | { kind: "retryable"; reason: string; containerPath?: string }
     | { kind: "mismatch"; reason: string; containerPath?: string };
 
@@ -9,18 +8,19 @@ export type LiveSourceProof =
     | { kind: "retryable"; reason: string }
     | { kind: "mismatch"; reason: string };
 
-// "optional" is for volume mounts only: absent is fine, present must still match exactly.
-export type MountPresence = "core" | "additive" | "optional";
-export type MountPresencePolicy = "strict" | "safe-defer";
+/** The fingerprint of the project folder that a container was made with. It may be missing or outdated, but is nothing else. */
+export function mountIdentityLabelIsWellFormed(value: unknown): boolean {
+    return value === undefined || value === ""
+        || (typeof value === "string" && /^[a-f0-9]{64}$/.test(value));
+}
 
 export interface RequiredMountContract {
     containerPath: string;
     readonly?: boolean;
     type?: "bind" | "tmpfs" | "volume";
-    presence: MountPresence;
+    /** It may be missing. If it is there, it has to match all the same. */
+    optional?: true;
     sourceKind: "none" | "filesystem" | "path" | "daemon" | "volume";
-    /** Another login has another source here. A session joins a running container all the same, without what the source offers. */
-    perLogin?: boolean;
 }
 
 export interface ObservedMountContract {
@@ -40,12 +40,11 @@ export interface MountEvidence {
 
 const verificationPriority: Record<MountVerification["kind"], number> = {
     verified: 0,
-    deferred: 1,
-    retryable: 2,
-    mismatch: 3,
+    retryable: 1,
+    mismatch: 2,
 };
 
-/** Aggregate without allowing an early missing-additive result to hide a later mismatch. */
+/** Aggregate without allowing an early missing answer to hide a later mismatch. */
 export function combineMountVerification(
     current: MountVerification,
     candidate: MountVerification,
@@ -68,17 +67,14 @@ export function classifyRequiredMount(
     required: RequiredMountContract,
     observed: ObservedMountContract | undefined,
     evidence: MountEvidence,
-    policy: MountPresencePolicy,
 ): MountVerification {
     const path = required.containerPath;
     if (evidence.authoritativeMismatch) {
         return { kind: "mismatch", reason: evidence.authoritativeMismatch, containerPath: path };
     }
     if (!observed) {
-        if (required.presence === "optional") return { kind: "verified", via: "shape" };
-        return policy === "safe-defer" && required.presence === "additive"
-            ? { kind: "deferred", reason: `missing mount ${path}`, containerPath: path }
-            : { kind: "mismatch", reason: `missing mount ${path}`, containerPath: path };
+        if (required.optional) return { kind: "verified", via: "shape" };
+        return { kind: "mismatch", reason: `missing mount ${path}`, containerPath: path };
     }
     if (required.readonly !== undefined && observed.writable !== !required.readonly) {
         return { kind: "mismatch", reason: `mount access changed for ${path}`, containerPath: path };
@@ -114,9 +110,6 @@ export function classifyRequiredMount(
         }
         return withPath(evidence.liveProof, path);
     }
-    if (!sourceMatches && required.perLogin && policy === "safe-defer") {
-        return { kind: "deferred", reason: `bind source changed for ${path}`, containerPath: path };
-    }
     return sourceMatches
         ? { kind: "verified", via: "source" }
         : { kind: "mismatch", reason: `bind source changed for ${path}`, containerPath: path };
@@ -126,12 +119,10 @@ export function verifyMountSet(
     requiredMounts: RequiredMountContract[],
     observedMounts: ObservedMountContract[],
     evidence: ReadonlyMap<string, MountEvidence>,
-    options: { policy: MountPresencePolicy; allowUnexpected?: boolean },
+    options: { allowUnexpected?: boolean } = {},
 ): MountVerification {
     const shape = validateObservedMountSet(requiredMounts, observedMounts, options.allowUnexpected);
-    if (shape.kind === "mismatch") {
-        return options.policy === "safe-defer" ? { ...shape, kind: "retryable" } : shape;
-    }
+    if (shape.kind === "mismatch") return shape;
     const observedByPath = new Map<string, ObservedMountContract>();
     for (const mount of observedMounts) {
         observedByPath.set(mount.containerPath as string, mount);
@@ -139,24 +130,9 @@ export function verifyMountSet(
 
     let result: MountVerification = { kind: "verified", via: "shape" };
     for (const required of requiredMounts) {
-        const observed = observedByPath.get(required.containerPath);
-        const facts = evidence.get(required.containerPath) ?? {};
-        if (options.policy === "safe-defer" && observed) {
-            // Unavailable proof cannot become repair authority through a
-            // different mount's mismatch or an earlier shape/access refusal.
-            if (facts.sourcePathUnavailable) {
-                return { kind: "retryable", reason: `bind source unreadable for ${required.containerPath}`,
-                    containerPath: required.containerPath };
-            }
-            if (facts.liveProof?.kind === "retryable") {
-                return withPath(facts.liveProof, required.containerPath);
-            }
-        }
-        const candidate = classifyRequiredMount(
-            required, observed, facts, options.policy,
-        );
-        if (options.policy === "safe-defer" && candidate.kind === "retryable") return candidate;
-        result = combineMountVerification(result, candidate);
+        result = combineMountVerification(result, classifyRequiredMount(
+            required, observedByPath.get(required.containerPath), evidence.get(required.containerPath) ?? {},
+        ));
     }
     return result;
 }

@@ -1,5 +1,5 @@
 import type { DiffResult } from "../../src/git/domain/model";
-import { button, h, setButton } from "../ui";
+import { button, h, marked, setButton } from "../ui";
 import { VirtualList } from "./list";
 
 interface Line {
@@ -71,7 +71,8 @@ function pairs(lines: Line[]): Pair[] {
 }
 const wide = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/g;
 /** Width of a line in letters, about. */
-const columns = (text: string) => text.length + (text.match(wide)?.length ?? 0) + (text.match(/\t/g)?.length ?? 0) * 3;
+const columns = (text: string) => text.length + (text.match(wide)?.length ?? 0) + (text.match(/\t/g)?.length ?? 0) * 3
+    + (text.match(/[\u202a-\u202e\u2066-\u2069]/g)?.length ?? 0) * 6;
 
 const changed = (line?: Line) => line?.n !== undefined && line.type !== " " ? [line.n] : [];
 const kindOfCell = (line?: Line) => !line ? "empty" : line.type === "+" ? "plus" : line.type === "-" ? "minus" : "";
@@ -117,6 +118,7 @@ export class DiffView {
         if (!same) {
             this.chosen.clear();
             this.anchor = undefined;
+            this.list.drop();
         }
         if (seen === undefined) this.list.home();
         this.layout(seen === undefined ? undefined : {top,seen});
@@ -161,7 +163,7 @@ export class DiffView {
     private draw(i: number) {
         const pair = this.rows[i], [line] = pair, {apply,verb} = this.actions;
         if (pair.length === 1 && line && (line.type === "hunk" || line.type === "note")) return h("div",{class:line.type === "note" ? "remark" : line.type,attrs:{role:"row"}},
-            h("span",{class:"text",attrs:{role:"gridcell"}},line.text),
+            h("span",{class:"text",attrs:{role:"gridcell"}},...marked(line.text)),
             line.type === "hunk" && apply && button("이 부분 " + verb,() => apply(this.lines.filter(l => l.hunk === line.hunk).flatMap(changed)),{kind:"quiet"}));
         return h("div",{attrs:{role:"row"}},...pair.map((l,side) => this.cell(i,l,pair.length === 1 ? [l?.old,l?.now] : [side ? l?.now : l?.old])));
     }
@@ -179,7 +181,7 @@ export class DiffView {
         };
         const about = {role:"gridcell",...(can ? {"aria-selected":String(chosen)} : {})};
         return h("div",{class:["cell",kindOfCell(line),chosen ? "chosen" : "",said ? "said" : ""].join(" "),attrs:about},
-            gutter,h("b",{},line && line.type !== " " ? line.type : ""),h("span",{class:"text"},line?.text ?? ""));
+            gutter,h("b",{},line && line.type !== " " ? line.type : ""),h("span",{class:"text"},...marked(line?.text ?? "")));
     }
     dispose() { this.list.dispose(); }
 }

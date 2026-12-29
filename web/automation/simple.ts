@@ -1,4 +1,4 @@
-import { job, type Catalog, type Definition, type JsonObject, type StepDefinition } from "./model";
+import { job, startedFrom, type Catalog, type Definition, type JsonObject, type StepDefinition } from "./model";
 
 /** The issue of the event, below what the user wrote. */
 export const issuePart = "\n\n이슈 {{issue.key}}: {{issue.title}}\n{{issue.url}}";
@@ -34,15 +34,20 @@ function daysText(days: unknown) {
     if (key === "06") return "주말";
     return list.length ? "매주 " + [...list].sort((a,b) => (a + 6) % 7 - (b + 6) % 7).map(d => letters[d]).join("·") + "요일" : "요일을 고르세요";
 }
+/** The time zone, if the clock of the user shows another time. */
+const elsewhere = (zone: unknown) => typeof zone === "string" && zone && zone !== Intl.DateTimeFormat().resolvedOptions().timeZone ? " (" + zone + " 시간)" : "";
 const lasting = (minutes: number) => minutes % 60 ? minutes + "분" : minutes / 60 + "시간";
 /** When it starts, in the words of the user, and what else is worth knowing about that. */
-export function whenText({trigger:{type,settings}}: Definition, title: (id: string) => string, catalog?: Pick<Catalog,"triggers" | "names">): [string,string] {
+export function whenText(d: Definition, title: (id: string) => string, catalog?: Pick<Catalog,"triggers" | "names">): [string,string] {
+    const {type,settings} = d.trigger;
     if (type === "schedule") return settings.every !== undefined ? [lasting(Number(settings.every)) + "마다","CCC가 켜져 있는 동안 실행합니다"]
-        : [daysText(settings.days) + " " + String(settings.time ?? ""),"꺼져 있던 동안 놓친 실행은 " + (settings.missed === "skip" ? "건너뜁니다" : "켜졌을 때 한 번 합니다")];
+        : [daysText(settings.days) + " " + String(settings.time ?? "") + elsewhere(settings.zone),"꺼져 있던 동안 놓친 실행은 " + (settings.missed === "skip" ? "건너뜁니다" : "켜졌을 때 한 번 합니다")];
     if (type === "issue.assigned") {
         const seconds = Number(settings.everySeconds) || 300;
         return ["내게 새 이슈가 배정되면",(seconds % 60 ? seconds + "초" : lasting(seconds / 60)) + "마다 확인"];
     }
+    const from = startedFrom(d);
+    if (from) return [from === "issue" ? "이슈 목록에서 시작 버튼을 누르면" : "홈의 앱에서 시작하면","스스로 시작하지 않습니다"];
     if (type === "manual") return ["직접 시작할 때","스스로 시작하지 않습니다"];
     if (type === "webhook") return ["외부 서비스가 알려 오면","Webhook"];
     const own = catalog?.triggers.find(t => t.id === type)?.settings?.flatMap(s => settings[s.key] === undefined || settings[s.key] === "" ? [] : [s.title + ": " + (settings[s.key] === "*" ? "모두" : s.choicesFrom && catalog.names ? catalog.names.of(s.choicesFrom,settings,String(settings[s.key])) : String(settings[s.key]))]);

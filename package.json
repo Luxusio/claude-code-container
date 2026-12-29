@@ -65,8 +65,9 @@
     "test:hyper-v:package": "node scripts/test-hyper-v-package.mjs",
     "test:hyper-v:ubuntu-image": "node --import tsx scripts/verify-hyper-v-ubuntu-image.ts",
     "test:hyper-v:static": "npm run test:hyper-v:contracts && npm run test:hyper-v:powershell",
+    "typecheck": "npm run test:hyper-v:static && npm run typecheck:hyper-v:windows:contracts && npm run typecheck:real-tests && npm run typecheck:tests && npm run typecheck:architecture",
     "typecheck:real-tests": "tsc -p tsconfig.real-tests.json",
-    "typecheck:tests": "tsc -p tsconfig.tests.json",
+    "typecheck:tests": "node --max-old-space-size=8192 node_modules/typescript/bin/tsc -p tsconfig.tests.json",
     "typecheck:architecture": "tsc -p tsconfig.architecture.json",
     "typecheck:hyper-v:windows:contracts": "tsc -p tsconfig.hyper-v-windows.type-contracts.json",
     "test:durability:device-lab": "node scripts/durability/run.mjs broker",
@@ -148,5 +149,8 @@
   },
   "optionalDependencies": {
     "node-pty": "^1.1.0"
+  },
+  "allowScripts": {
+    "node-pty": true
   }
 }

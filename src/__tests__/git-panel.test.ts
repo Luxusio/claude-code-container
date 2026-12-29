@@ -1,11 +1,15 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Preview, Status } from "../git/domain/model.js";
 import { RequestError, type App } from "../../web/app/contract.js";
+import { BranchActions } from "../../web/git/branch-actions.js";
 import { Choices } from "../../web/git/choices.js";
-import { newsOf } from "../../web/git/facts.js";
+import { watchChanges } from "../../web/git/count.js";
+import { askedBy, newsOf } from "../../web/git/facts.js";
 import { Folder } from "../../web/git/folder.js";
 import type { Git } from "../../web/git/git.js";
 import { Message } from "../../web/git/message.js";
+import { Remotes } from "../../web/git/remotes.js";
+import { runDirectly, type SheetHost, type SheetOptions } from "../../web/git/sheet.js";
 import { gitSandbox } from "./helpers/git-repository.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
 
@@ -73,7 +77,7 @@ it("sends every step of a change for the folder where it began, and none without
     app.change = async change => ({value:await change.run(send as never),told:false});
     const steps = ["ra","rb"].map(remote => ({request:{kind:"fetch" as const,remote},seen:{}}));
     await expect(folder.write(steps,{done:() => undefined})).rejects.toMatchObject({code:"unknown-checkout"});
-    expect([sent,folder.busy,folder.fetches.size]).toEqual([[],false,0]);
+    expect([sent,folder.busy,folder.waits("fetch").size]).toEqual([[],false,0]);
     folder.checkout = "c";
     const written = folder.write(steps,{done:() => undefined,went});
     await vi.waitFor(() => expect(sent).toHaveLength(1));
@@ -83,7 +87,7 @@ it("sends every step of a change for the folder where it began, and none without
     await vi.waitFor(() => expect(sent).toHaveLength(2));
     answer!();
     await written;
-    expect([sent,went.mock.calls.length,folder.fetches.size]).toEqual([[["p","c","ra"],["p","c","rb"]],2,0]);
+    expect([sent,went.mock.calls.length,folder.waits("fetch").size]).toEqual([[["p","c","ra"],["p","c","rb"]],2,0]);
 });
 
 it("says why nothing can be changed", () => {
@@ -95,6 +99,33 @@ it("says why nothing can be changed", () => {
     expect(folder.blocked).toContain("먼저 확인하세요");
     folder.status = state("3");
     expect([folder.locked(),folder.blocked]).toEqual([false,""]);
+});
+
+it("looks again as soon as a look takes long, not as what is read and drawn for it takes long", async () => {
+    vi.useFakeTimers();
+    try {
+        vi.stubGlobal("window",globalThis);
+        const sent: object[] = [], ignore = () => { /* not part of this test */ };
+        const slow = (ms: number) => new Promise(done => setTimeout(done,ms));
+        const request = async (action: string, params: object) => {
+            if (action === "gitRepositories") return {repositories:[{checkout:"c",name:"app"}]};
+            sent.push(params);
+            await slow(200);
+            return state(String(sent.length));
+        };
+        const folder: Folder = new Folder({request} as unknown as App,{project:"p"},new Choices(ignore),{draw:ignore,references:ignore,readable:ignore,none:ignore,gone:ignore,
+            failed(error) { throw error; },status:() => slow(2000),same:async () => undefined,attempt:(_about,work) => work(() => true).then(() => true)});
+        folder.show(true);
+        await vi.advanceTimersByTimeAsync(2300);
+        expect(sent).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(sent,"3 seconds after the history was drawn").toHaveLength(2);
+        await vi.advanceTimersByTimeAsync(200);
+        folder.news(false,true,"heard");
+        folder.news(false,true,"look");
+        expect(sent.slice(2).map(params => "heard" in params)).toEqual([true,false]);
+        folder.show(false);
+    } finally { vi.useRealTimers(); }
 });
 
 const broken = (code = "git-failed") => new RequestError(code,"",undefined,{kind:"outside",action:"gitStatus"});
@@ -125,6 +156,69 @@ it("reads the folders and the branches again after a failure", async () => {
     failing.clear();
     await folder.loadReferences(true);
     expect([folder.refs,folder.missed]).toEqual([answers.gitReferences,false]);
+});
+
+it("keeps its own looks while somebody else's looks find changes, in this folder and in another working copy", async () => {
+    vi.useFakeTimers();
+    try {
+        vi.stubGlobal("window",globalThis);
+        const sent: Record<string,unknown>[] = [], ignore = () => { /* not part of this test */ };
+        let tell: Parameters<App["onEvents"]>[1] = () => undefined;
+        const request = async (action: string, params: Record<string,unknown>) => {
+            if (action === "gitRepositories") return {repositories:[{checkout:"c",name:"app"}]};
+            sent.push(params);
+            return state(String(sent.length));
+        };
+        const app = {request,onEvents:(_types: string[],run: typeof tell) => { tell = run; return () => undefined; }} as unknown as App;
+        const own = () => sent.splice(0).filter(params => !("heard" in params)).length, heard = () => sent.filter(params => "heard" in params).length;
+        const event = (checkout: string) => ({type:"git.changed",project:"p",data:{checkout,outside:true}}) as never;
+        // The number of the page: a look every 10 seconds.
+        watchChanges(app,ignore)({project:"p",checkout:"c"},true);
+        for (let i = 0; i < 20; i++) { tell([event("other")],false); await vi.advanceTimersByTimeAsync(2000); }
+        expect(heard()).toBe(0);
+        expect(own()).toBeGreaterThan(2);
+        for (let i = 0; i < 200; i++) { tell([event("c")],false); await vi.advanceTimersByTimeAsync(200); }
+        expect(heard()).toBeGreaterThan(20);
+        expect(own()).toBeGreaterThan(2);
+        vi.clearAllTimers();
+        // The panel: every 3 seconds.
+        const folder: Folder = new Folder(app,{project:"p"},new Choices(ignore),{draw:ignore,references:ignore,readable:ignore,none:ignore,gone:ignore,
+            failed(error) { throw error; },status:async () => undefined,same:async () => undefined,attempt:(_about,work) => work(() => true).then(() => true)});
+        folder.show(true);
+        await vi.advanceTimersByTimeAsync(100);
+        sent.length = 0;
+        for (let i = 0; i < 20; i++) { folder.news(false,true,askedBy([event("other")],"c")); await vi.advanceTimersByTimeAsync(1000); }
+        expect(heard()).toBe(0);
+        const looks = own();
+        expect(looks).toBeGreaterThan(5);
+        expect(looks,"no look because of another working copy").toBeLessThan(9);
+        for (let i = 0; i < 20; i++) { folder.news(false,true,askedBy([event("c")],"c")); await vi.advanceTimersByTimeAsync(1000); }
+        expect(heard()).toBe(20);
+        expect(own()).toBeGreaterThan(5);
+        folder.show(false);
+    } finally { vi.useRealTimers(); }
+});
+
+it("counts what another look has found instead of looking itself, unless something else happened too", async () => {
+    vi.useFakeTimers();
+    try {
+        vi.stubGlobal("window",globalThis);
+        const sent: Record<string,unknown>[] = [], shown: unknown[] = [];
+        let tell: Parameters<App["onEvents"]>[1] = () => undefined;
+        const app = {onEvents:(_types: string[],run: typeof tell) => { tell = run; return () => undefined; },
+            request:async (_action: string, params: Record<string,unknown>) => { sent.push(params); return state(String(sent.length)); }} as unknown as App;
+        const found = (outside: boolean) => { tell([{type:"git.changed",project:"p",data:{checkout:"c",outside}} as never],false); };
+        watchChanges(app,count => { shown.push(count); })({project:"p",checkout:"c"},true);
+        found(true);
+        await vi.advanceTimersByTimeAsync(600);
+        found(false);
+        found(true);
+        await vi.advanceTimersByTimeAsync(600);
+        found(true);
+        await vi.advanceTimersByTimeAsync(600);
+        expect(sent.map(({heard}) => heard)).toEqual([undefined,true,undefined,true]);
+        expect(shown.at(-1)).toBe(0);
+    } finally { vi.useRealTimers(); }
 });
 
 it("keeps the notice of a failed reading until that was read, and offers to read it again", () => {
@@ -173,4 +267,54 @@ it("belongs to the latest failure, although the same notice stays", () => {
     expect([root.hidden,root.children[0] === shown]).toEqual([false,true]);
     root.all.find(e => e.tag === "button" && e.textContent === "다시 시도")!.press();
     expect([first.mock.calls.length,second.mock.calls.length]).toEqual([0,1]);
+});
+
+it("keeps what was said while an action ran when that action ends", () => {
+    const message = new Message({} as App,() => undefined);
+    message.say("before");
+    const first = message.present();
+    first();
+    expect(message.root.hidden).toBe(true);
+    const second = message.present();
+    message.say("the next click has to wait");
+    second();
+    expect(message.root.hidden).toBe(false);
+});
+
+describe("a branch that changes while the user presses",() => {
+    const on = (branch: string, more: Partial<Status> = {}) => state(branch,{branch,head:"1",ahead:1,behind:0,...more});
+    const main = on("main",{upstream:"origin/main"}), other = on("other");
+    /** Presses Push on main. `next`: what the panel reads then. */
+    async function press(next: Status) {
+        const asked: SheetOptions[] = [], said: string[] = [];
+        const folder = {status:main,refs:{remoteNames:["origin"],remotes:[{name:"origin/main"}]},repositories:[],checkout:"c",waits:() => new Map(),
+            hold:(work: () => unknown) => work(),async poll() { folder.status = next; }};
+        const git = {folder,choices:{now:() => () => true},message:{say:(text: string) => said.push(text),progress:() => () => undefined},ask:async (o: SheetOptions) => { asked.push(o); }};
+        inPage(new Remotes(git as unknown as Git).buttons[3]).press();
+        await vi.waitFor(() => expect(asked.length + said.length).toBe(1));
+        return {asked:asked[0],said:said[0]};
+    }
+    /** What becomes of it when the folder is on this branch as the server looks. */
+    async function sent(options: SheetOptions, branch: string) {
+        const run = vi.fn(async () => ({state:"done" as const})), preview = {ids:{branch,head:"1"},facts:{},warnings:[]} as unknown as Preview;
+        await runDirectly({preview:async () => preview,run,after:async () => undefined} as unknown as SheetHost,options,() => true);
+        return {runs:run.mock.calls.length,over:options.over!(preview)};
+    }
+    it("is pushed to its own place, and only after the user has read it",async () => {
+        const {asked} = await press(other);
+        expect([asked.request(),asked.quick]).toEqual([{kind:"push",remote:"origin",target:"other",upstream:true},false]);
+        expect(await sent(asked,"other")).toEqual({runs:0,over:undefined});
+        expect((await press(on("",{detached:true}))).said).toContain("보내지 않았습니다");
+    });
+    it("never goes to the place that was chosen for another one",async () => {
+        const {asked} = await press(main);
+        expect(asked.request()).toEqual({kind:"push",remote:"origin",target:"main"});
+        expect(await sent(asked,"main")).toEqual({runs:1,over:undefined});
+        expect(await sent(asked,"other")).toEqual({runs:0,over:expect.stringContaining("main에서 other(으)로 바뀌어 보내지 않았습니다")});
+    });
+    it("does not get what was pulled for another one",async () => {
+        const ask = vi.fn(async (_: SheetOptions) => undefined);
+        await new BranchActions({ask} as unknown as Git).merge("refs/remotes/origin/main","origin/main",main);
+        expect((await sent(ask.mock.calls[0][0],"other")).over).toContain("합치지 않았습니다");
+    });
 });

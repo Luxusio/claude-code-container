@@ -1,13 +1,14 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { drives } from "../../project/adapters/drives.js";
 import { realPathAsync } from "../../real-path.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Worktree } from "../domain/model.js";
-import { dropBranch, realBranch, usedBy } from "./branches.js";
+import { awaited, dropBranch, realBranch, usedBy } from "./branches.js";
 import type { LookOptions, Seen } from "../../repository/application/working-copies.js";
-import { objections } from "../../repository/domain/index.js";
-import { correctMarker, readLink } from "./files.js";
+import { leftText, objections } from "../../repository/domain/index.js";
+import { correctMarker, readLink, slashes } from "./files.js";
 import { handOver } from "../../repository/adapters/git.js";
 import { surviving } from "./lock.js";
 import { blocked, branchName, late, must, names, plan, refusal, refused, sessionIds, withNote, type Context, type Of, type Plan, type Surroundings } from "./plan.js";
@@ -16,7 +17,7 @@ import type { Settings } from "./settings.js";
 import { commitOf, digest, openRepository, snapshot, type Repository } from "./repository.js";
 import { maybe, read, text, write, writeWithout, type Trusted, type Written } from "./run.js";
 
-export type Found = Pick<Worktree,"id" | "path" | "name" | "main" | "here" | "head" | "branch" | "locked" | "missing" | "container" | "holds">;
+export type Found = Pick<Worktree,"id" | "path" | "name" | "main" | "here" | "head" | "branch" | "locked" | "missing" | "away" | "elsewhere" | "container" | "holds">;
 const content = (file: string) => readFile(file,"utf8").then(value => value.trim(),() => "");
 /** During a rebase or bisect HEAD has no branch, but Git will still go back to one or move it. Of a branch with another
  *  name, `git worktree list` only gives the real one. */
@@ -45,10 +46,10 @@ async function mainFolder(repo: Repository, path: string) {
 export async function worktrees(repo: Repository): Promise<Found[]> {
     const [list,known,main] = await Promise.all([worktreeList(args => text(repo,args)),registrations(repo),holds(repo.commonDir)]);
     return Promise.all(list.map(async (w,i) => {
-        const folder = i === 0 ? await mainFolder(repo,w.path) : w.path, missing = !existsSync(folder);
-        const path = missing ? folder : await realPathAsync(folder), held = i === 0 ? main : known.get(w.path)?.holds ?? [];
+        const folder = i === 0 ? await mainFolder(repo,w.path) : w.path, away = w.away ?? drives.isAway(folder), missing = !away && !existsSync(folder);
+        const path = missing || away ? folder : await realPathAsync(folder), held = i === 0 ? main : known.get(w.path)?.holds ?? [];
         return {id:digest(w.path),path,name:basename(path),main:i === 0,here:path === repo.cwd,head:w.head,...(w.branch ? {branch:w.branch} : {}),
-            ...(w.locked === undefined ? {} : {locked:w.locked}),missing,...(held.length ? {holds:held} : {}),container:known.get(w.path)?.container || (missing && w.path.startsWith("/project/"))};
+            ...(w.locked === undefined ? {} : {locked:w.locked}),missing,...(away ? {away} : {}),...(w.away ? {elsewhere:true as const} : {}),...(held.length ? {holds:held} : {}),container:known.get(w.path)?.container || (missing && w.path.startsWith("/project/"))};
     }));
 }
 
@@ -142,8 +143,10 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
             + [result.branch,result.head!.slice(0,8)].filter(Boolean).join(" ")].filter(Boolean).join(" ");
         return withNote(result,note);
     },!from ? blocked("missing","시작할 커밋이 더 이상 없습니다.") : user ? blocked("branch-in-use","다른 작업 사본에서 사용 중인 브랜치입니다: " + user.path)
-        : !name && !request.detach ? blocked("invalid","브랜치 이름을 입력하세요.") : {});
+        : name && !existing && awaited(list,ref) ? awaited(list,ref)! : !name && !request.detach ? blocked("invalid","브랜치 이름을 입력하세요.") : {});
 }
+const noAnswer = ({elsewhere}: Found) => blocked("folder-away",elsewhere ? "다른 컴퓨터에 있는 사본이라 여기서는 열거나 바꾸지 않습니다. 그 폴더를 프로젝트에 추가한 뒤 그곳에서 작업하세요."
+    : "이 사본이 있는 드라이브가 응답하지 않습니다. 드라이브나 네트워크 연결을 확인한 뒤 다시 시도하세요.");
 /** Git writes zeros for a branch without a commit. */
 const headOf = ({head}: Pick<Found,"head">) => /^0*$/.test(head) ? undefined : head;
 export async function changeWorktree({repo,around}: Context, request: Of<"worktree-remove" | "worktree-lock" | "worktree-connect">): Promise<Plan> {
@@ -154,16 +157,16 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         const {checkout,note} = around.connect(path);
         if (!checkout) throw new ServerError("not-connected",note ?? "폴더를 연결하지 못했습니다.");
         return {state:"done",checkout};
-    },found.missing ? blocked("folder-missing","이 컴퓨터에 폴더가 없습니다.") : {});
+    },found.away ? noAnswer(found) : found.missing ? blocked("folder-missing","이 컴퓨터에 폴더가 없습니다.") : {});
     if (request.kind === "worktree-lock") return plan({...ids,locked:found.locked ?? "open"},{path},async () => {
-        await must(repo,request.locked ? ["worktree","lock","--reason","CCC","--",path] : ["worktree","unlock","--",path],"worktree-failed","잠금을 바꾸지 못했습니다.");
+        await must(repo,request.locked ? ["worktree","lock","--reason","CCC","--",slashes(path)] : ["worktree","unlock","--",slashes(path)],"worktree-failed","잠금을 바꾸지 못했습니다.");
         return {state:"done"};
-    },found.main ? blocked("invalid","원본 작업 폴더는 잠글 수 없습니다.") : {});
+    },found.main ? blocked("invalid","원본 작업 폴더는 잠글 수 없습니다.") : found.elsewhere ? noAnswer(found) : {});
 
     Object.assign(ids,{head:found.head,branch:found.branch ?? ""});
     const reason = found.main ? blocked("main","저장소 원본입니다. 제거할 수 없습니다.") : found.here ? blocked("here","지금 보고 있는 사본입니다. 다른 사본을 연 뒤 제거하세요.")
         : found.locked !== undefined ? blocked("locked","잠긴 사본입니다. 먼저 잠금을 푸세요.")
-        : found.missing && found.container ? blocked("container","컨테이너에서 만든 사본입니다. 여기서는 사용 여부를 확인할 수 없어 정리하지 않습니다.") : undefined;
+        : found.away ? noAnswer(found) : found.missing && found.container ? blocked("container","컨테이너에서 만든 사본입니다. 여기서는 사용 여부를 확인할 수 없어 정리하지 않습니다.") : undefined;
     const needed = reason ? undefined : await around.needed(path);
     const facts = {path,branch:found.branch?.replace("refs/heads/",""),head:found.head};
     // The plan took a moment. Sessions, folders and files that came meanwhile count too.
@@ -173,11 +176,11 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         const {removal,refused} = around.copies.clear(repo.commonDir,now,agreed);
         if (refused) throw late(wording(refused,now,0));
         const disconnect = await around.disconnecting(repo,path);
-        await around.copies.remove(removal);
-        return withNote({state:"done",head:found.head},disconnect());
+        const {containers} = await around.copies.remove(removal);
+        return withNote(withNote({state:"done",head:found.head},disconnect()),leftText(containers));
     });
     if (reason) return refusal(ids,facts,reason);
-    if (needed) return refusal(ids,facts,blocked("in-use",needed));
+    if (needed) return refusal(ids,facts,blocked(needed.code,needed.message));
     if (found.missing) {
         const kept = headOf(found) === undefined || (await read(repo,["for-each-ref","--count=1","--format=x",`--contains=${found.head}`])).out.length > 0;
         if (!kept) return refusal(ids,facts,blocked("lost-commits",lostText + found.head));
@@ -186,7 +189,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         if (objection) return refusal(ids,facts,wording(objection,seen,0));
         return plan(ids,{...facts,tags:seen.tags},removing(options),{confirm:{field:"missing",
             message:"폴더를 찾을 수 없습니다. 옮겼거나 연결하지 않은 디스크에 있다면, 정리한 뒤에는 그 폴더를 Git으로 쓸 수 없고 스테이징한 내용도 사라집니다."
-                + [...(seen.tags.length ? [tagText(seen)] : []),...unlocatedText(seen)].map(text => " " + text).join("")}});
+                + [...(seen.tags.length ? [tagText(seen)] : []),...unlocatedText(seen),...containerText(seen)].map(text => " " + text).join("")}});
     }
     const target = await openRepository(path), links = readLink(path);
     if (target.refused.length) return refusal(ids,facts,blocked("untrusted","이 사본의 설정에 허용하지 않은 명령이 있습니다. 그 사본을 열어 먼저 확인하세요."));
@@ -198,7 +201,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
     const losses = [...(seen.ignored.length ? [`Git이 무시하는 파일 ${seen.ignored.length}개 항목도 함께 삭제되고 되돌릴 수 없습니다.`] : []),
         ...(seen.tags.length ? [tagText(seen)] : []),...unlocatedText(seen)];
     return plan(ids,{...facts,files,ignored:seen.ignored.slice(0,200),tags:seen.tags,lost:seen.commits.map(commit => ({...commit,author:"",at:0}))},removing(options),{
-        warnings:found.container ? ["컨테이너에서도 쓰는 사본입니다. 해당 컨테이너를 먼저 멈추세요."] : [],
+        warnings:[...(found.container ? ["터미널에서 실행한 ccc가 이 사본을 쓰고 있다면 먼저 끝내세요."] : []),...containerText(seen)],
         ...(objection ? wording(objection,seen,state.all.length) : {}),
         ...(losses.length ? {confirm:{field:"ignored",message:losses.join(" ")}} : {})});
 }
@@ -206,13 +209,17 @@ const lostText = "어느 브랜치에도 없는 커밋이 있습니다. 먼저 �
 const tagText = ({tags}: Seen) => `다른 곳에 없는 커밋이 함께 지워지고 되찾을 수 없습니다(${tags.length}건).`;
 const unlocatedText = ({unlocated}: Seen) => unlocated.length ? ["작업 폴더를 찾을 수 없는 세션이 이 사본에서 작업하고 있을 수 있습니다: "
     + names(unlocated.map(({title,projectName}) => `${title} (프로젝트 ${projectName})`)) + ". 그렇다면 제거하지 말고 먼저 그 세션을 끝내세요."] : [];
+const containerText = ({containers}: Seen) => containers.length ? ["이 사본에서 쓰던 멈춘 컨테이너도 함께 지웁니다. 그 안에 따로 설치한 프로그램과 파일은 사라집니다: " + names(containers)] : [];
 /** The words of this panel for what the shared check found. */
 function wording({code,message}: {code: string; message: string}, {facts,hidden,status,sessions,release,onlyOf}: Seen, changes: number) {
     switch (code) {
         case "in-use":
-            if (sessions.length) return blocked("sessions",`실행 중인 세션 ${sessions.length}개를 먼저 끝내세요.`);
+            const running = sessions.filter(s => !s.closing).length;
+            if (running) return blocked("sessions",`실행 중인 세션 ${running}개를 먼저 끝내세요.`);
+            if (sessions.length) return blocked("closing","방금 닫은 세션이 끝나기를 기다리는 중입니다. 30초쯤 걸리고, 끝나면 여기서 바로 제거할 수 있습니다.");
             return blocked(code,"이 폴더나 그 안의 폴더를 쓰는 세션 또는 컨테이너가 있습니다. 먼저 끝내세요.");
         case "operation": return blocked("unfinished","끝나지 않은 " + facts.operation + " 작업이 있습니다.");
+        case "files-open": return blocked(code,"다른 프로그램이 이 사본의 파일을 열고 있습니다. 그 프로그램에서 닫은 뒤 다시 시도하세요: " + names(facts.open ?? []));
         case "dirty": return changes || !hidden.length ? blocked(code,`커밋하지 않은 변경 ${changes || facts.changes}개가 있습니다. 먼저 커밋하거나 stash에 넣으세요.`)
             : blocked("hidden",`Git에 숨긴 수정(assume-unchanged, skip-worktree) ${hidden.length}개가 있습니다. 숨김을 풀고 커밋하거나 파일을 다른 곳으로 옮기세요: ` + names(hidden));
         case "unpushed": return blocked("lost-commits",lostText + status?.head);

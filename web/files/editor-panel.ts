@@ -1,7 +1,8 @@
 import "./files.css";
 import { RequestError, type PanelModule, type Scope, type Send } from "../app/contract";
 import { explain, type Explained } from "../app/errors";
-import { shortcut } from "../app/keys";
+import { folderLabel, showFolder } from "../app/folder";
+import { hasKeys, isLetter, shortcut } from "../app/keys";
 import { load, page } from "../app/page";
 import { button, empty, h, loading, notice, setButton, type NoticeContent, type NoticeStep, setTip } from "../ui";
 import { copyName } from "./copies";
@@ -11,8 +12,8 @@ import "./texts";
 
 type Editor = ReturnType<typeof import("../editor").edit>;
 const same = (a: Scope, b: Scope) => a.project === b.project && a.checkout === b.checkout && a.session === b.session;
-interface Content { revision: string; text?: string }
-interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revision: string; bom: string; newline: "\n" | "\r\n";
+interface Content { revision: string; mode: number; text?: string }
+interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revision: string; mode: number; bom: string; newline: "\n" | "\r\n";
     saved: string; message: string;
     /** The texts of all saves since the page and the disk last agreed. The disk may have any of them, also of a save that seemed to fail. */
     sent: Set<string>;
@@ -49,21 +50,40 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         action:{label:"파일 목록 열기",run() { page().open("files"); }}});
     const status = h("div",{class:"file-status",attrs:{"aria-live":"polite"}});
     const coming = loading("파일을 여는 중","text");
+    /** Why the file that the user chose last does not open. It stands where they look for it, until they choose another one. */
+    const refusal = h("div",{class:"file-status",hidden:true,attrs:{"aria-live":"polite"}});
     let told = "";
+    function refuse(target?: FileTarget, error?: unknown) {
+        const why = target && explain(error), {project = "",checkout = "",path = ""} = target ?? {};
+        refusal.hidden = !why;
+        refusal.replaceChildren(...(why ? [notice({...why,title:"‘" + path.split("/").at(-1) + "’ 파일을 여기서 열지 못했습니다"},
+            {again:() => open(target!),close:() => { refuse(); },next:{label:folderLabel,run:() => showFolder(app,project,checkout)}},{strip:true})] : []));
+        draw();
+    }
     /** The user chose this file last, and its content has not arrived. */
     let opening: FileTarget | undefined;
-    root.append(h("div",{class:"editor"},bar,none,coming,buffer,status));
+    root.append(h("div",{class:"editor"},refusal,bar,none,coming,buffer,status));
 
     const current = () => documents.get(place(scope));
     /** Of a closed file only the text of its save counts. */
     const textOf = (d: Document) => d.gone ? d.saving ?? d.saved : d.editor.text();
     const dirty = (d: Document) => textOf(d) !== d.saved;
-    /** Also while a save runs. Nobody knows yet whether the text gets to the disk. */
-    const unsettled = (d: Document) => dirty(d) || d.saving !== undefined;
+    /** Only the disk can say whether the editor has the last copy. */
+    const untouched = (d: Document) => !dirty(d) && d.saving === undefined;
+    /** Also while a save runs, because nobody knows yet whether the text gets to the disk, and when the disk has no such file any more:
+     *  then the editor may have the last copy. */
+    const unsettled = (d: Document) => !untouched(d) || d.outside === null;
     /** Which working copy an open file belongs to, if the project has several. */
     function folder({project,checkout}: FileTarget) {
         const all = page().store.project(project)?.checkouts ?? [], own = all.find(c => c.id === checkout);
         return all.length > 1 && own ? {path:own.path,label:copyName(all,own)} : undefined;
+    }
+    /** The user went elsewhere. The file stays only if something would be lost with it, also what the disk lost meanwhile. */
+    async function leave(key: string, d: Document) {
+        await check(d);
+        if (d.gone || key === place(scope) || unsettled(d)) return;
+        discard(d);
+        documents.delete(key);
     }
     /** Takes the editor of a file away. */
     function discard(d: Document) {
@@ -111,7 +131,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         bar.hidden = !d;
         // It may be in another folder than the one the editor showed last.
         const arriving = !d && opening !== undefined && same(opening.from,page().store.scope());
-        none.hidden = !!d || arriving;
+        none.hidden = !!d || arriving || !refusal.hidden;
         coming.hidden = !arriving;
         buffer.hidden = !d;
         setButton(save,{busy:d?.saving !== undefined,blocked:!d || !dirty(d) ? nothingToSave : d.outside === undefined ? "" : decideFirst});
@@ -128,7 +148,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const next = decode(content.text!);
         // First, because the editor reports this like any other change and that sets a message of its own.
         if (textOf(d) !== next.text) d.editor.replace(next.text);
-        Object.assign(d,{revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,sent:new Set(),
+        Object.assign(d,{revision:content.revision,mode:content.mode,bom:next.bom,newline:next.newline,saved:next.text,sent:new Set(),
             outside:undefined,refused:undefined,unread:undefined,message});
         d.turn++;
         draw();
@@ -154,6 +174,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const request = ++wanted, key = place(target);
         // The earlier choice counts no more, also if this file needs no reading.
         opening = undefined;
+        refuse();
         // A later choice wins, whatever order the answers arrive in.
         const late = () => {
             if (request !== wanted) return true;
@@ -169,12 +190,19 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             const [content,module] = await Promise.all([read(target),load(() => import("../editor"))]);
             if (late()) return;
             // Asked with the answer at hand, so nothing typed meanwhile is missed.
-            const before = documents.get(key), saving = before?.saving !== undefined;
+            const before = documents.get(key);
+            // The disk may have lost the file since the last look.
+            if (before && untouched(before)) await check(before);
+            if (late()) return;
+            const saving = before?.saving !== undefined;
             if (before && unsettled(before)) {
                 const text = before.target.path + (saving ? "을(를) 아직 저장하고 있습니다. 저장은 계속하지만 그 뒤에 고친 내용은 버립니다. "
-                    + "저장하지 못하면 저장하던 내용도 되찾을 수 없습니다. 다른 파일을 열까요?" : "의 변경을 버리고 다른 파일을 열까요?");
+                    + "저장하지 못하면 저장하던 내용도 되찾을 수 없습니다. 다른 파일을 열까요?"
+                    : before.outside === null ? " 파일이 디스크에 없습니다. 다른 파일을 열면 여기에 있는 내용도 되찾을 수 없습니다. 이 내용을 남기려면 취소하고 ‘다시 만들기’를 누르세요."
+                        : "의 변경을 버리고 다른 파일을 열까요?");
                 before.asked = true;
-                const sure = await app.confirm({title:"저장하지 않은 변경이 있습니다",text,action:"변경을 버리고 열기",danger:true});
+                const sure = await app.confirm({title:before.outside === null ? "디스크에 없는 파일입니다" : "저장하지 않은 변경이 있습니다",text,
+                    action:before.outside === null ? "내용을 버리고 열기" : "변경을 버리고 열기",danger:true});
                 before.asked = false;
                 if (!sure) return taken();
             }
@@ -183,9 +211,9 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (before) discard(before);
             const element = h("div",{class:"document"});
             buffer.append(element);
-            const made: Document = {target,root:element,revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,
+            const made: Document = {target,root:element,revision:content.revision,mode:content.mode,bom:next.bom,newline:next.newline,saved:next.text,
                 sent:new Set(),turn:0,
-                message:next.mixed ? "줄 끝 문자가 섞인 파일입니다. 기존 줄은 그대로 두고 새 줄만 LF로 저장합니다." : "UTF-8 · " + shortcut("S") + "로 저장",
+                message:next.mixed ? "줄 끝 문자가 섞인 파일입니다. 기존 줄은 그대로 두고 새 줄만 LF로 저장합니다." : "UTF-8" + (hasKeys() ? " · " + shortcut("S") + "로 저장" : ""),
                 editor:module.edit(element,target.path,next.text,() => {
                     made.message = dirty(made) ? "저장하지 않은 변경" : "";
                     if (!dirty(made)) made.refused = undefined;
@@ -196,7 +224,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         } catch (error) {
             if (late()) return;
             taken();
-            app.failed(error,{again:() => open(target)});
+            refuse(target,error);
         } finally {
             if (request === wanted) {
                 opening = undefined;
@@ -235,7 +263,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             }
             const wantedText = encode(d,snapshot);
             d.sent.add(snapshot);
-            const {revision} = await send<Content>("fileWrite",{...address(d.target),text:wantedText,revision:decided ? over : d.revision});
+            const {revision} = await send<Content>("fileWrite",{...address(d.target),text:wantedText,revision:decided ? over : d.revision,...(over === null ? {mode:d.mode} : {})});
             // Believe the disk, not the answer.
             const after = await read(d.target,undefined,send);
             if (after.revision !== revision || after.text !== wantedText) throw new RequestError("changed","");
@@ -258,6 +286,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             const content = await read(d.target,d.revision,send);
             if (over()) return;
             if (d.turn !== turn) return again();
+            d.mode = content.mode;
             const found = [...d.sent].find(text => encode(d,text) === content.text);
             if (content.text === undefined) {
                 // The answer to a save was lost, and nothing was saved.
@@ -310,19 +339,16 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     /** Only while there is still no such file. Otherwise the user has to compare again. */
     async function recreate() { if (current()?.outside === null) await store(null); }
     root.addEventListener("keydown",event => {
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") { event.preventDefault(); void store(); }
+        if ((event.metaKey || event.ctrlKey) && isLetter(event,"s")) { event.preventDefault(); void store(); }
     });
     const off = onOpen(target => void open(target));
     draw();
     return {
         setVisible(next) { visible = next; if (visible) void look(); watch(); },
         setScope(next) {
+            if (!same(scope,next)) refuse();
             scope = next;
-            for (const [key,d] of documents) {
-                if (key === place(scope) || unsettled(d)) continue;
-                discard(d);
-                documents.delete(key);
-            }
+            for (const [key,d] of documents) if (key !== place(scope) && untouched(d)) void leave(key,d);
             draw();
             if (visible) void look();
         },

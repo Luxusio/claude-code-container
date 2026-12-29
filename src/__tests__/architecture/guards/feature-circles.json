@@ -22,6 +22,7 @@
     "account": 1,
     "agent": 1,
     "credentials": 1,
+    "environment": 1,
     "server": 1
   },
   "board": {

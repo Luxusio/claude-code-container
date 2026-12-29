@@ -5,6 +5,8 @@ import { request as send } from "node:http";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fileStamp } from "../../file-identity.js";
+import { turnLog } from "../../failure/adapters/log-file.js";
 import { closingAgent } from "../../closing-agent.js";
 import { Hold, type Fate } from "../application/hold.js";
 import {
@@ -35,6 +37,7 @@ export interface OwnerReplies {
     stop: object;
     forget: object;
     seen: object;
+    hold: {owner:string; port:number};
     complete: TerminalSummary;
 }
 
@@ -44,6 +47,8 @@ export interface OwnerLauncher { command: string; args: string[] }
 const littleGarbage = ["--max-semi-space-size=2","--optimize-for-size"];
 const defaultLauncher = (): OwnerLauncher => ({command:process.execPath,
     args:[...littleGarbage,fileURLToPath(new URL("../composition/owner-process.js",import.meta.url))]});
+/** The owner ends with it if its terminal library cannot be loaded. */
+export const libraryMissing = 3;
 /** Whether an owner of this version loads and can open a terminal. A process of its own tries it and keeps nothing. */
 export const ownerWorks = ({command,args}: OwnerLauncher = defaultLauncher()) => new Promise<boolean>(done => {
     execFile(command,[...args,"check"],{cwd:homedir(),timeout:30000,killSignal:"SIGKILL",windowsHide:true},error => done(!error));
@@ -105,7 +110,7 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
     const directory = options.directory ?? ownerDirectory(), log = join(directory,"owner.log");
     const {command,args} = options.launcher ?? defaultLauncher();
     /** Tells the program of this server from one that an installer put in its place. */
-    const program = () => { try { const {ino,size,mtimeMs} = statSync(args.at(-1)!); return [ino,size,mtimeMs].join("."); } catch { return undefined; } };
+    const program = () => { try { return fileStamp(statSync(args.at(-1)!,{bigint:true})); } catch { return undefined; } };
     const own = program();
     const closed = new AbortController();
     let launching: Promise<OwnerDescriptor> | undefined;
@@ -135,16 +140,18 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
     }
     async function launch() {
         preparePrivateDirectory(directory);
-        let over = true;
+        let over = true, code: number | null = null;
         function run() {
-            const log = openSync(join(directory,"owner.log"),"a",0o600);
+            turnLog(log);
+            const errors = openSync(log,"a",0o600);
             over = false;
+            code = null;
             try {
                 // A new session and no inherited terminal: closing the server's terminal must not reach it.
-                const child = spawn(command,args,{cwd:homedir(),detached:true,stdio:["ignore","ignore",log],windowsHide:true,env:process.env});
-                child.once("error",() => { over = true; }).once("exit",() => { over = true; });
+                const child = spawn(command,args,{cwd:homedir(),detached:true,stdio:["ignore","ignore",errors],windowsHide:true,env:process.env});
+                child.once("error",() => { over = true; }).once("exit",ended => { over = true; code = ended; });
                 child.unref();
-            } finally { closeSync(log); }
+            } finally { closeSync(errors); }
         }
         // If several servers launch at once, the owner's own lock lets one win and the others end.
         // A process that still lives gets time: macOS examines newly installed programs on their first start.
@@ -162,6 +169,7 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
             // An update removes the files of this server, or the Node.js that runs it. The next server finds the new ones.
             if (missing && (isAbsolute(command) && !existsSync(command) || program() === undefined)) throw restartNeeded();
             if (Date.now() > deadline || (missing && started === 3)) throw program() !== own ? restartNeeded()
+                : code === libraryMissing ? new TerminalError("owner-library-missing","The terminal library node-pty cannot be loaded. See " + log,undefined,{file:log})
                 : new TerminalError("owner-not-started","The terminal owner did not start. See " + log,undefined,{file:log});
             if (missing) { preparePrivateDirectory(directory); run(); started++; }
             await new Promise(next => setTimeout(next,40));
@@ -175,7 +183,7 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
             if (!owner && start) owner = await (launching ??= launch().finally(() => { launching = undefined; }));
             if (!owner) throw new TerminalError("owner-absent","No terminal is open.");
             const unknown = () => new TerminalError("bad-request","This terminal owner cannot tell what became of a request.");
-            const newer = method === "opened" || method === "fence", question = method + " " + owner.id;
+            const newer = method === "opened" || method === "fence" || method === "hold", question = method + " " + owner.id;
             if (newer && without.has(question)) throw unknown();
             const wait = (params as {wait?:number}).wait ?? 0;
             try { return await exchange(owner,method,params,wait + 15000,closed.signal) as OwnerReplies[K]; }

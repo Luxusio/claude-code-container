@@ -10,8 +10,8 @@ const module = new URL("./helpers/workspace-commands.ts",import.meta.url);
 
 /** Commands of Git that change nothing, and the private copies of settings. To be killed after them is the same as after the step before. */
 const idle = /^spawnSync git .* (rev-parse|worktree list|config --(list|get|file \S+ --get)\S*|ls-files|status|cat-file|show-ref|for-each-ref|check-ignore|diff\S*|symbolic-ref (-q|--quiet|--short)) ?|ccc-git-view-/;
-/** Processes start much slower on Windows. */
-const share = process.platform === "win32" ? 15 : 5;
+/** Processes start much slower on Windows, and on the Macs that run the tests. */
+const share = process.platform === "linux" ? 5 : 15;
 /** Kills the operation after steps that change something, each time in a place of its own. An ordinary run takes only a share. EVERY_STEP=1 takes all. */
 async function killed(prepare: () => Promise<string>, operation: (place: string) => Operation, check: (place: string) => Promise<void>) {
     const {steps,error} = await killedAfter(0,operation(await prepare()));
@@ -119,5 +119,17 @@ describe("a command that is killed", () => {
             rmSync(join(checkout,"mine.txt"));
             whole(kind,folder);
         });
+    });
+
+    it("lets go of a branch that a failed repair still held for a folder that is gone", async () => {
+        const folder = await broken("one"), ended = await killedAfter(1,{module,operation:"open",args:[folder,"feature"]},/^spawnSync git .*worktree add --no-checkout/);
+        expect(ended.killed).toBe(true);
+        // On a full disk the way back ends here.
+        const [temporary] = strays(folder);
+        rmSync(join(dirname(folder),temporary),{recursive:true});
+        await open(folder,"feature");
+        expect(readFileSync(join(folder + "--feature","mine.txt"),"utf8")).toBe("mine\n");
+        rmSync(join(folder + "--feature","mine.txt"));
+        whole("one",folder);
     });
 });

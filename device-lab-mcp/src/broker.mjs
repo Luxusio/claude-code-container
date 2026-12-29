@@ -1,17 +1,21 @@
+import { sameOpenedFile, statOfOpened, statOfPath } from "@ccc/device-lab/providers/adapters/state/file-identity.mjs";
 import { readBrokerOwnerSecret } from "@ccc/device-lab/providers/state/broker-owner-secret.mjs";
 import { createBrokerSupervision } from "./application/broker-supervision.mjs";
 import { brokerUsers } from "./adapters/broker-users.mjs";
 import { supervisionErrorDetail } from "./domain/broker-supervision.mjs";
 import { isBrokerMacosTartImageCreate, brokerMacosTartCreateRpcTimeoutMs, BROKER_MACOS_TART_CREATE_TIMEOUT_MS } from "@ccc/device-lab/device-lab/domain/lifecycle/macos-vm-lifecycle.js";
 import { fileURLToPath } from "url";
+import { createIosScreenScales, IOS_SCREEN_INFO, iosPlaceInPoints, iosSourceInPixels } from "@ccc/device-lab/providers/domain/ios-screen.mjs";
+import { windowsProgramFolders } from "@ccc/device-lab/program-search.js";
+import { pngSize } from "@ccc/device-lab/providers/adapters/png.mjs";
 import { createWaitBudget } from "@ccc/device-lab/providers/wait-budget.mjs";
 import { AsyncLocalStorage } from "async_hooks";
 import { createHash, createHmac, randomBytes } from "crypto";
 import { spawn, spawnSync } from "child_process";
-import { accessSync, closeSync, constants as fsConstants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, unlinkSync } from "fs";
+import { accessSync, closeSync, constants as fsConstants, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, unlinkSync } from "fs";
 import { Agent as HttpAgent, request as httpRequest } from "http";
-import { homedir } from "os";
 import { delimiter, dirname, join, resolve } from "path";
+import { cccHome } from "@ccc/device-lab/providers/state/ccc-home.mjs";
 import { performance } from "node:perf_hooks";
 import { ownerBasis, ownerId, PACKAGE_ROOT, projectMountPath } from "@ccc/device-lab/providers/context.mjs";
 import { DEVICE_BROKER_PROTOCOL_VERSION, isCompatibleBrokerProtocol } from "@ccc/device-lab/providers/contracts/broker-protocol.mjs";
@@ -136,7 +140,7 @@ const brokerSupervision = createBrokerSupervision({
 
 
 function brokerStateRoot() {
-    return join(homedir(), ".ccc/devices");
+    return join(cccHome(), "devices");
 }
 
 function selectedBrokerEndpoint(options = {}) {
@@ -224,11 +228,9 @@ function createBrokerLogFile(owner) {
         let descriptor = null;
         try {
             descriptor = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
-            const opened = fstatSync(descriptor);
-            const current = lstatSync(path);
-            if (!opened.isFile() || !current.isFile() || current.isSymbolicLink() || opened.nlink !== 1 || current.nlink !== 1
-                || (opened.dev !== 0 && current.dev !== 0 && opened.dev !== current.dev)
-                || (opened.ino !== 0 && current.ino !== 0 && opened.ino !== current.ino)) {
+            const opened = statOfOpened(descriptor);
+            const current = statOfPath(path);
+            if (!sameOpenedFile(opened, current)) {
                 throw new Error("broker-log-file-invalid");
             }
             try { fchmodSync(descriptor, 0o600); } catch { /* best effort on non-POSIX filesystems */ }
@@ -437,10 +439,10 @@ function readBrokerRuntime() {
 export function implicitBrokerProbeOptions(options = {}, behavior = {}) {
     const endpoint = brokerEndpoints.getStore() || selectedBrokerEndpoint(options);
     const allowDefault = behavior?.allowDefault !== false;
-    // Public operation args are later merged with this route. Keep their deadline intact.
-    const probeTimeout = Number.isFinite(options.brokerProbeTimeoutMs)
-        ? { brokerProbeTimeoutMs: normalizeProbeOptions(options).timeoutMs }
-        : { timeoutMs: Number.isFinite(options.timeoutMs) ? normalizeProbeOptions(options).timeoutMs : 1000 };
+    // Operation args are merged with this route, so the time of a look for the broker has a name of its own:
+    // as `timeoutMs` it would become the time of the operation.
+    const asked = Number.isFinite(options.brokerProbeTimeoutMs) || Number.isFinite(options.timeoutMs);
+    const probeTimeout = { brokerProbeTimeoutMs: asked ? normalizeProbeOptions(options).timeoutMs : 1000 };
     const defaultProbe = (autolaunchDefault = true) => {
         const probe = normalizeProbeOptions({ ...options, probe: true });
         return {
@@ -549,7 +551,7 @@ function executableExists(executable) {
             return false;
         }
     }
-    for (const pathEntry of (process.env.PATH || "").split(delimiter).filter(Boolean)) {
+    for (const pathEntry of process.platform === "win32" ? windowsProgramFolders(process.env.PATH || "") : (process.env.PATH || "").split(delimiter).filter(Boolean)) {
         for (const extension of executableExtensions(executable)) {
             try {
                 accessSync(join(pathEntry, `${executable}${extension}`), fsConstants.X_OK);
@@ -596,16 +598,15 @@ export function brokerLogTail(logPath, limit = 1000) {
         if (!brokerLogDirectoryValid()) return "";
         const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
         descriptor = openSync(logPath, fsConstants.O_RDONLY | noFollow);
-        const opened = fstatSync(descriptor);
-        const current = lstatSync(logPath);
-        if (!opened.isFile() || !current.isFile() || current.isSymbolicLink() || opened.nlink !== 1 || current.nlink !== 1
-            || (opened.dev !== 0 && current.dev !== 0 && opened.dev !== current.dev)
-            || (opened.ino !== 0 && current.ino !== 0 && opened.ino !== current.ino)) return "";
-        const length = Math.min(BROKER_LOG_TAIL_READ_LIMIT_BYTES, opened.size);
+        const opened = statOfOpened(descriptor);
+        const current = statOfPath(logPath);
+        if (!sameOpenedFile(opened, current)) return "";
+        const size = Number(opened.size);
+        const length = Math.min(BROKER_LOG_TAIL_READ_LIMIT_BYTES, size);
         const buffer = Buffer.allocUnsafe(length);
         let total = 0;
         while (total < length) {
-            const count = readSync(descriptor, buffer, total, length - total, opened.size - length + total);
+            const count = readSync(descriptor, buffer, total, length - total, size - length + total);
             if (count === 0) break;
             total += count;
         }
@@ -2351,7 +2352,6 @@ export const BROKER_DEVICE_TOOL_PARAM_KEYS = [
     "action",
     "serial",
     "host",
-    "port",
     "pairHost",
     "udid",
     "pairPort",
@@ -2422,10 +2422,9 @@ export const BROKER_DEVICE_TOOL_PARAM_KEYS = [
 function brokerDeviceToolParams(tool, options = {}) {
     return {
         tool,
-        ...Object.fromEntries(BROKER_DEVICE_TOOL_PARAM_KEYS.map((key) => [
-            key,
-            key === "port" && Number.isInteger(options.devicePort) ? options.devicePort : options[key],
-        ])),
+        ...Object.fromEntries(BROKER_DEVICE_TOOL_PARAM_KEYS.map((key) => [key, options[key]])),
+        // `port` is the way to the broker. A port of the device has its own name on this side.
+        port: options.devicePort,
     };
 }
 
@@ -2623,7 +2622,11 @@ export async function observeBrokerInventory(args) {
         devices:Array.isArray(payload?.devices) ? payload.devices : null,payloadReceipt:payload};
 }
 export async function invokeBrokerLifecycle(args) { return brokerObservation(await brokerCommand(args)); }
-export async function ensureMobileSession(args) { return brokerObservation(await brokerAppium({...args,action:'ensure-session'})); }
+export async function ensureMobileSession(args) {
+    const receipt = await brokerAppium({...args,action:'ensure-session'});
+    const session = receipt.result?.appium?.sessionId;
+    return {...brokerObservation(receipt), ...(typeof session === 'string' ? {session} : {})};
+}
 export async function observeMobileSessionStatus(args) { return brokerObservation(await brokerAppium({...args,action:'status'})); }
 
 /** @param {unknown} value */
@@ -2637,8 +2640,27 @@ function decodeClipboardText(value) {
         return Buffer.from(decoded,'utf8').toString('base64').replace(/=+$/, '') === normalized.replace(/=+$/, '') ? decoded : value;
     } catch { return value; }
 }
+const iosScreenScales = createIosScreenScales();
+const PLACE_EFFECTS = new Set(['tap','double-tap','long-press','swipe','drag']);
+/** The scale of the iPhone's screen when the effect names or shows places on it.
+ * @param {import('./ports/device-request.mjs').MobileEffectTarget} args @param {import('./domain/device-request.mjs').MobileEffect} effect */
+async function mobileScreenScale(args, effect) {
+    if (!args.backend.startsWith('ios') || !(PLACE_EFFECTS.has(effect.kind) || effect.kind === 'read-source' && effect.pixels)) return {scale:1};
+    let failed;
+    const read = async frame => {
+        const receipt = await brokerAppium({...args,action:'request',...frame});
+        if (!receipt.ok) { failed = receipt; throw new Error('ios-screen-unread'); }
+        return receipt.result?.response?.body?.value;
+    };
+    try {
+        return {scale: await iosScreenScales(args.mobileSession, {
+            info: () => read({method:'POST',path:'/execute/sync',body:IOS_SCREEN_INFO}),
+            picture: async () => pngSize(await read({method:'GET',path:'/screenshot'})),
+        }, effect.kind === 'read-source')};
+    } catch (error) { return {failed: failed ?? {ok:false,error:'ios-screen-size-unknown',detail:error.message}}; }
+}
 /** Native frames for one admitted effect; sequencing and budgets remain in application.
- * @param {import('./ports/device-request.mjs').DeviceArguments & {backend:string,deviceId:string}} args
+ * @param {import('./ports/device-request.mjs').MobileEffectTarget} args
  * @param {import('./domain/device-request.mjs').MobileEffect} effect
  * @returns {Promise<import('./ports/device-request.mjs').MobileObservation>} */
 export async function executeMobileEffect(args, effect) {
@@ -2646,6 +2668,9 @@ export async function executeMobileEffect(args, effect) {
     const shell = (command,values) => post('/execute/sync',{script:'mobile: shell',args:[{command,args:values}]});
     const keycode = code => post('/appium/device/press_keycode',{keycode:code});
     const android = args.backend.startsWith('android');
+    const screen = await mobileScreenScale(args,effect);
+    if (screen.failed) return {kind:'failed',localBudgetExhausted:isLocalObservationBudgetExhaustion(screen.failed),receipt:screen.failed};
+    if (screen.scale !== 1 && PLACE_EFFECTS.has(effect.kind)) effect = iosPlaceInPoints(effect,screen.scale);
     let frame;
     switch (effect.kind) {
     case 'read-source': frame={method:'GET',path:'/source'}; break;
@@ -2688,6 +2713,7 @@ export async function executeMobileEffect(args, effect) {
     const receipt=await brokerAppium({...args,action:'request',...frame});
     if (!receipt.ok) return {kind:'failed',localBudgetExhausted:isLocalObservationBudgetExhaustion(receipt),receipt};
     const body=receipt.result?.response?.body;
+    if (effect.kind === 'read-source' && screen.scale !== 1 && body) body.value=iosSourceInPixels(body.value,screen.scale);
     const value=body?.value ?? body;
     const screenshot=body?.value ?? body?.screenshot;
     return {kind:'completed',receipt,

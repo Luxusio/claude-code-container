@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pasteableArgument } from "../typed-command.js";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 it.skipIf(process.platform === "win32")("releases the startup lock after a real child-process image pull failure and allows immediate retry", () => {
     const home = mkdtempSync(join(tmpdir(), "ccc-pull-lock-"));
@@ -14,14 +16,14 @@ const args = process.argv.slice(2);
 const command = args.find(value => ['context', '--version', 'info', 'images', 'pull'].includes(value));
 if (command === 'context') console.log(JSON.stringify({Name: 'default', Endpoints: {docker: {Host: 'unix:///fixture/engine.sock'}}}));
 else if (command === '--version') console.log('Docker version 27.0.0');
-else if (command === 'info') console.log(args.includes('{{.OperatingSystem}}') ? 'Fixture Linux' : '[]');
+else if (command === 'info') console.log(JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Fixture Linux', SecurityOptions: [] }));
 else if (command === 'images') process.exit(0);
 else if (command === 'pull') { require('node:fs').appendFileSync(process.env.CCC_TEST_CALLS, 'pull\\n'); process.exit(1); }
 else process.exit(93);
 `, { mode: 0o700 });
     const module = new URL("../docker.ts", import.meta.url).href;
     const imageBuilder = fileURLToPath(new URL("../../scripts/build-distribution-image.mjs", import.meta.url));
-    const buildInstruction = `node '${imageBuilder.replaceAll("'", "'\\''")}' --runtime docker`;
+    const buildInstruction = `node ${pasteableArgument(imageBuilder)} --runtime docker`;
     const script = `
         import { startProjectContainer } from ${JSON.stringify(module)};
         import { existsSync } from 'node:fs';
@@ -40,7 +42,7 @@ else process.exit(93);
         for (let attempt = 0; attempt < 2; attempt++) {
             const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
                 cwd: fileURLToPath(new URL("../../", import.meta.url)),
-                env: { ...process.env, HOME: home, PATH: `${bin}${delimiter}${process.env.PATH}`, CCC_RUNTIME: "docker", CCC_TEST_CALLS: join(home, "calls"), container: "" },
+                env: { ...process.env, ...trialHome(home), PATH: `${bin}${delimiter}${process.env.PATH}`, CCC_RUNTIME: "docker", CCC_TEST_CALLS: join(home, "calls"), container: "" },
                 encoding: "utf8", timeout: 120000,
             });
             expect(child.error).toBeUndefined();

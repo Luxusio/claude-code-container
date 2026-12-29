@@ -140,3 +140,85 @@ it("names what is known about each text if the terminal ends during the check", 
     waiting.report("\x1b[I"); // the input right is not known yet
     waiting.revoke(waiting.mark());
 });
+
+it("sends a pasted file of 200 KB whole and in order, and refuses only what is far larger", async () => {
+    const problem = vi.fn(), sent: string[] = [], text = Array.from({length:13000},(_,i) => i + " 가 😀 const").join("\r");
+    const input = createInput({problem,ask() {},settle:async () => {},image:async () => "",async send(data) { sent.push(data); return {}; }});
+    input.claimed(1);
+    input.push(text);
+    await vi.waitFor(() => expect(input.busy()).toBe(false));
+    expect(text.length).toBeGreaterThan(200_000);
+    expect(sent.join("") === text).toBe(true);
+    expect(sent.every(part => part.length <= 16384 && !/^[\uDC00-\uDFFF]/.test(part))).toBe(true);
+    expect(problem).not.toHaveBeenCalled();
+    input.push("a".repeat(3_000_000));
+    expect(problem).toHaveBeenCalledWith("too-large");
+});
+
+it("sends nothing that was typed behind a picture that cannot be sent, and says so", async () => {
+    for (const [image,said] of [[new Blob(["x"]),["image",expect.any(Error),true]],[Promise.resolve(undefined),["undelivered"]]] as const) {
+        const problem = vi.fn(), sent: string[] = [];
+        const input = createInput({problem,ask() {},settle:async () => {},image:async () => { throw new Error("full"); },async send(data) { sent.push(data); return {}; }});
+        input.claimed(1);
+        input.push("rm -r "); input.push(image); input.push("\r"); input.report("\x1b[O");
+        await vi.waitFor(() => expect(input.busy()).toBe(false));
+        expect(sent).toEqual(["rm -r ","\x1b[O"]);
+        expect(problem.mock.calls).toEqual([said]);
+    }
+});
+it("keeps the place of a picture that the browser is still asked for", async () => {
+    const problem = vi.fn(), sent: string[] = [];
+    let give!: (images: Blob[]) => void;
+    const input = createInput({problem,ask() {},settle:async () => {},image:async () => "/a.png ",async send(data) { sent.push(data); return {}; }});
+    input.claimed(1);
+    input.push("cat "); input.push(new Promise<Blob[]>(done => { give = done; })); input.push("\r");
+    await new Promise(done => setTimeout(done));
+    expect(sent).toEqual(["cat "]);
+    give([new Blob(["x"])]);
+    await vi.waitFor(() => expect(sent).toEqual(["cat ","/a.png ","\r"]));
+    expect(problem).not.toHaveBeenCalled();
+});
+
+const far = (n: number) => "\x1b[M@" + String.fromCharCode(0xa0 + n) + "!";
+it("sends the reports of a mouse together that wait for the same answer, as bytes and apart from text", async () => {
+    const sent: [string,boolean?][] = [], answers: (() => void)[] = [];
+    const input = createInput({problem:vi.fn(),ask() {},settle:async () => {},image:async () => "",
+        send:(data,_lease,_sequence,bytes) => { sent.push(bytes ? [data,true] : [data]); return new Promise(done => { answers.push(() => done({})); }); }});
+    input.claimed(1);
+    input.report(far(0),true);
+    for (let i = 1; i <= 50; i++) input.report(far(i % 60),true);
+    input.push("한");
+    while (input.busy()) { answers.shift()?.(); await Promise.resolve(); }
+    expect(sent).toEqual([[far(0),true],[Array.from({length:50},(_,i) => far(i + 1)).join(""),true],["한"]]);
+});
+it("loses only the report of the mouse that an owner of an earlier version refuses, and asks it once", async () => {
+    const problem = vi.fn(), ask = vi.fn(), written: string[] = [];
+    let seen = 0, asked = 0, answer = () => {};
+    const input = createInput({problem,ask,settle:async () => {},image:async () => "",async send(data,_lease,sequence,bytes) {
+        await new Promise<void>(done => { answer = done; });
+        if (bytes) { asked++; throw Object.assign(new Error(),{code:"bad-request"}); }
+        if (sequence !== seen + 1) throw Object.assign(new Error(),{code:"input-order"});
+        seen = sequence; written.push(data);
+        return {};
+    }});
+    const all = async () => { while (input.busy()) { answer(); await Promise.resolve(); } };
+    input.claimed(1);
+    input.push("a"); input.push(far(1),true); input.push("b"); input.report(far(2),true); input.push("c");
+    await all();
+    input.push(far(3),true); input.push("d");
+    await all();
+    expect([written.join(""),asked,problem.mock.calls,ask.mock.calls]).toEqual(["abcd",1,[],[]]);
+});
+it("counts anew after a claim that came while a report was being refused", async () => {
+    const sequences: number[] = [];
+    let refuse = () => {};
+    const input = createInput({problem:vi.fn(),ask() {},settle:async () => {},image:async () => "",send(_data,_lease,sequence,bytes) {
+        if (!bytes) { sequences.push(sequence); return Promise.resolve({}); }
+        return new Promise((_done,no) => { refuse = () => no(Object.assign(new Error(),{code:"bad-request"})); });
+    }});
+    input.claimed(1);
+    input.push(far(1),true); input.push("a");
+    input.claimed(2);
+    refuse();
+    await vi.waitFor(() => expect(sequences).toEqual([1]));
+});

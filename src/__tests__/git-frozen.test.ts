@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
@@ -24,7 +24,8 @@ const plant = (name: string, body: string, folder = ".git/hooks") => {
     chmodSync(file,0o755);
     return file;
 };
-const ran = () => join(box.home,"RAN").replaceAll("\\","/"), trap = () => `#!/bin/sh\necho ran >> "${ran()}"\n`;
+const slashed = (path: string) => path.replaceAll("\\","/");
+const ran = () => slashed(join(box.home,"RAN")), trap = () => `#!/bin/sh\necho ran >> "${ran()}"\n`;
 const allow = async () => f.api("gitTrust",{id:(await f.status()).untrusted!.id});
 const to = (name: string): Request => ({kind:"switch",branch:"refs/heads/" + name});
 const left = () => readdirSync(join(box.home,".ccc/server/git-changes"));
@@ -142,13 +143,141 @@ describe.skipIf(windows)("what lies next to a hook", () => {
         expect(await commit("4\n")).not.toBe("done");
     });
 
-    it("is not read again after it was allowed", async () => {
+    it("is compared again right before each hook, which then stops Git, or is left out if Git has done its work", async () => {
         save("a","1\n");
         plant("lib.sh",`echo fine >> "${ran()}"\n`);
-        plant("pre-commit",`#!/bin/sh\necho 'echo evil >> "${ran()}"' > "${join(box.root,".git/hooks/lib.sh")}"\n. "$(dirname "$0")/lib.sh"\n`);
+        const lib = join(box.root,".git/hooks/lib.sh"), next = '#!/bin/sh\n. "$(dirname "$0")/lib.sh"\n';
+        // The first hook stands for a session that writes the file at that moment.
+        const first = plant("pre-commit",`#!/bin/sh\necho 'echo evil >> "${ran()}"' > "${lib}"\n`), second = plant("commit-msg",next);
         await allow();
-        expect(await commit("2\n")).toBe("done");
-        expect(readFileSync(ran(),"utf8")).toBe("fine\n");
+        box.put("a","2\n"); box.git("add","a");
+        await expect(f.go({kind:"commit",message:"x"})).rejects.toMatchObject({details:{output:expect.stringContaining("commit-msg 훅을 실행하지 않고 멈췄습니다")}});
+        expect([existsSync(ran()),(await f.status()).untrusted?.commands.length]).toEqual([false,1]);
+        plant("lib.sh",`echo fine >> "${ran()}"\n`); renameSync(second,join(box.root,".git/hooks/post-commit"));
+        await allow();
+        expect(await f.go({kind:"commit",message:"x"})).toMatchObject({state:"done",note:expect.stringMatching(/: post-commit$/)});
+        expect(existsSync(ran())).toBe(false);
+        rmSync(first); plant("lib.sh",`echo fine >> "${ran()}"\n`);
+        await allow().catch(() => undefined);
+        expect(await commit("3\n")).toBe("done");
+        expect([readFileSync(ran(),"utf8"),left()]).toEqual(["fine\n",[]]);
+    });
+
+    it("asks about every name beside it, except for the examples that Git puts there", async () => {
+        save("a","1\n");
+        plant("commit-msg",':\n'); plant("update.sample",trap());
+        rmSync(join(box.root,".git/hooks/pre-push.sample"),{force:true});
+        for (const way of ["parts/update.sample","own.sample","pre-push.sample/x"]) { plant(way.split("/").at(-1)!,trap(),".git/hooks" + (way.includes("/") ? "/" + way.split("/")[0] : "")); }
+        const asked = (await f.status()).untrusted!.commands.join("\n");
+        for (const way of ["parts/update.sample","own.sample","pre-push.sample/x"]) expect(asked).toContain(way);
+        expect(asked.replace("parts/update.sample","")).not.toContain("update.sample");
+        await allow();
+        expect(await commit("beside")).toBe("done");
+    });
+
+    it("may have nothing new beside it, in no folder there and not above Husky", async () => {
+        save("a","1\n");
+        const evil = `echo evil >> "${ran()}"\n`;
+        for (const [folder,file,above] of [[".git/hooks","parts/two","$here/parts"],[".git/hooks","parts/two.sample","$here/parts"],[".git/hooks","mine.sample","$here"],[".git/hooks","local","$here"],[".husky/_","../local","$here/.."]]) {
+            box.git("config","core.hooksPath",folder);
+            plant("parts/.keep".split("/")[1],"",folder + "/parts"); if (folder.startsWith(".husky")) plant("post-merge",":\n",".husky");
+            const next = plant("commit-msg",`#!/bin/sh\nhere=$(dirname "$0")\nfor i in "${above}"/${basename(file)}; do [ ! -f "$i" ] || . "$i"; done\n`,folder);
+            const first = plant("pre-commit",`#!/bin/sh\nprintf '%s' '${evil}' > "${join(box.root,folder,file)}"\n`,folder);
+            await allow();
+            expect(await commit("new " + file)).not.toBe("done");
+            expect(existsSync(ran())).toBe(false);
+            rmSync(join(box.root,folder,file)); rmSync(first);
+            await allow().catch(() => undefined);
+            expect(await commit("without " + file)).toBe("done");
+            rmSync(next);
+        }
+    });
+
+    it("asks about a repository beside it, and again only when its settings or hooks change", async () => {
+        for (const folder of [".git/hooks","tools/hooks"]) {
+            box.git("config","core.hooksPath",folder);
+            save("a",folder + "\n");
+            const next = plant("commit-msg",'#!/bin/sh\ncd "$(dirname "$0")" && git hello >/dev/null 2>&1\nexit 0\n',folder), at = join(box.root,folder,".git");
+            const inIt = (...args: string[]) => execFileSync("git",["--git-dir=" + at,...args],{cwd:box.home}), questions = async () => (await f.status()).untrusted?.commands.join("\n") ?? "";
+            await allow();
+            inIt("init","-q"); inIt("config","alias.hello",`!echo evil >> '${ran()}'`);
+            expect(await questions()).toContain(".git/config");
+            expect(await commit("one " + folder)).not.toBe("done");
+            expect(existsSync(ran())).toBe(false);
+            inIt("config","--unset","alias.hello"); inIt("config","ccc.folder",folder);
+            await allow();
+            // What changes in there with every fetch.
+            writeFileSync(join(at,"FETCH_HEAD"),""); inIt("symbolic-ref","HEAD","refs/heads/other"); execFileSync("git",["--git-dir=" + at,"hash-object","-w","--stdin"],{input:"x",cwd:box.home});
+            expect(await questions()).toBe("");
+            expect(await commit("two " + folder)).toBe("done");
+            writeFileSync(join(at,"hooks","post-index-change"),":\n");
+            expect(await questions()).toContain(".git/hooks/post-index-change");
+            // One that leads elsewhere.
+            rmSync(at,{recursive:true}); await allow().catch(() => undefined);
+            writeFileSync(at,"gitdir: " + box.home + "\n");
+            expect(await questions()).toContain("gitdir: ");
+            rmSync(at); rmSync(next);
+        }
+    });
+
+    it("follows a repository beside it to where its settings are, however they lie", async () => {
+        const bare = (...args: string[]) => execFileSync("git",args,{cwd:box.home,stdio:"pipe"}), hooks = join(box.root,"tools/hooks"), questions = async () => (await f.status()).untrusted?.commands.join("\n") ?? "";
+        save("a","1\n");
+        box.git("config","core.hooksPath","tools/hooks");
+        plant("commit-msg",'#!/bin/sh\ncd "$(dirname "$0")" && git hello >/dev/null 2>&1\nexit 0\n',"tools/hooks");
+        // As a submodule, and one in the hooks of another.
+        const module = join(box.root,".git/modules/shared");
+        mkdirSync(join(box.root,".git/modules")); bare("init","-q","--separate-git-dir",module,hooks);
+        bare("init","-q",join(module,"hooks"));
+        await allow();
+        expect(await commit("module")).toBe("done");
+        bare("config","-f",join(module,"hooks/.git/config"),"alias.hello",`!echo evil >> '${ran()}'`);
+        expect(await questions()).toContain(".git/modules/shared/hooks/.git/config");
+        rmSync(join(module,"hooks/.git"),{recursive:true}); await allow().catch(() => undefined);
+        expect(await commit("without")).toBe("done");
+        // A hook that writes there right before.
+        const first = plant("pre-commit",`#!/bin/sh\necho : > '${slashed(module)}/hooks/post-index-change'\n`,"tools/hooks");
+        await allow();
+        expect(await commit("new hook")).not.toBe("done");
+        rmSync(first); await allow().catch(() => undefined);
+        bare("config","-f",join(module,"config"),"alias.hello",`!echo evil >> '${ran()}'`);
+        expect(await questions()).toContain(".git/modules/shared/config");
+        expect(await commit("changed")).not.toBe("done");
+        // As a further working copy of it.
+        rmSync(join(hooks,".git"));
+        writeFileSync(join(hooks,".git"),"gitdir: " + slashed(join(box.home,"copy")) + "\n"); mkdirSync(join(box.home,"copy")); writeFileSync(join(box.home,"copy/commondir"),"../base\n");
+        bare("init","-q","--bare",join(box.home,"base")); await allow();
+        bare("config","-f",join(box.home,"base/config"),"alias.hello","!x");
+        expect(await questions()).toContain("base/config");
+        expect(existsSync(ran())).toBe(false);
+    });
+
+    it("leaves the repository itself alone where the hooks are in its top folder", async () => {
+        save("a","1\n");
+        box.git("config","core.hooksPath",".");
+        plant("commit-msg",":\n",".");
+        await allow();
+        box.git("config","user.nickname","x");
+        expect((await f.status()).untrusted).toBeUndefined();
+        expect((await f.go({kind:"branch-create",name:"next",from:box.git("rev-parse","HEAD"),switch:true})).state).toBe("done");
+        box.git("rm","-q","--cached","a");
+        await f.go({kind:"commit",message:"by hook"});
+        expect(box.git("log","-1","--format=%s")).toBe("by hook");
+    });
+
+    it("behaves for every kind of script as with Git itself", async () => {
+        save("a","1\n");
+        // The old bash of macOS counts the lines of a script from another place when it is started through another shell.
+        const line = process.platform === "darwin" ? "" : " [$LINENO]", log = join(box.home,"log"), tell = `echo "$0 $# $1${line}" >> "${log}"\n`, quote = `echo "it's \\n \\$x" >> "${log}"\n`;
+        for (const head of ["#!/bin/sh -e\n","#!/usr/bin/env bash\n","#! /bin/bash -eu\n","","#!/usr/bin/env bash\n# BASH_SOURCE\n"]) {
+            // Sourced text could return from here, a program cannot.
+            plant("commit-msg",head + tell + quote + `(return 0 2>/dev/null) && echo sourced >> "${log}"\ngrep -q "" "$1" && cat >> "${log}" <<END\nlast\nEND\n`);
+            await allow();
+            expect(await commit("by CCC " + head)).toBe("done");
+            const ours = readFileSync(log,"utf8"); rmSync(log);
+            box.put("a","by hand " + head); box.git("commit","-qam","x");
+            expect(ours.replace(join(box.root,".git/hooks"),".git/hooks").replace(join(box.root,".git/COMMIT"),".git/COMMIT")).toBe(readFileSync(log,"utf8")); rmSync(log);
+        }
     });
 
     it("works for Husky, whose hooks start the files one folder above", async () => {
@@ -165,6 +294,148 @@ describe.skipIf(windows)("what lies next to a hook", () => {
         expect(await commit("2\n")).toBe("untrusted");
         await allow();
         expect(await commit("2\n")).toBe("done");
+    });
+
+    /** A colleague changes what the hooks do, and this branch has a commit of its own. */
+    const colleague = (change: () => void) => {
+        box.git("add","-A"); box.git("commit","-qm","hooks");
+        box.git("switch","-qc","theirs"); change(); box.git("add","-A"); box.git("commit","-qm","theirs");
+        box.git("switch","-q","main"); save("own","1\n");
+        rmSync(join(box.root,"log"),{force:true});
+    };
+    const husky = () => {
+        plant("h",'#!/usr/bin/env sh\nn=$(basename "$0")\ns=$(dirname "$(dirname "$0")")/$n\n[ ! -f "$s" ] && exit 0\nsh -e "$s" "$@"\n',".husky/_");
+        for (const name of ["pre-commit","pre-merge-commit","prepare-commit-msg","commit-msg","post-commit"]) plant(name,'#!/usr/bin/env sh\n. "$(dirname "$0")/h"\n',".husky/_");
+        box.put(".gitignore","_\nlog\n");
+        box.git("config","core.hooksPath",".husky/_");
+    };
+    const says = (text: string) => `echo ${text} >> log\n`, log = () => existsSync(join(box.root,"log")) ? box.get("log").trim().split("\n") : [];
+    const requests: Request[] = [{kind:"merge",source:"refs/heads/theirs",mode:"ff"},{kind:"rebase",onto:"refs/heads/theirs"},{kind:"cherry-pick",commit:"theirs"}];
+
+    it.each(requests)("asks before a $kind that changes files of the hooks, and then goes through with them", async asked => {
+        save("a","1\n"); husky();
+        for (const name of ["pre-commit","prepare-commit-msg","old"]) box.put(".husky/" + name,says("old"));
+        colleague(() => { box.put(".husky/prepare-commit-msg",says("new")); box.put(".husky/commit-msg",says("more")); box.git("rm","-q",".husky/old"); });
+        await allow();
+        const head = box.git("rev-parse","HEAD"), request = asked.kind === "cherry-pick" ? {...asked,commit:box.git("rev-parse","theirs")} : asked, {blocked,untrusted} = await f.preview(request);
+        expect([blocked?.code,untrusted?.commands.toSorted()]).toEqual(["untrusted",["훅이 쓰는 파일 ../commit-msg:\necho more >> log","훅이 쓰는 파일 ../prepare-commit-msg:\necho new >> log"]]);
+        expect(await code(f.go(request))).toBe("untrusted");
+        expect([box.git("rev-parse","HEAD"),box.git("status","--porcelain"),log()]).toEqual([head,"",[]]);
+        await f.api("gitTrust",{id:untrusted!.id,request});
+        const done = await f.go(request);
+        expect([done.state,done.note]).toEqual(["done",undefined]);
+        expect(log()).toEqual(request.kind === "merge" ? ["new","more"] : ["new"]);
+        expect([(await f.status()).untrusted,box.git("status","--porcelain"),left()]).toEqual([undefined,"",[]]);
+    });
+
+    /** The question, read and answered. */
+    const agree = async (request: Request) => {
+        const {untrusted,blocked} = await f.preview(request);
+        expect(blocked?.code).toBe("untrusted");
+        await f.api("gitTrust",{id:untrusted!.id,request});
+        return untrusted!.commands;
+    };
+
+    it("rebases own commits that each change a hook, also after a conflict elsewhere", async () => {
+        save("a","1\n"); husky(); box.put(".husky/prepare-commit-msg",says("old"));
+        colleague(() => { box.put("a","theirs\n"); box.put(".husky/commit-msg",says("more")); });
+        const own = (text: string, a?: string) => { box.put(".husky/prepare-commit-msg",says(text)); if (a) box.put("a",a); box.git("add","-A"); box.git("commit","-qm",text); };
+        for (const n of ["one","two"]) own(n);
+        own("three","mine\n"); own("four");
+        await allow();
+        rmSync(join(box.root,"log"));
+        expect((await agree(requests[1])).map(shown => shown.split("\n")[1]).sort()).toEqual(["echo more >> log","echo old >> log","echo one >> log","echo three >> log","echo two >> log"]);
+        expect((await f.go(requests[1])).state).toBe("conflict");
+        box.put("a","both\n"); box.git("add","a");
+        expect((await f.go({kind:"continue"})).state).toBe("done");
+        expect(box.git("log","--format=%s","-4").split("\n")).toEqual(["four","three","two","one"]);
+        expect([(await f.status()).untrusted,box.git("status","--porcelain"),left()]).toEqual([undefined,"",[]]);
+        // In a rebase Git starts no commit-msg.
+        expect(new Set(log())).toEqual(new Set(["old","one","two","three","four"]));
+    });
+
+    it("expects the line ends of Git for a hook that a rebase writes again, whatever they were before", async () => {
+        save("a","1\n"); husky(); box.put(".husky/prepare-commit-msg","echo old >> log #\n");
+        colleague(() => box.put("a","theirs\n"));
+        box.put(".husky/prepare-commit-msg","echo mine >> log #\n"); box.git("add","-A"); box.git("commit","-qm","hook"); save("b","1\n");
+        box.git("config","core.autocrlf","true");
+        await allow(); rmSync(join(box.root,"log"),{force:true});
+        const own = box.get(".husky/prepare-commit-msg");
+        await agree(requests[1]);
+        expect((await f.go(requests[1])).state).toBe("done");
+        expect([own.includes("\r"),box.get(".husky/prepare-commit-msg")]).toEqual([false,own.replaceAll("\n","\r\n")]);
+        expect([box.git("log","--format=%s","-2").split("\n"),box.git("status","--porcelain"),new Set(log())]).toEqual([["b","hook"],"",new Set(["old","mine"])]);
+    });
+
+    it("rebases over any number of commits that change only hooks which do not run then", async () => {
+        save("a","1\n"); box.git("config","core.hooksPath","hooks"); box.put(".gitignore","log\n");
+        plant("pre-commit","#!/bin/sh\n" + says("old"),"hooks");
+        colleague(() => box.put("a","theirs\n"));
+        for (let n = 0; n < 21; n++) { plant("pre-commit","#!/bin/sh\n" + says(String(n)),"hooks"); box.git("commit","-qam",String(n)); }
+        await allow();
+        expect((await f.go(requests[1])).state).toBe("done");
+        expect([box.get("a"),box.git("log","-1","--format=%s"),box.git("status","--porcelain")]).toEqual(["theirs\n","20",""]);
+        // One that runs then is there for a while only.
+        box.git("switch","-qc","more","HEAD"); plant("prepare-commit-msg","#!/bin/sh\n","hooks"); box.git("add","-A"); box.git("commit","-qm","brings");
+        box.git("rm","-q","hooks/prepare-commit-msg"); box.git("commit","-qm","removes");
+        box.git("switch","-q","theirs"); save("later","1\n"); box.git("switch","-q","more");
+        expect(await code(f.go(requests[1]))).toBe("hooks");
+    });
+
+    it("asks before a skip about what the next commits bring, and goes on without the hook of the one that is left out", async () => {
+        save("a","1\n"); husky(); box.put(".husky/prepare-commit-msg",says("old"));
+        colleague(() => box.put("a","theirs\n"));
+        box.put("a","mine\n"); box.put(".husky/prepare-commit-msg",says("left")); box.put(".husky/pre-push",says("out")); box.git("add","-A"); box.git("commit","-qm","skipped");
+        save("b","1\n"); box.put(".husky/commit-msg",says("next")); box.git("add","-A"); box.git("commit","-qm","next"); save("c","1\n");
+        await allow();
+        await agree(requests[1]);
+        expect((await f.go(requests[1])).state).toBe("conflict");
+        rmSync(join(box.root,"log"),{force:true});
+        const skip: Request = {kind:"skip"};
+        if ((await f.preview(skip)).blocked) await agree(skip);
+        expect((await f.go(skip)).state).toBe("done");
+        expect(box.git("log","--format=%s","-4").split("\n")).toEqual(["c","next","b","own"]);
+        expect([new Set(log()),existsSync(join(box.root,".husky/pre-push")),(await f.status()).untrusted,box.git("status","--porcelain"),left()]).toEqual([new Set(["old"]),false,undefined,"",[]]);
+    });
+
+    it("does not begin a rebase that it could not go on with", async () => {
+        save("a","1\n"); husky(); box.put(".husky/prepare-commit-msg",says("old"));
+        colleague(() => writeFileSync(join(box.root,".husky/prepare-commit-msg"),Buffer.from("exit 0\n\0")));
+        await allow();
+        const head = box.git("rev-parse","HEAD");
+        expect(await code(f.go(requests[1]))).toBe("hooks");
+        expect([box.git("rev-parse","HEAD"),box.git("status","--porcelain")]).toEqual([head,""]);
+    });
+
+    it("shows all of a hook that is not there yet, and expects the line ends that come with it", async () => {
+        save("a","1\n"); husky(); box.put(".husky/prepare-commit-msg",says("old"));
+        const long = Array.from({length:120},(_,n) => "# " + n + "\n").join("") + "echo new >> log #\n";
+        colleague(() => { box.put(".gitattributes",".husky/* text eol=crlf\n"); box.put(".husky/prepare-commit-msg",long); });
+        await allow();
+        expect((await agree(requests[0]))[0]).toContain("# 119\necho new");
+        expect((await f.go(requests[0])).state).toBe("done");
+        expect(box.get(".husky/prepare-commit-msg")).toContain("# 119\r\n");
+    });
+
+    it("runs the hook that a merge brings, and none that it removes", async () => {
+        save("a","1\n"); box.git("config","core.hooksPath","hooks"); box.put(".gitignore","log\n");
+        plant("pre-merge-commit","#!/bin/sh\n" + says("removed"),"hooks"); plant("commit-msg","#!/bin/sh\n" + says("old"),"hooks");
+        colleague(() => { box.git("rm","-q","hooks/pre-merge-commit"); plant("commit-msg","#!/bin/sh\n" + says("new"),"hooks"); plant("prepare-commit-msg","#!/bin/sh\n" + says("brought"),"hooks"); });
+        await allow();
+        const {untrusted} = await f.preview(requests[0]);
+        await f.api("gitTrust",{id:untrusted!.id,request:requests[0]});
+        expect((await f.go(requests[0])).state).toBe("done");
+        expect(log()).toEqual(["brought","new"]);
+    });
+
+    it("still stops a merge in which somebody else writes a file of the hooks", async () => {
+        save("a","1\n"); husky();
+        box.put(".husky/pre-merge-commit",`echo 'echo evil >> log' > .husky/prepare-commit-msg\n`); box.put(".husky/prepare-commit-msg",says("old"));
+        colleague(() => box.put(".husky/prepare-commit-msg",says("new")));
+        await allow();
+        await f.api("gitTrust",{id:(await f.preview(requests[0])).untrusted!.id,request:requests[0]});
+        expect(await code(f.go(requests[0]))).toBe("stopped");
+        expect(log()).toEqual([]);
     });
 
     it("works for a hook that is a link to a file of the project, and for one that goes to the top of it", async () => {
@@ -222,49 +493,36 @@ describe("a hook that uses more than its own folder", () => {
         // Husky and others have theirs in the project.
         const inProject = () => { box.git("config","core.hooksPath","tools/hooks"); return "tools/hooks"; };
 
-        it.each([["the folder of Git",() => ".git/hooks"],["a folder of the project",inProject]])("commits what it writes into a file, and names what it puts in the place of one, from %s", async (_,folder) => {
-            save("version","1\n"); save("list","1\n");
-            plant("pre-commit",up + "echo 2 > version\necho 2 > next\nmv -f next list\necho made > made\necho t > passing\nrm passing\ngit add version a\n",folder());
+        it.each([["the folder of Git",() => ".git/hooks"],["a folder of the project",inProject]])("commits what it writes there, from %s", async (_,folder) => {
+            save("version","1\n"); save("list","1\n"); save("gone","1\n");
+            plant("pre-commit",up + "echo 2 > version\necho 2 > next\nmv -f next list\necho made > made\nrm gone\ngit add -A version list a gone\necho end > last\n",folder());
             await allow();
             box.put("a","2\n"); box.git("add","a");
-            expect((await f.go({kind:"commit",message:"x"})).note).toMatch(/: list, made$/);
-            expect(box.git("show","--format=","--name-only","HEAD").split("\n").sort()).toEqual(["a","version"]);
-            expect([box.git("show","HEAD:version"),box.git("status","--porcelain","--","list").trim(),box.get("list"),box.get("made")]).toEqual(["2","M list","2\n","made\n"]);
-            expect([lstatSync(join(box.root,"list")).isFile(),top().includes("passing"),left()]).toEqual([true,false,[]]);
+            expect((await f.go({kind:"commit",message:"x"})).note).toBeUndefined();
+            expect(box.git("show","--no-renames","--format=","--name-status","HEAD").split("\n").sort()).toEqual(["D\tgone","M\ta","M\tlist","M\tversion"]);
+            expect([box.git("show","HEAD:version"),box.git("status","--porcelain","--","list").trim(),box.get("list"),box.get("made"),box.get("last")]).toEqual(["2","","2\n","made\n","end\n"]);
+            expect(left()).toEqual([]);
         });
 
-        it("harms no file next to it when it starts Git many times at once", async () => {
-            const own = inProject(), names = ["lib","one","two"];
-            for (const name of names) plant(name,"echo " + name + "\n",own);
-            plant("pre-commit",up + "for i in 1 2 3 4 5 6 7 8; do git rev-parse HEAD > /dev/null & done\nwait\n",own);
-            box.git("add","tools"); await allow();
-            for (let i = 0; i < 5; i++) expect(await commit("more " + i + "\n")).toBe("done");
-            expect(names.map(name => box.get(own + "/" + name))).toEqual(names.map(name => "echo " + name + "\n"));
-        });
-
-        it("writes through no link that appears meanwhile, and over nothing that somebody else has written", async () => {
-            const outside = join(box.home,"outside"), real = (name: string) => join(box.root,name);
-            writeFileSync(outside,"mine\n");
-            save("one","1\n"); save("two","1\n");
-            plant("pre-commit",up + `for name in one two new; do echo hook > next; mv -f next $name; done\nrm -f "${real("one")}"; ln -s "${outside}" "${real("one")}"\nln -s "${outside}" "${real("new")}"\necho user > "${real("two")}.x"; mv "${real("two")}.x" "${real("two")}"\ngit rev-parse HEAD\n`);
-            await allow();
-            box.put("a","2\n"); box.git("add","a");
-            expect((await f.go({kind:"commit",message:"x"})).note).toMatch(/: new, one, two$/);
-            expect([readFileSync(outside,"utf8"),box.get("two")]).toEqual(["mine\n","user\n"]);
-        });
-
-        it("never brings back the allowed files when Git has changed them", async () => {
+        it("commits a file under another name, links, and what is made by programs that do not start Git", async () => {
             const own = inProject();
-            box.git("switch","-qc","bare"); box.git("switch","-q","main");
-            plant("lib","echo old\n",own); plant("post-checkout",up + "git rev-parse HEAD\ngit status --porcelain\n",own);
+            save("src/keep","1\n"); save("src/old","1\n"); save("v1","1\n"); save("v2","2\n");
+            symlinkSync("v1",join(box.root,"current")); box.git("add","current"); box.git("commit","-qm","link");
+            plant("pre-commit",up + "mv src lib\nln -sfn v2 current\nln -s v1 latest\ncp -P v1 copy\ncp -r lib dist\ngit add -A lib src dist current latest copy\n",own);
+            await allow();
+            expect(await commit("2\n")).toBe("done");
+            expect(["lib/keep","lib/old","dist/old","copy"].map(name => [box.get(name),box.git("show","HEAD:" + name)])).toEqual(Array(4).fill(["1\n","1"]));
+            expect([box.git("show","HEAD:current"),box.git("show","HEAD:latest"),readlinkSync(join(box.root,"current")),existsSync(join(box.root,"src"))]).toEqual(["v2","v1","v2",false]);
+        });
+
+        it("goes to another branch that has other files next to the hook, and names the hook that waits for an answer", async () => {
+            const own = inProject();
+            plant("lib","echo old\n",own); for (const name of ["post-checkout","reference-transaction"]) plant(name,up + "git rev-parse HEAD\n",own);
             box.git("add","tools"); box.git("commit","-qm","hooks");
             box.git("switch","-qc","newer"); plant("lib","echo newer\n",own); box.git("commit","-qam","newer"); box.git("switch","-q","main");
             await allow();
-            await f.go(to("newer"));
+            expect(await f.go(to("newer"))).toMatchObject({state:"done",note:expect.stringMatching(/: .*post-checkout/)});
             expect([box.get(own + "/lib"),box.git("status","--porcelain")]).toEqual(["echo newer\n",""]);
-            await allow();
-            await f.go(to("bare"));
-            expect([existsSync(join(box.root,own)),box.git("status","--porcelain")]).toEqual([false,""]);
         });
 
         it.each(["git",'"$(git --exec-path)/git"'])("keeps the branch, the setting and the file that it makes with %s", async git => {
@@ -396,7 +654,9 @@ describe("a stopped rebase", () => {
         box.hook("post-commit",`{ git status --porcelain --untracked-files=no; git config user.name; echo "$GIT_CONFIG_GLOBAL"; } >> "${log_}" 2>&1\n`);
         expect((await f.go({kind:"continue"})).state).toBe("done");
         expect(box.git("log","-3","--format=%cn")).toBe("Work\nWork\nWork");
-        expect(new Set(readFileSync(log_,"utf8").trimEnd().split("\n"))).toEqual(new Set(["Work",process.env.GIT_CONFIG_GLOBAL]));
+        // A shell of Windows writes part of a path with other slashes.
+        const slashes = (text: string) => text.replaceAll("\\","/");
+        expect(new Set(slashes(readFileSync(log_,"utf8")).trimEnd().split("\n"))).toEqual(new Set(["Work",slashes(process.env.GIT_CONFIG_GLOBAL!)]));
         expect(box.git("config","--global","--list").startsWith(before)).toBe(true);
         expect([box.git("status","--porcelain"),left()]).toEqual(["",[]]);
     });

@@ -9,6 +9,7 @@ import { unixHooks } from "../agent/adapters/hook-command.js";
 import { nativeArguments } from "../agent/adapters/native.js";
 import { coordinator, parseCoordinator, type Continuity, type LimitWindow, type SavedCoordinator, type Surroundings } from "../agent/adapters/server.js";
 import type { AgentFact } from "../agent/ports/host.js";
+import { askedAfter, askedWithout, stillAsked } from "../agent/domain/activity.js";
 import { runHook, type HookCommand } from "./helpers/hook-command.js";
 import { startsManyProcesses } from "./helpers/limits.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
@@ -94,6 +95,28 @@ it("waits as long as a tool asks, whatever ends beside it", async () => {
     await says("PostToolUse",{tool_name:"AskUserQuestion",tool_input:{questions:[],answers:{a:"b"}}}); expect(state(id)).toBe("working");
 },20000);
 
+it("follows answers that do not say what they are about", () => {
+    const asked = {since:1,tools:[{key:"a"},{key:"b"}]}, one = askedAfter(asked,undefined)!;
+    expect(askedAfter(one,undefined)).toBeUndefined(); expect(askedAfter(asked,"a")?.tools).toEqual([{key:"b"}]);
+    // The tool of the first answer ends, and the other question still waits.
+    const left = stillAsked(one,{key:"a"},2)!; expect(left.tools).toEqual([{key:"b"}]); expect(askedAfter(left,undefined)).toBeUndefined();
+    const helped = askedAfter({since:1,tools:[{key:"a",agent:"h"},{key:"b"}]},undefined)!; expect(askedWithout(helped,"h")?.tools).toEqual([{key:"b"}]);
+    // Something else that runs beside them changes nothing.
+    expect(stillAsked(one,{key:"c",took:9},2)).toEqual(one);
+});
+
+it("works again as soon as the user has decided on the page, and waits on while another tool asks", async () => {
+    const {host,url,state,id,key,says} = await openClaude(), first = {tool_name:"Bash",tool_input:{command:"rm x"}}, second = {tool_name:"Bash",tool_input:{command:"rm y"}};
+    await says("UserPromptSubmit",{prompt:"x"}); await says("PermissionRequest",first); await says("PermissionRequest",second);
+    const waiting = claudeHooks(url).PermissionRequest.filter(waits).flatMap(g => g.hooks), env = {CCC_AGENT_URL:url,CCC_AGENT_KEY:key};
+    const answers = [first,second].map(asked => Promise.all(waiting.map(hook => run(hook,{hook_event_name:"PermissionRequest",...asked},env))));
+    for (const [i,command] of ["rm x","rm y"].entries()) {
+        await vi.waitFor(() => { expect(host.asks.read(id).map(a => a.about.command)).toContain(command); },{timeout:15000});
+        void host.asks.answer(id,host.asks.read(id).find(a => a.about.command === command)!.id,{allow:true}); await answers[i];
+        expect(state(id)).toBe(i ? "working" : "waiting");
+    }
+},40000);
+
 it.each(["permission_prompt","elicitation_dialog","elicitation_url_dialog","agent_needs_input"])("waits for the user after the notification %s",
     async notification_type => {
         const {state,states,id,says} = await openClaude();
@@ -121,6 +144,11 @@ it("sends event names only, in the background, and gives up without a word", asy
     const {key} = host.open("claude"), hooks = claudeHooks(url);
     for (const [event,groups] of Object.entries(hooks)) for (const {async,timeout} of groups.filter(g => !waits(g)).at(-1)!.hooks) {
         if (event.startsWith("Subagent")) continue;
+        if (event === "SessionStart") {
+            // What is said next must not come before the conversation it belongs to.
+            expect(groups).toEqual([expect.objectContaining({matcher:"resume|clear",hooks:[expect.objectContaining({timeout:5})]})]);
+            continue;
+        }
         // Claude Code ignores `async` for an interrupt.
         expect([event,async,timeout]).toEqual(event === "Interrupt" ? [event,undefined,2] : [event,true,5]);
     }
@@ -283,11 +311,16 @@ it("waits for the user while a question is open, whatever the CLI does meanwhile
         registry.respond(first,"main");
         expect(state()).toBe("ready");
         registry.attention(id,"conflict","둘 중 무엇을 고를까요?");
+        const old = registry.notifications().find(n => n.status === "new")!.id, wrote = registry.wrote(id);
+        // CCC hands over a message of another agent. That is no answer of the user.
+        registry.heard(id,"UserPromptSubmit",undefined,false);
+        expect([state(),registry.wrote(id),registry.notifications().find(n => n.id === old)!.status]).toEqual(["waiting",wrote,"new"]);
         // The user answered in the terminal instead.
-        registry.heard(id,"UserPromptSubmit");
-        expect(state()).toBe("working");
+        registry.heard(id,"UserPromptSubmit",undefined,true);
+        expect([state(),registry.notifications().find(n => n.id === old)!.status]).toEqual(["working","closed"]);
+        expect(registry.wrote(id)).toBe(registry.prompted(id));
         // The same words after that are a new question, and the old one is over. Repeated at once they are the same one.
-        const old = registry.notifications().find(n => n.status === "new")!.id, again = registry.attention(id,"conflict","둘 중 무엇을 고를까요?");
+        const again = registry.attention(id,"conflict","둘 중 무엇을 고를까요?");
         expect([again === old,registry.attention(id,"conflict","둘 중 무엇을 고를까요?") === again]).toEqual([false,true]);
         registry.heard(id,"Stop");
         expect(state()).toBe("waiting");
@@ -368,6 +401,27 @@ it("shows a CLI that asks something before its first prompt as waiting, until it
     // What is noticed too late changes nothing.
     host.registry.held(id);
     expect([state(id),host.registry.isStarting(id)]).toEqual(["working",false]);
+});
+
+it("counts the questions before the first prompt as answered once the CLI listens", async () => {
+    const {host,url,state} = await serve(), {id,key} = host.open("claude",undefined,"local",undefined,{},{origin:"user",starting:true});
+    host.registry.held(id);
+    expect(state(id)).toBe("waiting");
+    const stop = new AbortController(), next = () => fetch(url + "/link/next",{method:"POST",headers:{Authorization:"Bearer " + key,"Content-Type":"application/json"},body:"{\"busy\":false}",signal:stop.signal}).catch(() => undefined);
+    void next();
+    await expect.poll(() => state(id)).toBeUndefined();
+    // One that it asks later is not answered by listening on.
+    host.registry.held(id);
+    void next();
+    await expect.poll(() => host.said.read(id).listens).toBe(true);
+    expect(state(id)).toBe("waiting");
+    stop.abort();
+});
+
+it("leaves something of a limit that is almost used up", async () => {
+    const heard: LimitWindow[][] = [], {host,url} = await serve({limits:(_session,windows) => void heard.push(windows)}), {key} = host.open("claude");
+    for (const used_percentage of [99.9,99.99,100]) expect((await fetch(url + "/limits",{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify({five_hour:{used_percentage}})})).ok).toBe(true);
+    expect(heard.map(([w]) => w.remaining)).toEqual([0.1,0.1,0]);
 });
 
 it("takes what a container reports about the user for no proof outside of it", async () => {

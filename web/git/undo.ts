@@ -1,4 +1,4 @@
-import type { Outcome, Request, Status } from "../../src/git/domain/model";
+import type { Outcome, References, Request, Status } from "../../src/git/domain/model";
 import type { Git } from "./git";
 
 /** What takes one action back. */
@@ -10,7 +10,7 @@ interface Step {
 }
 const local = "refs/heads/";
 /** Undefined for what this panel cannot take back. */
-export function backOf(request: Request, before: Status, {head,branch}: Outcome): Step | undefined {
+export function backOf(request: Request, before: Status, {head,branch,upstream}: Outcome): Step | undefined {
     const {branch:old,detached} = before;
     const back = !detached && old ? {label:old + " 브랜치로 돌아가기",request:{kind:"switch" as const,branch:local + old}} : undefined;
     switch (request.kind) {
@@ -21,7 +21,7 @@ export function backOf(request: Request, before: Status, {head,branch}: Outcome)
         case "branch-create":
             if (request.switch) return back && head ? {...back,at:{head,branch:request.name}} : undefined;
             return {label:"새 브랜치 " + request.name + " 삭제",request:{kind:"branch-delete",branch:local + request.name}};
-        case "branch-delete": return head && branch ? {label:"삭제한 브랜치 " + branch + " 되살리기",request:{kind:"branch-create",name:branch,from:head}} : undefined;
+        case "branch-delete": return head && branch ? {label:"삭제한 브랜치 " + branch + " 되살리기",request:{kind:"branch-create",name:branch,from:head,...(upstream ? {restore:upstream} : {})}} : undefined;
         case "branch-rename": return {label:"브랜치 이름을 " + request.branch.slice(local.length) + "(으)로 되돌리기",
             request:{kind:"branch-rename",branch:local + request.name,name:request.branch.slice(local.length)}};
         case "stash": return head ? {label:"Stash에 넣은 변경 다시 꺼내기",request:{kind:"stash-apply",stash:head,drop:true}} : undefined;
@@ -29,7 +29,18 @@ export function backOf(request: Request, before: Status, {head,branch}: Outcome)
     }
 }
 /** The same thing was asked for, whatever else was said with it. */
-const asks = (request: Request, wanted: Request) => Object.entries(wanted).every(([key,value]) => (request as unknown as Record<string,unknown>)[key] === value);
+const asks = (request: Request, wanted: Request) => Object.entries(wanted).every(([key,value]) => JSON.stringify((request as unknown as Record<string,unknown>)[key]) === JSON.stringify(value));
+/** What the step is about is still there, as far as the lists of now tell. Not every branch is in a long one. */
+function possible(request: Request, refs: References | undefined) {
+    if (!refs) return true;
+    const has = (ref: string) => refs.truncated || refs.branches.some(b => b.ref === ref);
+    switch (request.kind) {
+        case "stash-apply": return refs.stashes.some(s => s.sha === request.stash);
+        case "switch": case "branch-delete": case "branch-rename": return has(request.branch);
+        case "branch-create": return !refs.branches.some(b => b.name === request.name);
+        default: return true;
+    }
+}
 const kept = 30;
 
 /** The last actions made here that can be taken back, for each folder. Taking one back is a request like any other: it is looked at
@@ -51,8 +62,8 @@ export class Undo {
         if (steps.length > kept) steps.shift();
     }
     private get step() {
-        const {checkout,status} = this.git.folder, step = checkout && this.steps.get(checkout)?.at(-1);
-        if (!step || !status || status.operation) return undefined;
+        const {checkout,status,refs} = this.git.folder, step = checkout && this.steps.get(checkout)?.at(-1);
+        if (!step || !status || status.operation || !possible(step.request,refs)) return undefined;
         return !step.at || (step.at.head === status.head && step.at.branch === status.branch) ? step : undefined;
     }
     get label() { return this.step?.label; }

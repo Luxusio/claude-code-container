@@ -1,14 +1,16 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ProjectError, type FolderIdentity } from "../domain/registry.js";
 import type { Folders } from "../ports/store.js";
+import { drives } from "./drives.js";
+import { workFolders } from "../../home-layout.js";
 import { realPath, sameSpelling } from "../../real-path.js";
 
 export { realPath };
 const realPathOr = (path: string) => { try { return realPath(path); } catch { return path; } };
 function observe(path: string): FolderIdentity | undefined {
+    if (drives.isAway(path)) return undefined;
     try {
         // A path that has become a link no longer names the registered directory.
         if (!sameSpelling(realpathSync(path),path)) return undefined;
@@ -18,8 +20,7 @@ function observe(path: string): FolderIdentity | undefined {
 }
 /** Below ~/.ccc like everything that CCC makes, but the content is the user's: CCC never deletes or empties these two. Folders of
  *  earlier versions stay in ~/ccc-sessions, where their projects know them. */
-export const looseFolders = () => join(homedir(),".ccc","sessions");
-export const newProjects = () => join(homedir(),".ccc","projects");
+const {loose:looseFolders,projects:newProjects} = workFolders;
 /** A new empty folder. Fails for a name that is taken, so nobody gets the folder of someone else. */
 function numbered(parent: string, name: string, joint: string): string {
     mkdirSync(parent,{recursive:true,mode:0o700});
@@ -57,6 +58,7 @@ export const nativeFolders: Omit<Folders,"tree"> = {
     empty(path) { try { return !readdirSync(path).length; } catch { return false; } },
     canonical(path) {
         if (!isAbsolute(path) || path.includes("\0")) throw new ProjectError("folder-invalid","Enter the full path of a folder.");
+        if (drives.isAway(path)) throw new ProjectError("folder-away","The drive of this folder does not answer. Connect it again, then try again.");
         let real: string;
         try { real = realPath(path); }
         catch { throw new ProjectError("folder-missing","The folder does not exist."); }
@@ -67,12 +69,12 @@ export const nativeFolders: Omit<Folders,"tree"> = {
     within(root, folder) {
         const outside = () => new ProjectError("folder-outside","Select a folder inside the project.");
         if (isAbsolute(folder) || folder.includes("\0")) throw outside();
-        let real: string;
-        try { real = realPath(resolve(root,folder)); }
+        let real: string, path: string;
+        try { real = realPath(resolve(root,folder)); path = relative(realPath(root),real); }
         catch { throw new ProjectError("folder-missing","The folder does not exist."); }
-        const path = relative(root,real);
         if (path === ".." || path.startsWith(".." + sep) || isAbsolute(path)) throw outside();
         if (!statSync(real).isDirectory()) throw new ProjectError("folder-invalid","Select a folder.");
-        return real;
+        // The user may have changed only the letter case of the project. All else knows it by the path that is recorded.
+        return join(root,path);
     },
 };

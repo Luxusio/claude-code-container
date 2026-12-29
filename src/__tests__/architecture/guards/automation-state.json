@@ -1,7 +1,9 @@
 {
   "src/automation/adapters/state.ts": {
     "by": 1,
-    "draft": 1
+    "draft": 1,
+    "on": 1,
+    "since": 1
   },
   "src/automation/application/rules.ts": {
     "enabled": 1,

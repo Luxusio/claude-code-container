@@ -16,6 +16,8 @@ export interface Notice {
     choices?: Choice[];
     reply?: boolean;
     source: {feature: string; id: string};
+    /** Only of the automations: what it is about, so that the page opens exactly this. */
+    about?: {automation?: string; run?: string};
     /** The session that caused it on behalf of `session`, or the plugin that sent it. One origin cannot push the notices of others out. */
     origin?: string;
     at: number;
@@ -26,7 +28,7 @@ export interface Notice {
     /** The text is removed after delivery. */
     answer?: {request: string; choice?: string; text?: string};
 }
-export type Incoming = Pick<Notice, "key" | "kind" | "project" | "session" | "title" | "text" | "choices" | "reply" | "source" | "origin">;
+export type Incoming = Pick<Notice, "key" | "kind" | "project" | "session" | "title" | "text" | "choices" | "reply" | "source" | "about" | "origin">;
 export interface Answer { notice: string; id: string; choice?: string; text?: string }
 
 export const maximumOpen = 1000;
@@ -38,15 +40,15 @@ const approval: Choice[] = [{id:"approve",label:"승인"},{id:"reject",label:"�
 const cut = (text: string, length: number) => text.length > length ? text.slice(0,length - 1) + "…" : text;
 /** Notices come from many places. Oversized text is shortened, never refused. */
 export function normalized(notice: Incoming): Incoming {
-    const {key,kind,project,session,title,text,choices,reply,source,origin} = notice;
+    const {key,kind,project,session,title,text,choices,reply,source,about,origin} = notice;
     const offered = choices?.length ? choices.slice(0,20).map(c => ({id:c.id,label:cut(c.label,200)})) : kind === "approval" && !reply ? approval : undefined;
     return {key:cut(key,400),kind,...(project ? {project} : {}),...(session ? {session} : {}),title:cut(title.trim() || "알림",200),
-        ...(text?.trim() ? {text:cut(text.trim(),8000)} : {}),...(offered ? {choices:offered} : {}),...(reply ? {reply} : {}),source:{feature:source.feature,id:source.id},...(origin ? {origin} : {})};
+        ...(text?.trim() ? {text:cut(text.trim(),8000)} : {}),...(offered ? {choices:offered} : {}),...(reply ? {reply} : {}),source:{feature:source.feature,id:source.id},...(about ? {about} : {}),...(origin ? {origin} : {})};
 }
 export const needsAnswer = (n: Notice) => n.state === "open" && Boolean(n.choices?.length || n.reply);
-/** Waits for the user: an open question, a problem nobody has looked at, or an answer that got stuck. */
+/** Waits for the user: an open question, a problem or the result of an automation nobody has looked at, or an answer that got stuck. */
 export const needsAttention = (n: Notice) => needsAnswer(n) || n.state === "unconfirmed"
-    || !n.read && (n.state === "undelivered" || n.state === "open" && n.kind !== "completed");
+    || !n.read && (n.state === "undelivered" || n.state === "open" && (n.kind !== "completed" || n.source.feature === "automation"));
 
 /** Ends a notice and removes what only its receiver needed. */
 export function finish(n: Notice, state: "delivered" | "undelivered" | "closed") {

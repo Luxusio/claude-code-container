@@ -51,6 +51,24 @@ export const parts = {
         await page("p");
         assert.equal(await box.isVisible(),true);
     },
+    async "words to another tool can go to this computer while Docker is off, and those to the same one cannot"(t) {
+        await t.on("threadTalk",{answer:{entries:[entry("1","처음")]}});
+        await begin(t,{...read([]),main:{tool:"claude",talk:{id:"m",runtime:"claude",environment:"docker",profile:"default",at:1}}});
+        const main = t.page.locator(".thread-main"), field = main.getByLabel("세션에 할 말"), here = main.getByRole("button",{name:"이 컴퓨터에서 실행"});
+        await t.on("threadSay",{failure:{code:"engine-unavailable",text:"Docker가 꺼져 있습니다."}});
+        await t.on("environmentReady",{answer:{ready:false,reason:"unavailable",code:"engine-unavailable"}});
+        const say = async () => { await field.fill("해 줘"); await field.press("Enter"); await main.getByText("아직 보내지 않았습니다").waitFor(); };
+        await say();
+        assert.equal(await here.isVisible(),false);
+        await main.getByRole("button",{name:"보내지 않기"}).click();
+        await main.locator(".ui-select").click();
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"Codex"}).click();
+        await say();
+        await t.on("threadSay",{held:true});
+        await here.click();
+        await main.getByText("대화를 시작하는 중입니다").waitFor();
+        assert.equal(await main.getByText("아직 보내지 않았습니다").count(),0,"nothing is left to choose");
+    },
     async "a preparation that has ended is not asked for again with its old id"(t) {
         await begin(t,read([]));
         const field = t.page.locator(".thread-main").getByLabel("세션에 할 말"), prepares = async () => (await t.calls("environmentPrepare")).map(c => c.params.requestId);
@@ -63,6 +81,8 @@ export const parts = {
         const [first] = await prepares();
         await t.on("environmentOperation",{answer:{operation:{id:first,action:"prepare",state:"failed",phase:"setup",code:"prepare-failed"}}});
         await t.page.getByRole("button",{name:"다시 확인"}).click();
+        // What was asked for by hand is seen for a moment.
+        await t.page.waitForFunction(() => globalThis.t.calls.filter(c => c.action === "environmentPrepare").length > 1);
         await t.settle();
         const all = await prepares();
         assert.equal(all.length,2);

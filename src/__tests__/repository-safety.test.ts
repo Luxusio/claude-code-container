@@ -379,7 +379,10 @@ describe("what Git passes on to a new worktree", () => {
             const work = repository("work-" + name.length), {projects,repositories} = client(), p = projects.open(work).project.id;
             git(work,"config","extensions.worktreeConfig","true");mkdirSync(join(work,".git/info"),{recursive:true});
             fileSymlinkOrSkip(context,at("secret"),join(work,".git",name));
-            expect((await refusal(prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"}))).code,name).toBe(refused);
+            const {code,details} = await refusal(prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"}));
+            expect(code,name).toBe(refused);
+            // The page names both ends of the link.
+            if (refused === "not-permitted") expect([details.path,details.to].map(end => realpathSync.native(dirname(end)))).toEqual([join(work,".git"),at()].map(end => realpathSync.native(end)));
             expect([existsSync(work + "--job"),git(work,"branch","--format=%(refname:short)")],name).toEqual([false,"main"]);
         }
     });
@@ -551,7 +554,8 @@ describe("settings and files that a session in a container can write", () => {
         // Git before 2.48 did this.
         writeFileSync(at("bin/git"),readFileSync(at("bin/git"),"utf8").replace(/exec .*\n$/,`case " $* " in *" worktree add "*) "${"$"}{REAL}" "$@" && echo "gitdir: $GIT_COMMON_DIR/worktrees/work--job" > "${work}--job/.git"; exit;; esac\nexec "${"$"}{REAL}" "$@"\n`).replace("#!/bin/sh","#!/bin/sh\nREAL=" + realGit));
         const {checkouts:[copy]} = await prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"});
-        expect(readFileSync(join(copy.path,".git"),"utf8")).toBe("gitdir: " + join(work,".git/worktrees/work--job") + "\n");
+        // Git itself writes slashes there, on Windows too.
+        expect(readFileSync(join(copy.path,".git"),"utf8")).toBe("gitdir: " + join(work,".git/worktrees/work--job").replaceAll("\\","/") + "\n");
         expect((await repositories.overview(p)).folders[1]).toMatchObject({branch:"job",changes:0});
     });
     it("still tell Git that a repository has no files of its own", async () => {

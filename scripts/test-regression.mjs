@@ -132,9 +132,15 @@ console.log(`${files.length + scriptTests.length} files, results in ${results}`)
 
 // Windows starts npm.cmd only through a shell, so the script itself is used there.
 const npm = windows ? [process.execPath, join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js")] : ["npm"];
-const build = await run("build", [...npm, "run", "build"]);
-if (build.code !== 0) {
-    problems.push(`build\n    ${build.ending}: see ${join(results, "build.log")}`);
+let broken;
+for (const script of ["build", "typecheck"]) {
+    const { code, ending } = await run(script, [...npm, "run", script]);
+    if (code === 0) continue;
+    broken = `${script}\n    ${ending}: see ${join(results, `${script}.log`)}`;
+    break;
+}
+if (broken) {
+    problems.push(broken);
 } else {
     if (scriptTests.length > 0 && !interrupted) {
         const outcome = await run("scripts", [process.execPath, "--test", ...scriptTests]);

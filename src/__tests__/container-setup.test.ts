@@ -445,10 +445,12 @@ describe("container-setup.ts module", () => {
             expect(spawnSyncMock).toHaveBeenCalledTimes(1);
         });
 
-        it("installs uv only after an absent result and rejects install failure", () => {
+        it("installs uv only after an absent result, and goes on if that fails", () => {
             spawnSyncMock.mockReturnValueOnce(makeResult(1));
             spawnSyncMock.mockReturnValueOnce(makeResult(1));
-            expect(() => ensureUvAvailable(container)).toThrow("Container uv installation failed");
+            const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+            ensureUvAvailable(container);
+            expect(said).toHaveBeenCalledWith(expect.stringContaining("uv could not be installed"));
             expect(spawnSyncMock).toHaveBeenCalledTimes(2);
         });
     });
@@ -483,14 +485,15 @@ describe("container-setup.ts module", () => {
             spawnSyncMock.mockReturnValueOnce(makeResult(0));
             // npm install succeeds
             spawnSyncMock.mockReturnValueOnce(makeResult(0));
+            spawnSyncMock.mockReturnValueOnce(makeResult(0, "READY\n")); // installed tool runs
             // wrapper scripts
             spawnSyncMock.mockReturnValueOnce(makeResult(0));
             // requested-tool readiness proof
             spawnSyncMock.mockReturnValueOnce(makeResult(0));
             ensureTools(container, fixturecliTool);
-            // check + persisted binary + Node + install + wrapper + proof
-            expect(spawnSyncMock).toHaveBeenCalledTimes(6);
-            const fixturecliWrapperCall = spawnSyncMock.mock.calls[4];
+            // check + persisted binary + Node + install + check + wrapper + proof
+            expect(spawnSyncMock).toHaveBeenCalledTimes(7);
+            const fixturecliWrapperCall = spawnSyncMock.mock.calls[5];
             const fixturecliCmd = (fixturecliWrapperCall[1] as string[]).at(-1) as string;
             expect(fixturecliCmd).toContain("fixturecli");
             const installCmd = (spawnSyncMock.mock.calls[3][1] as string[]).at(-1) as string;

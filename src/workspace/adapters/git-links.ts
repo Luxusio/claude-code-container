@@ -1,10 +1,11 @@
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { isElsewhere, namedPlace } from "../../real-path.js";
 import { iterateWorkspaceSourceBasenames } from "../domain/workspace-naming.js";
 import {
     assertDirectoryIdentity, assertFileIdentity, assertPathIdentity, captureDirectoryIdentity, captureFileIdentity,
     capturePathIdentity, type DirectoryIdentity, observedRealpath, pathExistsStrict, sameDirectExistingObject,
-    sameDirectoryIdentity, sameExistingObject, sameObservedPath, sameWindowsCanonicalObject,
+    sameDirectoryIdentity, sameCanonicalObject, sameExistingObject, sameObservedPath, sameSpelling,
 } from "./file-identity.js";
 import { listWorktrees } from "./git-queries.js";
 import {
@@ -53,7 +54,7 @@ export function gitLinkKind(gitPath: string): GitLinkKind {
     // commondir. Mark it before classification so every nested scan can apply the same skip
     // policy, while the workspace's own root remains a refusal.
     try {
-        lstatSync(gitDir);
+        lstatSync(namedPlace(dirname(gitPath), match[1].trim()));
     } catch (error) {
         if (UNREACHABLE_PATH_CODES.includes((error as NodeJS.ErrnoException).code ?? "")) {
             throw Object.assign(
@@ -78,10 +79,9 @@ export function gitLinkKind(gitPath: string): GitLinkKind {
         }
         const registeredGitFile = readFileSync(join(gitDir, "gitdir"), "utf-8").trim();
         if (!registeredGitFile) throw brokenWorktreeLink("empty gitdir registration");
-        const registeredPath = isAbsolute(registeredGitFile)
-            ? registeredGitFile
-            : resolve(gitDir, registeredGitFile);
+        let registeredPath: string;
         try {
+            registeredPath = namedPlace(gitDir, registeredGitFile, dirname(gitPath));
             observedRealpath(registeredPath);
         } catch (error) {
             // Carry the path Git actually recorded. An errno's own `path` is the FIRST MISSING
@@ -97,7 +97,7 @@ export function gitLinkKind(gitPath: string): GitLinkKind {
         if (!sameDirectExistingObject(registeredPath, gitPath)) {
             throw brokenWorktreeLink("worktree registration does not point back to workspace");
         }
-        const commonGitDir = resolve(gitDir, commonDir);
+        const commonGitDir = namedPlace(gitDir, commonDir, dirname(gitPath));
         if (!lstatSync(commonGitDir).isDirectory()) {
             throw brokenWorktreeLink("worktree common directory is not a directory");
         }
@@ -133,13 +133,10 @@ export function isSourceWorktreeManagementRoot(
     const expected = join(commonGitDirectory, "worktrees");
     const resolvedCandidate = resolve(candidate);
     const resolvedExpected = resolve(expected);
-    const hasExpectedSpelling = process.platform === "win32"
-        ? resolvedCandidate.toLowerCase() === resolvedExpected.toLowerCase()
-        : resolvedCandidate === resolvedExpected;
-    if (!hasExpectedSpelling
-        && !sameWindowsCanonicalObject(candidate, expected)
+    if (!sameSpelling(resolvedCandidate, resolvedExpected)
+        && !sameCanonicalObject(candidate, expected)
         && !(basename(candidate) === "worktrees"
-            && sameWindowsCanonicalObject(dirname(candidate), commonGitDirectory))) return false;
+            && sameCanonicalObject(dirname(candidate), commonGitDirectory))) return false;
     if (pathExistsStrict(candidate)) {
         const candidateObserved = lstatSync(candidate);
         if (!candidateObserved.isDirectory() || candidateObserved.isSymbolicLink()) return false;
@@ -162,7 +159,7 @@ export function isLinkedWorktree(path: string): boolean {
 function separateGitDirectory(repositoryPath: string): string | null {
     const recorded = readFileSync(join(repositoryPath, ".git"), "utf-8").trim().match(/^gitdir:\s*(.+)$/)?.[1];
     const directory = recorded && resolve(repositoryPath, recorded);
-    return directory && existsSync(directory) ? realpathSync(directory) : null;
+    return directory && !isElsewhere(directory, repositoryPath) && existsSync(directory) ? observedRealpath(directory) : null;
 }
 
 export function primarySourceRepositoryForWorktree(
@@ -173,7 +170,7 @@ export function primarySourceRepositoryForWorktree(
     const content = readFileSync(gitFile, "utf-8").trim();
     const match = content.match(/^gitdir:\s*(.+)$/);
     if (!match) return null;
-    const worktreeGitDirectory = resolve(
+    const worktreeGitDirectory = namedPlace(
         dirname(gitFile),
         match[1].trim(),
     );
@@ -197,7 +194,7 @@ export function primarySourceRepositoryForWorktree(
         const git = join(candidate, ".git");
         // Also a folder around a bare repository, whose `.git` file leads to it.
         const isSource = listed[0]?.bare && listed.some(({ path }) => sameObservedPath(path, candidate))
-            || pathExistsStrict(git) && lstatSync(git).isFile() && separateGitDirectory(candidate) === realpathSync(commonGitDirectory);
+            || pathExistsStrict(git) && lstatSync(git).isFile() && separateGitDirectory(candidate) === observedRealpath(commonGitDirectory);
         if (isSource && isValidWorktree(worktreePath, candidate)) return candidate;
     }
     return null;
@@ -317,9 +314,10 @@ export function isLinkedWorktreeCheckout(path: string): boolean {
     return recorded !== null && basename(dirname(recorded)) === "worktrees";
 }
 
-export function managementGitdirBackpointer(managementGitdir: string): string {
-    const recorded = readFileSync(managementGitdir, "utf-8").trim();
-    return isAbsolute(recorded) ? recorded : resolve(dirname(managementGitdir), recorded);
+/** The `.git` file that a registration names for the working tree at `tree`. A full path stays as it is written: a container may have written it. */
+export function managementGitdirBackpointer(managementGitdir: string, tree: string): string {
+    const recorded = readFileSync(managementGitdir, "utf-8").trim(), place = namedPlace(dirname(managementGitdir), recorded, tree);
+    return isAbsolute(recorded) ? recorded : place;
 }
 
 export type StableGitLinkSnapshot = {
@@ -347,7 +345,7 @@ export function stableGitLinkSnapshot(gitFile: string): StableGitLinkSnapshot {
         identity,
         content,
         kind,
-        resolvedGitDirectory: resolve(dirname(gitFile), match[1].trim()),
+        resolvedGitDirectory: namedPlace(dirname(gitFile), match[1].trim()),
     };
 }
 
@@ -405,7 +403,7 @@ export function isValidWorktreeForNestedIdentity(
         const registrationIdentity = captureFileIdentity(registrationFile);
         const registrationContent = readFileSync(registrationFile, "utf-8");
         assertFileIdentity(registrationFile, registrationIdentity);
-        const registeredGitFile = managementGitdirBackpointer(registrationFile);
+        const registeredGitFile = managementGitdirBackpointer(registrationFile, worktreePath);
         if (!registeredGitFile
             || !sameDirectExistingObject(registeredGitFile, gitFile)) {
             return false;
@@ -476,7 +474,7 @@ export function isValidWorktree(
         if (!match) return refuse("workspace .git link is invalid");
 
         const gitdirPath = match[1].trim();
-        const resolvedGitdir = resolve(dirPath, gitdirPath);
+        const resolvedGitdir = namedPlace(dirPath, gitdirPath);
         const gitdirObserved = lstatSync(resolvedGitdir);
         if (!gitdirObserved.isDirectory() || gitdirObserved.isSymbolicLink()) {
             return refuse("management entry is not a real directory");
@@ -487,9 +485,7 @@ export function isValidWorktree(
         ).trim();
         if (!registeredGitFile) return refuse("management backpointer is empty");
         try {
-            const registeredPath = isAbsolute(registeredGitFile)
-                ? registeredGitFile
-                : resolve(resolvedGitdir, registeredGitFile);
+            const registeredPath = namedPlace(resolvedGitdir, registeredGitFile, dirPath);
             if (!sameDirectExistingObject(registeredPath, gitPath)) {
                 return refuse("management backpointer does not name the workspace .git file");
             }

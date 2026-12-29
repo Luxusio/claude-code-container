@@ -5,13 +5,15 @@ import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import { failed } from "../../failure/adapters/incidents.js";
 import { answerOf, CccError } from "../../failure/domain/index.js";
 import { builtAssets, type Assets, type Encoding } from "../adapters/assets.js";
-import type { PageAddress } from "../adapters/address.js";
+import { maxPorts, type PageAddress } from "../adapters/address.js";
 import { maxFileBytes } from "../../talk/adapters/attachments.js";
 import { maxImageBytes } from "../adapters/images.js";
-import { assetPath, linkHtml, pageHtml } from "./page.js";
+import { assetPath, linkHtml, pageHtml, placeHtml } from "./page.js";
 import { startViews } from "./views.js";
 
 export interface PageRoutes {
+    /** Number of the last event. A page asks for it before it reads anything, so that it misses nothing that happens meanwhile. */
+    happened?(): number;
     /** Requests of the page. Refusals are answers too, so this does not throw. */
     api(request: unknown): Promise<{status: number; body: unknown}>;
     image?(project: string, session: string, bytes: Buffer): Promise<{status: number; body: unknown}>;
@@ -66,7 +68,7 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
      *  question and on another port, so nobody can pass it on as an own answer. */
     function sealed(challenge: string, host: string) {
         const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm",Buffer.from(key,"hex"),iv).setAAD(Buffer.from(challenge + " " + host));
-        return Buffer.concat([iv,cipher.update(JSON.stringify({path,instance,build:assets.build})),cipher.final(),cipher.getAuthTag()]).toString("base64");
+        return Buffer.concat([iv,cipher.update(JSON.stringify({path,instance,build:assets.build,happened:routes?.happened?.()})),cipher.final(),cipher.getAuthTag()]).toString("base64");
     }
 
     async function answer(req: IncomingMessage, res: ServerResponse) {
@@ -78,11 +80,12 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
         res.setHeader("X-Content-Type-Options","nosniff");
         res.setHeader("Content-Security-Policy","default-src 'none'; connect-src 'self'; script-src 'nonce-" + nonce + "' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src blob:; media-src blob:; frame-src data: " + viewOrigin + "; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
         const {host = ""} = req.headers;
-        if (!hosts.includes(host)) return void res.writeHead(404).end();
         const {url = "",method} = req, origin = "http://" + host, isJson = req.headers["content-type"] === "application/json";
+        const html = {"Content-Type":"text/html; charset=utf-8"}, isPage = url === "/" || /^\/[a-f0-9]{48}$/.test(url);
+        if (!hosts.includes(host)) return void (method === "GET" && isPage && !req.headers.origin && req.socket.localPort
+            ? res.writeHead(404,html).end(placeHtml(req.socket.localPort)) : res.writeHead(404).end());
         if (method === "GET") {
             if (req.headers.origin && req.headers.origin !== origin) return void res.writeHead(404).end();
-            const html = {"Content-Type":"text/html; charset=utf-8"};
             const accepted = req.headers["accept-encoding"]?.split(",").map(e => e.trim()) ?? [];
             const encoding = (["br","gzip"] as const).find(e => accepted.includes(e));
             if (url === path && !req.headers.origin) {
@@ -90,7 +93,7 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
                 if (encoding) res.setHeader("Content-Encoding",encoding);
                 return void res.writeHead(200,html).end(packed(text,encoding));
             }
-            if (url === "/" || /^\/[a-f0-9]{48}$/.test(url)) return void res.writeHead(404,html).end(linkHtml);
+            if (isPage) return void res.writeHead(404,html).end(linkHtml);
             const name = url.startsWith(assetPath) ? url.slice(assetPath.length) : "";
             if (!assets.has(name)) return void res.writeHead(404).end();
             if (encoding) res.setHeader("Content-Encoding",encoding);
@@ -127,7 +130,10 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
         if (!isJson) return void res.writeHead(403).end();
         if (url === "/probe") {
             // An open page asks this before it sends anything private to whoever has this port now.
-            const {challenge} = await json(req,1024) as {challenge?: unknown};
+            let asked: {challenge?: unknown} | null | undefined;
+            // Any program of this computer can ask, and what it sends is no failure of CCC to write down.
+            try { asked = await json(req,1024) as typeof asked; } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+            const challenge = asked?.challenge;
             if (typeof challenge !== "string" || !/^[a-f0-9]{64}$/.test(challenge)) return void res.writeHead(400).end();
             return reply(res,200,{sealed:sealed(challenge,host)});
         }
@@ -152,15 +158,15 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
     const wanted = options.address?.ports ?? [];
     for (const port of [...wanted,0]) try { await listen(port); break; } catch (error) { if (!port) throw error; }
     const {port} = server.address() as {port: number};
-    const other = wanted.find(p => p !== port && p !== wanted[0]);
-    if (other !== undefined) try { const more = create(); await listen(other,more); servers.push(more); } catch { /* somebody has it */ }
+    const others = wanted.slice(1).filter(p => p !== port);
+    for (const other of others) try { const more = create(); await listen(other,more); servers.push(more); } catch { /* somebody has it */ }
     const origins = servers.map(s => "http://127.0.0.1:" + (s.address() as {port: number}).port), [origin] = origins;
     // After the page has its port, so that the frames cannot take it.
     const views = await startViews(options.address?.views,origins);
     viewOrigin = views.origin;
     hosts.push(...origins.map(o => o.slice(7)));
-    // An unusual port is kept next to the usual one, which the next server tries first.
-    return {server,views,url:origin + path,origin,port,address:{ports:[...new Set([wanted[0] ?? port,port !== wanted[0] ? port : other ?? port])],key,views:views.port} satisfies PageAddress,serve(value: PageRoutes) { routes = value; },
+    // Unusual ports are kept next to the usual one, which the next server tries first.
+    return {server,views,url:origin + path,origin,origins,port,address:{ports:[...new Set([wanted[0] ?? port,port,...others])].slice(0,maxPorts),key,views:views.port} satisfies PageAddress,serve(value: PageRoutes) { routes = value; },
         close:async () => {
             await Promise.all(servers.map(s => new Promise<void>(done => { s.close(() => done()); s.closeAllConnections(); })));
         }};

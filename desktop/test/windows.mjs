@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { debug, freePort, until } from "./control.mjs";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 const built = join(dirname(import.meta.dirname),"out/CCC-win32-" + process.arch), shots = process.argv[2];
 const home = realpathSync.native(mkdtempSync(join(tmpdir(),"cccd-"))), project = join(home,"가게 shop"), roaming = join(home,"AppData","Roaming"), local = join(home,"AppData","Local");
@@ -24,7 +25,7 @@ const pids = new Set();
 async function open(answers = []) {
     const pagePort = await freePort(), mainPort = await freePort(), from = Date.now();
     const child = spawn(program,["--remote-debugging-port=" + pagePort,"--inspect=127.0.0.1:" + mainPort],{stdio:"ignore",
-        env:{...process.env,HOME:home,USERPROFILE:home,APPDATA:roaming,LOCALAPPDATA:local,CCC_DESKTOP_UNSEEN:"1"}});
+        env:{...process.env,...trialHome(home),CCC_DESKTOP_UNSEEN:"1"}});
     pids.add(child.pid);
     const targets = port => fetch("http://127.0.0.1:" + port + "/json/list").then(r => r.json(),() => []);
     const main = await debug((await until("main process",async () => (await targets(mainPort))[0])).webSocketDebuggerUrl);
@@ -76,10 +77,10 @@ try {
     assert(session.id,JSON.stringify(session));
     const at = {project:shop,id:session.id,client};
     pids.add(owner());
-    await app.api("sessionInput",{...at,data:"echo 한글 입력 가나다> 결과.txt\r"});
+    await app.api("sessionInput",{...at,data:"chcp | findstr /e \"949 65001\" > nul || chcp 65001 > nul\recho 한글 입력 가나다> 결과.txt\r"});
     const file = join(project,"결과.txt");
     await until("answer of the shell",() => existsSync(file) && readFileSync(file).length > 0);
-    // cmd.exe writes in the code page of the system: 949 on a Korean one, 65001 with the setting for UTF-8.
+    // cmd.exe writes in the code page of the system: 949 on a Korean one, 65001 with the setting for UTF-8. Others have no Korean letters.
     const written = readFileSync(file);
     assert(["utf-8","euc-kr"].some(name => new TextDecoder(name).decode(written).trim() === "한글 입력 가나다"),written.toString("hex"));
     await pause(1000);

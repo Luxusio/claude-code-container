@@ -9,10 +9,11 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { pageStyles } from "../lib/page-styles.mjs";
+import { trialHome } from "./trial-home.cjs";
 
 const {chromium} = createRequire(import.meta.url)(process.env.PW || "playwright-core");
 const home = realpathSync(mkdtempSync("/tmp/ccc-p-")), shots = process.argv[2];
-process.env.HOME = home;
+Object.assign(process.env,trialHome(home));
 for (const name of ["CCC_PROFILE","CCC_CLAUDE_ACCOUNTS","CCC_CODEX_ACCOUNTS","CCC_AGY_ACCOUNTS"]) delete process.env[name];
 const from = path => import("../../src/" + path);
 const {standinLogins} = await from("__tests__/helpers/login-standin.ts");
@@ -38,7 +39,7 @@ const harness = `<!doctype html><html lang="ko"><meta charset="utf-8"><style>[hi
 import {mount,RequestError,setPage} from "/panel.js";
 setPage({terminal:{client:crypto.randomUUID()}});
 window.calls=[];window.said=[];window.selected=[];window.handlers=[];window.failures=[];
-const app={async request(action,input={},signal){calls.push(action);if(window.slow===action)await new Promise(done=>{window.release=()=>{window.slow=window.release=undefined;done()}});if(action==="settingsRead")return{};const r=await fetch("/api",{method:"POST",signal,body:JSON.stringify({action,...input})});const b=await r.json();
+const app={async request(action,input={},signal){calls.push(action);if(window.slow===action)await new Promise(done=>{window.release=()=>{window.slow=window.release=undefined;done()}});if(action==="settingsRead")return{};if(action==="environmentReady")return{ready:true};const r=await fetch("/api",{method:"POST",signal,body:JSON.stringify({action,...input})});const b=await r.json();
  if(window.lost===action){window.lost=undefined;throw new RequestError("unconfirmed","",undefined,{kind:"unsure",action})}
  window.edit?.(action,b);
  if(!r.ok)throw new RequestError(b.code,b.message,b.details,{kind:b.kind,original:b.message,action});return b},
@@ -174,11 +175,13 @@ try {
     assert.equal(starts.length,0);
     await page.evaluate(() => panel.setVisible(true));
     await team.getByRole("button",{name:"로그인",exact:true}).click();
+    await button("열기").click();
     await page.waitForFunction(() => selected.length === 1);
     assert.deepEqual({...starts[0],client:0,requestId:0},{project,environment:"docker",runtime:"codex",profile:"company",signIn:true,client:0,requestId:0,cols:100,rows:30,origin:"user"});
-    assert.equal(await page.evaluate(() => asked.signal.aborted),false);
+    await team.getByRole("button",{name:"로그인",exact:true}).click();
+    await button("열기").waitFor();
     await again();
-    assert.equal(await page.evaluate(() => asked.signal.aborted),true,"the question before a sign-in goes with the page");
+    await button("열기").waitFor({state:"detached"});
     logins.codex("company");
     await again();
     await team.getByText("로그인 필요").waitFor({state:"detached"});

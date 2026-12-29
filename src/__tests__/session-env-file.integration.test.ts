@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 // Children load exactly the coordinator-built distribution, without tsx or
 // Vitest aliases. SIGKILL cleanup and native Windows console events are outside
@@ -164,7 +165,7 @@ if (${JSON.stringify(mode)} === 'signal') {
         writeFileSync(script, source);
         const child = spawn(process.execPath, [script], {
             env: {
-                HOME: home, USERPROFILE: home, TMPDIR: temporary, TMP: temporary, TEMP: temporary,
+                ...trialHome(home), TMPDIR: temporary, TMP: temporary, TEMP: temporary,
                 MISE_DISABLE: "1",
                 ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
             },

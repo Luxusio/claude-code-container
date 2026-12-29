@@ -1,9 +1,10 @@
 import { addAndroidEmulatorUsedPorts, selectAndroidEmulatorPort, validateAndroidEmulatorPortRequest, validAndroidEmulatorPort } from "../domain/lifecycle/android-emulator-lifecycle.mjs";
 export { ANDROID_EMULATOR_PORT_MIN, ANDROID_EMULATOR_PORT_MAX, validAndroidEmulatorPort } from "../domain/lifecycle/android-emulator-lifecycle.mjs";
 import { createHash } from "crypto";
-import { lstatSync, readdirSync } from "fs";
-import { homedir } from "os";
+import { readdirSync } from "fs";
 import { join } from "path";
+import { cccHome } from "./ccc-home.mjs";
+import { sameFile, statOfPath } from "../adapters/state/file-identity.mjs";
 import { readOwnerDeviceStateFile } from "./owner-device-state.mjs";
 import { withSharedMutationLockAsync } from "./shared-mutation-lock.mjs";
 
@@ -19,7 +20,7 @@ export class DeviceProjectEnumerationError extends Error {
 }
 
 function deviceStateRoot() {
-    return join(homedir(), ".ccc", "devices");
+    return join(cccHome(), "devices");
 }
 
 export function androidEmulatorPortAllocationLockFile() {
@@ -29,16 +30,15 @@ export function androidEmulatorPortAllocationLockFile() {
 function enumerateProjectIds(root) {
     let rootObserved = false;
     try {
-        const before = lstatSync(root);
+        const before = statOfPath(root);
         rootObserved = true;
         if (!before.isDirectory() || before.isSymbolicLink()) throw new Error("invalid-project-namespace-root");
         const entries = readdirSync(root, { withFileTypes: true });
         if (entries.some((entry) => entry.isSymbolicLink())) throw new Error("linked-project-namespace");
-        const after = lstatSync(root);
+        const after = statOfPath(root);
         if (!after.isDirectory()
             || after.isSymbolicLink()
-            || before.dev !== after.dev
-            || before.ino !== after.ino
+            || !sameFile(before, after)
             || before.mode !== after.mode) {
             throw new Error("project-namespace-root-changed");
         }

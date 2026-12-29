@@ -6,7 +6,7 @@ import { comparisons, compatible, sources, type Catalog, type Choices, type Defi
 import { isPluginList, pick } from "./names";
 import { schedule } from "./schedule";
 import { known as knownBy, wording, type Wording } from "./blocks";
-import { basis, basisOf, group, offered, written } from "./values";
+import { basis, basisOf, fixedNames, group, offered, written } from "./values";
 
 const together: Option[] = [["all","모두 맞으면"],["any","하나라도 맞으면"],["not","모두 맞지는 않으면"]].map(([value,label]) => ({value,label})), deepest = 2;
 /** A group without tests says nothing, so it goes with its last one. */
@@ -18,13 +18,6 @@ function filled(tests: Test[]) {
     }
 }
 const notJson = "JSON을 확인하세요. 아직 반영하지 않았습니다.";
-/** Fixed values of CCC's own steps, by the name of the field. */
-const words: Record<string,Record<string,string>> = {
-    runtime:{claude:"Claude",codex:"Codex",antigravity:"Antigravity",shell:"Shell"},
-    environment:{local:"이 컴퓨터",docker:"Docker 컨테이너"},
-    mode:{shared:"연결된 폴더 그대로 사용",fork:"새 작업 사본 만들기"},
-    until:{ended:"세션이 끝날 때까지",completed:"작업을 완료로 표시할 때까지"},
-};
 const isObject = (v: Json | undefined): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
 function objectFrom(source: string) {
     try {
@@ -97,7 +90,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         const type = (next: Json | undefined) => { set(next); changed(); };
         const label = (schema.title ?? name) + (required ? " *" : ""), kind = Array.isArray(schema.type) ? schema.type[0] : schema.type;
         const hint = schema.description, whole = typeof value === "string" ? wholeReference(value) : undefined;
-        const named = schema["x-ccc-choices"], known = schema.enum ? schema.enum.map(v => ({value:String(v),label:words[name]?.[String(v)] ?? String(v)}))
+        const named = schema["x-ccc-choices"], known = schema.enum ? schema.enum.map(v => ({value:String(v),label:fixedNames[name]?.[String(v)] ?? String(v)}))
             : named && !isPluginList(named) ? optionsOf(ports.choices[named]) : undefined;
         let wide = false, content: HTMLElement;
         if (whole) {

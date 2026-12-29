@@ -17,6 +17,8 @@ export interface Command {
     logo?: string;
     /** `back`: what had the focus before. A dialog that the command opens returns it. */
     run(back?: Element | null): void;
+    /** ID of the panel beside the session that it opens. */
+    panel?: string;
 }
 
 /** Sessions first, because going to one is the most frequent use. The current project comes before the others. */
@@ -33,7 +35,7 @@ export function sessionCommands(store: Pick<Store,"projects" | "rows" | "view" |
         return [{label:name,hint:(p.loose ? "최근" : p.name) + (life === "running" ? "" : " · " + label),logo,run:() => store.show({project:p.id,session:s.id})}];
     }));
     return [...sessions,{label:"새 세션",hint:"프로젝트 없이",icon:"plus",run:back => newSession(undefined,back)},
-        ...named.map(p => ({label:"새 세션",hint:p.name,icon:"plus",run:(back?: Element | null) => newSession(p.id,back)})),
+        ...named.map(p => ({label:"새 스레드",hint:p.name,icon:"plus",run:(back?: Element | null) => newSession(p.id,back)})),
         ...named.map(p => ({label:p.name,hint:"프로젝트",icon:"folder",run:() => store.show({project:p.id})}))];
 }
 
@@ -41,7 +43,7 @@ export function sessionCommands(store: Pick<Store,"projects" | "rows" | "view" |
 export function pageCommands(store: Pick<Store,"show">, {tools,external,openTool,newProject}: {tools: PanelEntry[]; external: PanelEntry[];
     openTool(id: string): void; newProject(back?: Element | null): void}): Command[] {
     const go = (id: string) => () => store.show({page:id});
-    const tool = (t: PanelEntry, icon = t.id) => ({label:t.title,hint:t.id === "git" ? "도구 · Git" : "도구",icon,run:() => openTool(t.id)});
+    const tool = (t: PanelEntry, icon = t.id) => ({label:t.title,hint:t.id === "git" ? "도구 · Git" : "도구",icon,panel:t.id,run:() => openTool(t.id)});
     return [...tools.map(t => tool(t)),...external.map(t => tool(t,"plugin")),
         ...panels.filter(p => p.entry === "page").map(p => ({label:p.title,hint:"화면",icon:p.id,run:go(p.id)})),
         {label:"프로젝트 만들기",hint:"새 폴더 또는 있는 폴더",icon:"plus",run:newProject},
@@ -50,20 +52,42 @@ export function pageCommands(store: Pick<Store,"show">, {tools,external,openTool
 }
 
 /** Gives the focus to a part of the page that is no control. It can have it only until it goes on. */
-function enter(place: HTMLElement | null) {
-    if (!place) return;
-    place.tabIndex = -1;
-    place.addEventListener("blur",() => { place.removeAttribute("tabindex"); },{once:true});
+function hold(place: HTMLElement) {
+    if (!place.hasAttribute("tabindex")) {
+        place.tabIndex = -1;
+        place.addEventListener("blur",() => { place.removeAttribute("tabindex"); },{once:true});
+    }
     place.focus({preventScroll:true});
 }
-/** One field that finds everything the user can go to. The keyboard is enough. */
-export function openCommands(all: Command[], back: Element | null) {
+/** The largest part that scrolls. */
+function scrolling(place: HTMLElement) {
+    const area = (e: HTMLElement) => e.clientWidth * e.clientHeight;
+    return [place,...place.querySelectorAll<HTMLElement>("*")].filter(e => e.scrollHeight > e.clientHeight && e.clientHeight > 0 && /auto|scroll/.test(getComputedStyle(e).overflowY))
+        .reduce<HTMLElement | undefined>((best,e) => best && area(best) >= area(e) ? best : e,undefined);
+}
+/** Keys go to what a command shows. That may still be on its way, so only the first key that scrolls looks for what it can move. */
+function enter(panel = "session") {
+    const content = document.querySelector<HTMLElement>(".content");
+    const shown = () => [...document.querySelectorAll<HTMLElement>(`.content .page,.dock-panel[data-panel="${CSS.escape(panel)}"]`)].find(e => e.checkVisibility()) ?? content;
+    const place = shown();
+    if (!place) return;
+    hold(place);
+    const end = new AbortController(), {signal} = end;
+    place.addEventListener("blur",() => end.abort(),{signal});
+    place.addEventListener("keydown",event => {
+        if (event.target !== place || !/^(Arrow(Up|Down)|Page(Up|Down)|Home|End| )$/.test(event.key)) return;
+        const found = shown(), moves = found && scrolling(found);
+        if (moves && moves !== place) hold(moves);
+    },{signal});
+}
+/** One field that finds everything the user can go to. The keyboard is enough. `old`: conversations of before. They come after all others, whatever their names begin with. */
+export function openCommands(all: Command[], old: Command[], back: Element | null) {
     document.querySelector("dialog.commands")?.remove();
-    let found = all, at = 0;
+    let found = [...all,...old], at = 0;
     const list = h("ul",{id:"command-list",role:"listbox",ariaLabel:"이동과 명령"}), none = h("p",{class:"none",hidden:true},"찾는 항목이 없습니다.");
     none.setAttribute("role","status");
-    const field = input({bare:true,label:"이동과 명령",placeholder:"세션, 프로젝트, 도구 찾기",oninput(words) {
-        found = search(all,words);
+    const field = input({bare:true,label:"이동과 명령",placeholder:"프로젝트, 스레드, 도구 찾기",oninput(words) {
+        found = [...search(all,words),...search(old,words)];
         at = 0;
         draw();
     }});
@@ -74,9 +98,12 @@ export function openCommands(all: Command[], back: Element | null) {
     function run(command: Command | undefined) {
         if (!command) return;
         dialog.close("run");
+        const before = document.activeElement;
         command.run(back);
         // Keys go to what it shows, unless that has taken them or will. A dialog keeps them.
-        if (document.activeElement === document.body && !document.querySelector("dialog[open]")) enter(document.querySelector<HTMLElement>(".content .page:not([hidden])") ?? document.querySelector<HTMLElement>(".content"));
+        // A panel opens beside what had them before, for example a terminal, which stays in sight.
+        const now = document.activeElement, left = now === document.body || command.panel !== undefined && now === before && !now?.closest(`.dock-panel[data-panel="${CSS.escape(command.panel)}"]`);
+        if (left && !document.querySelector("dialog[open]")) enter(command.panel);
     }
     function draw() {
         list.replaceChildren(...found.map((command,i) => h("li",{id:"command-" + i,role:"option",ariaSelected:String(i === at),onclick:() => run(command)},

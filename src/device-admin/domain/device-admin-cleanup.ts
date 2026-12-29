@@ -9,9 +9,9 @@ export type CleanupCommandResult = { command: string; status: number | null; std
 export type CleanupDeviceResult = { id: string; backend: string; previousStatus: string; status: "stopped" | "skipped" | "failed"; commands: CleanupCommandResult[]; reason?: string };
 export type OwnedCleanupRuntime = { label: "appium" | "recording" | "runtime"; runtime: Record<string, unknown>; signal: "SIGINT" | "SIGTERM"; signalDirectly: boolean };
 export type CleanupStopEffect =
-    | { kind: "android-recording-stop"; emulator: true; device: CleanupRecord }
+    | { kind: "android-recording-stop"; emulator: true; ownerId: string; device: CleanupRecord }
     | { kind: "android-recording-stop"; emulator: false; ownerId: string; device: CleanupRecord }
-    | { kind: "android-emulator-stop"; emulator: true; device: CleanupRecord }
+    | { kind: "android-emulator-stop"; emulator: true; ownerId: string; device: CleanupRecord }
     | { kind: "ios-simulator-stop"; ownerId: string; device: CleanupRecord }
     | { kind: "windows-sandbox-stop"; ownerId: string; device: CleanupRecord }
     | { kind: "macos-instance-stop"; ownerId: string; device: CleanupRecord };
@@ -65,8 +65,8 @@ export function ownedCleanupRuntimes(device: CleanupRecord): OwnedCleanupRuntime
     const appium = device.appium;
     if (appium && typeof appium === "object" && !Array.isArray(appium)) {
         const metadata = appium as Record<string, unknown>;
-        if (metadata.processOwner === "device-lab-mcp"
-            && metadata.startedBy === "direct-provider"
+        if ((metadata.processOwner === "device-lab-mcp" && metadata.startedBy === "direct-provider"
+                || metadata.authority === "host-broker" && metadata.processOwner === "host-broker" && metadata.startedBy === "broker.appium.start")
             && typeof metadata.runtimeId === "string"
             && typeof metadata.serverPid === "number"
             && metadata.processIdentity) {

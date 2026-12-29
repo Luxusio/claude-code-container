@@ -1,11 +1,14 @@
 import { spawn, type ChildProcess, type StdioOptions } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { closeSync, fstatSync, openSync, readSync, rmSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, rm, rmSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { hostProgram } from "@ccc/device-lab/program-search.js";
+import { hasCopiesAway, insteadOfGit } from "../../process/adapters/git-places.js";
 import { endTree } from "../../process-tree.js";
+import { awayText } from "./files.js";
 import type { Closed } from "./links.js";
 
 /**
@@ -38,7 +41,9 @@ function environment(extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 export const neverStarted = ["core.fsmonitor=false","protocol.ext.allow=never"];
 /** With the user's submodule.recurse Git would also reset the files inside of submodules, which no preview shows. */
 export const withoutSubmodules = "submodule.recurse=false";
-const never = [...neverStarted,...(process.platform === "win32" ? ["core.longpaths=true"] : [])];
+/** CCC writes and reads messages in UTF-8, whatever the settings say for a terminal. */
+const encoding = ["i18n.commitEncoding=UTF-8","i18n.logOutputEncoding=UTF-8"];
+const never = [...neverStarted,...encoding,...(process.platform === "win32" ? ["core.longpaths=true"] : [])];
 const settings = (list: string[]) => list.flatMap(setting => ["-c",setting]);
 
 const plain = ["--no-ext-diff","--no-textconv"], outside = "--ignore-submodules=dirty", unsigned = "--no-show-signature";
@@ -84,11 +89,11 @@ export const commands = {
     "var":{kind:"safe",real:true,known:["GIT_AUTHOR_IDENT"]}, "cat-file -e":{kind:"safe",known:["*"]}, "cat-file blob":{kind:"safe",known:["*"]},
     "cat-file --batch":{kind:"safe",known:[]}, "ls-files --stage":{kind:"safe",known:["-z"]}, "merge-base":{kind:"safe",known:["--is-ancestor","--fork-point","*"]},
     "ls-tree":{kind:"safe",known:["-r","-z","-l","--full-tree","--name-only","--format=%(objectmode) %(objectname) %(path)","*"]},
-    "check-ref-format":{kind:"safe",known:["*"]},
+    "check-ref-format":{kind:"safe",known:["*"]}, "check-attr":{kind:"safe",known:["-z","--stdin","conflict-marker-size"]},
 
     "status":{kind:"question",options:[outside]}, "diff":{kind:"question",options:[...plain,outside]}, "diff-index":{kind:"question",options:[...plain,outside]},
     "diff-tree":{kind:"question",options:plain}, "log":{kind:"question",options:[...plain,unsigned]}, "rev-list":{kind:"question"}, "ls-files":{kind:"question"},
-    "fsck":{kind:"question"}, "patch-id":{kind:"question"}, "hash-object":{kind:"question"}, "merge-tree":{kind:"question"}, "write-tree":{kind:"question"},
+    "fsck":{kind:"question"}, "patch-id":{kind:"question"}, "hash-object":{kind:"question"}, "merge-tree":{kind:"question"}, "cat-file --filters":{kind:"question"}, "write-tree":{kind:"question"},
     "ls-remote":{kind:"question"},
 
     "config --replace-all":{kind:"note"}, "config --global":{kind:"note"}, "config --unset-all":{kind:"note"}, "config --rename-section":{kind:"note"}, "config --remove-section":{kind:"note"}, "branch --set-upstream-to":{kind:"note"},
@@ -128,8 +133,8 @@ function given(args: Args): string[] {
 const own = process.platform !== "win32";
 /** Windows gives the number of a program that has ended to another one, which must not be ended in its place. */
 const endAll = (child: ChildProcess, signal: NodeJS.Signals) => own || (child.exitCode === null && child.signalCode === null) ? endTree(child.pid,signal) : Promise.resolve();
-/** Addresses may carry a login. */
-export const redact = (value: string) => value.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi,"$1");
+/** Addresses may carry a login. Git for Windows repeats one of a file without `file:`. */
+export const redact = (value: string) => value.replace(/(\/\/)[^\s/@]*@/g,"$1");
 
 export interface Question {
     cwd: string;
@@ -151,16 +156,22 @@ export interface Answer {
     /** Git was stopped. After "size", `out` holds everything up to the limit. */
     stopped?: "time" | "size" | "cancelled";
 }
+/** Work that blocked this process can let the time run out although Git has long finished. Then its end is heard first. */
+const afterTime = (time: number, late: () => void) => {
+    let timer = setTimeout(() => { timer = setTimeout(late,250); },time);
+    return () => clearTimeout(timer);
+};
 /**
  * Runs Git and gives back its output. It takes no optional lock and contacts nobody, unless the caller names the
  * protocols. Rejects only if Git cannot be started.
  */
 export function ask(args: Args, {cwd,env,config = [],input,limit = 4 * 1024 * 1024,timeout = 20000,signal,onData}: Question): Promise<Answer> {
     const base = ["--no-pager",...settings([...never,"core.untrackedCache=false","log.showSignature=false","core.hooksPath=" + devNull,"gc.auto=0","maintenance.auto=false",...config])];
+    const all = environment({LC_ALL:"C",GIT_OPTIONAL_LOCKS:"0",GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",...env}), instead = insteadOfGit(cwd,all,args);
+    if (instead) return Promise.resolve(instead.list === undefined ? {code:128,out:Buffer.alloc(0),err:awayText(instead.away)} : {code:0,out:Buffer.from(instead.list),err:""});
     return new Promise((ok,fail) => {
         // Its own session: ssh cannot reach the terminal of the server, and Ctrl+C there does not break a clone in half.
-        const child = spawn(hostProgram("git"),[...base,...given(args)],{cwd,shell:false,windowsHide:true,detached:own,stdio:["pipe","pipe","pipe"],
-            env:environment({LC_ALL:"C",GIT_OPTIONAL_LOCKS:"0",GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",...env})});
+        const child = spawn(hostProgram("git"),[...base,...given(args)],{cwd,shell:false,windowsHide:true,detached:own,stdio:["pipe","pipe","pipe"],env:all});
         const chunks: Buffer[] = [];
         let size = 0, err = "", stopped: Answer["stopped"];
         const stop = (reason: Answer["stopped"]) => {
@@ -169,10 +180,10 @@ export function ask(args: Args, {cwd,env,config = [],input,limit = 4 * 1024 * 10
             // A program that got away from that may keep the output open. Nobody waits for it.
             void endAll(child,"SIGKILL").then(() => setTimeout(() => { child.stdout?.destroy(); child.stderr?.destroy(); },2000).unref());
         };
-        const timer = setTimeout(() => stop("time"),timeout), cancel = () => stop("cancelled");
+        const finished = afterTime(timeout,() => stop("time")), cancel = () => stop("cancelled");
         signal?.addEventListener("abort",cancel,{once:true});
         if (signal?.aborted) cancel();
-        const done = () => { clearTimeout(timer); signal?.removeEventListener("abort",cancel); };
+        const done = () => { finished(); signal?.removeEventListener("abort",cancel); };
         child.once("error",error => { done(); fail(error); });
         // Without a free file descriptor there are no streams, only the "error" event.
         const {stdin,stdout,stderr} = child as ChildProcess;
@@ -192,7 +203,7 @@ export function ask(args: Args, {cwd,env,config = [],input,limit = 4 * 1024 * 10
 export const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 
 export interface WriteOptions { input?: string | Buffer; env?: NodeJS.ProcessEnv; timeout?: number; config?: string[];
-    /** Ends a command that prints nothing for this long. Only for commands that report progress. */
+    /** Ends a command that prints nothing for this long, however long it works otherwise. Only for commands that report progress. */
     idle?: number; signal?: AbortSignal;
     /** The folder that this change deletes. */
     removes?: string;
@@ -202,7 +213,9 @@ export interface WriteOptions { input?: string | Buffer; env?: NodeJS.ProcessEnv
     answer?: true }
 export interface Written { code: number | null; output: string; timedOut: boolean; cancelled: boolean;
     /** The beginning of it, if it was asked for. */
-    answer?: string }
+    answer?: string;
+    /** The file with which another Git kept this one out. One that was killed never takes it away. */
+    lock?: string }
 /** Set while the lock of a repository is held. Git outlives this server, so a later one must be able to find it. */
 export const recorder = new AsyncLocalStorage<{begin(cwd: string, pid: number, removes?: string): void; end(): void}>();
 const outputLimit = 64 * 1024, diskLimit = 64 * 1024 * 1024;
@@ -218,7 +231,11 @@ function sink() {
             readSync(file,buffer,0,buffer.length,start);
             return buffer.toString("utf8");
         },
-        close() { closeSync(file); if (!own) rmSync(path,{force:true}); }};
+        close() {
+            closeSync(file);
+            // A virus scanner may still have it open. The change is over all the same.
+            if (!own) rm(path,{force:true,maxRetries:5,retryDelay:200},() => { /* then it stays in the temporary folder */ });
+        }};
 }
 
 /**
@@ -229,15 +246,19 @@ function sink() {
 export function change(cwd: string, args: New, options?: WriteOptions): Promise<Written>;
 export function change(cwd: string, args: Args, options: WriteOptions & {closed: Closed}): Promise<Written>;
 export function change(cwd: string, args: Args, options: WriteOptions = {}): Promise<Written> {
-    const {input,env = {},timeout = 15 * 60000,config = [],idle = Infinity,signal} = options, record = recorder.getStore();
+    const {input,env = {},idle = Infinity,timeout = idle === Infinity ? 15 * 60000 : 24 * 3600000,config = [],signal} = options, record = recorder.getStore();
+    const all = environment(env), away = insteadOfGit(cwd,all,args)?.away;
+    if (away) return Promise.resolve({code:128,output:awayText(away),timedOut:false,cancelled:false});
     const output = sink(), answer = options.answer ? sink() : undefined;
     const release = () => { output.close(); answer?.close(); };
     return new Promise((ok,fail) => {
         const stdio: StdioOptions = ["pipe",(answer ?? output).file,output.file];
         // Automatic cleanup would drop registrations of working copies that only containers can see.
         // Global options and configuration given here reach the hooks too, so there are as few as possible.
-        const child = spawn(hostProgram("git"),["--no-pager",...settings(["gc.worktreePruneExpire=never",...never,...config]),...given(args)],
-            {cwd,shell:false,windowsHide:true,detached:own,stdio,env:environment(env)});
+        // It would also open every copy, so there is none if one lies on another computer.
+        const cleanup = ["gc.worktreePruneExpire=never",...(hasCopiesAway(cwd,all) ? ["gc.auto=0","maintenance.auto=false"] : [])];
+        const child = spawn(hostProgram("git"),["--no-pager",...settings([...cleanup,...never,...config]),...given(args)],
+            {cwd,shell:false,windowsHide:true,detached:own,stdio,env:all});
         if (child.pid) { record?.begin(cwd,child.pid,options.removes); options.started?.(child.pid); }
         let timedOut = false, cancelled = false, size = 0, last = performance.now(), stopping: Promise<void> | undefined;
         // Windows knows only one way to end a program.
@@ -247,26 +268,26 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
             if (own) setTimeout(() => void endAll(child,"SIGKILL"),3000).unref();
         };
         const end = () => { timedOut = true; stop(); }, cancel = () => { cancelled = true; stop(); };
-        const timer = setTimeout(end,timeout), watch = setInterval(() => {
+        const finished = afterTime(timeout,end), watch = setInterval(() => {
             const now = output.size() + (answer?.size() ?? 0);
             if (now !== size) { size = now; last = performance.now(); }
             if (size > diskLimit || performance.now() - last > idle) end();
         },Math.min(2000,idle));
         if (signal?.aborted) cancel(); else signal?.addEventListener("abort",cancel,{once:true});
-        const done = () => { clearTimeout(timer); clearInterval(watch); signal?.removeEventListener("abort",cancel); record?.end(); };
+        const done = () => { finished(); clearInterval(watch); signal?.removeEventListener("abort",cancel); record?.end(); };
         child.once("error",error => { done(); release(); fail(error); });
         // As above.
         child.stdin?.on("error",() => { /* a hook may refuse before the input was read */ });
         child.stdin?.end(input);
         child.once("exit",async code => {
-            clearTimeout(timer);
+            finished();
             // Until everything of it has ended, nobody else may change the repository.
             await stopping;
             done();
-            const said = answer?.read(0), all = output.read(Math.max(0,output.size() - outputLimit)) + (said ?? "");
+            const said = answer?.read(0), printed = output.read(Math.max(0,output.size() - outputLimit)) + (said ?? "");
             release();
-            // Of a progress line only its last state is worth reading.
-            ok({code,timedOut,cancelled,output:redact(all).replace(/[^\n]*\r(?!\n)/g,"").trim(),...(said === undefined ? {} : {answer:said})});
+            // Many tools of a hook write colors into a file as well, on Windows most of them. Of a progress line only its last state is worth reading.
+            ok({code,timedOut,cancelled,output:redact(stripVTControlCharacters(printed)).replace(/(?<![^\n])[^\n]*\r(?!\n)/g,"").trim(),...(said === undefined ? {} : {answer:said})});
         });
     });
 }

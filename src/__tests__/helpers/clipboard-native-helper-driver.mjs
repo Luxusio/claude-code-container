@@ -3,6 +3,7 @@ import {createHash} from "node:crypto";
 import {chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync} from "node:fs";
 import {basename, dirname, join, resolve} from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 // Only ends a hang. A compiler whose caches are empty takes five seconds even on a computer with little to do.
 const limit = 60_000;
@@ -45,7 +46,16 @@ function sameFile(path, before) {
     try { return JSON.stringify(fileIdentity(path)) === JSON.stringify(before); } catch { return false; }
 }
 
-/** Actual emitted daemon/real compiler actor. No publication or clipboard request is sent. */
+/** What CCC does when the daemon has named its port: the daemon ends itself unless this happens within its first five seconds. */
+function publish(run, {port, token}) {
+    const path = join(run, "clipboard.port"), bytes = `${port}:${token}`;
+    writeFileSync(path, bytes, {mode: 0o600, flag: "wx"});
+    const stat = lstatSync(path, {bigint: true});
+    return {path, bytes, device: String(stat.dev), inode: String(stat.ino), birthtime: String(stat.birthtimeNs),
+        mtime: String(stat.mtimeNs), ctime: String(stat.ctimeNs)};
+}
+
+/** Actual emitted daemon/real compiler actor. No clipboard request is sent, and only a daemon that compiles is published. */
 export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, kind) {
     if (process.platform !== "darwin") throw new Error("A native Darwin host is required");
     if (!nativeHelperCompilerCases.includes(kind)) throw new Error("Unknown compiler fixture case");
@@ -58,6 +68,12 @@ export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, ki
     const ccc = join(home, ".ccc"); mkdirSync(ccc, {mode: 0o700});
     const run = join(ccc, "run"); mkdirSync(run, {mode: 0o700});
     const bin = join(run, "bin");
+    const compilerCases = kind === "safe-missing-helper" || kind === "substitute-bin";
+    if (compilerCases) {
+        // A published daemon without a session ends after a while. This process is its session.
+        mkdirSync(join(run, "locks"), {mode: 0o700});
+        writeFileSync(join(run, "locks", "compile.lock"), String(process.pid), {mode: 0o600});
+    }
     const sourceSha256 = hash(readFileSync(source));
     const helper = join(bin, `clipboard-helper-darwin-${sourceSha256.slice(0, 16)}`);
     const legacy = join(bin, "clipboard-helper-darwin");
@@ -91,15 +107,16 @@ export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, ki
     const stages = () => existsSync(bin) ? readdirSync(bin).filter(name => name.startsWith(".clipboard-helper-")) : [];
     const probe = fileURLToPath(new URL("./clipboard-native-helper-probe.cjs", import.meta.url));
     const child = spawn(process.execPath, ["--require", probe, entry, "--serve", "--parent-publisher"], {
-        env: {...process.env, HOME: home, USERPROFILE: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+        env: {...process.env, ...trialHome(home), PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
             CCC_CLIPBOARD_NATIVE_HELPER_LOG: log, CCC_CLIPBOARD_NATIVE_HELPER_SUBSTITUTE: kind === "substitute-bin" ? "1" : "0"},
         stdio: ["ignore", "ignore", "ignore", "ipc"], cwd: area,
     });
     let spawnError;
-    let resolveExit, resolveReady;
+    let resolveExit, resolveReady, resolveCommitted;
     // Install both lifecycle observations before dispatching initialization.
     const completion = new Promise(resolve => { resolveExit = resolve; });
     const readiness = new Promise(resolve => { resolveReady = resolve; });
+    const commitment = new Promise(resolve => { resolveCommitted = resolve; });
     const fact = {kind, platform: process.platform, node: process.version, sourceSha256,
         entrySha256: hash(readFileSync(entry)), childPid: child.pid ?? null, childStartToken: null,
         publicationCommitted: false, ready: null, exit: null, failure: null, cleanupComplete: false, events: []};
@@ -112,17 +129,21 @@ export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, ki
     child.once("exit", (status, signal) => {
         resolveExit({status, signal});
         resolveReady({failure: "Owned daemon exited before readiness"});
+        resolveCommitted("Owned daemon exited before it was published");
     });
     child.on("message", message => {
-        if (message?.type === "committed") fact.publicationCommitted = true;
-        if (message?.type === "ready") resolveReady({
-            portValid: Number.isInteger(message.port) && message.port > 0 && message.port <= 65535,
-            tokenValid: typeof message.token === "string" && /^[a-f0-9]{32}$/.test(message.token),
-        });
+        if (message?.type === "committed") { fact.publicationCommitted = true; resolveCommitted(); }
+        if (message?.type === "ready") {
+            const ready = {
+                portValid: Number.isInteger(message.port) && message.port > 0 && message.port <= 65535,
+                tokenValid: typeof message.token === "string" && /^[a-f0-9]{32}$/.test(message.token),
+            };
+            if (compilerCases && ready.portValid && ready.tokenValid) child.send({type: "published", receipt: publish(run, message)}, () => {});
+            resolveReady(ready);
+        }
     });
     const identity = child.pid ? startToken(child.pid) : null;
     fact.childStartToken = identity;
-    const compilerCases = kind === "safe-missing-helper" || kind === "substitute-bin";
     try {
         if (!identity) throw new Error("Owned daemon start identity unavailable");
         child.send({type: "initialize", runtimeInvocation: invocation});
@@ -130,6 +151,8 @@ export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, ki
         if (ready.failure) throw new Error(ready.failure);
         fact.ready = ready;
         if (compilerCases) {
+            const unpublished = await bounded(commitment, limit, "Owned daemon publication timed out");
+            if (unpublished) throw new Error(unpublished);
             // Usually two seconds. The first use after a while on a busy computer took more than fifteen.
             await eventually(() => events().some(event => event.kind === "compiler" && event.event === "close"),
                 limit, "Real compiler completion was not observed").catch(error => {
@@ -163,7 +186,11 @@ export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, ki
                         limit, "Owned compiler termination was not observed");
                 }
             }
-            if (child.exitCode === null && child.signalCode === null && child.connected) child.disconnect();
+            // A published daemon outlives its parent and ends in order on this signal.
+            if (child.exitCode === null && child.signalCode === null) {
+                if (fact.publicationCommitted) child.kill("SIGTERM");
+                else if (child.connected) child.disconnect();
+            }
             try { fact.exit = await bounded(completion, limit, "Owned daemon disconnect timed out"); }
             catch {
                 if (!identity || startToken(child.pid) !== identity) throw new Error("Daemon identity no longer qualifies cleanup");
@@ -204,7 +231,8 @@ export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, ki
     }
     fact.ok = Boolean(!spawnError && !fact.failure && fact.ready?.portValid && fact.ready?.tokenValid
         && fact.exit?.status === 0 && fact.exit?.signal === null && fact.cleanupComplete
-        && !fact.publicationCommitted && !fact.runtimeInvoked && fact.publicationAbsent && fact.legacyPreserved
+        && fact.publicationCommitted === compilerCases && fact.publicationAbsent !== compilerCases
+        && !fact.runtimeInvoked && fact.legacyPreserved
         && (kind === "safe-missing-helper"
             ? compilerSucceeded && fact.helper?.regular && !fact.helper.symlink && fact.helper.size > 0
                 && fact.helper.mode === 0o700 && fact.helper.links === 1 && fact.stagesRemaining.length === 0

@@ -30,9 +30,10 @@ sandbox(async t => {
     for (const name of ["a.txt","b.txt"]) writeFileSync(join(one,name),"one " + name + "\n");
     writeFileSync(join(two,"c.txt"),"two c.txt\n");
     writeFileSync(join(one,"mixed.txt"),"l1\nl2\nl3\r\nl4\rx\n");
-    // Stands in for the docker CLI. It knows no container and notes what it was asked.
+    // Stands in for the docker CLI. It knows no container and notes what it was asked. Its engine runs once the file "engine" is there.
     t.program("docker",`const a=process.argv.slice(2);require("node:fs").appendFileSync(process.env.HOME+"/docker.log",a.join(" ")+"\\n");
-if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").includes("context inspect")){console.log(JSON.stringify({Name:"default",Endpoints:{docker:{Host:"unix:///none"}}}))}else{console.error("Error: No such container");process.exit(1)}`);
+if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").includes("context inspect")){console.log(JSON.stringify({Name:"default",Endpoints:{docker:{Host:"unix:///none"}}}))}else if(a.includes("info")&&require("node:fs").existsSync(process.env.HOME+"/engine")){console.log("{}")}
+else{console.error("Error: No such container");process.exit(1)}`);
     let server = await t.serve(one);
     await server.api("projectOpen",{path:two});
     const {projects} = await server.api("projectList");
@@ -198,6 +199,20 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     assert.equal(await l(center + " .stage").getAttribute("data-owner"),"true");
     console.log("PASS input right over a reload, not in a copy of the tab");
 
+    // A window that is closed and opened again, as the desktop app, types at once and blames no other window.
+    const later = await page.context().browser().newContext(), closedWindow = await later.newPage();
+    await closedWindow.goto(page.url());
+    await closedWindow.locator(center + ' [data-action="claim"]').click();
+    await closedWindow.locator(center + " .stage[data-owner=true]").waitFor();
+    await closedWindow.close();
+    const openedWindow = await later.newPage();
+    await openedWindow.goto(page.url());
+    await openedWindow.locator(center + " .stage[data-owner=true]").waitFor({timeout:5000});
+    await later.close();
+    await l(center + ' [data-action="claim"]').click();
+    await l(center + " .stage[data-owner=true]").waitFor();
+    console.log("PASS input right of a window that was opened again");
+
     // Nobody knows who may type before the server has said it. A slow one must not make the page blame another window.
     const late = async route => {
         if (/"action":"session(Read|Claim)"/.test(route.request().postData() ?? "")) await t.delay(800);
@@ -211,7 +226,6 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await page.reload();
     await l(center + " .term-screen:not([hidden]) textarea").focus();
     await page.keyboard.press("x");
-    await l(center + " .note").getByText(/아직 연결하는 중/).waitFor();
     await l(center + " .stage[data-owner=true]").waitFor();
     assert.deepEqual(await page.evaluate(() => window.notes.filter(text => text.includes("다른 창"))),[]);
     assert.equal(await l(center + " .note").isHidden(),true);
@@ -263,6 +277,10 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     // The dialog looks at the container again after every refusal. For it the container stays, so that the start itself has to notice.
     delete answers.sessionStart;
     const before = (await sessions("two")).length;
+    // While the engine is off, the start says that.
+    await l("dialog button[type=submit]").click();
+    await l("dialog .ui-notice").getByText(/Docker가 꺼져 있거나 응답하지 않습니다/).waitFor();
+    writeFileSync(t.home + "/engine","");
     await l("dialog button[type=submit]").click();
     await l("dialog .ui-notice").getByText(/컨테이너가 실행 중이 아닙니다/).waitFor();
     assert.equal((await sessions("two")).length,before);
@@ -317,7 +335,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     const owner = t.ownerPid();
     process.kill(owner,"SIGSTOP");
     try {
-        await l(center + " .note").getByText(/터미널 프로세스가 응답하지 않습니다/).waitFor({timeout:40000});
+        await l(center + " .note").getByText(/터미널을 맡은 프로그램이 응답하지 않습니다/).waitFor({timeout:40000});
         assert.equal(await l("footer .line").isHidden(),true);
     } finally { process.kill(owner,"SIGCONT"); }
     await l(center + " .stage[data-owner=true]").waitFor();

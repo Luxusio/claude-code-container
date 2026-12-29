@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { GraphRow, Outcome, Preview, Request, Status } from "../git/domain/model.js";
+import type { GraphRow, Outcome, Preview, References, Request, Status } from "../git/domain/model.js";
 import { labelsOf } from "../../web/git/labels.js";
 import { Undo, backOf } from "../../web/git/undo.js";
 import { Drag } from "../../web/git/drag.js";
@@ -34,6 +34,7 @@ describe("the comments of a review",() => {
         const place = {version:"커밋 1234abcd \"합계\"",path:"src/a b.ts",line:3,removed:false,code:"    return sum;"};
         const text = requestText([{...place,words:"반올림하세요."},{...place,line:9,removed:true,code:"x".repeat(500),words:"왜 지웠나요?"}]);
         expect(text).toContain("1. 커밋 1234abcd \"합계\" — src/a b.ts 3행\n> return sum;\n반올림하세요.");
+        expect(requestText([{...place,words:"반올림하세요."}],{name:"shop",path:"/w/shop"})).toMatch(/작업 폴더: shop \(.*\/w\/shop, 컨테이너.*\/project.*\)\n/);
         expect(text).toContain("2. 커밋 1234abcd \"합계\" — src/a b.ts 9행 (지운 줄)\n> " + "x".repeat(200) + "\n왜 지웠나요?");
     });
 });
@@ -50,6 +51,11 @@ describe("the conflicts in a file",() => {
         expect(three("1")).toEqual({from:0,to:6,ours:["1"],base:["0"],theirs:["2"]});
         expect(three("License\n=======\nMIT")).toMatchObject({unclear:true});
     });
+    it("can have longer marks, beside which the usual ones are text",() => {
+        const text = marks("1","2"), longer = text.replace(/^([<=>])\1{6}/gm,"$&$1$1$1");
+        expect(blocks(longer,10)).toEqual([{from:1,to:5,ours:["1"],theirs:["2"]}]);
+        expect([blocks(longer),blocks(text,10)]).toEqual([[],[]]);
+    });
 });
 
 describe("what takes an action back",() => {
@@ -59,6 +65,8 @@ describe("what takes an action back",() => {
         expect(back({kind:"switch",branch:"refs/heads/other"})).toEqual({kind:"switch",branch:"refs/heads/main"});
         expect(back({kind:"branch-create",name:"n",from:"a"})).toEqual({kind:"branch-delete",branch:"refs/heads/n"});
         expect(back({kind:"branch-create",name:"n",from:"a",switch:true})).toEqual({kind:"switch",branch:"refs/heads/main"});
+        expect(back({kind:"branch-delete",branch:"refs/heads/n"},undefined,{...done("b","n"),upstream:{remote:"origin",merge:"refs/heads/n"}}))
+            .toEqual({kind:"branch-create",name:"n",from:"b",restore:{remote:"origin",merge:"refs/heads/n"}});
         expect(back({kind:"branch-rename",branch:"refs/heads/a/b",name:"c"})).toEqual({kind:"branch-rename",branch:"refs/heads/c",name:"a/b"});
         expect(back({kind:"stash",message:"m",untracked:true},undefined,done("s"))).toEqual({kind:"stash-apply",stash:"s",drop:true});
     });
@@ -104,6 +112,20 @@ describe("what takes an action back",() => {
         expect(undo.label).toBeUndefined();
         git.folder.checkout = "c";
         expect(undo.label).toContain("커밋 취소");
+    });
+    it("offers nothing about a stash or a branch that is not there any more",() => {
+        const {undo,git,act} = hands(), folder = git.folder as {refs?: Partial<References>};
+        const refs = (stash?: string, branch?: string) => { folder.refs = {stashes:stash ? [{sha:stash}] : [],branches:branch ? [{name:branch,ref:"refs/heads/" + branch}] : []} as never; };
+        undo.note("c",{kind:"stash",message:"m",untracked:true},git.folder.status,done("s"));
+        refs("s");
+        expect(undo.label).toContain("Stash");
+        refs("another");
+        expect([undo.label,undo.run()]).toEqual([undefined,undefined]);
+        act({kind:"branch-create",name:"n",from:"a"},"a","main");
+        refs(undefined,"n");
+        expect(undo.label).toContain("삭제");
+        refs();
+        expect(undo.label).toBeUndefined();
     });
     it("remembers nothing that stopped with a conflict",() => {
         const {undo,git} = hands();

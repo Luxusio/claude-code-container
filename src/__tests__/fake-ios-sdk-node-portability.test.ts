@@ -1,7 +1,9 @@
+import { fakeIosScreenshot } from "./helpers/fake-png.js";
 import {afterEach,describe,expect,it} from "vitest";
 import childProcess,{spawn,spawnSync,type ChildProcess} from "node:child_process";
 import {createHash} from "node:crypto";
 import {existsSync,lstatSync,readFileSync,writeFileSync,unlinkSync} from "node:fs";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 import {join} from "node:path";import {fileURLToPath} from "node:url";import {createServer} from "node:net";
 import {readProcessIdentity,inspectProcessIdentity} from "@ccc/device-lab/providers/state/process-identity.mjs";
 import {nodeProviderFixturePreloadSource} from "./helpers/node-provider-fixture.js";
@@ -10,7 +12,7 @@ import {createFakeIosMcpContext,cleanupFakeIosMcpContext,joinFakeIosFixtureChild
 const contexts:FakeIosMcpContext[]=[],children:ChildProcess[]=[];
 async function allocate(realSdk=false){const context=await createFakeIosMcpContext(realSdk?{}:{connect:async()=>undefined});contexts.push(context);return context;}
 async function until(test:()=>boolean){const end=Date.now()+10000;while(!test()){if(Date.now()>=end)throw Error("portable fixture readiness10s");await new Promise(resolve=>setTimeout(resolve,20));}}
-function env(c:FakeIosMcpContext){return {...process.env,HOME:c.homeDir,FAKE_IOS_LOG:c.logPath,FAKE_IOS_CONTAINER_ROOT:join(c.homeDir,"ios-app-container")};}
+function env(c:FakeIosMcpContext){return {...process.env,...trialHome(c.homeDir),FAKE_IOS_LOG:c.logPath,FAKE_IOS_CONTAINER_ROOT:join(c.homeDir,"ios-app-container")};}
 function tool(c:FakeIosMcpContext,name:string,args:string[],input="raw stdin\n한글"){
     const file=join(c.binDir,name),st=lstatSync(file);expect(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1).toBe(true);
     expect(readFileSync(file,"utf8").split("\n",1)[0]).toBe("#!"+process.execPath);
@@ -150,7 +152,7 @@ process.stdout.write(JSON.stringify({found,missing,observed,real,overflow:errorR
         writeFileSync(join(c.homeDir,"stale-ios-session"),"1");expect(await request("GET","/session/IOS-SESSION-1/timeouts")).toEqual({status:404,text:'{"value":{"error":"invalid session id"}}'});expect(existsSync(join(c.homeDir,"stale-ios-session"))).toBe(false);
         expect(await request("GET","/session/IOS-SESSION-1/source")).toEqual({status:200,text:'{"value":"<AppiumAUT><XCUIElementTypeApplication name=\\"Test\\"/></AppiumAUT>"}'});
         writeFileSync(join(c.homeDir,"stale-ios-session-source-fail"),"1");expect(await request("GET","/session/IOS-SESSION-1/source")).toEqual({status:500,text:'{"value":{"error":"source failed"}}'});
-        expect(await request("GET","/session/IOS-SESSION-1/screenshot")).toEqual({status:200,text:'{"value":"'+Buffer.from("fake-real-ios-png").toString("base64")+'"}'});
+        expect(await request("GET","/session/IOS-SESSION-1/screenshot")).toEqual({status:200,text:'{"value":"'+fakeIosScreenshot+'"}'});
         for(const endpoint of ["actions","keys","execute/sync","orientation"])expect(await request("POST","/session/IOS-SESSION-1/"+endpoint,'{"raw":"한글"}')).toEqual({status:200,text:'{"value":null}'});
         expect(await request("POST","/session/IOS-SESSION-1/execute/sync",'{"script":"mobile: activeAppInfo"}')).toEqual({status:200,text:'{"value":{"bundleId":"com.example.Real","name":"Real"}}'});
         const target=join(c.homeDir,"allocated conflict.json");writeFileSync(target,"before");writeFileSync(join(c.homeDir,"fake-ios-real-state-conflict-path"),target);writeFileSync(join(c.homeDir,"fake-ios-real-state-conflict.json"),"after");

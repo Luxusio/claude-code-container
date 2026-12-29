@@ -12,15 +12,14 @@ renew or send a login.** Each tool signs in on its own screen and keeps, renews 
   cannot use it.
 - **Choice:** choosing the profile is choosing the account. CCC never chooses an account and never moves to one that has
   quota left. A used-up limit does not refuse a start in which the user named the account; work that starts by itself waits.
-- **Antigravity** keeps its login in `~/.gemini`. Profiles share that folder of this computer, and so the login, unless their
-  settings are separate. On macOS the program itself can keep its login in the Keychain, which CCC does not ask. So CCC claims
-  nothing about the Antigravity login of this computer, and a missing file does not hold up a start.
+- **Gemini, Antigravity and OpenCode** sign in once in a container of each profile, like the others. On this computer Antigravity can
+  keep its login in the Keychain, which CCC does not ask. So CCC claims nothing about that one, and a missing file does not hold up a start.
 
 | Tool | File CCC looks for | Whose login it is |
 | --- | --- | --- |
 | Claude | `profiles/<name>/claude/.credentials.json` | The account in `claude.json`, which holds no token |
 | Codex | `profiles/<name>/codex/auth.json` | Not known. The profile stands for the account. The address appears once Codex told it |
-| Antigravity | `~/.gemini/antigravity-cli/antigravity-oauth-token`, or `profiles/<name>/shared/.gemini/…` | Not known |
+| Antigravity | `.gemini/antigravity-cli/antigravity-oauth-token` below `~/.ccc/tools/<name>/home/`, with separate settings below `profiles/<name>/shared/` | Not known |
 
 ### Usage
 
@@ -73,11 +72,35 @@ Sessions of one profile are not separated from each other. They run in one conta
 the same user, so one session can read the login of the profile and the CCC key of another
 (measured in `scripts/acceptance/3.mjs`). The logins of other profiles stay out of reach.
 
+## Folders of the other tools
+
+Gemini, Antigravity and OpenCode, and the folders `~/.agents` and `~/.omx`, belong to this computer. A container has a folder of
+its profile for each in `~/.ccc/tools/<profile>/home/`, with a copy of the settings, MCP servers, extensions, plugins, skills and commands.
+It shares nothing with this computer's folder, so what a tool does here never changes what a container needs.
+`src/credentials/domain/tool-folders.ts` lists what is not copied.
+
+- What the user changes on this computer is in the container from its next start or the next session on, and replaces what a container
+  changed in the same file. What is removed here is removed there.
+- What a container changes stays in that copy. It never comes to this computer.
+- Logins are not copied. The profile keeps its own.
+- Conversations of Gemini and Antigravity are copied when the profile gets the folder, so that those from containers go on there. As long as a container
+  of an earlier version is left, each start also copies what is new, but nothing over a conversation that a container has changed or deleted.
+  The last copy is repeated at the next start if a file could not be read. Copies keep the time of the original. CCC lists those of this computer and of each profile.
+- OpenCode has its logins in the same database, so its conversations are not copied. CCC lists those that containers of earlier versions held, but
+  cannot open them once that container is gone. `opencode export <id>` on this computer prints one.
+- A link is copied only if it is relative and among the settings. Files over 32 MB, `~/.gemini/history` and downloaded packages are not copied. CCC names a conversation of that size once.
+- `ccc profile rm` removes the copy.
+
+A container from before containers had such folders, one without the label `ccc.tools=own`, was made with those of this computer. It goes on with
+them and gets nothing else, so its sign-ins and conversations stay, also those of OpenCode. CCC says so once. The server asks the engine for such
+containers when it starts and notes their projects in `~/.ccc/tools/<profile>/shared/`, so that the page knows where they are. A note stays after the container is gone and says so. A new container never gets those folders. To make one: in a terminal
+`ccc rm` and then `ccc`, on the page "교체" under "실행 환경". Any other difference is still asked about.
+
 ## Separate settings
 
 A profile with separate settings does not receive the MCP servers of the home folder
 and uses `profiles/<name>/shared/` in place of `~/.agents`, `~/.omx` and `~/.gemini`.
-OpenCode folders still use the shared ones. Separating removes every
+The OpenCode folders stay those in `~/.ccc/tools/`. Separating removes every
 server that came from the home folder, also one that is no longer there. The preview
 names the servers that stay. A damaged `claude.json` stops the start and is not changed,
 because it is the only copy of that list.
@@ -133,7 +156,7 @@ Every CLI keeps its conversations in a folder of this computer, so they outlive 
 | --- | --- | --- |
 | Claude | In the profile | Refused, never verified |
 | Codex | In the profile | Not noticed: Codex does not say whose login it is |
-| Antigravity | In `~/.gemini`, or in the profile with separate settings | Not noticed |
+| Gemini, Antigravity, OpenCode | On this computer in the folder of the tool, in containers in that of the profile | Not noticed |
 
 The prompt hook that CCC adds to Claude and Codex sends the `session_id` that both CLIs
 document on its standard input ([Claude](https://code.claude.com/docs/en/hooks),

@@ -147,7 +147,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 related("메시지를 주고받은 세션",[...pick("talks","from"),...pick("talks","to")]),
                 related("메시지 연결됨 (주고받은 기록 없음)",[...pick("talks","from",true),...pick("talks","to",true)]),
                 related("작업 사본",pick("uses","from")),
-                helpers.length > 0 && h("div",{},h("h3",{},"CLI가 알린 보조 에이전트"),...helpers));
+                helpers.length > 0 && h("div",{},h("h3",{},"AI 도구가 알린 보조 에이전트"),...helpers));
         }
         side.replaceChildren(...content.filter((c): c is Node => c instanceof Node));
     }

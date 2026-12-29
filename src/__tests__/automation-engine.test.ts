@@ -147,7 +147,7 @@ it("delivers an answer of the next day once, also after a restart", async () => 
     const run = await send(s);
     expect(state(s,run)).toBe("answer");
     const [question] = notices.values();
-    expect(question).toMatchObject({kind:"question",choices:[{id:"main"}],project,source:{feature:"automation"}});
+    expect(question).toMatchObject({kind:"question",choices:[{id:"main"}],project,source:{feature:"automation"},about:{run}});
     s.stop();
     clock += day;
     const later = await serve();
@@ -169,6 +169,20 @@ it("delivers an answer of the next day once, also after a restart", async () => 
     expect(later.run(run).ended).toMatchObject({outcome:"done",at:clock});
     expect(notices.size).toBe(0);
     expect(() => later.engine.answer(run,"ask#1",{choice:"other"})).toThrow(expect.objectContaining({code:"changed"}));
+});
+
+it("asks also with a very long answer of an agent in the question, and says that a part is missing", async () => {
+    const s = await serve(), long = "처음 " + "가".repeat(9000) + " 끝";
+    enable(s,define([step("sum","transform",{answer:long}),step("ok","approve",{question:"{{steps.sum.answer}}\n\n올릴까요?"}),step("ask","ask",{question:"{{steps.sum.answer}}"})]));
+    const run = await send(s), shown = () => s.run(run).activities[s.run(run).activities.ask ? "ask" : "ok"].wait!.question!;
+    expect(state(s,run)).toBe("approval");
+    expect(shown()).toMatch(/^처음 가+\n\n… \(너무 길어 가운데를 줄였습니다\. 전체 글은 이 실행의 기록에 있습니다\.\) …\n\n가+ 끝\n\n올릴까요\?$/);
+    expect(shown().length).toBeLessThanOrEqual(4000);
+    expect(s.run(run).activities.ok.input.question).toBe(long + "\n\n올릴까요?");
+    s.engine.answer(run,"ok#1",{choice:"approve"});
+    await s.engine.idle();
+    expect(state(s,run)).toBe("answer");
+    expect(shown()).toContain("줄였습니다");
 });
 
 it("ends on a rejected approval and on a failed condition", async () => {
@@ -273,9 +287,14 @@ it("pauses between steps, cancels a hanging step, and waits for limits and times
     const later = await serve();
     expect(state(later,run)).toBe("done");
 
+    const calls = write.mock.calls.length;
     write.mockResolvedValueOnce({wait:{reason:"limit",key:"account:claude",until:clock + 1000}});
     const limited = await send(later,"A-2");
     expect(status(later.run(limited))).toMatchObject({status:"limit",wait:{until:clock + 1000}});
+    // The user does not want to wait for the next look.
+    write.mockResolvedValueOnce({wait:{reason:"limit",key:"account:claude",until:clock + 1000}});
+    later.engine.look(limited); await later.engine.idle();
+    expect([state(later,limited),write.mock.calls.length]).toEqual(["limit",calls + 2]);
     clock += 1000; later.engine.tick(); await later.engine.idle();
     expect(state(later,limited)).toBe("time");
 
@@ -315,6 +334,7 @@ it("uses plugin triggers only while their rule is on, and schedules once per due
     const s = await serve();
     const rule = enable(s,define([step("make","fake/write",{text:"{{key}}"})],{trigger:{type:"fake/issues",settings:{}}}));
     emit!({id:"7",data:{key:"Z-7"}}); emit!({id:"7",data:{key:"Z-7"}});
+    await new Promise(setImmediate);
     await s.engine.idle();
     expect(writes).toHaveLength(1);
     s.rules.enable(rule,false); s.publishRules();

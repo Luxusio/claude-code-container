@@ -12,7 +12,7 @@ import {
     relativePathEscapesRoot,
 } from "./file-identity.js";
 import { isValidWorktree } from "./git-links.js";
-import { branchExistsInRepo, registeredWorktreePath, worktreeRegistryEntryMatches } from "./git-queries.js";
+import { branchExistsInRepo, registeredWorktreePath, remoteWithBranch, worktreeRegistryEntryMatches } from "./git-queries.js";
 import { removeDirectoryByQuarantine } from "./quarantine.js";
 import {
     captureExistingWorktreeRegistrationFence, refreshMissingWorktreeRegistrationFenceFileIdentities,
@@ -20,7 +20,10 @@ import {
     worktreeRegistrationMatches, worktreeRegistrationOwnershipMatches,
 } from "./registration.js";
 import { type NestedRepositoryIdentity, pinnedNestedRepositoryEnvironment, withPinnedNestedRepository } from "./repository-identity.js";
-import { commitQuarantinedMissingWorktreeRegistration, quarantineMissingWorktreeRegistration } from "./stale-registration.js";
+import {
+    commandsToFree, commitQuarantinedMissingWorktreeRegistration, displaceMissingRegistration, keepDisplacedRegistration,
+    quarantineMissingWorktreeRegistration, type QuarantinedMissingWorktreeRegistration, restoreQuarantinedMissingWorktreeRegistration,
+} from "./stale-registration.js";
 import { gitFailureReason } from "./terminal-text.js";
 
 export function ensureNestedWorktreeParent(
@@ -356,11 +359,13 @@ export function prepareWorktreeCreation(
     destinationIdentity: DirectoryIdentity;
     expectedBranchOid: BranchCreationFence;
 } {
+    const remote = action === "worktree-remote" ? remoteWithBranch(repositoryPath, branch) : null;
+    if (action === "worktree-remote" && remote === null) throw new Error(`No remote has the branch '${branch}' any more. Run this command again.`);
     const sourceOid = expectedFailedCreationBranchOid(
         repositoryPath,
         branch,
         action,
-        start,
+        remote === null ? start : `refs/remotes/${remote}/${branch}`,
     );
     const configBefore = readBranchTrackingConfig(repositoryPath, branch);
     const destinationIdentity = reserveWorktreeDestination(
@@ -384,7 +389,7 @@ export function prepareWorktreeCreation(
     };
     // The settings go first. A branch without them would pass for one that follows nothing.
     let configAfter = configBefore;
-    if (action === "worktree-remote") {
+    if (remote !== null) {
         const autoRebase = hostGit(
             "git",
             ["config", "--get", "branch.autoSetupRebase"],
@@ -394,7 +399,7 @@ export function prepareWorktreeCreation(
             ? (autoRebase.stdout ?? "").trim().toLowerCase()
             : "";
         configAfter = {
-            remote: ["origin"],
+            remote: [remote],
             merge: [`refs/heads/${branch}`],
             rebase: autoRebaseValue === "always" || autoRebaseValue === "remote"
                 ? ["true"]
@@ -439,17 +444,35 @@ export function prepareWorktreeCreation(
     };
 }
 
-export const workspaceWorktreeAdditionPorts: WorktreeAdditionPorts<
-    ReturnType<typeof prepareWorktreeCreation>,
-    WorktreeRegistrationFence
-> = {
+/** Why Git added no working tree, and what to do if it still has the branch in a folder that is gone. */
+export function failedAdditionReason(repositoryPath: string, branch: string, { stderr, error }: { stderr?: string; error?: Error }): string {
+    const reason = (stderr ?? "").trim() || error?.message || "", commands = commandsToFree(repositoryPath, branch);
+    return commands.length === 0 ? reason
+        : `${reason}\nThe branch was in a folder that is not there any more. If it is gone for good, run this, then the same command again:\n${commands.map(command => `  ${command}`).join("\n")}`;
+}
+
+export type PreparedAddition = ReturnType<typeof prepareWorktreeCreation> & {
+    /** What Git still knew of a folder that somebody had deleted at the same place. */
+    displaced: QuarantinedMissingWorktreeRegistration | null;
+};
+
+/** Takes back the branch of a working tree that is gone again, and what had been set aside for it. */
+export function rollbackAddedBranch(repositoryPath: string, branch: string, action: WorktreeRepoResult["action"], prepared: PreparedAddition | null): void {
+    rollbackFailedCreatedBranch(repositoryPath, branch, action, prepared?.expectedBranchOid ?? null);
+    if (prepared?.displaced) restoreQuarantinedMissingWorktreeRegistration(prepared.displaced);
+}
+
+export const workspaceWorktreeAdditionPorts: WorktreeAdditionPorts<PreparedAddition, WorktreeRegistrationFence> = {
     observeBranch: (request) => branchExistsInRepo(request.repositoryPath, request.branch),
-    prepareAddition: (request, action) => prepareWorktreeCreation(
-        request.repositoryPath,
-        request.destinationPath,
-        request.branch,
-        action,
-    ),
+    prepareAddition: ({ repositoryPath, destinationPath, branch }, action) => {
+        const displaced = displaceMissingRegistration(repositoryPath, destinationPath, branch);
+        try {
+            return { ...prepareWorktreeCreation(repositoryPath, destinationPath, branch, action), displaced };
+        } catch (error) {
+            if (displaced) restoreQuarantinedMissingWorktreeRegistration(displaced);
+            throw error;
+        }
+    },
     addPrepared: (request, prepared) => {
         const { result, registrationFence } = runPreparedWorktreeAdd(
             request.repositoryPath,
@@ -458,19 +481,24 @@ export const workspaceWorktreeAdditionPorts: WorktreeAdditionPorts<
             prepared.expectedBranchOid.expectedOid,
             prepared.destinationIdentity,
         );
+        const succeeded = result.status === 0;
+        if (succeeded && prepared.displaced) keepDisplacedRegistration(request.destinationPath, prepared.displaced);
         return {
-            succeeded: result.status === 0,
-            failureDetail: (result.stderr ?? "").trim() || result.error?.message || "",
+            succeeded,
+            failureDetail: succeeded ? "" : failedAdditionReason(request.repositoryPath, request.branch, result),
             registrationReceipt: registrationFence,
         };
     },
-    compensateFailedAddition: (request, action, prepared, registrationReceipt) => rollbackFailedWorktreeAdd(
-        request.repositoryPath,
-        request.destinationPath,
-        request.branch,
-        action,
-        prepared.expectedBranchOid,
-        prepared.destinationIdentity,
-        registrationReceipt,
-    ),
+    compensateFailedAddition: (request, action, prepared, registrationReceipt) => {
+        rollbackFailedWorktreeAdd(
+            request.repositoryPath,
+            request.destinationPath,
+            request.branch,
+            action,
+            prepared.expectedBranchOid,
+            prepared.destinationIdentity,
+            registrationReceipt,
+        );
+        if (prepared.displaced) restoreQuarantinedMissingWorktreeRegistration(prepared.displaced);
+    },
 };

@@ -36,7 +36,7 @@ export function helperCard(helper: Helper) {
     const {mark,label} = helperWords(helper);
     return h("li",{class:"work-card helper"},h("i",{class:"dot " + mark,attrs:{"aria-hidden":"true"}}),
         h("div",{class:"work-about"},h("b",{class:"ui-clip"},helper.type || "이름 없음"),
-            h("div",{class:"work-facts"},h("span",{},label),badge("CLI 안의 보조 에이전트"))));
+            h("div",{class:"work-facts"},h("span",{},label),badge("AI 도구 안의 보조 에이전트"))));
 }
 /** The line that opens and closes the list. It says that somebody waits also while it is closed. */
 export function workToggle(work: Work, open: boolean, toggle: () => void) {

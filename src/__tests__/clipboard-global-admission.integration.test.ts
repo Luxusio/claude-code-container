@@ -6,6 +6,7 @@ import {join} from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
 import {afterEach, beforeEach, describe, expect, it} from "vitest";
 import {prepareRuntimeBindHome, withRuntimeBindGuard} from "../runtime/adapters/runtime-bind-authority.js";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 // The coordinator emits the combined candidate before running this owner.
 // These are actual product processes, private files and an inert executable;
@@ -234,7 +235,7 @@ if(mode==='policy'){
     });
     function start(mode: string, terminalFsyncFailure = false) {
         const child = spawn(process.execPath, [driver, mode], {cwd: root,
-            env: {...process.env, HOME: home, USERPROFILE: home, CCC_HOME: undefined, CCC_PROFILE: undefined, VITEST: undefined,
+            env: {...process.env, ...trialHome(home), CCC_HOME: undefined, CCC_PROFILE: undefined, VITEST: undefined,
                 NODE_OPTIONS: terminalFsyncFailure ? `--require=${JSON.stringify(join(root, "terminal-fsync-failure.cjs"))}` : undefined},
             stdio: ["ignore", "pipe", "pipe", "ipc"]});
         children.add(child); let stdout = "", stderr = "";

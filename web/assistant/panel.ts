@@ -1,12 +1,14 @@
 import "./panel.css";
 import type { App, Panel, Send } from "../app/contract";
 import { arrange, setText } from "../app/dom";
+import { createTexts, joinTexts } from "../app/drafts";
+import { isSafe, keep, leave, onLeft, take } from "../app/written";
 import { explain, type Next } from "../app/errors";
 import { nextButton } from "../app/failure";
 import { createReading } from "../app/reading";
 import { runtimes } from "../app/labels";
 import { button, iconButton, setButton } from "../ui/atoms/button";
-import { input, textarea } from "../ui/atoms/input";
+import { input, textarea, tooLong } from "../ui/atoms/input";
 import { h } from "../ui/element";
 import { draw as drawEntry, result, holdAsked, isAsked, type Acts, type Around } from "./entry";
 import { joined, missedText, statusText, type Conversation, type Entry, type Going, type Page } from "./model";
@@ -33,7 +35,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     /** How far the user had read when they came. It stays while they look, although CCC knows by then that they saw the rest. */
     let came: {seen?: string; text: string} | undefined;
     let found: Page | undefined;
-    const sending = new Map<string,{text: string; at: number; failed?: string; next?: Next}>(), cards = new Map<string,{key: string; element: HTMLElement}>();
+    const sending = new Map<string,{text: string; at: number; failed?: string; next?: Next; /** The server has taken it. */ arrived?: true}>(), cards = new Map<string,{key: string; element: HTMLElement}>(), written = createTexts("assistant-answer",(_,id) => { cards.delete(id); draw(); });
     const title = h("h2",{}), status = h("span",{class:"talk-status",attrs:{role:"status"}}), missed = h("p",{class:"ui-quiet",hidden:true}), problem = h("div");
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"메인 에이전트와 나눈 대화"}});
     const older = button("이전 대화 보기",() => loadOlder(),{kind:"quiet"});
@@ -43,17 +45,17 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     let typed: ReturnType<typeof setTimeout> | undefined;
     const words = input({type:"search",label:"대화에서 찾기",placeholder:"찾을 말",oninput() { clearTimeout(typed); typed = setTimeout(() => void look(),250); }});
     const search = h("div",{class:"talk-search",hidden:true},words);
-    const begin = h("div",{hidden:true},h("p",{class:"ui-quiet"},"할 일을 말하면 알맞은 프로젝트에서 세션을 열어 맡기고, 끝나거나 결정이 필요하면 여기서 먼저 알려 드립니다."),
+    const begin = h("div",{hidden:true},h("p",{class:"ui-quiet"},"할 일을 말하면 알맞은 프로젝트의 스레드에 맡기고, 끝나거나 결정이 필요하면 여기서 먼저 알려 드립니다."),
         h("div",{class:"talk-examples"},...examples.map(text => button(text,() => { field.value = text; changed(); field.focus(); }))));
-    const field = textarea({rows:1,max:8192,label:"메인 에이전트에게 부탁하기",placeholder:"할 일을 말해 주세요",oninput:changed});
-    const submit = iconButton("up","보내기",() => write());
+    const field = textarea({rows:1,label:"메인 에이전트에게 부탁하기",placeholder:"할 일을 말해 주세요",oninput:changed});
+    const submit = iconButton("up","보내기",() => write()), over = h("p",{class:"ui-problem",hidden:true,attrs:{role:"status"}});
     submit.classList.add("talk-send");
     const talk = iconButton("messages","메인 에이전트와 나눈 대화",() => aside?.open()), back = button("돌아가기",() => aside?.back(),{kind:"quiet"});
     talk.classList.add("talk-open");
     talk.hidden = back.hidden = true;
     const reading = createReading(app);
     root.classList.add("assistant");
-    root.replaceChildren(h("header",{},title,back,finder,terminal),search,problem,log,missed,h("div",{class:"talk-now"},status,unlock,stop),h("div",{class:"talk-write"},field,talk,submit),begin);
+    root.replaceChildren(h("header",{},title,back,finder,terminal),search,problem,log,missed,h("div",{class:"talk-now"},status,unlock,stop),over,h("div",{class:"talk-write"},field,talk,submit),begin);
     unlock.hidden = stop.hidden = terminal.hidden = true;
 
     const reader = reading.reader({of:() => "all",place:problem,every:() => calm ? 30000 : 5000,
@@ -77,11 +79,15 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             rules = {...Object.fromEntries(Object.entries(rules).filter(([id]) => !now.entries.some(e => e.kind === "automation" && e.rule === id))),...now.rules};
             names = new Map(now.projects);
             for (const e of known) sending.delete(e.id);
+            // It stands farther up than the page reads.
+            for (const [id,{arrived}] of sending) if (arrived) sending.delete(id);
+            save();
             draw();
         }});
 
     const acts: Acts = {
-        next:step => nextButton(app,step),
+        written,
+        next(step) { const project = reader.value()?.status.session?.project; return nextButton(app,step,project ? {project} : undefined); },
         open:({project,session}) => app.select({project,session}),
         again:entry => say(entry.id,entry.text),
         answer:(question,answer) => act("답 보내기",async send => { await send("assistantAnswer",{question,answer}); answered(question,answer); }),
@@ -93,6 +99,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     /** Only the newest page is read again. What was found or loaded before it learns the answer here. */
     function answered(id: string, answer: string) {
         const told = (entries: Entry[]) => entries.map(e => e.id === id ? {...e,answer} as Entry : e);
+        written.forget(id);
         known = told(known);
         if (found) found = {...found,entries:told(found.entries)};
     }
@@ -104,10 +111,29 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         catch (error) { app.failed(error,{check:reader.refresh}); }
         finally { busy = false; draw(); }
     }
-    function changed() { setButton(submit,{blocked:field.value.trim() ? "" : "부탁할 일을 입력하세요."}); }
+    /** What is typed or on its way outlives the page. */
+    function save() {
+        const own = [...sending].filter(([,s]) => !s.arrived).map(([id,{text,at,failed}]) => ({id,text,at,failed}));
+        keep("assistant",field.value.trim() || own.length ? {draft:field.value,own} : undefined);
+    }
+    function takeLeft() {
+        for (const value of take("assistant")) {
+            const {draft = "",own = []} = (value ?? {}) as {draft?: string; own?: {id: string; text: string; at: number; failed?: string}[]};
+            field.value = joinTexts(draft,field.value);
+            for (const {id,...rest} of own) sending.set(id,{...rest,failed:rest.failed ?? "CCC가 닫혀 보내지 못했습니다."});
+        }
+        changed();
+    }
+    function changed() {
+        save();
+        const why = tooLong(field.value.trim(),8192);
+        setButton(submit,{blocked:why || (field.value.trim() ? "" : "부탁할 일을 입력하세요.")});
+        setText(over,why);
+        over.hidden = !why;
+    }
     async function write() {
         const text = field.value.trim();
-        if (!text || !reader.value()) return;
+        if (!text || !over.hidden || !reader.value()) return;
         if (!reader.value()!.agreed && !await app.confirm({title:"메인 에이전트를 시작할까요?",action:"시작",
             text:"이 컴퓨터에 로그인된 Claude Code가 답합니다. 부탁한 일을 하려고 세션을 스스로 열고 메시지를 보내며, 그만큼 Claude 사용량을 씁니다.\n"
                 + "파일을 직접 고치거나 명령을 실행하지는 않습니다. 그 일은 맡은 세션이 각 프로젝트의 설정대로 합니다."})) return;
@@ -122,16 +148,21 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     /** The same ID is the same message, so sending it again never makes two of it. */
     async function say(id: string, text: string) {
         sending.set(id,{text,at:Date.now()});
+        save();
         draw(true);
         try {
             await app.change({about:"메인 에이전트에게 보낸 메시지",done:() => undefined,run:send => reader.during(async () => {
                 if (!reader.value()?.agreed) await send("assistantAgree");
                 await send("assistantSay",{id,text});
+                const own = sending.get(id);
+                if (own) own.arrived = true;
+                save();
             })});
         } catch (error) {
             // It is said at the message itself.
             const {text:why = "",next} = explain(error) ?? {};
             if (sending.has(id)) sending.set(id,{text,at:Date.now(),failed:"보내지 못했습니다. " + why,...(next ? {next} : {})});
+            save();
             draw();
         }
     }
@@ -259,9 +290,11 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         back.hidden = on || !returns;
         draw(!on);
     }
+    const off = onLeft(() => { takeLeft(); draw(); });
+    takeLeft();
     return {...reading.panel({
         setVisible(next) { visible = next; if (!next) came = undefined; },
-        dirty:() => !!field.value.trim() || [...log.querySelectorAll<HTMLTextAreaElement>(".talk-other textarea")].some(t => !!t.value.trim()) || [...sending.values()].some(s => s.failed !== undefined),
-        dispose() { clearTimeout(typed); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
+        dirty:() => !isSafe() && !!field.value.trim() || written.written(id => ![...known,...found?.entries ?? []].some(e => e.id === id && !isAsked(e))) || !isSafe() && [...sending.values()].some(s => s.failed !== undefined),
+        dispose() { clearTimeout(typed); written.end(); off(); leave("assistant"); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
     }),setAside};
 }

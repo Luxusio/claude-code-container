@@ -1,3 +1,5 @@
+import { hostSocketAllowed } from "../docker-access.js";
+import { workspaceMark } from "../typed-command.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -6,7 +8,7 @@ import { preloadNativeRuntimeFixture } from "./helpers/native-runtime-fixture.js
 import type { HomeLayoutMigrationOptions } from "../home/ports/home-layout-migration.js";
 
 const fixture = vi.hoisted(() => ({
-    home: "", project: "", workspace: "", broken: false,
+    home: "", project: "", workspace: "", broken: false, repository: true,
     profiles: new Set<string>(), runtime: vi.fn(), native: vi.fn(),
     clean: vi.fn(), createProfile: vi.fn(), removeProfile: vi.fn(), listProfiles: vi.fn(),
     savedDefault: vi.fn(), readDefault: vi.fn(), launch: vi.fn(),
@@ -15,14 +17,16 @@ const fixture = vi.hoisted(() => ({
     removalLocked: false, removalTrace: [] as string[],
     removalClaims: vi.fn(), removalOwnership: vi.fn(), removalReady: vi.fn(),
     removalIdentity: vi.fn(), removalExists: vi.fn(), removalWorkspace: vi.fn(),
-    removalStranded: vi.fn(), removalRunner: vi.fn(),
+    removalStranded: vi.fn(), removalRunner: vi.fn(), devices: vi.fn(),
     removalLiteralFailure: null as Error | null, removalRefusals: [] as string[],
 }));
 
 // Use a private native directory for cwd/content, but make every external effect
 // explicit. A dispatch regression must not reach a real engine or profile.
 vi.mock("os", async original => ({ ...await original<typeof import("os")>(), homedir: () => fixture.home }));
-vi.mock("child_process", async original => ({ ...await original<typeof import("child_process")>(), spawnSync: (...args: unknown[]) => fixture.native(...args) }));
+vi.mock("child_process", async original => ({ ...await original<typeof import("child_process")>(), spawnSync: (...args: unknown[]) =>
+    // Whether Git is there is asked before every command for a workspace.
+    args[0] === "git" && String(args[1]) === "--version" ? { status: 0, stderr: "" } : fixture.native(...args) }));
 vi.mock("../utils.js", async original => ({
     ...await original<typeof import("../utils.js")>(),
     get DATA_DIR() { return join(fixture.home, ".ccc"); },
@@ -67,6 +71,7 @@ vi.mock("../docker.js", async original => ({
     getManagedProjectContainerIdentity: (...args: unknown[]) => fixture.removalIdentity(...args),
     isContainerExists: (...args: unknown[]) => fixture.removalExists(...args),
 }));
+vi.mock("../device-lab-admin.js", () => ({ devicesCliAsync: (...args: unknown[]) => fixture.devices(...args) }));
 vi.mock("../profile-sessions.js", () => ({ liveSessionsOfProfile: (...args: unknown[]) => fixture.liveProfile(...args) }));
 vi.mock("../clean.js", () => ({ cleanContainers: (...args: unknown[]) => fixture.clean(...args) }));
 vi.mock("../profile.js", async original => ({
@@ -112,7 +117,7 @@ vi.mock("../worktree.js", async original => {
         isWorktreeWorkspace: () => false,
         getWorkspacePath: () => fixture.workspace,
         workspaceExists: () => fixture.workspaceThere,
-        hasGitMetadata: () => true,
+        hasGitMetadata: () => fixture.repository,
         repairWorkspaceRootOwnership: vi.fn(),
         assertWorkspaceRootOwnership: vi.fn(),
         assertWorkspaceReady: vi.fn(),
@@ -130,7 +135,7 @@ vi.mock("../worktree.js", async original => {
     };
 });
 
-import { main } from "../index.js";
+import { main, parseArgs, runCli } from "../index.js";
 import { WorktreeContentConflictError } from "../worktree.js";
 import { getProjectId } from "../utils.js";
 
@@ -154,10 +159,11 @@ beforeEach(() => {
     vi.stubEnv("DEBUG", "");
     vi.stubEnv("container", "");
     fixture.broken = false;
+    fixture.repository = true;
     fixture.profiles = new Set();
     fixture.profileLookup.mockImplementation((name: string) => fixture.profiles.has(name));
     fixture.homeSessions.mockReturnValue(false);
-    fixture.liveProfile.mockReturnValue([]);
+    fixture.liveProfile.mockReturnValue({ sessions: [], kept: [] });
     fixture.workspaceThere = true;
     fixture.migrate.mockImplementation(() => undefined);
     fixture.native.mockImplementation(() => { throw new Error("Unexpected native command"); });
@@ -225,7 +231,43 @@ function expectNoAlternativeEffects(): void {
     expect(fixture.savedDefault).not.toHaveBeenCalled();
 }
 
+describe("a terminal whose folder was deleted", () => {
+    beforeEach(() => {
+        vi.spyOn(process, "cwd").mockImplementation(() => { throw Object.assign(new Error("ENOENT: process.cwd failed, uv_cwd"), { code: "ENOENT" }); });
+    });
+
+    it.each([[], ["status"], ["agent", "serve"]])("says so and what to do: %j", async (...args) => {
+        process.argv = [process.execPath, "ccc", ...args];
+        await expect(runCli()).rejects.toMatchObject({ status: 1 });
+        expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^\[ccc\] The folder of this terminal is no longer there\..*Go to a folder that exists/));
+        expectNoAlternativeEffects();
+    });
+
+    it("still shows the help", async () => {
+        process.argv = [process.execPath, "ccc", "--help"];
+        await runCli();
+        expect(output()).toContain("USAGE:");
+    });
+});
+
+it("says of a folder that may not be read that it is there", async () => {
+    // As on a Mac without the right to the desktop.
+    vi.spyOn(process, "cwd").mockImplementation(() => { throw Object.assign(new Error("EPERM: process.cwd failed, uv_cwd"), { code: "EPERM" }); });
+    process.argv = [process.execPath, "ccc"];
+    await expect(runCli()).rejects.toMatchObject({ status: 1 });
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^\[ccc\] The folder of this terminal cannot be opened: EPERM.* go to another folder/));
+    expectNoAlternativeEffects();
+});
+
 describe("normalized main command dispatch", () => {
+    it("leaves the --runtime of a new device to that command", async () => {
+        const create = ["devices", "create", "ios-simulator", "phone", "--runtime", "com.apple.CoreSimulator.SimRuntime.iOS-18-0"];
+        fixture.devices.mockResolvedValue(3);
+        await expect(run(["--runtime", "docker", ...create])).rejects.toMatchObject({ status: 3 });
+        expect(fixture.devices.mock.calls[0]?.[0]).toEqual(create.slice(1));
+        expect(fixture.runtime).toHaveBeenCalledExactlyOnceWith("docker");
+    });
+
     it.each([
         ["--runtime", "podman", "profile", "list"],
         ["profile", "--env", "MODE=list", "list"],
@@ -258,17 +300,65 @@ describe("normalized main command dispatch", () => {
         ["profile", "rm", "work", "--runtime", "podman"],
     ])("removes only the normalized requested profile: %j", async (...args) => {
         fixture.profiles.add("work");
-        await run(args);
+        await run([...args, "--yes"]);
         expect(fixture.removeProfile).toHaveBeenCalledExactlyOnceWith("work");
         expect(fixture.createProfile).not.toHaveBeenCalled();
         expect(fixture.clean).not.toHaveBeenCalled();
         expect(fixture.native).not.toHaveBeenCalled();
     });
 
-    it("keeps a profile that a session still uses", async () => {
+    it("deletes no profile without a terminal until --yes says so", async () => {
+        const terminal = process.stdin.isTTY;
+        process.stdin.isTTY = false;
+        try {
+            fixture.profiles.add("work");
+            await expect(run(["profile", "rm", "work"])).rejects.toMatchObject({ status: 1 });
+        } finally { process.stdin.isTTY = terminal; }
+        expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("ccc profile rm work --yes"));
+        expectNoAlternativeEffects();
+    });
+
+    it.each([["@feature", "agent", "serve"], ["--runtime", "podman", "agent", "list"]])("says where ccc agent works instead of starting a container: %j", async (...args) => {
+        await expect(run(args)).rejects.toMatchObject({ status: 1 });
+        expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("run there: ccc agent " + args.at(-1)));
+        expectNoAlternativeEffects();
+    });
+
+    it.each([["--env"], ["--env=A=1", "npm", "test"], ["--runtime=docker", "status"], ["--default=codex"]])("says how to write its own option instead of handing it to the tool: %j", async (...args) => {
+        await expect(run(args)).rejects.toMatchObject({ status: 1 });
+        const option = args[0].split("=")[0];
+        expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(new RegExp(`^Error: ${option} needs a value after a space, for example: ccc ${option} \\w`)));
+        expect(fixture.runtime).not.toHaveBeenCalled();
+        expectNoAlternativeEffects();
+    });
+
+    it("leaves such an option to the program that it stands behind", () => {
+        expect(parseArgs(["npx", "tool", "--env=A=1"])).toEqual({ worktreeArg: undefined, own: 0, filteredArgs: ["npx", "tool", "--env=A=1"] });
+    });
+
+    it.each(["--help", "-h"])("shows the help for ccc agent serve %s and starts no server", async word => {
+        await run(["agent", "serve", word]);
+        expect(output()).toContain("ccc agent serve ");
+        expectNoAlternativeEffects();
+    });
+
+    it.each([["missing", false], ["emptied", true]])("copies no home folder into a workspace, and asks nothing about it: the workspace is %s", async (_what, isThere) => {
+        fixture.workspaceThere = isThere;
+        fixture.workspace = join(fixture.home, "emptied");
+        mkdirSync(fixture.workspace);
+        fixture.repository = false;
+        process.chdir(fixture.home);
+        await expect(run(["@feature", "pwd"])).rejects.toMatchObject({ code: "folder-too-wide" });
+        expect(fixture.prompt).not.toHaveBeenCalled();
+        expectNoAlternativeEffects();
+    });
+
+    it.each([[["claim"], [], "1 session(s) still use"], [[], ["claim"], "press 중지"], [["claim"], ["other"], "press 중지"]])("keeps a profile that is still in use, and says what to end: %j %j", async (sessions, kept, words) => {
         fixture.profiles.add("work");
-        fixture.liveProfile.mockReturnValue(["claim"]);
+        fixture.liveProfile.mockReturnValue({ sessions, kept });
+        const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
         await expect(run(["profile", "rm", "work", "--yes"])).rejects.toMatchObject({ status: 1 });
+        expect(said.mock.calls.flat().join("\n")).toContain(words);
         expect(fixture.liveProfile).toHaveBeenCalledExactlyOnceWith("work");
         expectNoAlternativeEffects();
     });
@@ -289,6 +379,26 @@ describe("normalized main command dispatch", () => {
         } finally { process.stdin.isTTY = terminal; }
     });
 
+    it.each([[false, undefined], [true, "n"], [true, undefined]] as const)("removes nothing for a bare ccc rm on Windows until the user says which folder is meant: terminal %s, answer %j", async (isTTY, answer) => {
+        const terminal = process.stdin.isTTY, folder = process.cwd();
+        process.stdin.isTTY = isTTY;
+        vi.spyOn(process, "cwd").mockReturnValue(folder);
+        vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+        fixture.prompt.mockResolvedValue(answer);
+        try {
+            // PowerShell drops the first word of `ccc @feature rm -f`.
+            for (const args of [["rm"], ["rm", "-f"], ["docker-access", "on"]]) await expect(run(args)).rejects.toMatchObject({ status: 1 });
+        } finally { process.stdin.isTTY = terminal; }
+        expect(fixture.prompt).toHaveBeenCalledTimes(isTTY ? 3 : 0);
+        const said = [...vi.mocked(console.error).mock.calls, ...logs.mock.calls].flat().join("\n");
+        expect(said).toContain(folder);
+        expect(said).toContain('ccc "@<branch>" rm');
+        expect(said).toContain("Nothing was removed");
+        expect(said).toContain("Nothing was changed");
+        expect(hostSocketAllowed(folder)).toBe(false);
+        expectNoAlternativeEffects();
+    });
+
     it("lets the profile that CCC_PROFILE names be missing where it is not needed", async () => {
         vi.stubEnv("CCC_PROFILE", "work");
         await run(["profile", "add", "work"]);
@@ -300,7 +410,7 @@ describe("normalized main command dispatch", () => {
         expect(console.error).toHaveBeenLastCalledWith(expect.stringMatching(/ccc profile add work[^]*unset CCC_PROFILE/));
     });
 
-    it.each(["stop", "status", "doctor", "clean", "profile", "runtime"])("makes no workspace for ccc @branch %s", async command => {
+    it.each(["stop", "status", "doctor", "clean", "profile", "runtime", "docker-access", "devices", "labs"])("makes no workspace for ccc @branch %s", async command => {
         fixture.workspaceThere = false;
         await expect(run(["@featur", command])).rejects.toMatchObject({ status: 1 });
         expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("no workspace @featur"));
@@ -403,6 +513,17 @@ describe("normalized main command dispatch", () => {
         preloadNativeRuntimeFixture(await import("../container-runtime.js"));
         await run(args).catch(error => { if (!(error instanceof CliExit) || error.status !== 0) throw error; });
         expect(fixture.launch.mock.calls[0].slice(0, 2)).toEqual([fixture.project, args]);
+    });
+
+    it.each([
+        [["stauts"], "ccc shell"], [["labs", "run", "stauts"], "ccc labs shell"],
+        [["@feature", "stauts"], `ccc ${workspaceMark("feature")} shell`], [["@feature", "labs", "run", "stauts"], `ccc ${workspaceMark("feature")} labs shell`],
+    ])("knows how to open a shell in the container of %j", async (args, shell) => {
+        writeFileSync(join(fixture.workspace, "a"), "");
+        fixture.launch.mockResolvedValue(0);
+        preloadNativeRuntimeFixture(await import("../container-runtime.js"));
+        await run(args).catch(error => { if (!(error instanceof CliExit) || error.status !== 0) throw error; });
+        expect(fixture.launch.mock.calls[0][2]).toMatchObject({ shell });
     });
 
     it("starts Gemini with its own program and flags", async () => {
@@ -581,7 +702,7 @@ describe("actual CLI workspace removal composition", () => {
     });
 
     it("deletes nothing while the shared look finds work, and asks nothing with -f", async () => {
-        fixture.removalRefusals = ["workspace: This folder has changes that are not committed. Or use -f to delete it."];
+        fixture.removalRefusals = ["workspace: This folder has changes that are not committed. Commit them first, or use -f to delete them."];
         await expect(run(["@feature", "rm"])).rejects.toMatchObject({ status: 1 });
         expect(outwardTrace()).toContain("stderr:  error: " + fixture.removalRefusals[0]);
         expect(fixture.removalWorkspace).not.toHaveBeenCalled();
@@ -630,7 +751,7 @@ describe("actual CLI workspace removal composition", () => {
         await expect(run(["@feature", "rm", "-f"])).rejects.toMatchObject({ status: 1 });
         expect(outwardTrace()[0]).toBe("stderr:Error: Nested repository is not owned by the workspace source");
         expect(outwardTrace()[1]).toContain("-f does not lift this");
-        expect(outwardTrace()[1]).toContain("git worktree prune");
+        expect(outwardTrace()[1]).toMatch(/run `ccc ("?)@<branch>\1` in the source folder/);
         expect(fixture.removalReady).not.toHaveBeenCalled();
         expect(fixture.removalRunner).not.toHaveBeenCalled();
         expect(fixture.removalWorkspace).not.toHaveBeenCalled();
@@ -653,7 +774,7 @@ describe("actual CLI workspace removal composition", () => {
     });
 
     it("reports a stranded-remedy formatter failure after success with one outward exit", async () => {
-        fixture.removalStranded.mockReturnValue([{ repository: "/source/repository", lockedPaths: [] }]);
+        fixture.removalStranded.mockReturnValue([{ repository: "/source/repository", held: [{ path: "/old/tree", locked: false }] }]);
         fixture.removalLiteralFailure = new Error("terminal formatter failed");
         await expect(run(["@feature", "rm"])).rejects.toMatchObject({ status: 1 });
         expect(outwardTrace().slice(-3)).toEqual(["stdout:Workspace removed.", "stderr:Error: terminal formatter failed", "exit:1"]);
@@ -662,18 +783,18 @@ describe("actual CLI workspace removal composition", () => {
         expectOneFailureExit();
     });
 
-    it("renders shell-safe stranded unlock and prune remedies after successful removal", async () => {
+    it("renders shell-safe stranded unlock and remove remedies after successful removal", async () => {
         fixture.removalStranded.mockReturnValue([
-            { repository: "/source/owner's $(repo)", lockedPaths: ["/old/worktree $(touch marker)"] },
-            { repository: "/source/other repo", lockedPaths: [] },
+            { repository: "/source/owner's $(repo)", held: [{ path: "/old/worktree $(touch marker)", locked: true }] },
+            { repository: "/source/other repo", held: [{ path: "/old/tree", locked: false }] },
         ]);
         await run(["@feature", "rm"]);
         expect(output()).toContain("Workspace removed.");
         expect(console.error).toHaveBeenCalledTimes(1);
-        const notice = outwardTrace().at(-1)!;
-        expect(notice).toContain("git -C '/source/owner'\\''s $(repo)' worktree unlock -- '/old/worktree $(touch marker)'");
-        expect(notice).toContain("git -C '/source/owner'\\''s $(repo)' worktree prune");
-        expect(notice).toContain('git -C "/source/other repo" worktree prune');
+        const notice = outwardTrace().at(-1)!, owner = process.platform === "win32" ? "'/source/owner''s $(repo)'" : "'/source/owner'\\''s $(repo)'";
+        expect(notice).toContain("git -C " + owner + " worktree unlock -- '/old/worktree $(touch marker)'");
+        expect(notice).toContain("git -C " + owner + " worktree remove --force -- '/old/worktree $(touch marker)'");
+        expect(notice).toContain('git -C "/source/other repo" worktree remove --force -- /old/tree');
         expect(fixture.removalTrace.indexOf("stdout:Workspace removed.")).toBeLessThan(fixture.removalTrace.indexOf(notice));
         expect(process.exit).not.toHaveBeenCalled();
         expect(fixture.removalLocked).toBe(false);

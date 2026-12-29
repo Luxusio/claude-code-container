@@ -1,70 +1,67 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { existsSync } from "node:fs";
 import { devNull } from "node:os";
-import { dirname } from "node:path";
+import { join, resolve } from "node:path";
+import { foreseen } from "../../failure/adapters/incidents.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome } from "../domain/model.js";
-import { names } from "./files.js";
+import { names, slashes, within } from "./files.js";
 import { freeze, type Seen } from "./frozen.js";
 import { closed, type Stray } from "./links.js";
-import { ask, change, missing, ruleOf, type Args, type Question, type WriteOptions } from "./process.js";
+import { change, ruleOf, type Args, type WriteOptions } from "./process.js";
+import { unstarted, type Place } from "./question.js";
 
 export { redact, type WriteOptions, type Written } from "./process.js";
+export { maybe, read, text, type Place, type ReadOptions, type Result } from "./question.js";
 
-const changes = new AsyncLocalStorage<{begun: boolean; late: Set<string>; left: Set<string>}>();
+const changes = new AsyncLocalStorage<{begun: boolean; skipped: Set<string>}>();
 /** They say that the repository could not be read, and nothing about a change that ran before. */
 const unread = new Set(["git-slow","git-failed","git-missing","not-readable","too-large"]);
 /** Runs a change with the questions that belong to it. If one after the change gets no answer, the outcome is unknown and not a refusal. */
 export async function changing(work: () => Promise<Outcome>): Promise<Outcome> {
-    const state = {begun:false,late:new Set<string>(),left:new Set<string>()};
+    const state = {begun:false,skipped:new Set<string>()};
     try {
-        const outcome = await changes.run(state,work), {late,left} = state;
+        const outcome = await changes.run(state,work), {skipped} = state;
         // The page knows this one as a whole.
         if (outcome.note === "answer-lost") return outcome;
-        const note = [outcome.note,late.size ? "훅이 새로 쓴 파일은 Git이 끝난 뒤에 제자리에 놓여서, 방금 만든 커밋에 없을 수 있습니다. 변경 목록을 확인하세요: " + names([...late]) : "",
-            left.size ? "훅이 쓴 파일을 그 사이 다른 프로그램도 바꿔서, 훅의 내용은 넣지 않았습니다: " + names([...left]) : ""].filter(Boolean).join(" ");
+        const note = [outcome.note,skipped.size ? "그 사이 훅이나 훅 옆의 파일이 바뀌어서 이 훅은 실행하지 않았습니다. 바뀐 내용을 허용하면 다음부터 실행됩니다: " + names([...skipped]) : ""].filter(Boolean).join(" ");
         return note ? {...outcome,note} : outcome;
     }
     catch (error) {
+        const failure = error instanceof ServerError || state.begun ? undefined : foreseen(error);
+        // Only a preparation in files of its own has failed.
+        if (failure?.code === "disk") throw new ServerError("disk","디스크에 쓰지 못해 시작하지 않았습니다. 바뀐 것은 없습니다. 남은 공간과 폴더 권한을 확인한 뒤 다시 시도하세요.",undefined,{cause:error});
         const unknown = state.begun && error instanceof ServerError && unread.has(error.code);
         if (!unknown) throw error;
         throw new ServerError("unconfirmed","변경을 실행한 뒤 Git이 저장소를 읽지 못했습니다. 이미 적용됐을 수 있으니 현재 상태를 확인하세요.",undefined,{cause:error});
     }
 }
 
-export interface Result { code: number | null; out: Buffer; /** What Git said, without logins. For the user only. */ err: string; truncated: boolean }
-export interface ReadOptions extends Pick<Question,"input" | "config" | "limit" | "timeout" | "env" | "onData"> { codes?: number[] }
-/** A folder, and how Git reads it without the commands that the user has not allowed. */
-export interface Place { cwd: string; view: NodeJS.ProcessEnv }
 /** What a change needs to know of a repository, all from one moment. */
 export interface Source extends Place, Seen {}
 declare const asked: unique symbol;
 /** The user has allowed every command that this repository names, and every hook in it. */
 export type Trusted<P extends Source = Source> = P & {readonly [asked]: true};
-/** In a folder that nobody has checked, only a command that starts no program. */
-type Asking = [place: Place, args: Args<"safe" | "question">, options?: ReadOptions] | [place: {cwd: string}, args: Args<"safe">, options?: ReadOptions];
-
-/** A question. Writes nothing in the repository, contacts nobody, and has limited output and time. */
-export async function read(...[place,args,{codes = [0],env,config = [],...options} = {}]: Asking): Promise<Result> {
-    const {cwd} = place, seen = "view" in place && !ruleOf(args).real ? place.view : undefined;
-    const {code,out,err,stopped} = await ask(args,
-        {...options,cwd,config:["core.quotePath=false",...config],env:{GIT_LITERAL_PATHSPECS:"1",GIT_CEILING_DIRECTORIES:dirname(cwd),...seen,...env}})
-        .catch(error => { throw missing(error) ? new ServerError("git-missing","Git을 설치한 뒤 CCC를 다시 시작하세요.") : error; });
-    if (stopped === "time") throw new ServerError("git-slow","Git 응답이 너무 늦습니다. 다시 시도하세요.");
-    const truncated = stopped === "size";
-    if (!truncated && !codes.includes(code ?? -1)) throw new ServerError("git-failed","Git이 저장소를 읽지 못했습니다.");
-    return {code,out,err,truncated};
-}
-export const text = async (...asking: Asking) => (await read(...asking)).out.toString("utf8");
-/** Undefined only if Git says with exit code 1 that there is no such thing. With 128 it could not look, which proves nothing. */
-export async function maybe(...[place,args,options]: Asking) {
-    const {code,out} = await read(...[place,args,{...options,codes:[0,1]}] as Asking);
-    return code === 0 ? out.toString("utf8").trimEnd() : undefined;
-}
+/** Begins to keep what changes in a folder. It records nothing yet. */
+export const initialize = (cwd: string) => change(cwd,["init","--quiet"]).catch(unstarted);
 type Writing = Args<"change" | "note">;
 export const strayText = ({path,to}: Stray) => to === undefined
     ? "이 저장소의 .git 안에 Git이 안전하게 쓸 수 없는 항목이 있습니다. 바꾼 것은 없습니다. 지우거나 실제 파일로 바꾼 뒤 다시 시도하세요: " + path
     : "이 저장소의 .git 안에 있는 링크 때문에 Git이 저장소 밖의 파일을 바꾸게 됩니다. 바꾼 것은 없습니다. "
         + "Git 패널에서 다시 실행하면 링크를 확인하고 허용할 수 있습니다: " + path + " → " + to;
+/** What `git merge` says of an index that it could not write. */
+export const unableToWrite = /^error: Unable to write index\.$/m;
+/** The outcome of the change that runs now names the hooks that were left out. */
+export const finish = (frozen: {done(): string[]}) => frozen.done().forEach(name => changes.getStore()?.skipped.add(name));
+/** Git names the file, but `git stash` stops at the index without a word, and `git merge` does not say why it could not write it.
+ *  A hook can print the same about a file of its own, such as `yarn.lock`. Only one of this repository is told to be in the way. */
+function lockOf({gitDir,commonDir}: Source, output: string, place?: string) {
+    const named = [...output.matchAll(/Unable to create '(.+\.lock)': File exists/g)]
+        // To Git the private folder was the shared one.
+        .map(([,path]) => resolve(place === undefined ? path : path.replace(slashes(place) + "/",() => slashes(commonDir) + "/")))
+        .filter(path => within(gitDir,path) || within(commonDir,path));
+    return [...named,...(!output || unableToWrite.test(output) ? [join(gitDir,"index.lock")] : [])].find(path => existsSync(path));
+}
 async function begin(source: Source, args: Writing, options: WriteOptions, hooks: boolean) {
     const {cwd,commonDir} = source, state = changes.getStore(), isNote = ruleOf(args).kind === "note";
     // A note is for the real settings and starts nothing.
@@ -74,11 +71,10 @@ async function begin(source: Source, args: Writing, options: WriteOptions, hooks
         if (state) state.begun = true;
         const written = await change(cwd,args,{...options,closed:look,started:frozen?.started,env:{...(frozen?.env ?? {GIT_DIR:source.gitDir,GIT_COMMON_DIR:commonDir}),...options.env},
             config:[...(frozen ? [] : ["core.hooksPath=" + devNull]),...(options.config ?? [])]});
-        return frozen ? {...written,output:frozen.said(written.output)} : written;
+        const lock = written.code === 0 ? undefined : lockOf(source,written.output,frozen?.place);
+        return {...written,...(frozen ? {output:frozen.said(written.output)} : {}),...(lock ? {lock} : {})};
     } finally {
-        const kept = frozen?.done();
-        kept?.late.forEach(name => state?.late.add(name));
-        kept?.left.forEach(name => state?.left.add(name));
+        if (frozen) finish(frozen);
     }
 }
 /** A change with what the user has allowed, as it was when the repository was opened. */

@@ -1,7 +1,6 @@
 import { textResult } from "./responses.mjs";
 import { readDeviceLabBinaryFile } from "./state/state-file.mjs";
-
-export const DEVICE_SCREENSHOT_LIMIT_BYTES = 32 * 1024 * 1024;
+import { DEVICE_SCREENSHOT_LIMIT_BYTES } from "./domain/screenshot-size.mjs";
 
 /** @typedef {{kind:"image",data:string}|{kind:"missing",message:string}|{kind:"invalid",message:string}} ScreenshotFileFacts */
 /** @param {string} file @param {string} prefix @returns {ScreenshotFileFacts} */

@@ -2,7 +2,10 @@
 export interface WorkFacts {
     locked: boolean;
     operation?: string;
+    /** Without those in `open`. */
     changes: number;
+    /** Files that Git counts as changed only because it cannot read them: another program keeps them from everyone on Windows. */
+    open?: string[];
     unpushed: number;
     submoduleWork: string[];
     /** Folders that stay and use a repository in this one. */
@@ -36,6 +39,7 @@ const checks: [code: string, message: string, applies: (f: RemovalFacts) => bool
     ["environment-unknown","Docker does not say whether a container still uses this folder. Check that it answers, then try again.",f => f.containersUnknown === true],
     ["locked","This worktree is locked. Unlock it with Git first.",f => f.locked],
     ["operation","Finish or abort the running Git operation first.",f => f.operation !== undefined],
+    ["files-open","Another program has a file in this folder open.",f => !!f.open?.length],
     ["dirty","This folder has changes that are not committed.",f => f.changes > 0],
     ["unpushed","This branch has commits that exist nowhere else. Push or merge them first.",f => f.unpushed > 0],
     ["submodule-work","A submodule has changes that are not committed.",f => f.submoduleWork.length > 0],
@@ -49,6 +53,20 @@ export const objections = (facts: RemovalFacts) => checks.filter(([,,applies]) =
 /** What speaks against losing the work alone, whoever else uses the folder. */
 export const workObjections = (facts: WorkFacts) =>
     objections({...facts,unfinished:false,replaced:false,remains:false,broken:false,sessions:0,lastFolder:false});
+
+/** Why a container stays although its folder goes. `unknown`: nobody can tell what became of it. */
+export interface LeftContainer { name: string; why: "used" | "runs" | "work" | "unverified" | "failed" | "unknown" }
+const stays: Record<LeftContainer["why"],(name: string) => string> = {
+    used:name => name + " 컨테이너는 같은 위치에 새 폴더가 생겨 그대로 두었습니다.",
+    runs:name => name + " 컨테이너는 그 사이 다시 실행되어 그대로 두었습니다. 그 안에서 하던 일을 먼저 확인하세요.",
+    work:name => name + " 컨테이너에는 다른 곳에 없는 세션 파일이 있을 수 있어 그대로 두었습니다. 터미널에서 파일을 꺼낸 뒤 필요 없으면 지우세요: docker cp " + name + ":/home/ccc " + name,
+    unverified:name => name + " 컨테이너는 이 폴더의 것인지 확인할 수 없어 그대로 두었습니다.",
+    // Only here nothing is lost by it.
+    failed:name => name + " 컨테이너는 Docker가 지우지 못했습니다. 터미널에서 지울 수 있습니다: docker rm " + name,
+    unknown:name => name + " 컨테이너를 지웠는지 확인하지 못했습니다. 터미널에서 남아 있는지 볼 수 있습니다: docker ps -a",
+};
+/** No panel has words of its own for it, so it is in the language of the page. */
+export const leftText = (left: LeftContainer[]) => left.length ? left.map(({name,why}) => stays[why](name)).join(" ") : undefined;
 
 /** A connected folder below the one to be removed. `recorded` is the path that its project shows, an older one if the folder was
  *  moved. `alone`: its project has no folder outside of the one to be removed. */

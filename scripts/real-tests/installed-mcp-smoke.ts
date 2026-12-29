@@ -12,6 +12,7 @@ import {
 } from "./device-lab-mcp-client.ts";
 import { TOOLS as CANONICAL_TOOLS, createToolName } from "../../device-lab-mcp/src/tools.mjs";
 import { toolInputError } from "../../device-lab-mcp/src/tool-arguments.mjs";
+import { trialHome } from "./trial-home.cjs";
 
 const DEFAULT_INSTALLED_SERVER = "/opt/ccc/device-lab-mcp/server.mjs";
 const HIDDEN_LEGACY_TRANSPORT_KEYS = new Set([
@@ -269,7 +270,7 @@ export async function runInstalledMcpSmoke(options: any = {}) {
             name: options.name || "ccc-installed-device-lab-mcp-smoke",
             serverPath,
             env: {
-                HOME: homeDir,
+                ...trialHome(homeDir),
                 PATH: process.env.PATH || "",
                 ...(options.env || {}),
             },

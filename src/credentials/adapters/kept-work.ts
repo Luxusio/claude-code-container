@@ -3,7 +3,10 @@ import { dirname, posix } from "node:path";
 import type { BoundNativeSpawnSync, RuntimeName } from "../../container-runtime.js";
 import { formatContainerLifecycleCommandHint } from "../../container-restart-guidance.js";
 import { containerChanges } from "../../container/adapters/container-changes.js";
+import { standInForAgent } from "../../container/adapters/ssh-agent-link.js";
+import { windowsDriveSource } from "../../runtime/domain/windows-source.js";
 import { emptyContainer, leftOut } from "./session-folder.js";
+import { CccError } from "../../failure/domain/index.js";
 
 interface Mount { Destination: string; Source: string; Type?: string }
 /** The container itself knows best what it was created with. Settings and the current folder can be different by now. */
@@ -22,8 +25,9 @@ function removal(spawnSync: BoundNativeSpawnSync, container: string, runtime: Ru
     if (!workspacePath || profile === undefined || !existsSync(workspacePath)) return `remove it with \`${runtime} rm ${container}\`.`;
     return `run in ${formatContainerLifecycleCommandHint({ workspacePath, runtime, profile, operation: "rm", force: true })}`;
 }
-/** Docker Desktop can put the folder of its virtual machine first. */
-const onThisComputer = (source: string) => process.platform === "darwin" ? source.replace(/^\/host_mnt(?=\/)/, "") : source;
+/** An engine in a virtual machine can name a folder of this computer in its own way. */
+const onThisComputer = (source: string) => process.platform === "darwin" ? source.replace(/^\/host_mnt(?=\/)/, "")
+    : process.platform === "win32" ? windowsDriveSource(source) ?? source : source;
 /** Folders of this computer that the container mounts but nobody has any more, inner ones first. Docker creates them when it starts. */
 function goneFolders(mounts: Mount[]): string[] {
     const gone = new Set<string>();
@@ -32,6 +36,12 @@ function goneFolders(mounts: Mount[]): string[] {
         for (let folder = onThisComputer(Source); !existsSync(folder) && folder !== dirname(folder); folder = dirname(folder)) gone.add(folder);
     }
     return [...gone].sort((a, b) => b.length - a.length);
+}
+/** Starts a container also after the login that it was made in, whose SSH agent is gone. */
+function startWithoutAgent(start: () => boolean, mounts: Mount[]): boolean {
+    const agent = mounts.find(({ Destination }) => Destination === "/tmp/ssh-agent.sock")?.Source;
+    const takeAway = process.platform === "linux" && agent && !existsSync(agent) ? standInForAgent(agent, null) : undefined;
+    try { return start(); } finally { takeAway?.(); }
 }
 /** Undefined: only the container has this folder. */
 function hostPlace(folder: string, mounts: Mount[]): string | undefined {
@@ -90,8 +100,9 @@ export function rescueWork(spawnSync: BoundNativeSpawnSync, container: string, r
     let paths = left();
     // Without an answer, a container that will be removed in any case may still have work.
     const worthMoving = paths ? paths.length > 0 : force;
-    const gone = worthMoving ? goneFolders(inspect<Mount[]>(spawnSync, container, ".Mounts") ?? []) : [];
-    if (worthMoving && run(["start", container]).ok) {
+    const mounts = worthMoving ? inspect<Mount[]>(spawnSync, container, ".Mounts") ?? [] : [];
+    const gone = goneFolders(mounts);
+    if (worthMoving && startWithoutAgent(() => run(["start", container]).ok, mounts)) {
         const day = new Date().toISOString().slice(0, 10);
         const moved = run(["exec", container, "/bin/sh", "-c", emptyContainer, "ccc-login", `${day}-${container.slice(0, 12)}`], 600_000);
         const stopped = run(["stop", container]);
@@ -111,6 +122,6 @@ export function rescueWork(spawnSync: BoundNativeSpawnSync, container: string, r
     const found = onlyHidden ? `Hidden files of earlier sessions are only in the container, in ${hidden.slice(0, 3).join(", ")}. `
         : paths ? `The container still has work of earlier sessions in ${paths.slice(0, 3).join(", ")}. `
         : "CCC could not check whether the container still has work of earlier sessions. ";
-    if (!force) throw new Error(found + "It was not removed. Copy what you need out of it, then " + removal(spawnSync, container, runtime));
+    if (!force) throw new CccError("confirm", found + "It was not removed. Copy what you need out of it, then " + removal(spawnSync, container, runtime));
     console.error(`[ccc] ${found}${onlyHidden ? "They are" : paths ? "This work is" : "If it has any, this work is"} removed with the container.`);
 }

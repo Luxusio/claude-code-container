@@ -20,6 +20,17 @@ export const parts = {
         await find(t,"주문");
         assert.deepEqual((await names()).map(n => n.normalize("NFC")),["창고","주문 정리"]);
     },
+    async "a conversation that was taken up again is found once, where it goes on"(t) {
+        await left(t,[project("a","가게","/w/a")],[session("old","a","주문 정리",{state:"exited",exitCode:0,resumable:true,goesOnIn:"new"}),session("new","a","주문 정리"),
+            session("gone","a","주문 취소",{state:"exited",exitCode:0,goesOnIn:"new"})]);
+        await find(t,"주문 정리");
+        await t.page.locator(".tree .session").first().waitFor();
+        assert.equal(await t.page.locator(".tree .session").count(),1);
+        assert.equal(await t.page.getByText(/^지난 세션/).count(),0);
+        // Under its earlier name only the earlier one can be found.
+        await find(t,"주문 취소");
+        await t.page.getByText(/^지난 세션 1개/).waitFor();
+    },
     async "a session without a project is a result too"(t) {
         await left(t,[project("a","가게","/w/a"),{...project("l","빈 폴더","/w/l"),loose:true}],[session("s","l","영수증 읽기")]);
         await find(t,"영수증");
@@ -32,7 +43,7 @@ export const parts = {
         const current = {defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}};
         await t.on("dashboardCatalog",{answer:{widgets:[],automations:[],projects:[],panels:[]}});
         await t.on("dashboardList",{answer:{items:[]}});
-        await t.on("settingsApply",{answer:{written:0}});
+        await t.on("settingsApply",{answer:{written:0,chosen:[]}});
         await t.panel("settings-file",{});
         async function choose(incoming) {
             await t.on("settingsReview",{answer:{general:{current,incoming},documents:[]}});
@@ -52,6 +63,23 @@ export const parts = {
         await t.page.getByRole("button",{name:"적용",exact:true}).click();
         await t.page.locator("dialog").waitFor({state:"detached"});
         assert.equal("general" in (await t.calls("settingsApply"))[1].params,false);
+    },
+    async "only an arrangement that has to be chosen first is said to wait"(t) {
+        const current = {defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}};
+        const one = (id,exists) => ({kind:"layout",id,exists,used:false,revision:0,changes:exists ? [{kind:"changed",path:"root",before:1,after:2}] : [],problems:[],doc:{schemaVersion:1,id,title:id,root:{tabs:["session"]}}});
+        await t.on("dashboardCatalog",{answer:{widgets:[],automations:[],projects:[],panels:[]}});
+        await t.on("dashboardList",{answer:{items:[{id:"default"}]}});
+        await t.on("settingsApply",{answer:{written:1,chosen:[]}});
+        await t.panel("settings-file",{});
+        for (const [document,waits] of [[one("default",true),false],[one("mine",false),true]]) {
+            await t.on("settingsReview",{answer:{general:{current,incoming:{}},documents:[document]}});
+            const chooser = t.page.waitForEvent("filechooser");
+            await t.page.getByRole("button",{name:"파일 가져오기"}).click();
+            await (await chooser).setFiles({name:"ccc.json",mimeType:"application/json",buffer:Buffer.from("{}")});
+            await t.page.getByRole("button",{name:"적용",exact:true}).click();
+            await t.page.locator("dialog").waitFor({state:"detached"});
+            assert.equal((await t.said()).at(-1).includes("고르세요"),waits,document.id);
+        }
     },
     async "going back to the address of an earlier server shows what it names"(t) {
         await left(t,[project("a","가게","/w/a"),project("b","창고","/w/b")],[session("s","a","주문 정리"),session("r","b","재고")]);

@@ -7,6 +7,7 @@ const { rmSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center, choose, unfold, section } = require("./web-support.cjs");
 const { turnOn, viewIn, writeKit } = require("./plugin-kit.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 sandbox(async t => {
     const one = t.folder("one"), more = t.folder("more"), kit = t.folder("kit");
@@ -15,7 +16,7 @@ sandbox(async t => {
         c.register("runtimes",{id:"hello",title:"Hello 도구",command:async () => ({argv:["/bin/sh","-c","echo kit-hello; exec cat"]})});
         c.register("environments",{id:"wrap",title:"감싼 환경",command:async (_place,inner) => ({argv:["/usr/bin/env","KIT=1",...inner.argv]})});
     }`});
-    for (const cwd of [one,more]) execFileSync("/usr/bin/git",["init","-q"],{cwd,env:{HOME:t.home,GIT_CONFIG_NOSYSTEM:"1"}});
+    for (const cwd of [one,more]) execFileSync("/usr/bin/git",["init","-q"],{cwd,env:{...trialHome(t.home),GIT_CONFIG_NOSYSTEM:"1"}});
     const server = await t.serve(one);
     const [project] = (await server.api("projectList")).projects;
     await server.api("checkoutConnect",{project:project.id,path:more});

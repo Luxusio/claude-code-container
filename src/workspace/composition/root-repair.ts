@@ -1,11 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
+import { isElsewhere, namedPlace } from "../../real-path.js";
 import { linksWithFile, makeFolder, namesIn, read, removeEmptyFolder, removeLink } from "../adapters/files.js";
 import { throwOnLiveWorkspaceBranchConflict, WorkspaceBranchConflictError } from "../adapters/branch-conflicts.js";
 import {
     assertDirectoryIdentity, assertFileIdentity, assertPathIdentity, captureDirectoryIdentity, captureFileIdentity,
-    capturePathIdentity, type DirectoryIdentity, pathExistsStrict, sameExistingObject, sameObservedPath,
+    capturePathIdentity, type DirectoryIdentity, hasSpellings, pathExistsStrict, sameExistingObject, sameObservedPath,
 } from "../adapters/file-identity.js";
 import {
     captureWorktreeMetadata, normalizeWorktreeMetadataFile, portableWorktreeBackpointer, portableWorktreeGitDirectory,
@@ -82,14 +83,14 @@ const rootWorkspaceRepair = createRootWorkspaceRepair<WorkspaceRepairNativeAutho
     metadataMatches: (path, snapshot) => worktreeMetadataMatches(path, snapshot),
     worktreeGitDirectory: (path, snapshot) => {
         const match = snapshot.content.toString("utf-8").trim().match(/^gitdir:\s*(.+)$/);
-        return match ? resolve(dirname(path), match[1].trim()) : null;
+        return match && !isElsewhere(match[1].trim(), dirname(path)) ? resolve(dirname(path), match[1].trim()) : null;
     },
-    worktreeCommonDirectory: (managementDirectory, snapshot) => resolve(
+    worktreeCommonDirectory: (managementDirectory, snapshot) => namedPlace(
         managementDirectory, snapshot.content.toString("utf-8").trim(),
     ),
-    worktreeBackpointer: (path, snapshot) => {
+    worktreeBackpointer: (path, snapshot, tree) => {
         const backpointer = snapshot.content.toString("utf-8").trim();
-        return backpointer ? isAbsolute(backpointer) ? backpointer : resolve(dirname(path), backpointer) : null;
+        return backpointer && !isElsewhere(backpointer, tree) ? isAbsolute(backpointer) ? backpointer : resolve(dirname(path), backpointer) : null;
     },
     metadataBranchRef: snapshot => {
         const ref = snapshot.content.toString("utf-8").trim().match(/^ref: (.+)$/)?.[1] ?? null;
@@ -101,8 +102,8 @@ const rootWorkspaceRepair = createRootWorkspaceRepair<WorkspaceRepairNativeAutho
     },
     publishWorktreeGitLink: (workspacePath, workspaceIdentity, managementDirectory, managementIdentity, originalIdentity, original) => {
         const portableGitDirectory = portableWorktreeGitDirectory(
-            process.platform === "win32" ? workspaceIdentity.realpath : workspacePath,
-            process.platform === "win32" ? managementIdentity.realpath : managementDirectory,
+            hasSpellings ? workspaceIdentity.realpath : workspacePath,
+            hasSpellings ? managementIdentity.realpath : managementDirectory,
         );
         assertPathIdentity(join(workspacePath, ".git"), original.identity);
         return normalizeWorktreeMetadataFile(
@@ -140,7 +141,7 @@ const rootWorkspaceRepair = createRootWorkspaceRepair<WorkspaceRepairNativeAutho
     },
     temporaryRegistrationPath: (workspacePath, workspaceIdentity, workspaceDigest) => {
         const temporary = join(
-            dirname(process.platform === "win32" ? workspaceIdentity.realpath : workspacePath),
+            dirname(hasSpellings ? workspaceIdentity.realpath : workspacePath),
             `.ccc-register-${workspaceDigest}-${randomBytes(16).toString("hex")}`,
         );
         notedWorkspaces.get(resolve(workspacePath))?.change({ temporary: resolve(temporary) });

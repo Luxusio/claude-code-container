@@ -1,6 +1,10 @@
 import type { ToolDefinition } from "../../tooling/domain/index.js";
 import type { RuntimeBindGuard } from "../../runtime/ports/index.js";
+import { ContainerReplacementDeclinedError, ContainerReplacementUnapprovedError, replacementDeclined } from "../domain/container-replacement.js";
 import type { ContainerExecOptions, ContainerExecPorts, ContainerExecReadinessPorts, ContainerExecReplacementPorts, ContainerExecReplacementReason } from "../ports/container-exec.js";
+
+/** Exit code of a command that was ended with SIGKILL, as everything in a container that ends. */
+const KILLED = 137;
 
 export async function ensureContainerExecSetupAvailable(containerId: string, restart: () => Promise<string> | string, ports: Pick<ContainerExecReadinessPorts, "running" | "restarted">): Promise<string> {
     if (ports.running(containerId, "id")) return containerId;
@@ -24,11 +28,12 @@ export async function ensureContainerExecTools(containerId: string, setupTool: T
 
 export function containerExecReplacementBlockReason(containerName: string, prefix: string, currentLockFile: string, expectedId: string, ports: ContainerExecReplacementPorts): ContainerExecReplacementReason | null {
     const currentLockName = ports.lockName(currentLockFile);
-    const claims = ports.claims(prefix, currentLockFile);
+    const status = ports.status(containerName);
+    // A session that only waits, or has not yet run its command, still needs the container that it saw running.
+    const claims = (status.running ? ports.claims : ports.holdingClaims)(prefix, currentLockFile);
     if (claims.filter(claim => claim === currentLockName).length !== 1) return { reason: "ownership-unverified" };
     const others = claims.filter(claim => claim !== currentLockName);
     if (others.length > 0) return { reason: "other-claims", claims: others };
-    const status = ports.status(containerName);
     if (!status.exists || !status.containerId) return { reason: "identity-absent" };
     if (status.containerId !== expectedId) return { reason: "identity-changed" };
     return null;
@@ -45,6 +50,28 @@ export async function attachContainerExecClipboardImage<Prepared>(projectPath: s
     return attached.args;
 }
 
+const containerPrefix = (projectId: string, profile?: string) => profile ? `${projectId}--p--${profile}` : projectId;
+
+/** The Git folders outside of a worktree that Git needs there. */
+function readableWorktreeMounts(fullPath: string, worktreeWorkspace: boolean, projectId: string, ports: Pick<ContainerExecPorts<never>, "worktreeMounts" | "assertReadable">) {
+    const mounts = ports.worktreeMounts(fullPath, worktreeWorkspace, `/project/${projectId}`);
+    ports.assertReadable(mounts.map(mount => mount.hostPath));
+    return mounts;
+}
+
+/** Throws whatever would keep `exec` from making a new container for this project. For whoever removes the old one before `exec`. */
+export async function assertNewContainerCanStart(projectPath: string, profile: string | undefined, ports: Pick<ContainerExecPorts<never>, "ensureRuntime" | "resolveProject"
+    | "assertReadable" | "ensureDirectories" | "projectId" | "isWorktreeWorkspace" | "familyLock" | "assertWorkspace" | "worktreeMounts" | "prepareContainer" | "stateLock" | "lifecycleLock">): Promise<void> {
+    ports.ensureRuntime();
+    const fullPath = ports.resolveProject(projectPath), projectId = ports.projectId(fullPath), worktreeWorkspace = ports.isWorktreeWorkspace(fullPath);
+    ports.assertReadable([fullPath]);
+    if (worktreeWorkspace) await ports.familyLock(projectId, async () => { ports.assertWorkspace(fullPath); });
+    const mounts = readableWorktreeMounts(fullPath, worktreeWorkspace, projectId, ports);
+    const startup = ports.prepareContainer();
+    await ports.stateLock(bindGuard => ports.lifecycleLock(containerPrefix(projectId, profile),
+        () => { startup.tryNewOne(fullPath, () => { ports.ensureDirectories(profile); }, { ...(mounts.length ? { mounts } : {}), profile, bindGuard }); }));
+}
+
 export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared>) {
     async function exec(
         projectPath: string,
@@ -56,6 +83,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
         ports.ensureRuntime();
 
         const fullPath = ports.resolveProject(projectPath);
+        ports.assertReadable([fullPath]);
 
         // Ensure directories exist before syncing credentials
         const prepareDirectories = () => ports.ensureDirectories(profile);
@@ -79,6 +107,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
         const failures: unknown[] = [];
         let resultStatus = 0;
         let conversationContainerName: string | undefined;
+        let lostContainer = false;
         const acquire = async () => {
             const ownership = await ports.acquireOwnership({
                 projectId, projectPath: fullPath, profile,
@@ -110,23 +139,14 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             const clipboardMountPath = clipboardSelection?.generation
                 ? ports.clipboardPortFile() : clipboardSelection?.portFile;
 
-            // Detect worktree mounts (source .git directories needed for git operations)
-            const worktreeMounts = ports.worktreeMounts(
-                fullPath,
-                worktreeWorkspace,
-                `/project/${projectId}`,
-            );
+            const worktreeMounts = readableWorktreeMounts(fullPath, worktreeWorkspace, projectId, ports);
             if (ports.debugEnabled() && worktreeMounts.length > 0) ports.report({ kind: "mounts-debug", mounts: worktreeMounts });
 
             // Single docker inspect to get container status (replaces 3-4 separate docker commands)
             const targetContainer = ports.containerName(fullPath, profile);
             ports.report({ kind: "progress", phase: "checking" });
             const containerStatus = ports.containerStatus(targetContainer);
-            const sessionContainerPrefix = profile ? `${projectId}--p--${profile}` : projectId;
-            // Image and numeric-user upgrades are reconciled together by startProjectContainer.
-            // It retains the previous immutable image/mount evidence until Codex state
-            // migration completes, under the startup and existing session guards.
-
+            const sessionContainerPrefix = containerPrefix(projectId, profile);
             // Start or get container (with extra mounts for worktree workspaces)
             if (!containerStatus.running) ports.report({ kind: "progress", phase: "starting" });
             ports.report({ kind: "progress", phase: "broker" });
@@ -137,7 +157,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             const recreateInsideLifecycleLock = (recreate: () => void, bindGuard: RuntimeBindGuard) => {
                 if (requiresLiveVerification) {
                     const oldId = containerStatus.containerId;
-                    if (!oldId || !ports.verifyStoppedSessionContainerForReplacement(fullPath, profile, oldId, bindGuard)) return false;
+                    if (!oldId || !ports.verifySessionContainerForReplacement(fullPath, oldId, bindGuard, invocationStartedContainers.has(oldId))) return false;
                     requiresLiveVerification = false;
                 }
                 const blockedReason = containerExecReplacementBlockReason(
@@ -145,7 +165,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                     sessionContainerPrefix,
                     sessionLockFile,
                     containerStatus.containerId ?? "",
-                    { claims: ports.sessionClaims, status: ports.containerStatus, lockName: ports.lockName },
+                    { claims: ports.sessionClaims, holdingClaims: ports.holdingClaims, status: ports.containerStatus, lockName: ports.lockName },
                 );
                 if (blockedReason) {
                     if (ports.debugEnabled()) ports.report({ kind: "replacement-blocked", evidence: blockedReason });
@@ -154,6 +174,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                 recreate();
                 return true;
             };
+            let approvedReplacement: string | undefined;
             const invocationStartedContainers = new Set<string>();
             // Once this invocation has observed a ready or positively started
             // target, later readiness retries must retain that exact identity.
@@ -177,6 +198,9 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                             clipboardPortFile: selectedPortFile,
                             profile,
                             replacementGuard: recreate => recreateInsideLifecycleLock(recreate, bindGuard),
+                            assertReplacementApproved: replacement => {
+                                if (replacement.containerId !== approvedReplacement) throw new ContainerReplacementUnapprovedError(replacement);
+                            },
                             onReady: (containerId, handoff) => {
                                 requiresLiveVerification = false;
                                 readyContainerId = containerId;
@@ -200,6 +224,11 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                                 ports.beginSessionStartupInHeldLifecycleLock();
                                 startupIntentPublished = true;
                             },
+                            onNothingStarted: () => {
+                                if (!startupIntentPublished || invocationStartedContainers.size > 0) return;
+                                ports.withdrawSessionStartupInHeldLifecycleLock();
+                                startupIntentPublished = false;
+                            },
                         });
                         if (!readyContainerId) {
                             throw ports.handoffFailure();
@@ -217,8 +246,9 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             // a simultaneous joiner cannot exec while the creator is still installing
             // commands or configuring the container.
             ports.report({ kind: "progress", phase: "setup" });
-            let containerName = await ports.setupLock(sessionContainerPrefix, async () => {
-                startup = ports.prepareContainer();
+            const prepare = () => ports.setupLock(sessionContainerPrefix, async () => {
+                // An update keeps the containers. Only one that has to be made needs the newest image.
+                startup = ports.prepareContainer(approvedReplacement ? undefined : containerStatus.containerId ?? undefined);
                 let readyContainerName = await startContainer();
                 await ports.confirmOwnership();
                 ports.configLock(() => ports.restoreConfig(readyContainerName, profile), profile);
@@ -226,7 +256,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                 // Skip heavy setup if an earlier session finished it for this run of the
                 // container. A session that was stopped in between leaves no record.
                 const setup = ports.containerSetup(readyContainerName);
-                // A session of an earlier version set the container up without a record. While others work in it, nothing is installed
+                // A session of an earlier version set the container up without a record, or some project tools failed. While others work in it, nothing is installed
                 // under their hands: the setup waits for a start without them.
                 const leave = setup.state === "unknown" && !invocationStartedContainers.has(readyContainerName)
                     && ports.sessionClaims(sessionContainerPrefix, sessionLockFile).some(claim => claim !== ports.lockName(sessionLockFile));
@@ -265,7 +295,11 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
 
                 if (needsSetup) {
                     ports.report({ kind: "progress", phase: "mise" });
-                    if (ports.installProjectTools(readyContainerName, projectMountPath) !== false) setup.finish(readyContainerName);
+                    const installed = ports.installProjectTools(readyContainerName, projectMountPath);
+                    // Others go by this record. An installation that Ctrl+C ended can look like one that succeeded.
+                    await ports.confirmOwnership();
+                    if (installed !== false) setup.finish(readyContainerName);
+                    else setup.postpone(readyContainerName);
                 }
 
                 // This is deliberately the final restart-capable readiness step. A
@@ -303,9 +337,19 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                         ports.report({ kind: "ownership-unconfirmed" });
                     } catch { /* A diagnostic must not replace the setup failure. */ }
                 }
-                if (ports.isRestartRequired(error)) throw error;
+                if (ports.isRestartRequired(error) || error instanceof ContainerReplacementUnapprovedError) throw error;
                 throw ports.setupFailure(error);
             });
+            let containerName: string | undefined;
+            while (containerName === undefined) {
+                try { containerName = await prepare(); } catch (error) {
+                    if (!(error instanceof ContainerReplacementUnapprovedError)) throw error;
+                    // No lock is held here: other terminals go on while the user thinks.
+                    const answer = options.interactive === false ? undefined : await ports.askReplacement(error.replacement);
+                    if (!answer) throw new ContainerReplacementDeclinedError(replacementDeclined(error.replacement, answer === false, ports.runtime(), ports.startCommand(fullPath, profile)), error.replacement.reason);
+                    approvedReplacement = error.replacement.containerId;
+                }
+            }
 
             const clipboard = ports.clipboardConnection(clipboardSelection);
             const resolvedCmd = await attachContainerExecClipboardImage(
@@ -367,6 +411,10 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                     ports.setCleanupEnabled(true);
                     await ports.confirmOwnership();
                     resultStatus = await ports.launchCommand(prepared, { interactive: options.interactive !== false, terminal });
+                    // Asked before the end of this session stops the container itself. One that is just ending is still listed as running.
+                    lostContainer = resultStatus === KILLED && !ports.containerAnswers(containerName);
+                    // 127 can also come from inside the command, as from a script that misses something.
+                    if (resultStatus === 127 && !commandTool && !ports.hasProgram(containerName, projectMountPath, cmd[0])) ports.report({ kind: "program-missing", name: cmd[0], shell: options.shell ?? "ccc shell" });
                 } else {
                     resultStatus = preparationStatus;
                 }
@@ -389,16 +437,18 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
         } finally {
             if (ownershipAcquired) {
                 try { ports.cleanupSession(); }
-                catch (error) {
-                    failures.push(error);
-                    try { ports.report({ kind: "cleanup-failed", cause: error }); }
-                    catch { /* Diagnostics cannot erase cleanup or command failures. */ }
+                catch (first) {
+                    // Whoever took the container away may have done so while this session was about to stop it. Then the next look finds it gone.
+                    if (!lostContainer) failures.push(first);
+                    else try { ports.cleanupSession(); } catch (error) { failures.push(error); }
                 }
             }
         }
         if (failures.length === 1) throw failures[0];
         if (failures.length > 1) throw new AggregateError(failures, "Container command and finalization failed", { cause: failures[0] });
 
+        // An engine that is gone has failed the end of the session above, with words of its own.
+        if (lostContainer) ports.report({ kind: "container-lost" });
         if (ports.debugEnabled() && conversationContainerName !== undefined) ports.reportConversationFiles(conversationContainerName, projectId);
 
         return resultStatus;

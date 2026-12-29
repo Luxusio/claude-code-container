@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { z } from "zod";
-import { commandWords } from "../../slash-words.js";
+import { commandWords } from "../../slash/domain/index.js";
 import { AgentError } from "../../agent/domain/session.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
@@ -10,7 +10,7 @@ import { matching } from "../domain/find.js";
 import { projectFiles } from "../adapters/find.js";
 import { seenFrom } from "../adapters/seen-from.js";
 import { family, homeId } from "../../project/domain/index.js";
-import { isPicture, nameOf } from "../domain/files.js";
+import { isPicture, nameOf, spoken } from "../domain/files.js";
 import { shownLimits } from "../domain/shown.js";
 import { createShown } from "../application/shown.js";
 import { runningContainer } from "../../server/adapters/containers.js";
@@ -19,10 +19,10 @@ import { NotShown, readShown, shownStore, type Ground } from "../adapters/shown.
 import { createHandover } from "./attach.js";
 import { registerFileTools } from "./tools.js";
 import { keptTalks } from "../adapters/kept.js";
-import { talkFiles, type TalkPlace } from "../adapters/files.js";
+import { claudeFile, folderOf, talkFiles, type TalkPlace } from "../adapters/files.js";
 
 const session = {project:z.uuid(),session:z.uuid()};
-const text = typed(z.string().trim().min(1).max(32_000),"1자부터 32,000자까지 보낼 수 있습니다.");
+const text = typed(z.string().transform(spoken).pipe(z.string().min(1).max(32_000)),"1자부터 32,000자까지 보낼 수 있습니다.");
 const lookMs = 300;
 const explained: Partial<Record<AgentError["code"],string>> = {
     "no-channel":"이 세션에는 대화로 보낼 수 없습니다. 터미널에서 입력하세요.",
@@ -60,6 +60,7 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services,ev
         tools:(server,project,session) => registerFileTools(server,shown,project,session),
         shown:(project,of) => shown.of(project,of),
         since:(project,session,at) => shown.since(project,session,at).flatMap(f => keptFile(project,f.id + "/" + f.name)?.path ?? []),
+        isKept:async conversation => await claudeFile(folderOf({runtime:"claude",environment:"local",profile:"default"}),conversation) !== undefined,
     };
     const names = projectFiles();
     const files = talkFiles(), kept = keptTalks();

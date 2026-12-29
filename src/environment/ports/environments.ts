@@ -9,7 +9,7 @@ export interface EnvironmentPorts {
     settings: Store<Settings>;
     operations: Store<Operation[]>;
     projects(): string[];
-    /** Connected folders that exist. */
+    /** Connected folders of projects that the page shows, if they exist or their drive does not answer. */
     roots(): string[];
     /** Whether `path` is this folder or lies below it. */
     inside(folder: string, path: string): boolean;

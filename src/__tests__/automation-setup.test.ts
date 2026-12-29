@@ -18,7 +18,7 @@ import { untouchedServer } from "./helpers/server-control.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 /** The real rules, engine, storage and tools. Stand-ins: the MCP server, the Inbox and the service that opens sessions. */
-let home: string, clock: number, project: string, elsewhere: string, context: FeatureContext, notices: NewNotice[], works: Work[], automations: Automations;
+let home: string, clock: number, project: string, elsewhere: string, context: FeatureContext, notices: NewNotice[], works: Work[], automations: Automations, ready: {ready: boolean; code?: string};
 const report = vi.fn(), session = randomUUID();
 beforeEach(async () => {
     home = temporaryHome();
@@ -29,10 +29,10 @@ beforeEach(async () => {
     elsewhere = projects.open(join(home,"other")).project.id;
     projects.trust(project,true);
     clock = Date.parse("2026-12-21T00:00:00Z");
-    notices = []; works = [];
+    notices = []; works = []; ready = {ready:true};
     context = {projects,server:untouchedServer(),owner:undefined as never,operations:undefined as never,events:createEvents(() => clock,report),origin:() => "",report,sessions:{list:async () => ({sessions:[]})} as never,
         services:{contributions:localRegistry(),inbox:{raise(n) { notices.push(n); return n.key; },close() { /* not needed */ },onAnswer() { /* not needed */ }},
-            environments:{standard:() => ({environment:"docker",profile:"team"})} as never,
+            environments:{standard:() => ({environment:"docker",profile:"team"}),ready:async () => ready} as never,
             delegation:{start:async (work: Work) => { works.push(work); return {session}; },outcome:async () => ({state:"running",waiting:true})} as never}};
     automations = createAutomations(context,() => clock);
     await automations.open();
@@ -66,7 +66,19 @@ it("leaves what a container sets up for this computer to the user", async () => 
     // Also as a step after a failure, and where only the mapping knows the place.
     expect(await call("automation_save",{words,name:"둘",definition:at("docker",{failed:at("local").steps.map(s => ({...s,id:"after"}))})})).toMatchObject({on:false,waits});
     expect(reachesComputer(definition({steps:[{id:"a",type:"issue.start",input:{issue:"A-1"}}]}))).toBe(true);
+    // Every step that is not known to stay inside counts, of CCC or of a plugin, and what code may ask for.
+    for (const type of ["git.push","repository.prepare","issue.comment","issue.status","merge-request.create","issue.merge-requests","slack/reply"]) {
+        expect(reachesComputer(definition({steps:[{id:"a",type,input:{}}]})),type).toBe(true);
+        expect(reachesComputer(definition({failed:[{id:"a",type:"code",input:{},code:"",grants:[type]}]})),type).toBe(true);
+    }
+    // Reading the clock and the own earlier events reaches nothing.
+    for (const type of ["time.check","events.count","events.since"]) expect(reachesComputer(definition({steps:[{id:"a",type,input:{}}]})),type).toBe(false);
+    const push = await call("automation_save",{words,name:"올리기",definition:definition({steps:[{id:"a",type:"git.push",input:{}}]})});
+    expect(push).toMatchObject({on:false,waits});
+    automations.rules.activate(push.id,read(push.id).revision);
+    expect(read(push.id).enabled).toBe(true);
     // Its own container is its own business.
+    expect(await call("automation_save",{words,name:"묻기",definition:definition()})).toMatchObject({on:true});
     expect(await call("automation_save",{words,name:"셋",definition:at("docker")})).toMatchObject({on:true});
     // The user looked at it and turned it on. A later change waits again, and so does turning it on again.
     automations.rules.activate(made.id,read(made.id).revision);
@@ -211,7 +223,10 @@ it("stops a rule that suddenly starts far more often, and goes on when the user 
 it("knows what is usual", () => {
     const hour = 3600000, burst = (at: number, n: number) => Array.from({length:n},(_,i) => at + i);
     expect(tooOften(burst(0,29),100,0)).toBeUndefined();
+    // They began while the clock was ahead.
+    expect(tooOften(burst(9 * hour,30),100,0)).toBeUndefined();
     expect(tooOften(burst(0,30),100,0)).toEqual({count:30,usual:0});
+    expect(tooOften([...burst(9 * hour,28),...burst(0,30)],100,0)).toEqual({count:30,usual:0});
     expect(tooOften([...burst(0,20),...burst(5 * hour,59)],5 * hour + 100,0)).toBeUndefined();
     expect(tooOften([...burst(0,20),...burst(5 * hour,60)],5 * hour + 100,0)).toEqual({count:60,usual:20});
 });
@@ -220,6 +235,11 @@ it("opens a session of the user for one sentence, once the project is allowed", 
     const feature = createAutomationFeature(context), run = (name: string, input: object) => feature.actions![name].run(input as never) as Promise<Record<string,unknown>>;
     const ask = {requestId:randomUUID(),text:"/clear " + words,runtime:"codex"};
     await expect(run("automationSetup",{...ask,project:elsewhere})).rejects.toMatchObject({code:"trust-needed",details:{project:elsewhere}});
+    // Without Docker nothing starts, and the reason is known at once.
+    ready = {ready:false,code:"engine-missing"};
+    await expect(run("automationSetup",{...ask,project})).rejects.toMatchObject({code:"engine-missing"});
+    expect(works).toEqual([]);
+    ready = {ready:true};
     expect(await run("automationSetup",{...ask,project})).toEqual({session});
     expect(works).toMatchObject([{project,runtime:"codex",environment:"docker",profile:"team",said:true,prompt:expect.stringMatching(/^The user wants[^]*\n\/clear 알림/)}]);
     expect(await run("automationSetupState",{project,session})).toEqual({state:"running",waiting:true});

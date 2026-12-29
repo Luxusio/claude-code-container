@@ -8,6 +8,7 @@ import type { Projects } from "../project/application/projects.js";
 import { createEvents } from "../server/application/events.js";
 import type { Sessions } from "../server/composition/sessions.js";
 import { failed, placesOf } from "../failure/adapters/incidents.js";
+import { ContainerEngineUnavailableError } from "../runtime/domain/container-runtime.js";
 import { PluginError } from "../plugin/domain/index.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { sessionApi } from "../server/presentation/api.js";
@@ -25,7 +26,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); });
 
-const projects = {list:() => [],resolve:() => { throw new TypeError("no " + secret); }} as unknown as Projects;
+const projects = {list:() => [],look:async () => undefined,resolve:() => { throw new TypeError("no " + secret); }} as unknown as Projects;
 function api(actions: Feature["actions"]) {
     return sessionApi({projects,owner:{} as OwnerClient,sessions:{} as Sessions,events:createEvents(Date.now,() => undefined),features:[{actions}],
         changed:async () => undefined});
@@ -96,7 +97,7 @@ it("takes a request that the page built wrongly for a defect, and names only fie
 
 it("tells the user about a name they typed, and does not call that an error of CCC", async () => {
     const id = "3f0e8f4e-3f0c-4a5e-9f53-0d8f4c1f1a11";
-    const call = sessionApi({projects:{list:() => [{id}]} as unknown as Projects,owner:{} as OwnerClient,sessions:{} as Sessions,
+    const call = sessionApi({projects:{list:() => [{id}],look:async () => undefined} as unknown as Projects,owner:{} as OwnerClient,sessions:{} as Sessions,
         events:createEvents(Date.now,() => undefined),changed:async () => undefined});
     for (const name of [" ","x".repeat(201)]) expect(await call({action:"projectRename",project:id,name})).toMatchObject({status:400,
         body:{code:"invalid",kind:"input",message:expect.stringContaining("200자"),details:{field:"name"}}});
@@ -131,6 +132,12 @@ it("knows a full disk and a busy lock, and that the failure of a plugin is not o
     expect(answer(new PluginError("their-own","x"))).toMatchObject({code:"their-own",kind:"outside"});
     expect(answer(new PluginError("internal","x"))).toMatchObject({kind:"outside"});
     expect(answer(new PluginError("unconfirmed","x"))).toMatchObject({kind:"unsure"});
+});
+
+it("names an engine that does not answer, and what to do, when a session starts in a container", () => {
+    const {status,body} = failed(new ContainerEngineUnavailableError("docker does not answer. Start Docker, then try again."),{action:"sessions.start",changes:true});
+    expect(status).toBe(502);
+    expect(body).toMatchObject({code:"engine-unavailable",message:"docker does not answer. Start Docker, then try again."});
 });
 
 it("calls a folder that the user may not change no error of CCC", () => {

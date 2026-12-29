@@ -3,11 +3,14 @@
 // used without CCC_PROFILE is the reserved profile "default"
 // (doc/common/REQ__ccc-home-layout.md).
 
-import { closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync, type Stats } from "fs";
+import { closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync, type BigIntStats } from "fs";
 import { createHash } from "crypto";
+import { CccError } from "./failure/domain/index.js";
 import { homedir } from "os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { LAB_RUNNER_PROFILE_NAME } from "./utils.js";
+import { sameFile } from "./file-identity.js";
+import { pasteableArgument } from "./typed-command.js";
 import { DEFAULT_PROFILE_NAME, locksDir, profilesDir } from "./home-layout.js";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 
@@ -138,31 +141,30 @@ export function ensureClaudePermissionDefaults(claudeDirectory: string): void {
     }
     const file = join(directory, "settings.json");
     const key = createHash("sha256").update(file).digest("hex");
-    const owner = process.getuid?.();
-    const ordinary = (metadata: Stats) => !metadata.isSymbolicLink()
+    const owner = process.getuid && BigInt(process.getuid());
+    const ordinary = (metadata: BigIntStats) => !metadata.isSymbolicLink()
         && (owner === undefined || metadata.uid === owner)
-        && (process.platform === "win32" || (metadata.mode & 0o022) === 0);
-    const same = (left: Stats, right: Stats) => left.dev === right.dev && left.ino === right.ino
-        && left.birthtimeMs === right.birthtimeMs;
+        && (process.platform === "win32" || (metadata.mode & 0o022n) === 0n);
+    const same = (left: BigIntStats, right: BigIntStats) => sameFile(left, right) && left.birthtimeNs === right.birthtimeNs;
     /** What stands in the way and what helps. */
-    const why = (path: string, metadata: Stats, wanted: "file" | "folder") => {
+    const why = (path: string, metadata: BigIntStats, wanted: "file" | "folder") => {
         if (metadata.isSymbolicLink()) return `${path} is a link. Replace it with a real ${wanted}, for example with a copy of what it leads to.`;
         if (wanted === "file" ? !metadata.isFile() : !metadata.isDirectory()) return `${path} is not a ${wanted}. Move it away.`;
-        if (owner !== undefined && metadata.uid !== owner) return `${path} belongs to another user. Give it back to yourself: sudo chown "$(id -un)" '${path}'`;
-        if (wanted === "file" && metadata.nlink !== 1) return `${path} has a second name elsewhere, and a change would reach both. Replace it with a copy.`;
-        return `Other users can change ${path}. Allow that only to yourself: chmod go-w '${path}'`;
+        if (owner !== undefined && metadata.uid !== owner) return `${path} belongs to another user. Give it back to yourself: sudo chown "$(id -un)" ${pasteableArgument(path)}`;
+        if (wanted === "file" && metadata.nlink !== 1n) return `${path} has a second name elsewhere, and a change would reach both. Replace it with a copy.`;
+        return `Other users can change ${path}. Allow that only to yourself: chmod go-w ${pasteableArgument(path)}`;
     };
-    const directories: Array<[string, Stats]> = [];
+    const directories: Array<[string, BigIntStats]> = [];
     let current = root;
     for (const component of ["", ...child.split(sep).filter(Boolean)]) {
         current = component ? join(current, component) : current;
-        const metadata = lstatSync(current);
-        if (!ordinary(metadata) || !metadata.isDirectory()) throw new Error(`Unsafe CCC Claude settings directory; preserved. ${why(current, metadata, "folder")}`);
+        const metadata = lstatSync(current, {bigint: true});
+        if (!ordinary(metadata) || !metadata.isDirectory()) throw new CccError("failed", `Unsafe CCC Claude settings directory; preserved. ${why(current, metadata, "folder")}`);
         directories.push([current, metadata]);
     }
     const checkDirectories = () => {
         for (const [path, before] of directories) {
-            const after = lstatSync(path);
+            const after = lstatSync(path, {bigint: true});
             if (!ordinary(after) || !after.isDirectory() || !same(before, after)) throw new Error("CCC Claude settings directory changed; preserved.");
         }
     };
@@ -173,15 +175,15 @@ export function ensureClaudePermissionDefaults(claudeDirectory: string): void {
     for (const component of ["", ...lockChild.split(sep).filter(Boolean)]) {
         checkDirectories();
         current = component ? join(current, component) : current;
-        let metadata: Stats;
-        try { metadata = lstatSync(current); }
+        let metadata: BigIntStats;
+        try { metadata = lstatSync(current, {bigint: true}); }
         catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
             if (current === profileRoot) throw new Error("CCC state root is unavailable for Claude settings; preserved.");
             // Every parent is qualified before creating the next private directory.
             try { mkdirSync(current, {mode: 0o700}); }
             catch (created) { if ((created as NodeJS.ErrnoException).code !== "EEXIST") throw created; }
-            metadata = lstatSync(current);
+            metadata = lstatSync(current, {bigint: true});
         }
         if (!ordinary(metadata) || !metadata.isDirectory()) throw new Error("Unsafe CCC Claude settings lock directory; preserved.");
         directories.push([current, metadata]);
@@ -189,43 +191,43 @@ export function ensureClaudePermissionDefaults(claudeDirectory: string): void {
     checkDirectories();
     withSharedMutationLock(join(lockDirectory, `claude-settings-${key}.lock`), () => {
         checkDirectories();
-        let before: Stats | undefined;
+        let before: BigIntStats | undefined;
         let settings: Record<string, unknown> = {};
         try {
-            before = lstatSync(file);
+            before = lstatSync(file, {bigint: true});
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         }
         // A file that the user copied here has the rights of the umask, so on many Linux systems the group may write to it.
-        if (before?.isFile() && before.nlink === 1 && before.uid === owner && (before.mode & 0o022) === 0o020) {
+        if (before?.isFile() && before.nlink === 1n && before.uid === owner && (before.mode & 0o022n) === 0o020n) {
             // The file that was looked at, also if its name leads somewhere else by now.
             const descriptor = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
             try {
-                if (!same(before, fstatSync(descriptor))) throw new Error("CCC Claude settings file changed; preserved.");
-                fchmodSync(descriptor, before.mode & 0o7755);
+                if (!same(before, fstatSync(descriptor, {bigint: true}))) throw new Error("CCC Claude settings file changed; preserved.");
+                fchmodSync(descriptor, Number(before.mode & 0o7755n));
             } finally { closeSync(descriptor); }
-            before = lstatSync(file);
+            before = lstatSync(file, {bigint: true});
         }
         if (before) {
-            if (!ordinary(before) || !before.isFile() || before.nlink !== 1) throw new Error(`Unsafe CCC Claude settings file; preserved. ${why(file, before, "file")}`);
+            if (!ordinary(before) || !before.isFile() || before.nlink !== 1n) throw new CccError("failed", `Unsafe CCC Claude settings file; preserved. ${why(file, before, "file")}`);
             const descriptor = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
             try {
-                const opened = fstatSync(descriptor);
-                if (!ordinary(opened) || !opened.isFile() || opened.nlink !== 1 || !same(before, opened)) throw new Error("CCC Claude settings file changed; preserved.");
-                try { settings = JSON.parse(readFileSync(descriptor, "utf8")) as Record<string, unknown>; }
-                catch { throw new Error("Invalid CCC Claude settings JSON; preserved."); }
+                const opened = fstatSync(descriptor, {bigint: true});
+                if (!ordinary(opened) || !opened.isFile() || opened.nlink !== 1n || !same(before, opened)) throw new Error("CCC Claude settings file changed; preserved.");
+                try { settings = JSON.parse(readFileSync(descriptor, "utf8").replace(/^\uFEFF/, "")) as Record<string, unknown>; }
+                catch { throw new Error(`Invalid CCC Claude settings JSON; preserved. Correct or remove ${file}, then start again.`); }
             } finally { closeSync(descriptor); }
         }
-        if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw new Error("CCC Claude settings must be a JSON object; preserved.");
+        if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw new Error(`CCC Claude settings must be a JSON object; preserved. Correct or remove ${file}, then start again.`);
         const permissions = settings.permissions;
-        if (permissions !== undefined && (!permissions || typeof permissions !== "object" || Array.isArray(permissions))) throw new Error("CCC Claude permissions must be a JSON object; preserved.");
+        if (permissions !== undefined && (!permissions || typeof permissions !== "object" || Array.isArray(permissions))) throw new Error(`CCC Claude permissions must be a JSON object; preserved. Correct or remove "permissions" in ${file}, then start again.`);
         const existing = permissions as Record<string, unknown> | undefined;
         checkDirectories();
-        let after: Stats | undefined;
-        try { after = lstatSync(file); }
+        let after: BigIntStats | undefined;
+        try { after = lstatSync(file, {bigint: true}); }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-        if (before ? !after || !ordinary(after) || !after.isFile() || after.nlink !== 1 || !same(before, after)
-            || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs : after !== undefined) {
+        if (before ? !after || !ordinary(after) || !after.isFile() || after.nlink !== 1n || !same(before, after)
+            || before.size !== after.size || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs : after !== undefined) {
             throw new Error("CCC Claude settings changed before publication; preserved.");
         }
         if (existing?.defaultMode === "bypassPermissions") return;

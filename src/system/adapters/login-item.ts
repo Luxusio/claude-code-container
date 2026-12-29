@@ -1,30 +1,46 @@
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
+import { cccHome } from "../../home-layout.js";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 import type { LoginItem } from "../ports/system.js";
 import { lessMemory, nodeProgram, serverProcess } from "./installation.js";
 
+/** Where Docker or Podman is, and which of them the user chose. */
+const ofContainers = ["CCC_RUNTIME","CCC_RUNTIME_SOCKET","CCC_DOCKER_SOCKET","DOCKER_CONTEXT","DOCKER_HOST","DOCKER_CONFIG","DOCKER_TLS","DOCKER_TLS_VERIFY","DOCKER_CERT_PATH",
+    "DOCKER_API_VERSION","CONTAINER_HOST","CONTAINER_CONNECTION","CONTAINER_SSHKEY"];
+/** Where the CLIs keep their conversations and settings. */
+const ofTools = ["CLAUDE_CONFIG_DIR","CODEX_HOME","GEMINI_CLI_HOME","OPENCODE_DB","XDG_CONFIG_HOME","XDG_DATA_HOME"];
+const places = [...ofContainers,...ofTools];
+/** A session of CCC gives its programs the folder of its account. A server that was started in there must not keep that one for ever. */
+const isOwn = (path: string) => { const way = relative(cccHome(),path); return way === "" || !way.startsWith("..") && !isAbsolute(way); };
 const label = "claude-code-container.server";
 const program = /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)<\/string>/;
 const unescape = (text: string) => text.replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&amp;/g,"&");
 const escape = (text: string) => text.replace(/[&<>]/g,c => ({"&":"&amp;","<":"&lt;",">":"&gt;"})[c]!);
 
+/** launchd adds to it whatever a server says that it started. */
+export const loginLog = () => join(featureDirectory("system"),"login.log");
+
+const text = (value: string) => "<string>" + escape(value) + "</string>";
+/** Nothing else is copied than what names a place, because the environment may hold keys. */
+const kept = (names: string[], environment: NodeJS.ProcessEnv) => names.flatMap(name => {
+    const value = environment[name];
+    return value && !(ofTools.includes(name) && isOwn(value)) ? ["<key>" + name + "</key>" + text(value)] : [];
+});
+
 function launchAgent(entry: string, environment: NodeJS.ProcessEnv) {
-    const text = (value: string) => "<string>" + escape(value) + "</string>";
     // launchd offers only the system programs. Without the user's PATH no installed CLI would be found.
-    // Nothing else is copied, because the environment may hold keys.
-    const kept = Object.entries({PATH:environment.PATH,LANG:environment.LANG}).filter((e): e is [string,string] => !!e[1]);
     return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key>${text(label)}
 <key>ProgramArguments</key><array>${[nodeProgram(environment.PATH),lessMemory,serverProcess(entry),"serve"].map(text).join("")}</array>
-<key>EnvironmentVariables</key><dict>${kept.map(([key,value]) => "<key>" + key + "</key>" + text(value)).join("")}</dict>
+<key>EnvironmentVariables</key><dict>${kept(["PATH","LANG",...places],environment).join("")}</dict>
 <key>WorkingDirectory</key>${text(homedir())}
 <key>RunAtLoad</key><true/>
-<key>StandardErrorPath</key>${text(join(featureDirectory("system"),"login.log"))}
+<key>StandardErrorPath</key>${text(loginLog())}
 </dict></plist>
 `;
 }
@@ -46,13 +62,15 @@ export function launchdLogin(entry: string, options: {launchctl?: string; enviro
         async state() {
             const content = saved();
             if (content === undefined) return "off";
-            if (!content.includes("<string>" + escape(serverProcess(entry)) + "</string>")) return "other";
+            if (!content.includes(text(serverProcess(entry)))) return "other";
             // A failure rejects: whether the user turned it off is not known then.
             const line = (await run("print-disabled",domain)).split("\n").find(l => l.includes('"' + label + '"')) ?? "";
             if (/=> (disabled|true)\s*$/.test(line)) return "blocked";
             // Version managers remove the folder of an earlier Node.js.
             const node = program.exec(content)?.[1];
-            return node && !existsSync(unescape(node)) ? "stale" : "on";
+            if (node && !existsSync(unescape(node))) return "stale";
+            // Saved by an earlier version, or before the user moved something. A server that was started at login knows only what is saved.
+            return kept(places,environment).every(one => content.includes(one)) ? "on" : "outdated";
         },
         async set(on) {
             if (!on) return rmSync(file(),{force:true});

@@ -1,7 +1,10 @@
+import { pasteableArgument } from "../typed-command.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { join } from "path";
 
 const defaultCodexConfigSuffix = join(".ccc", "profiles", "default", "codex", "config.toml");
+const codexFolder = join("/home/testuser", ".ccc", "profiles", "default", "codex");
+const wayBack = process.platform === "win32" ? `Allow your account to change ${codexFolder}` : `sudo chown -R "$(id -un)" ${pasteableArgument(codexFolder)}`;
 
 vi.mock("../codex-config-lock.js", () => ({ withCodexConfigLock: vi.fn((operation: () => unknown) => operation()) }));
 
@@ -21,6 +24,7 @@ vi.mock("../mcp/adapters/claude-document.js", async () => {
     const fs = await import("fs");
     return {
         longestDocument: 1024,
+        textOf: (file: string) => fs.readFileSync(file, "utf-8"),
         withClaudeDocument: (_file: string, operation: () => unknown) => operation(),
         readClaudeDocument: (file: string) => fs.readFileSync(file, "utf-8"),
         writeClaudeDocument: (file: string, text: string) => fs.writeFileSync(file, text),
@@ -338,7 +342,20 @@ describe("buildMcpConfig", () => {
             return "{}";
         });
 
-        expect(() => buildMcpConfig()).toThrow(`sudo chown -R "$USER:$USER" "${join("/home/testuser", ".ccc", "profiles", "default", "codex")}"`);
+        expect(() => buildMcpConfig()).toThrow(wayBack);
+    });
+
+    it("names the security settings of the folder on Windows, where there is no sudo", () => {
+        const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+        existsSync.mockImplementation((p: string) => p.endsWith(defaultCodexConfigSuffix));
+        readFileSync.mockImplementation((p: string) => {
+            if (p.endsWith(defaultCodexConfigSuffix)) throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+            return "{}";
+        });
+        let failure: unknown;
+        try { buildMcpConfig(); } catch (error) { failure = error; } finally { platform.mockRestore(); }
+        expect((failure as Error).message).toContain(`Allow your account to change ${codexFolder}, in the security settings of that folder.`);
+        expect((failure as Error).message).not.toContain("sudo");
     });
 
     it("throws an actionable error when Codex config cannot be written", () => {
@@ -354,7 +371,7 @@ describe("buildMcpConfig", () => {
         try { buildMcpConfig(); } catch (error) { failure = error; }
         expect(failure).toBeInstanceOf(Error);
         expect((failure as Error).message).toMatch(/^Unable to write Codex config/);
-        expect((failure as Error).message).toContain(`sudo chown -R "$USER:$USER" "${join("/home/testuser", ".ccc", "profiles", "default", "codex")}"`);
+        expect((failure as Error).message).toContain(wayBack);
     });
 
     it("writes Codex TOML arrays in the exact order needed for MCP startup", () => {
@@ -764,7 +781,7 @@ KEEP = "yes"`;
             if (p.endsWith(".claude.json")) {
                 return JSON.stringify({
                     mcpServers: {
-                        "x11-display": { command: "host-x11", args: [] },
+                        "x11-display": { command: "mise", args: ["exec", "node@22", "--", "node", "/opt/ccc/x11-mcp/server.mjs"] },
                     },
                 });
             }
@@ -804,7 +821,7 @@ KEEP = "yes"`;
         expect(codexConfig).not.toContain("mcp_servers.old-bundle");
     });
 
-    it("does not forward the retired host lab MCP name", () => {
+    it("does not forward the retired lab server", () => {
         existsSync.mockImplementation((p: string) => {
             if (p.endsWith(".claude.json")) return true;
             return false;
@@ -813,7 +830,7 @@ KEEP = "yes"`;
             if (p.endsWith(".claude.json")) {
                 return JSON.stringify({
                     mcpServers: {
-                        lab: { command: "host-lab", args: [] },
+                        lab: { command: "node", args: ["/opt/ccc/dist/lab-mcp/server.mjs"] },
                     },
                 });
             }
@@ -825,7 +842,7 @@ KEEP = "yes"`;
         expect(servers["lab"]).toBeUndefined();
     });
 
-    it("does not forward playwright (legacy, removed)", () => {
+    it("forwards servers of the user whose names CCC once used itself", () => {
         existsSync.mockImplementation((p: string) => {
             if (p.endsWith(".claude.json")) return true;
             return false;
@@ -835,18 +852,18 @@ KEEP = "yes"`;
                 return JSON.stringify({
                     mcpServers: {
                         playwright: { command: "npx", args: ["playwright"] },
+                        lab: { command: "host-lab", args: [] },
                     },
                 });
             }
             return "{}";
         });
-        buildMcpConfig();
-        const config = getWrittenConfig();
-        const servers = config.mcpServers as Record<string, unknown>;
-        expect(servers["playwright"]).toBeUndefined();
+        expect(buildMcpConfig()).toEqual(["playwright", "lab"]);
+        expect(getWrittenConfig().mcpServers).toMatchObject({ playwright: { command: "npx", args: ["playwright"] }, lab: { command: "host-lab" } });
+        expect(getWrittenCodexConfig()).toContain("[mcp_servers.playwright]");
     });
 
-    it("returns list of forwarded server names (excludes chrome-devtools and playwright)", () => {
+    it("returns list of forwarded server names (excludes chrome-devtools)", () => {
         existsSync.mockImplementation((p: string) => {
             if (p.endsWith(".claude.json")) return true;
             return false;
@@ -856,7 +873,6 @@ KEEP = "yes"`;
                 return JSON.stringify({
                     mcpServers: {
                         "chrome-devtools": { command: "host-chrome" },
-                        playwright: { command: "npx" },
                         "my-tool": { command: "mytool" },
                         "another-tool": { command: "anothertool" },
                     },
@@ -868,7 +884,6 @@ KEEP = "yes"`;
         expect(forwarded).toContain("my-tool");
         expect(forwarded).toContain("another-tool");
         expect(forwarded).not.toContain("chrome-devtools");
-        expect(forwarded).not.toContain("playwright");
     });
 
     it("returns empty array when no host servers are forwarded", () => {

@@ -1,3 +1,5 @@
+import type { StdioOptions } from "node:child_process";
+import { resolve } from "node:path";
 import { createContainerDestructiveLifecycle } from "../application/container-destructive-lifecycle.js";
 import { runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation } from "../../container-runtime.js";
 import { formatContainerLifecycleCommandHint } from "../../container-restart-guidance.js";
@@ -8,6 +10,8 @@ import type {
     ContainerDestructiveLifecycleOutcome,
     ContainerDestructiveLifecyclePorts,
 } from "../ports/container-destructive-lifecycle.js";
+import { shownPath } from "../../typed-command.js";
+import { CccError } from "../../failure/domain/index.js";
 
 type NativeDestructivePorts = "stop" | "remove" | "reportNotFound" | "reportStopping"
     | "reportStopped" | "reportRemoving" | "reportRemoved" | "reportDeviceCleanupFailure"
@@ -15,6 +19,9 @@ type NativeDestructivePorts = "stop" | "remove" | "reportNotFound" | "reportStop
 
 /** Stopping waits for the programs inside, and removing deletes the files of the container. Both take long on a busy computer. */
 const COMMAND_TIMEOUT_MS = 2 * 60_000;
+
+/** On success the engine prints only the ID of the container, which tells nobody anything. */
+const withoutId: StdioOptions = ["ignore", "ignore", "inherit"];
 
 function commandObservation(result: unknown): ContainerDestructiveCommandObservation {
     if (!result || typeof result !== "object" || Array.isArray(result)) return { kind: "unconfirmed" };
@@ -36,7 +43,7 @@ export function createNativeContainerDestructiveLifecycle(
         let invocation: NativeRuntimeInvocation | undefined;
         /** A command that failed or was cut off may have done its work all the same, so the container itself decides. */
         function settle(id: string, args: string[], done: typeof containerInspectExplicitlyNotFound): ContainerDestructiveCommandObservation {
-            const result = runtimeSpawnSync(args, { stdio: "inherit", timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL" });
+            const result = runtimeSpawnSync(args, { stdio: withoutId, timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL" });
             const observed = commandObservation(result);
             if (observed.kind === "completed") return observed;
             timedOut = (result?.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
@@ -61,10 +68,10 @@ export function createNativeContainerDestructiveLifecycle(
                 rescueWork(runtimeSpawnSync, id, invocation!.runtime, force);
                 return settle(id, ["rm", id], containerInspectExplicitlyNotFound);
             }),
-            reportNotFound: () => { console.log("Container not found"); },
-            reportStopping: (name, fullPath) => { console.log(`Stopping container ${JSON.stringify(name)} for workspace ${JSON.stringify(fullPath)}...`); },
+            reportNotFound: (fullPath) => { console.log(`Container not found for ${shownPath(fullPath)}. Every folder has its own. To see all of them: ccc status`); },
+            reportStopping: (name, fullPath) => { console.log(`Stopping container ${JSON.stringify(name)} for workspace ${shownPath(fullPath)}...`); },
             reportStopped: () => { console.log("Container stopped"); },
-            reportRemoving: (name, fullPath) => { console.log(`Removing container ${JSON.stringify(name)} for workspace ${JSON.stringify(fullPath)}...`); },
+            reportRemoving: (name, fullPath) => { console.log(`Removing container ${JSON.stringify(name)} for workspace ${shownPath(fullPath)}...`); },
             reportRemoved: () => { console.log("Container removed"); },
             reportDeviceCleanupFailure: (cleanup) => {
                 console.error(cleanup.kind === "observed"
@@ -72,11 +79,13 @@ export function createNativeContainerDestructiveLifecycle(
                     : "[ccc] device cleanup unavailable before container stop");
             },
             throwSessionClaims: (count, fullPath) => {
-                throw new Error(`Container for workspace ${JSON.stringify(fullPath)} has ${count} remaining session ownership claim(s) after reconciliation; active or unobservable sessions and incomplete cleanup records are preserved.\n`
-                    + "Remaining records are not necessarily active sessions. --force can interrupt active sessions and clean this project's devices; uncertain predecessor records remain unresolved.\n"
-                    + `To explicitly force this operation, run in ${formatContainerLifecycleCommandHint({
-                        workspacePath: fullPath, runtime: invocation!.runtime, profile, operation, force: true,
-                    })}`);
+                const one = count === 1, it = one ? "it" : "them";
+                // Typed in this folder, the same command only needs more words. On Windows `ccc rm` asks, unless it says --yes.
+                const again = resolve(process.cwd()) === fullPath && !process.argv.includes("--runtime")
+                    ? `: ccc ${operation} --force${operation === "rm" ? " --yes" : ""}`
+                    : ` with this command in ${formatContainerLifecycleCommandHint({ workspacePath: fullPath, runtime: invocation!.runtime, profile, operation, force: true })}`;
+                throw new CccError("sessions", `${one ? "A session" : count + " sessions"} of ${shownPath(fullPath)} ${one ? "is" : "are"} still open in another terminal or on the CCC page, so the container was left as it is.\n`
+                    + `Exit ${it} and try again, or end ${it} now with everything that runs in ${it} and the devices of this project${again}`);
             },
         });
     }
@@ -84,7 +93,7 @@ export function createNativeContainerDestructiveLifecycle(
     function renderOutcome(outcome: ContainerDestructiveLifecycleOutcome): undefined {
         if (outcome.kind === "indeterminate") {
             const verb = outcome.reason === "container-stop-unconfirmed" ? "stop" : "remove";
-            throw new Error(timedOut
+            throw new CccError("unconfirmed", timedOut
                 ? `The container engine did not ${verb} the container within ${COMMAND_TIMEOUT_MS / 60_000} minutes. It may still be working on it. Wait a moment and run the same command again.`
                 : `Failed to ${verb} container.`);
         }

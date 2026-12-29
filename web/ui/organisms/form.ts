@@ -15,6 +15,8 @@ export interface FormOptions extends Omit<DialogOptions,"draft"> {
     prepare?(): unknown;
     /** Keeps the dialog open by throwing. */
     submit?(): unknown;
+    /** The user has asked for it already: it goes on at once, and the button is for another try. */
+    begin?: boolean;
     /** What is shown inside when `prepare` or `submit` fails. Nothing if the field itself says it. */
     failed(error: unknown): Child;
     /** Gets the way to change the main button while the dialog is open. */
@@ -22,7 +24,7 @@ export interface FormOptions extends Omit<DialogOptions,"draft"> {
 }
 /** A dialog with one form. Resolves with true after `submit` went well.
  *  It cannot be closed while `submit` runs: the change may already happen, and its failure has to be seen. */
-export function form({title,about,action,danger = false,wide = false,body,submit,failed,prepare,opened,signal,back}: FormOptions): Promise<boolean> {
+export function form({title,about,action,danger = false,wide = false,body,submit,failed,prepare,opened,begin,signal,back}: FormOptions): Promise<boolean> {
     return dialog<true>(title,close => {
         const problem = h("div",{class:"ui-stack"}), accept = button(action,undefined,{kind:danger ? "danger" : "main",submit:true});
         const cancel = button("취소",() => close());
@@ -42,7 +44,7 @@ export function form({title,about,action,danger = false,wide = false,body,submit
             close(true);
         }
         opened?.(state => setButton(accept,state));
-        return [h("form",{method:"dialog",async onsubmit(event: SubmitEvent) {
+        const whole = h("form",{method:"dialog",async onsubmit(event: SubmitEvent) {
             event.preventDefault();
             if (accept.ariaBusy === "true") return;
             setButton(accept,{busy:true});
@@ -50,6 +52,8 @@ export function form({title,about,action,danger = false,wide = false,body,submit
             try { await run(); }
             catch (error) { const shown = failed(error); if (shown) problem.append(shown); }
             finally { setButton(accept,{busy:false}); }
-        }},h("div",{class:"ui-stack"},...body),problem,h("div",{class:"ui-actions end"},cancel,accept))];
+        }},h("div",{class:"ui-stack"},...body),problem,h("div",{class:"ui-actions end"},cancel,accept));
+        if (begin) queueMicrotask(() => { whole.requestSubmit(); });
+        return [whole];
     },{wide,signal,back,draft:draftOf(about)}).then(value => value === true);
 }

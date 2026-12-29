@@ -60,6 +60,9 @@ export interface Rule {
     since: number;
     /** Since when it has been on with its present start condition. Saving another step does not change it. */
     on?: number;
+    /** While the clock is behind `since` or `on`: it was ahead when they were noted, or it is wrong now. See `clockBehind`. */
+    behind?: {/** When it was noticed, by the clock of then, the latest first. A clock that falls behind the last one adds another. */ at: number[];
+        /** The newest date that a service told and that the clock has not reached. It is certainly wrong until then. */ told?: number};
     /** An agent made or changed it last, for these words of the user. `before`: how it was, for taking that back. Missing if there was nothing.
      *  `wrote`: it changed the content as well, so a draft that waits is its own. */
     by?: {session: string; words: string; at: number; before?: {active?: number; enabled: boolean; name: string; draft?: Definition}; wrote?: true};
@@ -70,6 +73,20 @@ export interface Rule {
     origin?: Origin;
     deleted?: boolean;
 }
+/** So far the clock of a service may be ahead of one that is right. */
+const skew = 60000;
+/** A rule counts from the earliest time at which a clock that may be right stood after it was turned on. The time is the clock, or the newest date that a
+ *  service told if that is later: then the clock is wrong, and what was noted by it goes. A noted time that has passed ends those that were noted after it,
+ *  because the clock had only fallen behind for a while. `newest`: the newest date told now. */
+export function clockBehind({since,on = since,behind}: Pick<Rule,"since" | "on" | "behind">, now: number, newest = 0): Rule["behind"] {
+    const from = Math.max(since,on), told = Math.max(behind?.told ?? 0,newest > now + skew ? newest : 0), noted = behind?.at ?? [];
+    if (from <= now) return undefined;
+    if (told <= now) return {at:[...noted.filter(at => at > now),noted.find(at => at <= now) ?? now]};
+    const passed = noted.find(at => at <= told && at > now);
+    return {at:from <= told ? [] : [...noted.filter(at => at > told),...(passed === undefined ? [] : [passed])],told};
+}
+/** `from`, one of the times of the rule, or the time that stands for it while the clock is behind it. */
+export const countsFrom = ({behind}: Pick<Rule,"behind">, from: number) => Math.min(from,...behind?.at ?? []);
 export const activeVersion = (rule: Rule) => rule.versions.find(v => v.version === rule.active);
 export const allSteps = (d: Definition) => [...d.steps,...d.failed ?? []];
 export const codeSteps = (d: Definition) => allSteps(d).filter(s => s.type === "code");
@@ -101,10 +118,13 @@ const working = new Set(["session.start","session.delegate","repository.prepare"
 export const needsTrust = (d: Definition) => allSteps(d).some(s => (s.type === "code" ? s.grants ?? [] : [s.type]).some(id => working.has(id)));
 export const trustText = (name: string) => `‘${name}’ 프로젝트를 신뢰해야 자동화가 AI와 명령을 실행할 수 있습니다.`;
 
-/** Whether its steps may start an agent or commands on this computer, outside of every container. A place that is not certainly Docker counts, and
- *  so does an issue, whose place the mapping decides at any time. What a code step asks for is known only when it runs. */
-export const reachesComputer = (d: Definition) => allSteps(d).some(s => s.type === "code" ? (s.grants ?? []).some(id => opensWork.has(id))
-    : opensWork.has(s.type) && (s.type === "issue.start" || s.input.environment !== "docker"));
+/** Steps that touch nothing outside of their run, or only read the clock and the earlier events of their own rule. */
+const ownBusiness: ReadonlySet<string> = new Set(["condition","transform","delay","ask","approve","session.wait","time.check","events.count","events.since"]);
+const opensSession: ReadonlySet<string> = new Set(["session.start","session.delegate"]);
+/** Whether its steps may work outside of every container: on this computer, or with the sign-ins that CCC keeps there. Every step counts that is not
+ *  known to stay inside, those of plugins too, and a session whose place is not certainly Docker. What a code step asks for is known only when it runs. */
+export const reachesComputer = (d: Definition) => allSteps(d).some(s => s.type === "code" ? (s.grants ?? []).some(id => !ownBusiness.has(id))
+    : !ownBusiness.has(s.type) && !(opensSession.has(s.type) && s.input.environment === "docker"));
 /** Steps that cannot work in a rule for every project unless its event names one. */
 export const needsProject = (d: Definition, catalog: Pick<Catalog,"operation">) => allSteps(d).filter(s => (s.type === "code" ? s.grants ?? [] : [s.type]).some(id => catalog.operation(id)?.project));
 

@@ -1,15 +1,17 @@
+import { rowLimit } from "../../src/git/domain/limits";
 import type { Row } from "../../src/git/domain/model";
 import { button, h, icon, iconButton, setButton, setTip } from "../ui";
 import type { Git } from "./git";
-import { isPartial } from "./facts";
+import { isPartial, isWork } from "./facts";
 import { codeSign, codeWord, pathLine, tree, type Line } from "./files";
 import { VirtualList } from "./list";
 import { pathText, split } from "./words";
 
 type Part = "conflict" | "unstaged" | "staged";
-type Item = {part: Part; title: string; count: number; open: boolean; act?: {label: string; rows: Row[]}} | Line<Row> & {part: Part};
+type Item = {part: Part; title: string; count: number; open: boolean; act?: {label: string; run(): unknown}} | Line<Row> & {part: Part};
 /** What is not staged comes first, as the user works from there to the commit below. */
 const parts: [Part,string][] = [["conflict","충돌"],["unstaged","스테이징 안 됨"],["staged","스테이징됨"]];
+const keyOf = (item: Item) => "row" in item ? item.row.id : "folder" in item ? item.part + ":" + item.path : item.part;
 const partOf = ({layer}: Row): Part => layer === "untracked" ? "unstaged" : layer;
 const byPath = (a: Row, b: Row) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 
@@ -31,6 +33,8 @@ export class Changes {
     private readonly picked = new Set<string>();
     /** Closed parts, and closed folders with their part in front. */
     private readonly closed = new Set<string>();
+    /** Rows that the user is moving into the stage or out of it. */
+    private readonly moving = new Set<string>();
     private folders = wished();
     private readonly title = h("strong");
     private readonly clear = button("선택 해제",() => {
@@ -68,6 +72,7 @@ export class Changes {
         for (const id of this.picked) if (!present.has(id)) this.picked.delete(id);
     }
     draw() {
+        if (this.list.late(() => this.draw())) return;
         const {status} = this.git.folder, all = status?.changes ?? [];
         this.title.textContent = !status ? "" : all.length ? `변경된 파일 ${this.git.folder.changes}${isPartial(status) ? "+" : ""}개` : "변경된 파일이 없습니다";
         this.partly.hidden = !status || !isPartial(status);
@@ -80,16 +85,21 @@ export class Changes {
         if (!this.git.full) {
             const rows = [...all].sort(byPath), lines: Line<Row>[] = this.folders ? tree(rows,path => this.closed.has("unstaged:" + path)) : rows.map(row => ({row,depth:0}));
             this.items = lines.map(line => ({part:"unstaged",...line}));
-            return this.list.reset(this.items.length);
+            return this.show();
         }
         this.items = !all.length ? [] : parts.flatMap(([part,title]): Item[] => {
             const rows = all.filter(r => partOf(r) === part).sort(byPath), chosen = rows.filter(r => this.picked.has(r.id));
             if (part === "conflict" && !rows.length) return [];
             const label = (chosen.length ? `선택 ${chosen.length}개 ` : "모두 ") + (part === "staged" ? "해제" : "스테이징");
-            const act = part === "conflict" || !rows.length ? {} : {act:{label,rows:chosen.length ? chosen : rows}}, open = !this.closed.has(part);
+            const works = rows.some(isWork), wanted = (r: Row) => partOf(r) === part && (!works || isWork(r));
+            const act = part === "conflict" || !rows.length ? {} : {act:{label,run:() => chosen.length ? this.stage(chosen) : this.stageAll(wanted)}}, open = !this.closed.has(part);
             const lines: Line<Row>[] = !open ? [] : this.folders ? tree(rows,path => this.closed.has(part + ":" + path)) : rows.map(row => ({row,depth:0}));
             return [{part,title,count:rows.length,open,...act},...lines.map(line => ({part,...line}))];
         });
+        this.show();
+    }
+    private show() {
+        this.list.keep(this.items.map(keyOf),key => this.moving.has(key));
         this.list.reset(this.items.length);
     }
     private drawItem(i: number) {
@@ -110,9 +120,9 @@ export class Changes {
         line.className = "git-group";
         line.append(h("span",{class:"name"},`${item.title} ${item.count}`));
         if (item.act) {
-            const {label,rows} = item.act, all = button(label,event => {
+            const {label,run} = item.act, all = button(label,event => {
                 event.stopPropagation();
-                return this.stage(rows);
+                return run();
             },{blocked:this.git.folder.blocked});
             all.classList.add(item.part === "staged" ? "git-unstage" : "git-stage");
             line.append(all);
@@ -128,6 +138,7 @@ export class Changes {
                 this.menu(row,line);
             }},
         codeSign(row.code),pathLine(this.folders ? split(row.path).name : row.path),row.submodule && h("span",{class:"sub"},"서브모듈"),
+        row.behind && h("span",{class:"sub",tip:"이 폴더는 저장소에 기록된 것보다 이전 상태입니다. 터미널에서 git submodule update를 실행하면 맞춰집니다."},"업데이트 전"),
         !this.git.full && this.twice(row) && h("span",{class:"sub"},row.layer === "staged" ? "먼저 바뀐 부분" : "그 뒤에 바뀐 부분"),
         row.layer !== "conflict" && this.mover(partOf(row),[row]));
         if (this.folders) line.style.paddingLeft = this.indent(depth);
@@ -168,7 +179,7 @@ export class Changes {
         ]);
     }
     private toggle(item: Exclude<Item,{row: Row}>) {
-        const key = "folder" in item ? item.part + ":" + item.path : item.part;
+        const key = keyOf(item);
         if (!this.closed.delete(key)) this.closed.add(key);
         this.draw();
     }
@@ -186,14 +197,14 @@ export class Changes {
         this.git.compare.openRow(row);
     }
     private range(to: number) {
-        const from = this.list.at;
+        const from = this.list.current ?? to;
         for (const item of this.items.slice(Math.min(from,to),Math.max(from,to) + 1)) if ("row" in item) this.picked.add(item.row.id);
         this.list.at = to;
         this.draw();
     }
     private key(event: KeyboardEvent) {
         if (event.target !== this.body) return;
-        const next = this.list.target(event.key), item = this.items[this.list.at], row = item && "row" in item ? item.row : undefined;
+        const next = this.list.target(event.key), {current} = this.list, item = current === undefined ? undefined : this.items[current], row = item && "row" in item ? item.row : undefined;
         if (next !== undefined) {
             if (event.shiftKey) this.range(next);
             this.list.go(next);
@@ -204,6 +215,19 @@ export class Changes {
         else return;
         event.preventDefault();
     }
+    /** All of these files, also those that the list has no room for: they move up as soon as the ones before them are done. */
+    private async stageAll(wanted: (row: Row) => boolean) {
+        const here = this.git.choices.now("folder"), done = new Set<string>();
+        for (let more = true; more;) {
+            // The panel can be hidden by now, and then it reads nothing for itself.
+            const now = done.size && !this.git.folder.visible ? await this.git.folder.now().catch(error => { this.git.failed(error); return undefined; }) : this.git.folder.status;
+            const rows = now?.changes.filter(r => wanted(r) && !done.has(r.id)) ?? [];
+            if (!rows.length || !await this.stage(rows) || !here()) return;
+            for (const {id} of rows) done.add(id);
+            more = (["staged","unstaged","untracked"] as const).some(layer => rows.filter(r => r.layer === layer).length >= rowLimit);
+        }
+    }
+    /** Whether it was done. */
     private async stage(rows: Row[]) {
         const usable = this.git.folder.locked() ? [] : rows.filter(r => r.layer !== "conflict"), here = this.git.choices.now("folder");
         // Of a file that is picked with both of its parts, the rest is staged too. Taking out the first part would change the second.
@@ -212,11 +236,15 @@ export class Changes {
             const some = usable.filter(r => kind === "unstage" ? r.layer === "staged" && !whole.has(r.path) : r.layer !== "staged");
             return some.length ? [{request:{kind,files:some.map(r => r.id)},seen:Object.fromEntries(some.map(r => [r.id,r.seen]))}] : [];
         });
-        if (steps.length && !await this.git.runAll(steps)) return;
+        for (const {id} of usable) this.moving.add(id);
+        try { if (steps.length && !await this.git.runAll(steps)) return false; }
+        finally { for (const {id} of usable) this.moving.delete(id); }
         // What is picked now belongs to another folder.
-        if (!here()) return;
-        this.picked.clear();
-        this.draw();
+        if (here()) {
+            this.picked.clear();
+            this.draw();
+        }
+        return steps.length > 0;
     }
     dispose() { this.list.dispose(); }
 }

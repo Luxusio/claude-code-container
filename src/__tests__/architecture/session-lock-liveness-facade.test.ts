@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 const mocks = vi.hoisted(() => ({
     spawn: vi.fn(), read: vi.fn(), powershell: vi.fn(), tasklist: vi.fn(),
@@ -311,7 +312,7 @@ assert.deepEqual(calls, [[process.pid,0],[process.pid,0]]);
 }
 process.stdout.write('facade behavior passed');
 `,
-            ], { cwd: root, env: { HOME: home, USERPROFILE: home, PATH: "", TMPDIR: home, TEMP: home, TMP: home },
+            ], { cwd: root, env: { ...trialHome(home), PATH: "", TMPDIR: home, TEMP: home, TMP: home },
                 encoding: "utf8", timeout: 15000, maxBuffer: 1024 * 1024 });
             expect(child.error).toBeUndefined(); expect(child.status, child.stderr).toBe(0);
             expect(child.stderr).toBe(""); expect(child.stdout).toBe("facade behavior passed");

@@ -13,8 +13,7 @@ const facts: Record<string,[text: (v: string) => string, tone: Tone]> = {
     "own-login-again":[v => "새 " + v + " 세션은 계정을 확인하지 않고 이 프로필에 로그인된 계정으로 시작합니다.","off"],
     "home-servers-leave":[v => "홈 폴더에서 복사한 MCP 서버를 이 프로필에서 뺍니다: " + v,"wait"],
     "home-servers-return":[v => "홈 폴더의 MCP 서버를 이 프로필에도 다시 복사합니다: " + v,"off"],
-    "own-servers-stay":[v => "이 프로필에 남는 MCP 서버: " + v + ". 필요 없으면 분리한 뒤 세션에서 지우세요.","off"],
-    "own-servers-leave":[() => "이 프로필에만 등록한 Claude MCP 서버는 다음 시작 때 지워집니다.","bad"],
+    "own-servers-stay":[v => "이 프로필에 남는 MCP 서버: " + v + ". 필요 없으면 이 프로필의 세션에서 지우세요.","off"],
     "own-folders":[() => "Codex Skill 폴더와 Antigravity 폴더도 바뀝니다. 기존 폴더의 내용은 지우지 않습니다.","off"],
     "container-replaced":[() => "이 프로필의 컨테이너는 세션을 모두 끝낸 뒤 다시 만들어야 합니다. 그 전에는 새 세션이 시작되지 않을 수 있습니다.","wait"],
     "antigravity-separate":[() => "별도 설정을 쓰는 동안에는 Antigravity에 이 프로필용으로 따로 로그인해야 합니다.","off"],
@@ -26,7 +25,7 @@ export const effectOf = ({fact,values}: Fact) => ({text:facts[fact]?.[0](values?
 register("account",{
     changed:"미리 본 뒤 상태가 바뀌었습니다. 바뀐 내용을 다시 확인하세요.",
     "account-login":"여기에 쓸 수 있는 로그인이 없습니다. 먼저 로그인하세요.",
-    "account-unidentified":"어느 계정인지 아직 알 수 없습니다. 그 프로필에서 CLI를 한 번 실행한 뒤 다시 시도하세요.",
+    "account-unidentified":"어느 계정인지 아직 알 수 없습니다. 그 프로필에서 AI 도구를 한 번 실행한 뒤 다시 시도하세요.",
     "name-taken":"이미 쓰는 프로필 이름입니다. 다른 이름을 쓰세요.",
     "unknown-profile":"이 프로필이 더 이상 없습니다. 목록을 다시 확인하세요.",
     "unknown-account":"이 계정은 더 이상 이 프로필에 연결되어 있지 않습니다. 목록을 다시 확인하세요.",

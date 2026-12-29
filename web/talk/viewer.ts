@@ -47,7 +47,7 @@ async function drawn(url: string, pins: readonly Pin[]) {
 }
 
 /** One picture as large as the window allows, and the others of its row. A click on a place begins a comment there. */
-export function openPictures(app: App, all: Picture[], at: number, to: Receiver | undefined) {
+export function openPictures(app: App, all: Picture[], at: number, to: Receiver | undefined, keep: () => void) {
     let picture = all[at], sending = false;
     const image = h("img",{alt:""}), marks = h("span",{class:"talk-pins"});
     const area = bare({class:"talk-area",ariaLabel:"사진. 누른 곳에 코멘트를 남깁니다",onclick(event) {
@@ -79,13 +79,13 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
         marks.replaceChildren(...pins.map((p,i) => pinMark(p,i + 1,"told")),...draft.map((p,i) => pinMark(p,pins.length + i + 1)));
         list.replaceChildren(...pins.map((p,i) => h("li",{class:"told"},h("b",{},String(i + 1)),h("p",{},p.text))),...draft.map((p,i) => {
             const number = pins.length + i + 1;
-            const field = textarea({rows:2,max:shownLimits.words,value:p.text,label:number + "번 코멘트",placeholder:"무엇을 고칠까요?",oninput() { p.text = field.value; ready(); }});
+            const field = textarea({rows:2,max:shownLimits.words,value:p.text,label:number + "번 코멘트",placeholder:"무엇을 고칠까요?",oninput() { p.text = field.value; keep(); ready(); }});
             field.addEventListener("keydown",event => {
                 if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
                 event.preventDefault();
                 void submit();
             });
-            return h("li",{},h("b",{},String(number)),field,iconButton("close",number + "번 빼기",() => { draft.splice(i,1); draw(); }));
+            return h("li",{},h("b",{},String(number)),field,iconButton("close",number + "번 빼기",() => { draft.splice(i,1); keep(); draw(); }));
         }));
         hint.hidden = draft.length > 0;
         hint.textContent = to ? pins.length ? "다른 곳을 누르면 코멘트를 더 남길 수 있습니다." : "사진에서 고칠 곳을 누르면 코멘트를 남길 수 있습니다. 여러 곳을 눌러 한 번에 보낼 수도 있습니다."
@@ -101,6 +101,7 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
             // Without the marked copy the places are still told in words.
             await to.send(of,pins,await drawn(of.url,pins).catch(() => undefined));
             of.draft.length = 0;
+            keep();
             box.close();
         } catch (error) { app.failed(error); }
         finally { sending = false; ready(); }

@@ -1,29 +1,35 @@
+import { firstFailure, plainReason } from "../../failure/adapters/plain-failure.js";
 import { CccError } from "../../failure/domain/index.js";
 import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { createContainerExec } from "../../container/application/container-exec.js";
+import { assertNewContainerCanStart, createContainerExec } from "../../container/application/container-exec.js";
 import { createNativeContainerDestructiveLifecycle } from "../../container/composition/container-destructive-lifecycle.js";
 import { createNativeContainerExecPorts } from "../../container/composition/container-exec.js";
 import { ensureDirs } from "../../container/composition/host-directories.js";
+import { ContainerReplacementDeclinedError } from "../../container/domain/container-replacement.js";
 import type { ContainerExecPorts } from "../../container/ports/container-exec.js";
 import { bindNativeRuntimeInvocation, getRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
+import { ContainerRestartRequiredError } from "../../container-restart-guidance.js";
 import { cleanupOwnerDevices } from "../../device-lab-cleanup.js";
-import { ensureDockerRunning, getContainerName, inspectSessionContainerOwnership, prepareProjectContainerStartup } from "../../docker.js";
-import { hostSocketAllowed } from "../../docker-access.js";
+import { ensureDockerRunning, getContainerName, inspectSessionContainerOwnership } from "../../docker.js";
 import { normalizeProfile } from "../../home-layout.js";
-import { getSessionLockClaimsForContainer, observeActiveSessionsForContainer, withContainerLifecycleLock } from "../../session.js";
+import { getSessionLockClaimsForContainer, observeActiveSessionsForContainer, withContainerLifecycleLock, withProjectFamilyLifecycleLock } from "../../session.js";
 import { getProjectId } from "../../utils.js";
 import { runWorktreeLifecycleOperation } from "../../workspace/composition/worktree-lifecycle.js";
+import { createNativeWorkspaceCliContainerRuntime } from "../../workspace/adapters/workspace-cli-container-runtime.js";
 import { isWorktreeWorkspace } from "../../worktree.js";
-import { claimKey, containerPrefix, containerRunning, internal, keeper, leftContainer, observeContainer, readClaim } from "../adapters/container.js";
+import { claimKey, containerPrefix, containerRunning, isThere, leftContainer, leftWithName, observeContainer, readClaim } from "../adapters/container.js";
+import { internal, keeper } from "../../session/domain/session-claims.js";
 import { untilEnded } from "../application/keeper.js";
-import type { Job, Phase } from "../domain/environment.js";
+import type { Job, Phase, Undeleted } from "../domain/environment.js";
 
 export class JobError extends CccError {}
 type Progress = (phase: Phase) => void;
 /** Only its path is used here: the installed command, beside which the assets lie. */
 const entry = fileURLToPath(new URL("../../index.js",import.meta.url));
+
+const nativePorts = () => createNativeContainerExecPorts({ensureDirectories:ensureDirs,ensureProjectTools:async () => undefined,assetDirectory:dirname(entry),trustedCliPath:entry});
 
 /** The claim of this process keeps the container while no session is open. */
 function whileRunning(id: string) {
@@ -38,7 +44,7 @@ function whileRunning(id: string) {
 }
 
 /** The start of every ccc command, with its locks, mount checks and worktree protection. Differences:
- *  nothing of the project runs (no mise trust or install), an existing container is never replaced,
+ *  nothing of the project runs (no mise trust or install), nobody is asked whether an existing container may be replaced,
  *  and instead of a command the claim stays until the container ends. */
 export async function prepare(job: Job, progress: Progress, ready: () => void) {
     const {root} = job, profile = normalizeProfile(job.profile);
@@ -46,26 +52,16 @@ export async function prepare(job: Job, progress: Progress, ready: () => void) {
     const before = observeContainer(root,job.profile);
     if (before.state === "unavailable") throw new JobError(before.reason ?? "engine-unavailable","Docker is not available. Start it, then try again.");
     if (before.state === "unverified") throw new JobError("container-unverified","The container with this name could not be verified as this project's own. It was left unchanged.");
-    if (before.socket && !hostSocketAllowed(root))
-        throw new JobError("replace-needed","The existing container can control the Docker of this computer. It was left unchanged. Replace it to continue without that access.");
-    if (before.state === "running" && before.kept) return ready();
-    let refused = false;
-    const native = createNativeContainerExecPorts({ensureDirectories:ensureDirs,ensureProjectTools:async () => undefined,assetDirectory:dirname(entry),trustedCliPath:entry});
+    if (before.state === "running" && before.kept && !before.empty) return ready();
+    const native = nativePorts();
     const ports: ContainerExecPorts<string> = {...native,
         acquireOwnership:(request,inspect) => native.acquireOwnership({...request,toolName:keeper},inspect),
-        prepareContainer(restriction) {
+        prepareContainer(existing) {
             progress("image");
-            const startup = native.prepareContainer(restriction);
+            const startup = native.prepareContainer(existing);
             return {...startup,start(path,ensureDirectories,options) {
                 progress("starting");
-                // Replacing loses files. That is a request of its own.
-                const replacementGuard = () => {
-                    refused = true;
-                    return false;
-                };
-                const name = startup.start(path,ensureDirectories,{...options,replacementGuard});
-                refused = false; // A running container that is still compatible is used as it is.
-                return name;
+                return startup.start(path,ensureDirectories,options);
             }};
         },
         report(event) { if (event.kind === "progress" && (event.phase === "uv" || event.phase === "clipboard")) progress("setup"); },
@@ -80,10 +76,11 @@ export async function prepare(job: Job, progress: Progress, ready: () => void) {
     };
     try { await runWithNativeRuntimeInvocation(getRuntimeInvocation(),() => createContainerExec(ports).exec(root,[keeper],{interactive:false},profile)); }
     catch (failure) {
-        const error: unknown = failure instanceof AggregateError ? failure.errors[0] : failure;
-        if (refused || native.isRestartRequired((error as Error).cause ?? error) || native.isRestartRequired(error))
-            throw new JobError("replace-needed","The existing container no longer matches this CCC version or its settings. It was left unchanged. Replace it to continue.");
-        throw error;
+        const error = firstFailure(failure);
+        if (error instanceof ContainerRestartRequiredError && error.remedy === "restart") throw new JobError("container-restart",error.reason);
+        // Replacing loses files. That is a request of its own, so nobody is asked here.
+        if (error instanceof ContainerReplacementDeclinedError || error instanceof ContainerRestartRequiredError) throw new JobError("replace-needed",error.reason);
+        throw failure;
     }
 }
 
@@ -154,13 +151,34 @@ export async function stop(job: Job, progress: Progress) {
 }
 
 export async function replace(job: Job, progress: Progress, ready: () => void) {
-    // A missing image must be found before the old container is gone.
     progress("image");
-    prepareProjectContainerStartup();
+    // What would keep the new container from starting must be found before the old one is gone.
+    await runWithNativeRuntimeInvocation(getRuntimeInvocation(),() => assertNewContainerCanStart(job.root,normalizeProfile(job.profile),nativePorts()));
     progress("removing");
     // Stops and removes under one lock. A refusal therefore always means that nothing was ended.
     await confirmed(asked => guarded(job,"remove",asked),() => observeContainer(job.root,job.profile).state === "none",90000);
     await released(job);
     try { await prepare(job,progress,ready); }
-    catch (error) { throw new JobError("not-recreated","The old container was removed, but the new one could not be prepared. " + (error as Error).message); }
+    catch (error) { throw new JobError("not-recreated","The old container was removed, but the new one could not be prepared. " + plainReason(error),{cause:error}); }
+}
+
+/** Deletes these containers of a folder that is gone, as `ccc @branch rm` does. Answers those that stay. */
+export function discard(root: string, names: string[]): Undeleted[] {
+    const runtime = createNativeWorkspaceCliContainerRuntime(), own = getContainerName(root);
+    /** Why it stays, if it does. */
+    function why(name: string): Undeleted["why"] | undefined {
+        // Somebody made a new folder there, and may have agreed to nothing.
+        if (isThere(root)) return "used";
+        const found = name === own || name.startsWith(own + "--p--") ? leftWithName(root,name) : undefined;
+        if (found === null) return undefined;
+        if (!found) return "unverified";
+        if (found.running) return "runs";
+        try { runtime.remove(found.containerId); }
+        catch (error) { return error instanceof CccError && error.code === "confirm" ? "work" : "failed"; }
+        return undefined;
+    }
+    return withProjectFamilyLifecycleLock(getProjectId(root),() => names.flatMap(name => {
+        const reason = why(name);
+        return reason ? [{name,why:reason}] : [];
+    }));
 }

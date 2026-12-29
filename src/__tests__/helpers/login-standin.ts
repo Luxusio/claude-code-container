@@ -24,8 +24,10 @@ export function standinLogins(home: string) {
             seal(profile(name,"claude/.credentials.json"));
             if (account) write(profile(name,"claude.json"),record(account));
         },
-        /** "home" for the folder that profiles share. */
-        antigravity(place = "home") { seal(join(place === "home" ? home : profile(place,"shared"),".gemini/antigravity-cli/antigravity-oauth-token")); },
+        /** Where Antigravity signs in inside a container. */
+        antigravityInside(profile: string) { seal(join(home,".ccc/tools",profile,"home/.gemini/antigravity-cli/antigravity-oauth-token")); },
+        /** With a name in the folder of a profile that has settings of its own. */
+        antigravity(name?: string) { seal(join(name === undefined ? home : profile(name,"shared"),".gemini/antigravity-cli/antigravity-oauth-token")); },
         /** Whether every login is as its CLI left it. */
         untouched: () => [...sealed].every(([file,content]) => {
             // Windows knows only whether a file may be written.

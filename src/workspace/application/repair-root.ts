@@ -468,7 +468,7 @@ export function createRootWorkspaceRepair<A extends WorkspaceRepairAuthority>(po
             const commonDirSnapshot = ports.captureMetadata(commonDirFile);
             const headSnapshot = ports.captureMetadata(headFile);
             const managementGitdirSnapshot = ports.captureMetadata(managementGitdir);
-            const previousGitFile = ports.worktreeBackpointer(managementGitdir, managementGitdirSnapshot);
+            const previousGitFile = ports.worktreeBackpointer(managementGitdir, managementGitdirSnapshot, resolvedWorkspace);
             if (!previousGitFile) return false;
             if (ports.pathExistsStrict(previousGitFile)) return false;
             const commonDirectory = ports.captureDirectoryIdentity(ports.worktreeCommonDirectory(

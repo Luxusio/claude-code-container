@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { sessionCommands } from "../../web/app/commands.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { openCommands, sessionCommands } from "../../web/app/commands.js";
 import { keys, search } from "../../web/app/search.js";
+import { standInPage, StandInElement } from "./helpers/page-elements.js";
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 const item = (label: string, hint = "") => ({label,hint});
 const labels = (query: string, items: {label: string; hint: string}[]) => search(items,query).map(i => i.label);
@@ -35,7 +38,7 @@ it("offers the sessions of the current project first and leaves out archived pro
         rows:(project: string) => ({active:[session(project + "1")],archived:[]}),
     } as unknown as Parameters<typeof sessionCommands>[0];
     const list = sessionCommands(store,project => made.push(project));
-    expect(list.map(c => c.label)).toEqual(["Claude b1","Claude a1","Claude d1","새 세션","새 세션","새 세션","beta","alpha"]);
+    expect(list.map(c => c.label)).toEqual(["Claude b1","Claude a1","Claude d1","새 세션","새 스레드","새 스레드","beta","alpha"]);
     // A session without a project does not name the folder that CCC made for it.
     expect(list.slice(2,4).map(c => c.hint)).toEqual(["최근 · 종료됨","프로젝트 없이"]);
     list[1].run();
@@ -43,4 +46,17 @@ it("offers the sessions of the current project first and leaves out archived pro
     list[4].run();
     expect(shown).toEqual([{project:"a",session:"a1"}]);
     expect(made).toEqual([undefined,"b"]);
+});
+
+it("finds tools before conversations of before, also if the name of one begins with the word",() => {
+    standInPage();
+    Object.assign(document,{querySelector:() => null});
+    const command = (label: string, hint: string) => ({label,hint,run() { /* nothing */ }});
+    openCommands([command("변경 사항","도구 · Git")],[command("git 정리","가게")],null);
+    type Shown = StandInElement & {id: string; value: string};
+    const all = (document.body as unknown as StandInElement).all as Shown[], field = all.find(e => e.tag === "input")!, shown = () => all.find(e => e.id === "command-list")!.children.map(e => (e as StandInElement).textContent);
+    expect(shown()).toHaveLength(2);
+    field.value = "git";
+    field.dispatchEvent(new Event("input"));
+    expect(shown().map(t => t.includes("변경 사항"))).toEqual([true,false]);
 });

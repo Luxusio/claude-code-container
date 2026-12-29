@@ -1,10 +1,11 @@
 import { execFile, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { closeSync, constants, existsSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isatty } from "node:tty";
+import type { IPty } from "node-pty";
 import { probeDeviceRuntimeProcessLiveness, readStableProcessStart, readStableProcessStartAsync } from "@ccc/device-lab/device-lab-process-identity.js";
 import { relateStartTokens } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { endTree } from "../../process-tree.js";
@@ -12,9 +13,11 @@ import { usedRequests } from "../../used-requests.js";
 import { endProcess } from "../application/ending.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
+import { askedVariable, ending } from "../domain/asked.js";
 import { heldVariable } from "../domain/held.js";
-import { consoleBuild, headlessScreen } from "./screen.js";
+import { headlessScreen } from "./screen.js";
 import { helperFile, preparePrivateDirectory } from "./state.js";
+import { answerConsole, consoleBuild, endLikeOtherTerminals, hasOwnConsole, refusesOwnConsole } from "./windows-console.js";
 
 const graceMs = 1000;
 /** A new attempt to clean up starts at most this long after the first one. The request that waits for it has 15 seconds. */
@@ -96,14 +99,45 @@ function keepDarwinHelper(directory: string) {
     module.fork = (...args) => fork(...args.map(value => value === original ? runnable() : value));
 }
 
-/** To end a terminal, node-pty 1.1.0 for Windows asks a further program which processes use its console. That program opens
- *  a visible console window, and if it does not answer, node-pty ends whatever has the number of the shell five seconds
- *  later. Closing the console already ends every process in it, and `hangUp` looks after the shell. So nobody asks. */
-function closeWithoutHelper() {
-    if (!windows) return;
-    const {WindowsPtyAgent} = load("node-pty/lib/windowsPtyAgent.js") as {WindowsPtyAgent: {prototype: {_getConsoleProcessList(): Promise<number[]>}}};
-    if (typeof WindowsPtyAgent.prototype._getConsoleProcessList !== "function") throw new Error("This node-pty ends its terminals in another way.");
-    WindowsPtyAgent.prototype._getConsoleProcessList = () => Promise.resolve([]);
+/** node-pty 1.1.0 for Linux and macOS writes and resizes by the number of its terminal, also after that was closed and the system gave the
+ *  number to another file or terminal. It writes in a thread of its own and tries again without a pause while the program reads nothing.
+ *  So input is written here, and nothing goes to a terminal that is closed. Its number is free only after `destroyed` is set. */
+function whileOpen(pty: IPty): Pick<Shell,"write" | "resize"> {
+    if (windows) return {write:(text,bytes) => { pty.write(bytes ? Buffer.from(text,"latin1") : text); },resize:(cols,rows) => { pty.resize(cols,rows); }};
+    const {fd,_socket:socket} = pty as unknown as {fd: number; _socket: {destroyed: boolean}};
+    let left: Buffer[] = [], timer: NodeJS.Timeout | undefined, pause = 1;
+    /** How much the terminal took. It never waits for the program. */
+    function put(data: Buffer) {
+        try { return writeSync(fd,data); }
+        catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "EAGAIN") return 0;
+            throw error;
+        }
+    }
+    function flush() {
+        timer = undefined;
+        try {
+            while (left.length && !socket.destroyed) {
+                const taken = put(left[0]);
+                if (!taken) {
+                    timer = setTimeout(flush,pause);
+                    pause = Math.min(pause * 2,50);
+                    return;
+                }
+                pause = 1;
+                if (taken < left[0].length) left[0] = left[0].subarray(taken);
+                else left.shift();
+            }
+        } catch { /* The program has ended. Nobody reads the rest. */ }
+        left = [];
+    }
+    return {
+        write(text,bytes) {
+            if (text) left.push(Buffer.from(text,bytes ? "latin1" : "utf8"));
+            if (!timer) flush();
+        },
+        resize(cols,rows) { if (!socket.destroyed) pty.resize(cols,rows); },
+    };
 }
 
 /** `unknown`: something is there, but it did not take the signal, for example a job that was started with sudo. */
@@ -169,7 +203,8 @@ async function hangUp({pid,started}: Pick<SessionRecord,"pid" | "started">, hang
     const ended = await endProcess({
         exited,
         replaced:async () => await survivorAsync({pid,started}) === "gone",
-        jobGone:() => job === undefined || signal(-job,0) === "gone" || onlyEnded(job),
+        // Asked again, because an ended process that is still there for the first question can be gone before the second one looks for it.
+        jobGone:() => job === undefined || signal(-job,0) === "gone" || onlyEnded(job) || signal(-job,0) === "gone",
         hangUp:hangup,
         kill:() => { signal(pid,"SIGKILL"); },
         killJob:() => { if (job !== undefined) signal(-job,"SIGKILL"); },
@@ -197,13 +232,13 @@ async function clean(command: Pick<Command,"cleanup">) {
 const startOf = (pid: number) => windows ? readStableProcessStartAsync(pid).then(started => started ?? undefined,() => undefined) : readStableProcessStart(pid) ?? undefined;
 
 function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)=>void): Shell {
-    const {file,args} = alone(command.file,command.args);
+    const {file,args} = alone(command.file,command.args), listens = windows && command.env[askedVariable] !== undefined;
     const child = spawnProcess(file,args,{cwd:command.cwd,env:command.env,shell:false,detached:!windows,
-        windowsHide:true,stdio:["ignore","pipe","ignore"]});
+        windowsHide:true,stdio:["ignore","pipe","ignore",...(listens ? ["ipc" as const] : [])]});
     let ended = false;
     const finish = (code?: number) => { if (!ended) { ended = true; exit(code); } };
     child.once("error",() => finish());
-    child.stdout.setEncoding("utf8").on("data",data);
+    child.stdout!.setEncoding("utf8").on("data",data);
     child.once("close",code => finish(code ?? undefined));
     if (!child.pid) throw new TerminalError("invalid","The command could not be started.");
     const pid = child.pid;
@@ -211,13 +246,14 @@ function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)
         pid, started:startOf(pid),
         write() { throw new TerminalError("invalid","This session does not accept terminal input."); },
         resize() { /* no terminal */ },
-        pause:() => { child.stdout.pause(); },
-        resume:() => { child.stdout.resume(); },
+        pause:() => { child.stdout!.pause(); },
+        resume:() => { child.stdout!.resume(); },
         async kill() {
             const cleaned = await clean(command);
+            // CCC releases its container claim and ends its helpers. If it does not, it ends alone below, and its guardian does that.
+            if (listens) child.send(ending,() => { /* It has ended already. */ });
             // Windows ends only the program itself, and what it started cannot be found any more after that.
-            if (windows) await endTree(ended ? undefined : pid);
-            // Let CCC release its container claim. Its helpers end with it.
+            else if (windows) await endTree(ended ? undefined : pid);
             else child.kill("SIGTERM");
             for (let waited = 0; waited < 5000 && !ended; waited += 50) await new Promise(next => setTimeout(next,50));
             if (!ended) {
@@ -230,23 +266,42 @@ function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)
     };
 }
 
-/** Loads the native PTY library, so only the terminal owner calls this. `directory` is private to the caller. */
-export function nativeTerminalHost(changed: () => void, directory: string): TerminalHost {
+/** npm compiles the library for Linux when it installs CCC. It leaves that out without permission or without a compiler. */
+function library() {
+    try { return load("node-pty") as typeof import("node-pty"); }
+    catch (error) {
+        if (process.platform !== "linux") throw error;
+        throw new TerminalError("owner-library-missing","The terminal library node-pty cannot be loaded. npm must compile it when it installs CCC: "
+            + "npm install -g --allow-scripts=node-pty claude-code-container\n" + (error as Error).message);
+    }
+}
+
+/** Loads the native PTY library, so only the terminal owner calls this. `directory` is private to the caller.
+ *  `umask`: which rights new files of the programs do not get, if the one of the caller is stricter than that of the user. */
+export function nativeTerminalHost(changed: () => void, directory: string, umask?: number): TerminalHost {
     keepDarwinHelper(directory);
-    closeWithoutHelper();
-    const {spawn} = load("node-pty") as typeof import("node-pty"), reader = join(dirname(load.resolve("node-pty")),"worker","conoutSocketWorker.js");
+    if (windows) endLikeOtherTerminals();
+    const {spawn} = library(), reader = join(dirname(load.resolve("node-pty")),"worker","conoutSocketWorker.js");
+    /** A program takes over the umask that this process has at its start, which is one step. */
+    function asUser<T>(open: () => T): T {
+        if (umask === undefined) return open();
+        const own = process.umask(umask);
+        try { return open(); } finally { process.umask(own); }
+    }
     function start({cwd,env,...program}: Command, size: TerminalSize) {
         const {file,args} = alone(program.file,program.args);
         // `ccc` in it finds a terminal that every window can show already.
-        try { return spawn(file,args,{name:"xterm-256color",cwd,env:{...env,[heldVariable]:"1"},...size}); }
+        const open = () => spawn(file,args,{name:"xterm-256color",cwd,env:{...env,[heldVariable]:"1"},...size,...(windows ? {useConptyDll:hasOwnConsole()} : {})});
+        try { return open(); }
         catch (error) {
+            if (refusesOwnConsole(error)) return open();
             if (terminalsLeft()) throw error;
             throw new TerminalError("terminals-exhausted","This computer has no free terminal left. Close terminals of other programs or end sessions.");
         }
     }
     return {
         id:randomUUID,
-        ...(consoleBuild ? {console:consoleBuild} : {}),
+        get console() { return consoleBuild(); },
         now:Date.now,
         changed,
         requests:usedRequests(() => {
@@ -257,12 +312,12 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
             // The folder was checked by the server. It may have been swapped since.
             if (!isAbsolute(command.cwd) || realpathSync(command.cwd) !== command.cwd || !statSync(command.cwd).isDirectory())
                 throw new TerminalError("invalid","The working folder has moved. Reconnect it to the project.");
-            if (command.mode === "pipe") return pipe(command,data,exit);
+            if (command.mode === "pipe") return asUser(() => pipe(command,data,exit));
             // Without the program that reads the console, Windows would wait for it forever, and with it this process and every terminal.
             if (windows && !existsSync(reader)) throw new TerminalError("restart-needed","The files of this terminal owner are gone.");
-            const pty = start(command,{cols,rows}), started = startOf(pty.pid);
+            const pty = asUser(() => start(command,{cols,rows})), started = startOf(pty.pid);
             let ended = false;
-            const stream = pty.onData(data);
+            const stream = pty.onData(windows ? answerConsole(text => pty.write(text),data) : data);
             pty.onExit(({exitCode,signal:ending}) => {
                 ended = true;
                 stream.dispose();
@@ -270,8 +325,7 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
             });
             return {
                 pid:pty.pid, started,
-                write:text => pty.write(text),
-                resize:(width,height) => pty.resize(width,height),
+                ...whileOpen(pty),
                 pause:() => pty.pause(),
                 resume:() => pty.resume(),
                 async kill() {

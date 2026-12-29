@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
+import { antigravityLine } from "../talk/domain/antigravity.js";
 import { claudeLine } from "../talk/domain/claude.js";
 import { codexLine } from "../talk/domain/codex.js";
-import { finder, saidIn, type TalkEntry } from "../talk/domain/entry.js";
+import { isUnanswered, finder, saidIn, type TalkEntry } from "../talk/domain/entry.js";
 import { piecesOf, wordsIn } from "../talk/domain/wrapped.js";
 import { wordsOf } from "../thread/domain/thread.js";
 
@@ -83,6 +84,18 @@ it("reads what Codex adds, and keeps what the user wrote about a tag", () => {
 it("counts only their own words as said by the user", () => {
     const [entry] = claude(relay,{origin:{kind:"task-notification"}}) as TalkEntry[], [task] = claude("<task-notification><summary>x</summary></task-notification>",{origin:{kind:"task-notification"}}) as TalkEntry[];
     expect([saidIn(entry),saidIn(task)]).toEqual(["ㅇㅇ 해 줘",undefined]);
-    expect(wordsOf([entry,task])).toEqual({said:"ㅇㅇ 해 줘"});
+    expect(wordsOf({entries:[entry,task],unanswered:isUnanswered([entry,task])})).toEqual({said:"ㅇㅇ 해 줘",unanswered:true});
     expect(finder([entry])("ㅇㅇ 해 줘",Date.parse(at))).toBe(true);
+});
+it("reads a long message in one go, whatever it repeats", () => {
+    const long = 100_000, many = (piece: string) => piece.repeat(Math.ceil(long / piece.length)), began = performance.now();
+    for (const text of ["a" + many("\n") + "<system-reminder>x</system-reminder>","a\n" + many("<system-reminder>\n"),many("<wake>\n"),"<wake>" + many("<message>") + "</wake>",
+        "<relay>" + many("<cited>") + "</relay>",many("<relay>"),"# Files mentioned by the user:" + many("\n") + "x"]) for (const proof of [undefined,"given","typed"] as const) piecesOf(text,proof);
+    antigravityLine({source:"USER_EXPLICIT",type:"USER_INPUT",created_at:at,content:many("<USER_REQUEST>")});
+    // Some of these took minutes.
+    expect(performance.now() - began).toBeLessThan(5000);
+    expect(piecesOf("a" + many("\n") + "<system-reminder>x</system-reminder>")).toEqual([{by:"user",text:"a"},{by:"machine",what:"fixed",about:"",text:"x"}]);
+    // More envelopes in each other than any app writes are no reason to fail.
+    const deep = 20_000, pair = ["coordinator-relay","project_claude_message"], tags = Array.from({length:deep},(_,i) => pair[i % 2]);
+    expect(piecesOf(tags.map(t => `<${t}>`).join("") + "x" + tags.toReversed().map(t => `</${t}>`).join(""),"given")).toMatchObject([{by:"machine",what:"fixed"}]);
 });

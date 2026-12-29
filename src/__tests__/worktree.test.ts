@@ -1,3 +1,5 @@
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
+import { workspaceMark } from "../workspace/adapters/workspace-command.js";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import { gitFixturePath, isolateGitFixture, overwriteGitFixtureFile } from "./helpers/git-fixture.js";
 import { directorySymlink } from "./helpers/file-symlink-fixture.js";
@@ -58,6 +60,7 @@ import {
     WorktreeContentConflictError,
     getWorktreeGitMounts,
     containerGitSourceMountPath,
+    gitDirectoryForRemoval,
     portableWorktreeGitDirectory,
     portableWorktreeBackpointer,
     assertWorkspaceBranch,
@@ -816,12 +819,12 @@ describe("branchExistsInRepo", () => {
     });
 
     it("uses the documented exact-ref missing status for an absent branch", () => {
-        const runner = vi.fn(() => ({
+        const runner = vi.fn((_command: string, args: string[]) => ({
             pid: 1,
             output: [null, "", ""],
             stdout: "",
             stderr: "",
-            status: 1,
+            status: args[0] === "remote" ? 0 : 1,
             signal: null,
         })) as unknown as typeof spawnSync;
 
@@ -882,7 +885,8 @@ describe("branchExistsInRepo", () => {
     it("does not treat a missing exact ref as a prefix descendant", () => {
         const runner = (vi.fn()
             .mockReturnValueOnce({ pid: 1, output: [null, "", ""], stdout: "", stderr: "", status: 1, signal: null })
-            .mockReturnValueOnce({ pid: 1, output: [null, "", ""], stdout: "", stderr: "", status: 1, signal: null })) as unknown as typeof spawnSync;
+            .mockReturnValueOnce({ pid: 1, output: [null, "", ""], stdout: "", stderr: "", status: 1, signal: null })
+            .mockReturnValueOnce({ pid: 1, output: [null, "", ""], stdout: "", stderr: "", status: 0, signal: null })) as unknown as typeof spawnSync;
 
         expect(branchExistsInRepo(repoPath, "feature", runner)).toBe("none");
     });
@@ -933,7 +937,7 @@ describe("createWorkspace", () => {
         writeFileSync(join(sourceDir, "file.txt"), "hello");
 
         expect(() => createWorkspace(sourceDir, "feature")).toThrow(
-            /No git repositories found/,
+            /No Git repository was found here/,
         );
     });
 
@@ -1167,11 +1171,14 @@ describe("createWorkspace", () => {
         expect(readFileSync(join(configDir, "tools", "target.txt"), "utf8")).toBe("target");
     });
 
-    it("leaves nothing behind when an entry cannot be copied", () => {
+    // The path in the workspace gets longer than the system allows. Windows has no such limit here.
+    it.skipIf(process.platform === "win32")("leaves nothing behind when an entry cannot be copied", () => {
         initRepo(join(sourceDir, "repo-a"));
-        mkdirSync(join(sourceDir, "config", ...Array.from({ length: 22 }, () => "d")), { recursive: true });
+        let deep = join(sourceDir, "config");
+        for (const limit = (process.platform === "darwin" ? 1024 : 4096) - 10; limit - deep.length > 1;) deep = join(deep, "d".repeat(Math.min(100, limit - deep.length - 1)));
+        mkdirSync(deep, { recursive: true });
 
-        expect(() => createWorkspace(sourceDir, "failed-copy")).toThrow("nesting is too deep");
+        expect(() => createWorkspace(sourceDir, "failed-copy")).toThrow("ENAMETOOLONG");
         const workspace = getWorkspacePath(sourceDir, "failed-copy");
         expect(branchExistsInRepo(join(sourceDir, "repo-a"), "failed-copy")).toBe("none");
         expect(existsSync(workspace)).toBe(false);
@@ -2051,7 +2058,7 @@ describe("assertWorkspaceBranch", () => {
     // A nested repository ccc declines to manage must not become one it will delete. Before the
     // skip existed the scan aborted the command outright, so `--force` could never reach this
     // content; the skip removed that accident and this is the guard that replaces it.
-    it("warns before deleting a workspace holding a repository it could not inspect, and -f goes through", () => {
+    it("keeps a workspace holding a repository it could not inspect, also with -f, until somebody has dealt with it", () => {
         const workspace = getWorkspacePath(repoPath, "feature-login");
         spawnSync("git", ["branch", "feature-login"], { cwd: repoPath, stdio: "pipe" });
         spawnSync("git", ["worktree", "add", workspace, "feature-login"], { cwd: repoPath, stdio: "pipe" });
@@ -2102,20 +2109,19 @@ describe("assertWorkspaceBranch", () => {
             expect(warned.errors.join(" "), "the warning reaches a terminal too")
                 .not.toContain(String.fromCharCode(0x1b));
             if (process.platform !== "win32") expect(warned.errors.join(" ")).toContain("\\u001b");
-            // The exact phrase, not just "-f": the workspace path contains a UUID, so a bare
-            // toContain("-f") passes on the path and would have let the advice disappear.
-            expect(warned.errors.join(" "), "and it must name the way through")
-                .toContain("re-run with -f");
+            expect(warned.errors.join(" "), "and it must name the way through").toContain("delete it yourself");
+            // Nobody has seen what is in it, so -f says no more than that the user has not looked.
+            expect(removeWorkspace(repoPath, "feature-login", { force: true }).errors.join(" ")).toContain("does not know what would be lost");
             expect(existsSync(uncommitted), "and nothing is lost yet").toBe(true);
 
-            // With -f: a command that removes a workspace removes what is inside it.
+            rmSync(nestedPath, { recursive: true });
             forced = removeWorkspace(repoPath, "feature-login", { force: true });
         } finally {
             process.stderr.write = originalWrite;
             rmSync(nestedSource, { recursive: true, force: true });
         }
 
-        expect(forced.errors, "-f is the operator saying they know").toEqual([]);
+        expect(forced.errors).toEqual([]);
         expect(forced.removed.length).toBeGreaterThan(0);
         expect(existsSync(workspace), "the workspace is gone").toBe(false);
     });
@@ -2679,7 +2685,7 @@ describe("assertWorkspaceBranch", () => {
             // The remedy. `git submodule update --init` was measured to leave a workspace ccc
             // cannot open at all, so it must not come back, and `ccc @<branch>` is the only
             // invocation that repairs.
-            expect(notice, "the remedy must be the one that works").toContain("ccc @<branch>");
+            expect(notice, "the remedy must be the one that works").toContain(`ccc ${workspaceMark("<branch>")}`);
             expect(notice, "and must not be the one measured to make things worse")
                 .not.toContain("submodule update --init");
             expect(notice.split("Tracked submodule").length - 1, "once, not once per scan").toBe(1);
@@ -3185,7 +3191,7 @@ describe("assertWorkspaceBranch", () => {
             "nested-missing",
             spawnSync,
             repoPath,
-        )).toThrow("is not owned by its source repository");
+        )).toThrow("has no Git data");
     });
 
     it("ignores an unmanaged nested repository during direct worktree detection", () => {
@@ -3352,7 +3358,7 @@ describe("removeWorkspace", () => {
 
         const { removed, errors } = removeWorkspace(sourceDir, "feature", { force: true });
         expect([removed, errors.length]).toEqual([[], 1]);
-        expect(errors[0]).toMatch(/^foreign: .*did not make.*Move .*or delete it yourself/);
+        expect(errors[0]).toMatch(/^foreign: .*nowhere else.*Move .*delete .* yourself/);
         expect(existsSync(join(result.workspacePath, "repo-a", ".git"))).toBe(true);
         expect(existsSync(foreign)).toBe(true);
     });
@@ -4105,9 +4111,8 @@ describe("createWorkspace (unified mode)", () => {
                 stdio: "pipe",
             },
         ).stdout.trim();
-        expect(mounts.some(({ hostPath, presence }) => (
+        expect(mounts.some(({ hostPath }) => (
             hostPath === resolve(sourceSubmodule, submoduleCommonGitDirectory)
-            && presence === "core"
         ))).toBe(true);
 
         const removed = removeWorkspace(tmpDir, "feature");
@@ -8272,6 +8277,12 @@ describe("removeWorkspace (unified mode)", () => {
             .toBe("preserve");
         expect(existsSync(wsResult.workspacePath)).toBe(true);
 
+        // Its commit is nowhere else, so it has to leave the workspace first.
+        const kept = removeWorkspace(tmpDir, "legacy-ignored-remove", { force: true });
+        expect(kept.errors).toEqual([expect.stringContaining("nowhere else")]);
+        expect(existsSync(legacyRepository)).toBe(true);
+        rmSync(legacyRepository, { recursive: true });
+
         const forced = removeWorkspace(tmpDir, "legacy-ignored-remove", {
             force: true,
         });
@@ -8389,6 +8400,17 @@ describe("getWorktreeGitMounts", () => {
             .toThrow("absolute path");
     });
 
+    it("writes backpointers on a Mac as Git writes them, with the syllables put together", () => {
+        const apart = "/work/가게".normalize("NFD");
+        expect(portableWorktreeBackpointer(apart, "darwin")).toBe("/work/가게".normalize("NFC"));
+        expect(portableWorktreeBackpointer(apart, "linux")).toBe(apart);
+        // Git would start a relative link at its own spelling of the folder.
+        const directory = `${apart}/repo/.git/worktrees/x`;
+        expect(gitDirectoryForRemoval(`${apart}/repo--x`, directory, "darwin")).toBe(directory);
+        expect(gitDirectoryForRemoval(`${apart}/repo--x`, directory, "linux")).toBe("../repo/.git/worktrees/x");
+        expect(gitDirectoryForRemoval("/work/repo--x", "/work/repo/.git/worktrees/x", "darwin")).toBe("../repo/.git/worktrees/x");
+    });
+
     it("normalizes worktree metadata for host and container portability", () => {
         const repoPath = join(tmpDir, "portable-source");
         initRepo(repoPath);
@@ -8412,7 +8434,6 @@ describe("getWorktreeGitMounts", () => {
         expect(mounts.some((mount) => (
             mount.hostPath === join(repoPath, ".git")
             && mount.containerPath === "/project/portable-source/.git"
-            && mount.presence === "core"
         ))).toBe(true);
         const managementDirectory = resolve(
             wtPath,
@@ -8423,7 +8444,7 @@ describe("getWorktreeGitMounts", () => {
             === "/project/portable-source/.git/worktrees/portable-source--feat/gitdir"
         ));
         expect(compatibilityMount).toBeDefined();
-        expect(compatibilityMount).toMatchObject({ presence: "core", readonly: true });
+        expect(compatibilityMount).toMatchObject({ readonly: true });
         expect(readFileSync(compatibilityMount!.hostPath, "utf-8")).toBe(
             "/project/portable-source--feat-id/.git\n",
         );
@@ -8473,7 +8494,7 @@ describe("getWorktreeGitMounts", () => {
         const mounts = getWorktreeGitMounts(f.workspace, true, "/project/compatibility");
         expect(lstatSync(f.compatibility).isFile()).toBe(true);
         expect(readFileSync(f.compatibility, "utf-8")).toBe("/project/compatibility/.git\n");
-        expect(mounts.find(mount => mount.hostPath === f.compatibility)).toMatchObject({ presence: "core", readonly: true });
+        expect(mounts.find(mount => mount.hostPath === f.compatibility)).toMatchObject({ readonly: true });
         expect(readFileSync(join(f.management, "gitdir"))).toEqual(registration);
         expect(() => getWorktreeGitMounts(f.workspace, true, "/project/compatibility")).not.toThrow();
         expect(readdirSync(f.management).filter(name => name.startsWith(".ccc-worktree-quarantine-"))).toEqual([]);
@@ -9879,7 +9900,7 @@ describe("a worktree registered on the other side of the container boundary", ()
         // decision and was false about the run: `ccc rm -f` prints this line and then deletes
         // those files. Same defect as the sibling NOTE's "will not delete it".
         expect(notice, "including what -f then does to them")
-            .toContain("`ccc rm -f` deletes along with the workspace");
+            .toContain(`\`ccc ${workspaceMark("<branch>")} rm -f\` deletes along with the workspace`);
         // And the caveat, asserted rather than left to a line count. The only thing holding
         // it in place was the escaping test's assertion on how many lines this NOTE has, so
         // a reword to the OPPOSITE meaning — "and there is nothing you can do about that" —
@@ -10223,7 +10244,7 @@ describe("removeWorkspace -f on a tracked submodule path holding ordinary files"
         // read as "the gate below refuses" rather than "nothing ever reaches the gate".
         for (const opts of [undefined, { force: true }]) {
             expect(() => removeWorkspace(src, "force-multi", opts))
-                .toThrow("is not owned by its source repository");
+                .toThrow("has no Git data");
         }
         expect(existsSync(workspacePath), "and nothing is lost while it refuses").toBe(true);
         expect(existsSync(join(nested, "stuff.txt"))).toBe(true);
@@ -10286,32 +10307,16 @@ describe("the remedy for an ownership refusal, run end to end", () => {
         return spawnSync("git", args, { cwd, encoding: "utf-8", stdio: "pipe" });
     }
 
-    /**
-     * Every step the note names, in its order, and nothing else — with the steps DERIVED
-     * from the note rather than hardcoded beside it. Hardcoding `[source, ...nested]` made
-     * these tests prove "pruning both terminates", which is true and is the harder half, but
-     * not "following the note terminates", which is what they claim. The difference showed
-     * up under mutation: rewording the remedy back to "in each nested repository" — the exact
-     * regression this pair exists to prevent — failed only the one-line wording test while
-     * both of these still passed. Coupling by string where the whole task has been about
-     * coupling by execution.
-     */
-    function followTheRemedy(
-        note: string,
-        workspacePath: string,
-        source: string,
-        nested: string[],
-    ): void {
+    /** Every step the note names, and those that `ccc @<branch>` names then. */
+    function followTheRemedy(note: string, workspacePath: string, source: string, branch: string) {
+        expect(note).toContain("delete the workspace directory yourself");
         rmSync(workspacePath, { recursive: true, force: true });
-        const targets = note.includes("in the source repository if it is one, and in each nested")
-            ? [source, ...nested]
-            : note.includes("in each nested repository")
-                ? nested
-                : [];
-        for (const repository of targets) {
-            if (!existsSync(join(repository, ".git"))) continue;
-            const pruned = git(repository, "worktree", "prune");
-            expect(pruned.status, pruned.stderr).toBe(0);
+        expect(note).toContain(`run \`ccc ${workspaceMark("<branch>")}\` in the source folder`);
+        try { return createWorkspace(source, branch); } catch (error) {
+            const commands = (error as Error).message.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("git -"));
+            expect(commands, (error as Error).message).not.toEqual([]);
+            for (const command of commands) expect(spawnSync(command, { shell: true, stdio: "pipe" }).status, command).toBe(0);
+            return createWorkspace(source, branch);
         }
     }
 
@@ -10329,17 +10334,6 @@ describe("the remedy for an ownership refusal, run end to end", () => {
         expect(note, "and the CLI must have something to print under it").not.toBeNull();
         return note!;
     }
-
-    it("names both the source and the nested repositories", () => {
-        const note = workspaceRemovalFailureNote(
-            new Error("Workspace repository 'frontend' is not owned by its source repository."),
-            true,
-        )!;
-        // "in each nested repository" alone terminates in multi-repo and dead-ends in
-        // unified, where the workspace root is itself a linked worktree of the source root
-        // and nothing among the nested repositories can clear its registration.
-        expect(note).toContain("in the source repository if it is one, and in each nested");
-    });
 
     it("terminates in the unified layout", () => {
         const origin = join(root, "origin");
@@ -10366,12 +10360,7 @@ describe("the remedy for an ownership refusal, run end to end", () => {
             cpSync(foreign, nested, { recursive: true });
             const note = noteFor(() => removeWorkspace(src, "remedy-u", { force: true }));
 
-            followTheRemedy(note, workspacePath, src, [join(src, "services", "api")]);
-
-            // The clause the note ends on: "or the next `ccc @<branch>` will refuse". It
-            // must not, once the remedy has been followed. Before the source was named, this
-            // threw `'…' is a missing but already registered worktree`.
-            const again = createWorkspace(src, "remedy-u");
+            const again = followTheRemedy(note, workspacePath, src, "remedy-u");
             expect(existsSync(again.workspacePath)).toBe(true);
         } finally {
             if (previous === undefined) delete process.env.GIT_ALLOW_PROTOCOL;
@@ -10387,15 +10376,11 @@ describe("the remedy for an ownership refusal, run end to end", () => {
         const workspacePath = createWorkspace(src, "remedy-m").workspacePath;
         const nested = join(workspacePath, "frontend");
         rmSync(nested, { recursive: true, force: true });
-        mkdirSync(nested, { recursive: true });
-        writeFileSync(join(nested, "stuff.txt"), "files");
+        // Somebody else's repository in the place of the worktree.
+        initRepo(nested);
         const note = noteFor(() => removeWorkspace(src, "remedy-m", { force: true }));
 
-        // The source is not a git repository here, so pruning it is a no-op — which is why
-        // naming it costs this layout nothing.
-        followTheRemedy(note, workspacePath, src, [join(src, "frontend")]);
-
-        const again = createWorkspace(src, "remedy-m");
+        const again = followTheRemedy(note, workspacePath, src, "remedy-m");
         expect(existsSync(again.workspacePath)).toBe(true);
     });
 });
@@ -10418,6 +10403,16 @@ describe("relayNestedRemovalError", () => {
         // quoting around it survives so the sentence still reads as git wrote it.
         expect(said).toContain("contains modified or untracked files, use --force to delete it");
         expect(said).toContain(`'${real}'`);
+    });
+
+    it("keeps the way below the folder, and a private folder that is still there", () => {
+        const place = mkdtempSync(join(tmpdir(), ".ccc-worktree-quarantine-"));
+        try {
+            expect(relayNestedRemovalError("web", real, new Error("cannot open '/w/.ccc-worktree-quarantine-6JLX1n/web/lib/file'")))
+                .toBe(`web: cannot open '${real}/lib/file'`);
+            const said = `"/w/web" is removed, but not all: EPERM '${place}/web/file'\nThey are in ${JSON.stringify(place)}`;
+            expect(relayNestedRemovalError("web", real, new Error(said))).toContain(JSON.stringify(place));
+        } finally { rmSync(place, { recursive: true }); }
     });
 
     it("leaves a message with no quarantine path exactly as it was", () => {
@@ -10642,9 +10637,7 @@ cp.spawnSync = function(command, args, options) {
     let status = 0;
     if (capture) stdout = JSON.stringify({ Name: "default", Endpoints: { docker: { Host: ${JSON.stringify(runtimeEndpoint)} } } });
     else if (key === JSON.stringify(["--version"])) stdout = "Docker version 27.1.1";
-    else if (key === JSON.stringify(["info", "--format", "{{.OperatingSystem}}"])) stdout = "Linux";
-    else if (key === JSON.stringify(["info", "--format", "{{json .SecurityOptions}}"])) stdout = "[]";
-    else if (key === JSON.stringify(["info"])) stdout = "isolated fixture";
+    else if (key === JSON.stringify(["info", "--format", "{{json .}}"])) stdout = JSON.stringify({ ID: "isolated fixture", OperatingSystem: "Linux", SecurityOptions: [] });
     else if (key === JSON.stringify(["ps", "-a", "--format", "{{.Names}}"])) status = process.env.CCC_FIXTURE_INVENTORY === "available" ? 0 : 1;
     else throw new Error("Unexpected runtime command: " + key);
     return { pid: 0, status, signal: null, stdout, stderr: "", output: [null, stdout, ""] };
@@ -10660,8 +10653,7 @@ require("node:module").syncBuiltinESMExports();
             }),
             ["GIT_ALLOW_PROTOCOL", "file"],
             // Keep lifecycle locks and any migration state inside this fixture too.
-            ["HOME", root],
-            ["USERPROFILE", root],
+            ...Object.entries(trialHome(root)),
             ["PATH", [runtimeBin, process.env.PATH ?? ""].join(delimiter)],
             ["DOCKER_CONFIG", runtimeConfig],
             ["CCC_RUNTIME", "docker"],
@@ -10697,7 +10689,7 @@ require("node:module").syncBuiltinESMExports();
                 .toEqual([runtimeExecutable, ...runtimePrefix]);
         }
         const calls = boundCalls.map(call => ["docker", ...call.slice(runtimePrefix.length + 1)]);
-        expect(calls, output).toContainEqual(["docker", "info"]);
+        expect(calls, output).toContainEqual(["docker", "info", "--format", "{{json .}}"]);
         expect(calls, output).toContainEqual(["docker", "ps", "-a", "--format", "{{.Names}}"]);
         expect(output).toContain("Removing workspace");
         if (inventoryAvailable) {
@@ -10962,15 +10954,15 @@ describe("what a failed repair and a finished removal still owe the operator", (
 
         // Skipping locked registrations is right when DISPLACING one — that is git's own
         // protection. Inheriting the skip here made `ccc rm -f` print "Workspace removed."
-        // and nothing else, in the one case where `git worktree prune` will not help either.
+        // and nothing else, in the one case where Git keeps the registration on its own.
         expect(stranded.map((entry) => entry.repository)).toContain(submodule);
         // The PATH, not just a flag: `git worktree unlock` takes the worktree path and exits
         // 129 without it, so naming only the repository sent the most-stuck operator to a
         // usage error — the same defect as naming a command that does nothing.
         expect(
-            stranded.find((entry) => entry.repository === submodule)?.lockedPaths,
+            stranded.find((entry) => entry.repository === submodule)?.held,
             "and the CLI has to have the path `git worktree unlock` requires",
-        ).toEqual(["/project/catchy-415bfb4/services/api"]);
+        ).toEqual([{ path: "/project/catchy-415bfb4/services/api", locked: true }]);
     });
 });
 
@@ -11350,8 +11342,8 @@ describe("the skip NOTE, in both layouts", () => {
 
         const notice = noticeFor(workspacePath, src);
 
-        expect(notice, "here `ccc @<branch>` does repair it").toContain("`ccc @<branch>`");
-        expect(notice, "and -f does delete it").toContain("`ccc rm -f` deletes");
+        expect(notice, "here `ccc @<branch>` does repair it").toContain(`\`ccc ${workspaceMark("<branch>")}\``);
+        expect(notice, "and -f does delete it").toContain(`\`ccc ${workspaceMark("<branch>")} rm -f\` deletes`);
     });
 
     it("does not offer it in the multi-repo layout, where it crashes", () => {
@@ -11369,21 +11361,14 @@ describe("the skip NOTE, in both layouts", () => {
         const notice = noticeFor(workspacePath, src);
 
         expect(notice, "the NOTE still fires").toContain("does not exist here");
-        expect(notice, "but it must not send them to a command that raises")
-            .not.toContain("`ccc @<branch>`");
+        expect(notice, "but it must not promise a repair by a command that raises")
+            .not.toContain("the only one that repairs");
         expect(notice, "nor promise a deletion that is refused")
-            .not.toContain("`ccc rm -f` deletes");
+            .not.toContain(`\`ccc ${workspaceMark("<branch>")} rm -f\` deletes`);
         // What it gives instead is the ownership refusal's remedy, which was run end to end
         // in this layout and terminates.
-        expect(notice, "and it gives the one that works").toContain("git worktree prune");
-        // The arm is chosen by the WORKSPACE's layout while the claims it makes are decided by
-        // the SOURCE's, and the two come apart — a workspace whose root `.git` is gone reaches
-        // this arm from a unified source that still holds the branch at its root. Pruning only
-        // the nested repositories there leaves that registration and the next `ccc @<branch>`
-        // dies on it, so the source has to be named. It is the sentence ccc already ships in
-        // the ownership refusal.
-        expect(notice, "including the registration a nested-only prune leaves behind")
-            .toContain("the source repository if it is one");
+        expect(notice.replace(/\s+/g, " "), "and it gives the one that works").toContain(`then run \`ccc ${workspaceMark("<branch>")}\` in the source folder`);
+        expect(notice, "and not one that forgets other working trees").not.toContain("worktree prune");
     });
 });
 
@@ -11468,17 +11453,17 @@ describe("the stranded-branch notice, run as printed", () => {
         const commands = notice
             .split("\n")
             .map((line) => line.trim())
-            .filter((line) => line.startsWith("git -C"));
+            .filter((line) => line.startsWith("git -"));
         // Both repositories get an instruction. The version this replaced printed one command
         // naming one path, and a repository stranded without a lock got no command at all.
         expect(commands.some((line) => line.includes(api)), "api is named").toBe(true);
         expect(commands.some((line) => line.includes(web)), "and so is web").toBe(true);
-        // Order inside a repository is load-bearing: prune first does nothing to the locked
+        // Order inside a repository is load-bearing: Git does not remove a locked
         // registration, and unlocking afterwards leaves it registered.
         expect(
             commands.findIndex((line) => line.includes("unlock")),
-            "unlock comes before the prune it enables",
-        ).toBeLessThan(commands.findIndex((line) => line.includes(`${pasteableArgument(api)} worktree prune`)));
+            "unlock comes before the removal it enables",
+        ).toBeLessThan(commands.findIndex((line) => line.includes(`${pasteableArgument(api)} worktree remove`)));
 
         runPrintedCommands(commands);
 
@@ -11522,20 +11507,21 @@ describe("the stranded-branch notice, run as printed", () => {
         }).status, "the fixture itself proves git needs the separator").toBe(0);
 
         const stranded = strandedBranchRegistrations(source, "feat");
-        expect(stranded[0]?.lockedPaths).toEqual([recordedPath]);
+        expect(stranded[0]?.held[0]).toMatchObject({ path: recordedPath, locked: true });
 
         const commands = strandedBranchNotice("feat", stranded)
             .split("\n")
             .map((line) => line.trim())
-            .filter((line) => line.startsWith("git -C"));
+            .filter((line) => line.startsWith("git -"));
         runPrintedCommands(commands);
         expect(strandedBranchRegistrations(source, "feat")).toEqual([]);
     });
     it("keeps a literal dash path behind the cleanup argument separator", () => {
         const notice = strandedBranchNotice("feat", [{
-            repository: "/source", lockedPaths: ["-foo"],
+            repository: "/source", held: [{ path: "-foo", locked: true }],
         }]);
         expect(notice).toContain("worktree unlock -- -foo");
+        expect(notice).toContain("worktree remove --force -- -foo");
     });
     // A worktree of the source that lives INSIDE the source. The scan runs with
     // allowRegisteredWorktrees, so it is found as its own repository — but it shares the
@@ -11577,7 +11563,7 @@ describe("the stranded-branch notice, run as printed", () => {
         const commands = strandedBranchNotice("feat", stranded)
             .split("\n")
             .map((line) => line.trim())
-            .filter((line) => line.startsWith("git -C"));
+            .filter((line) => line.startsWith("git -"));
         runPrintedCommands(commands);
         expect(strandedBranchRegistrations(source, "feat")).toEqual([]);
     });
@@ -11585,7 +11571,7 @@ describe("the stranded-branch notice, run as printed", () => {
     // The other shape, and the one the test above cannot see: N locked holders in ONE
     // repository. `git worktree add --force` really does register a second holder of one
     // branch — measured, git 2.43.0 — so "the locked path" was never a single thing, and a
-    // notice that emitted lockedPaths[0] per repository would still leave the second holder
+    // notice that emitted only the first one per repository would still leave the second holder
     // behind. Here the repository is also the source root, which is the shape the operator
     // hits when the source itself is the checkout ccc worked from.
     it("unlocks every holder in a repository, not just its first", () => {
@@ -11614,14 +11600,14 @@ describe("the stranded-branch notice, run as printed", () => {
         expect(stranded, "one repository, two locked holders").toEqual([
             {
                 repository: source,
-                lockedPaths: ["/project/catchy-415bfb4/wt1", "/project/catchy-415bfb4/wt2"],
+                held: ["wt1", "wt2"].map((name) => ({ path: `/project/catchy-415bfb4/${name}`, locked: true })),
             },
         ]);
 
         runPrintedCommands(strandedBranchNotice("feat", stranded)
             .split("\n")
             .map((line) => line.trim())
-            .filter((line) => line.startsWith("git -C")));
+            .filter((line) => line.startsWith("git -")));
 
         expect(strandedBranchRegistrations(source, "feat"), "both holders gone").toEqual([]);
     });
@@ -11662,7 +11648,7 @@ describe("the stranded-branch notice, run as printed", () => {
         const commands = strandedBranchNotice("feat", stranded)
             .split("\n")
             .map((line) => line.trim())
-            .filter((line) => line.startsWith("git -C"));
+            .filter((line) => line.startsWith("git -"));
 
         expect(commands[0], "double quotes: the one form bash, cmd and PowerShell agree on")
             .toContain(`"${source}"`);
@@ -11692,12 +11678,13 @@ describe("pasteableArgument", () => {
         ["a Windows path without a space", "C:\\dev\\proj", '"C:\\dev\\proj"'],
         ["a UNC path", "\\\\server\\share\\repo", "'\\\\server\\share\\repo'"],
         ["a path with a quote and an expander", "/project/it's$HOME/api", "'/project/it'\\''s$HOME/api'"],
+        ["a path with a mark of the shell history", "/project/new!/api", "'/project/new!/api'"],
         ["a path with a cmd variable", "/project/%USERPROFILE%/api", "/project/%USERPROFILE%/api"],
     ] as const;
 
     // These quoting contracts run on every host, including hosts without a POSIX shell.
     it.each(cases)("quotes %s without changing its text", (_label, value, expected) => {
-        expect(pasteableArgument(value)).toBe(expected);
+        expect(pasteableArgument(value, "linux")).toBe(expected);
     });
 
     it("hands every quoted argument to an available POSIX shell unchanged", (context) => {
@@ -11725,7 +11712,7 @@ describe("pasteableArgument", () => {
         }
         // Scripts travel through stdin: Windows launchers can reparse a quoted -c argument.
         // One shell parses every case, with NUL framing preserving each result exactly.
-        const script = ["set -e", ...cases.map(([, value]) => `printf '%s\\0' ${pasteableArgument(value)}`)].join("\n") + "\n";
+        const script = ["set -e", ...cases.map(([, value]) => `printf '%s\\0' ${pasteableArgument(value, "linux")}`)].join("\n") + "\n";
         const invocation = `${shell.command} ${shell.args.join(" ")}`;
         const ran = spawnSync(shell.command, shell.args, {
             input: script, encoding: "utf-8", stdio: "pipe",
@@ -11741,7 +11728,7 @@ describe("pasteableArgument", () => {
     });
 
     it("does not put an expanding value inside double quotes", () => {
-        expect(pasteableArgument("/project/$(id)/api")).toBe("'/project/$(id)/api'");
+        expect(pasteableArgument("/project/$(id)/api", "linux")).toBe("'/project/$(id)/api'");
     });
 });
 

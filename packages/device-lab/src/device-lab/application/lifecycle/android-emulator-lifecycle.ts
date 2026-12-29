@@ -4,6 +4,12 @@ import type { MachineState } from "../../../../providers/domain/lifecycle/machin
 import type { BrokerAndroidBoot, BrokerAndroidLifecycleInput, BrokerAndroidLifecycleRequest, BrokerAndroidLifecycleOutcome, BrokerAndroidOutcomeFacts, BrokerAndroidPreparation, BrokerAndroidRollback, BrokerAndroidFailureReason, BrokerAndroidProviderResult, BrokerAndroidPublication } from "../../domain/lifecycle/android-emulator-lifecycle.js";
 import type { BrokerAndroidCreatePortAllocation, BrokerAndroidCreatePortAllocationPorts, BrokerAndroidEmulatorLifecyclePorts, BrokerAndroidPreparationPorts } from "../../ports/lifecycle/android-emulator-lifecycle.js";
 
+// An emulator that cannot run (no such system image, no virtualization) ends within this time.
+const LAUNCH_SETTLES_MS = 3_000;
+// On a busy computer its process appears in the list only after a while.
+const LAUNCH_APPEARS_MS = 10_000;
+const AVD_OF_ANOTHER_PROJECT = "android-avd-of-another-project";
+
 /** Live augmentation reuses the broker's already inward preview allocator. */
 export async function allocateBrokerAndroidCreatePort(ownerId: string, parsed: BrokerAndroidLifecycleRequest, ports: BrokerAndroidCreatePortAllocationPorts): Promise<BrokerAndroidCreatePortAllocation> {
     const allocation = ports.previewAllocation(ownerId, parsed);
@@ -36,6 +42,8 @@ export function planBrokerAndroidExisting<Runtime, Effect>(ownerId: string, pars
     const runtime = ports.captureRuntime();
     const serial = brokerAndroidSerial(device);
     const name = brokerAndroidField(device, "avdName");
+    // Only the record itself can still be dropped.
+    if (parsed.command !== "device_delete" && ports.avdOfAnotherOwner(name, ownerId)) return {kind: "unavailable", error: AVD_OF_ANOTHER_PROJECT, missing: ["avdName of this project or of the user"]};
     if (parsed.command === "device_status" || parsed.command === "device_stop") {
         if (!serial) return {kind: "unavailable", error: "missing-provider-metadata", missing: ["serial or port"]};
         return parsed.command === "device_status" ? ports.prepareStatus(runtime, serial) : ports.prepareStop(runtime, serial);
@@ -65,14 +73,20 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
     }
 
     /** The AVD itself, whatever the record says about it. The serial is known only when the emulator there
-     *  gave this name: another program's emulator may use the port of the record. */
-    async function look(name: string | null): Promise<{state: MachineState; serial: string | null; detail?: string}> {
+     *  gave this name: another program's emulator may use the port of the record. While it boots or hangs it
+     *  gives none; `silent` is then the serial that both the record and its own process name. */
+    async function look(device: unknown): Promise<{state: MachineState; serial: string | null; silent?: string; detail?: string}> {
+        const name = brokerAndroidField(device, "avdName");
         if (!name) return {state: "unknown", serial: null};
         const live = await ports.liveAvds();
         const serial = live.names?.get(name);
         if (serial) return {state: "running", serial};
         const processes = await ports.avdProcesses(name, undefined, true);
-        if (processes.ok && processes.active) return {state: "running", serial: null};
+        if (processes.ok && processes.active) {
+            const recorded = brokerAndroidField(device, "status") === "stopped" ? null : brokerAndroidSerial(device);
+            const silent = recorded && live.names && processes.serials?.includes(recorded) && ![...live.names.values()].includes(recorded);
+            return {state: "running", serial: null, ...(silent ? {silent: recorded} : {})};
+        }
         // An AVD without a process runs nowhere, also when some other emulator does not answer.
         if (live.names && processes.ok) return {state: "stopped", serial: null};
         return {state: "unknown", serial: null, detail: live.ok ? undefined : live.detail};
@@ -101,6 +115,7 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
         const {ownerId, parsed, plan, createAvdRoot} = input;
         const preparation = plan?.preparation;
         if (preparation?.kind === "unavailable") return {kind: "refused", reason: "invalid", error: preparation.error, missing: preparation.missing, plan: plan || null};
+        if (ports.avdOfAnotherOwner(brokerAndroidField(plan?.device, "avdName"), ownerId)) return refusal(input, "conflict", AVD_OF_ANOTHER_PROJECT);
         if (parsed.create?.createAvd === true) {
             const name = brokerAndroidField(plan?.device, "avdName");
             if (!name || !createAvdRoot || !ports.ownedAvdName(name, ownerId)) return refusal(input, "conflict", "android-avd-create-identity-unavailable");
@@ -171,8 +186,33 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
         return "deadline-exceeded";
     }
 
-    async function confirmBoot(parsed: BrokerAndroidLifecycleRequest, device: unknown): Promise<BrokerAndroidBoot<Receipt>> {
-        if (parsed.waitForBoot !== true) return {ok: true, ready: false, skipped: true};
+    /** Follows the process of an emulator that was launched just now. */
+    function watchLaunch(name: string) {
+        const since = ports.now();
+        let seen = false;
+        return async (): Promise<"running" | "ended" | "absent" | "unknown"> => {
+            const processes = await ports.avdProcesses(name, undefined, true);
+            if (!processes.ok) return "unknown";
+            seen ||= processes.active;
+            return processes.active ? "running" : seen || ports.now() - since >= LAUNCH_APPEARS_MS ? "ended" : "absent";
+        };
+    }
+
+    /** `launched`: the AVD that this start launched; one that ran before has nothing to be watched. */
+    async function confirmBoot(parsed: BrokerAndroidLifecycleRequest, device: unknown, launched: string | null): Promise<BrokerAndroidBoot<Receipt>> {
+        const watch = launched ? watchLaunch(launched) : null;
+        const ended = (): BrokerAndroidBoot<Receipt> => ({ok: false, ready: false, reason: "process-exited",
+            error: `android-emulator-process-exited: ${ports.launchOutput() || `it wrote nothing; run "emulator -avd ${launched}" on the computer to see why`}`});
+        if (parsed.waitForBoot !== true) {
+            const settled = ports.now() + LAUNCH_SETTLES_MS;
+            while (watch) {
+                await ports.sleep(500);
+                const state = await watch();
+                if (state === "ended") return ended();
+                if (state !== "absent" && ports.now() >= settled) break;
+            }
+            return {ok: true, ready: false, skipped: true};
+        }
         const serial = brokerAndroidSerial(device);
         const timeout = bootLimitMs(parsed.backend, parsed.bootTimeoutMs);
         const deadline = ports.now() + timeout;
@@ -187,6 +227,7 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
             attempts.push(result);
             if (ports.now() >= deadline) break;
             if (result.ok && result.ready) return {ok: true, ready: true, result, attempts: attempts.slice(-4)};
+            if (!result.ok && await watch?.() === "ended") return ended();
             const pacingRemaining = deadline - ports.now();
             if (pacingRemaining <= 0) break;
             await ports.sleep(Math.min(1000, pacingRemaining));
@@ -205,7 +246,7 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
         const pending = recorded === "starting" || brokerAndroidField(lifecycle, "operation") === "start";
         let found: Awaited<ReturnType<typeof look>> | null = null;
         try {
-            if (pending || recorded === "running") found = await look(brokerAndroidField(expectedDevice, "avdName"));
+            if (pending || recorded === "running") found = await look(expectedDevice);
             if (pending && found?.state === "unknown") return refusal(input, "conflict", "android-emulator-start-recovery-required", {
                 device: expectedDevice, invoked: false, mutatesHost: false,
             });
@@ -213,8 +254,8 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
             if (ports.validPort(port)) {
                 const live = await ports.livePorts();
                 if (!live.ok) return refusal(input, live.reason, live.error, {detail: live.detail, invoked: false, mutatesHost: false});
-                if (live.ports.size > 0) found ??= await look(brokerAndroidField(expectedDevice, "avdName"));
-                if (!found?.serial && port !== null && live.ports.has(port)) return refusal(input, "conflict", "android-emulator-port-conflict", {detail: `port-${port}-already-in-use`, invoked: false, mutatesHost: false});
+                if (live.ports.size > 0) found ??= await look(expectedDevice);
+                if (!found?.serial && !found?.silent && port !== null && live.ports.has(port)) return refusal(input, "conflict", "android-emulator-port-conflict", {detail: `port-${port}-already-in-use`, invoked: false, mutatesHost: false});
             }
         } catch { return refusal(input, "provider-failed", "android-emulator-start-preflight-failed", {invoked: false, mutatesHost: false}); }
         let reservation: BrokerAndroidPublication;
@@ -243,7 +284,13 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
             execution = result;
             if (!brokerAndroidCommandSucceeded(execution)) return {kind: "provider-failed", error: "provider-command-failed", ...observed()};
             phase = "boot-confirmation";
-            boot = await confirmBoot(parsed, reservation.device);
+            boot = await confirmBoot(parsed, reservation.device, found?.state === "running" ? null : brokerAndroidField(reservation.device, "avdName"));
+            if (!boot.ok && boot.reason === "process-exited") {
+                const {error} = boot;
+                phase = "publication";
+                const reverted = ports.transition(ownerId, parsed, reservation.device, candidate => ({...brokerAndroidReplacement(candidate, {...parsed, command: "device_stop"}, null), updatedAt: ports.timestamp()}));
+                return {kind: "provider-failed", error: "provider-command-failed", detail: error, ...observed(), device: reverted.device};
+            }
             if (!boot.ok) return {kind: "provider-failed", error: "provider-command-failed", detail: "android-emulator-boot-confirmation-failed", ...observed()};
             phase = "publication";
             const publication = ports.transition(ownerId, parsed, reservation.device, candidate => ({...brokerAndroidReplacement(candidate, parsed, boot), updatedAt: ports.timestamp()}));
@@ -273,11 +320,15 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
             missing: preparation?.missing || [], plan: plan || null,
         };
         const deletingArtifacts = parsed.command === "device_delete" && parsed.deleteAvd === true;
-        // Dropping the record of a running emulator would leave nobody to turn it off.
-        if (parsed.command === "device_delete" && !deletingArtifacts && !parsed.force && brokerAndroidField(plan?.device, "status") !== "stopped"
-            && (await look(brokerAndroidField(plan?.device, "avdName"))).state !== "stopped") return refusal(input, "conflict", "android-avd-active");
+        const name = brokerAndroidField(plan?.device, "avdName");
+        let running: Awaited<ReturnType<typeof look>> | null = null;
+        // Dropping the record of a running emulator would leave nobody to turn it off: by force it is turned off first.
+        if (parsed.command === "device_delete" && !deletingArtifacts && brokerAndroidField(plan?.device, "status") !== "stopped") {
+            const found = await look(plan?.device);
+            if (!parsed.force && found.state !== "stopped") return refusal(input, "conflict", "android-avd-active");
+            if (found.state === "running" && !ports.avdOfAnotherOwner(name, ownerId)) running = found;
+        }
         if (deletingArtifacts) {
-            const name = brokerAndroidField(plan?.device, "avdName");
             const root = ports.approvedAvdRoot(brokerAndroidField(plan?.device, "avdRoot"));
             if (!root || !name || !ports.ownedAvdName(name, ownerId)) return refusal(input, "conflict", !root ? "android-avd-root-unavailable" : "android-avd-identity-unavailable");
             const live = await ports.liveAvds();
@@ -287,10 +338,10 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
             if (!processes.ok) return refusal(input, processes.reason, "android-avd-liveness-unverified", {detail: processes.detail});
             if (processes.active) return refusal(input, "conflict", "android-avd-active");
         }
-        let running: Awaited<ReturnType<typeof look>> | null = null;
-        if (parsed.command === "device_stop") {
-            running = await look(brokerAndroidField(plan?.device, "avdName"));
-            if (!running.serial && running.state !== "stopped") return refusal(input, "provider-unavailable", "android-emulator-identity-unavailable", {detail: running.detail || "no-emulator-answers-with-this-avd-name"});
+        if (parsed.command === "device_stop") running = await look(plan?.device);
+        const target = running?.serial || running?.silent;
+        if (running && !target && running.state !== "stopped") {
+            return refusal(input, "provider-unavailable", "android-emulator-identity-unavailable", {detail: running.detail || "no-emulator-answers-with-this-avd-name"});
         }
         const auxiliary = parsed.command === "device_stop" || parsed.command === "device_delete" ? await ports.cleanupAuxiliary(ownerId, parsed, expectedDevice) : null;
         if (auxiliary?.committed) expectedDevice = structuredClone(auxiliary.device);
@@ -299,25 +350,28 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
             device: auxiliary.device, auxiliaryCleanup: auxiliary.result, invoked: false,
             mutatesHost: auxiliary.result.changed === true || auxiliary.result.appium.cleared === true || auxiliary.result.recording.cleared === true || auxiliary.result.minimizeWatchdog.cleared === true,
         };
-        const execution = deletingArtifacts || preparation.kind === "metadata-only"
-            ? await ports.metadataObservation(deletingArtifacts ? "delete-artifacts" : "delete-metadata", {timeoutMs: deletingArtifacts ? 120000 : ports.commandTimeoutMs, outputLimit: ports.outputLimit})
-            : running && !running.serial ? {ok: true, mode: "noop", provider: preparation.provider}
-                : await ports.executePrepared(running?.serial ? ports.prepareStopAt(running.serial) : preparation.effect, {timeoutMs: ports.commandTimeoutMs, outputLimit: ports.outputLimit});
+        const commandLimits = {timeoutMs: ports.commandTimeoutMs, outputLimit: ports.outputLimit};
+        let execution = target ? await ports.executePrepared(ports.prepareStopAt(target), commandLimits)
+            : deletingArtifacts || preparation.kind === "metadata-only"
+                ? await ports.metadataObservation(deletingArtifacts ? "delete-artifacts" : "delete-metadata", {timeoutMs: deletingArtifacts ? 120000 : ports.commandTimeoutMs, outputLimit: ports.outputLimit})
+                : running ? {ok: true, mode: "noop", provider: preparation.provider}
+                    : await ports.executePrepared(preparation.effect, commandLimits);
         let success = brokerAndroidCommandSucceeded(execution);
-        if (!success && parsed.command === "device_stop") {
-            // Nobody answers when it ended by itself. After a start that failed, this makes the next one possible.
-            const name = brokerAndroidField(plan?.device, "avdName");
-            success = Boolean(name) && await inactive(name!);
+        // Nobody answers when it ended by itself. After a start that failed, this makes the next one possible.
+        if (!success && running) success = Boolean(name) && await inactive(name!);
+        // One that never gave its name and does not take the order either has nothing left to save.
+        if (!success && name && running?.silent) {
+            execution = await ports.endAvdProcesses(name, running.silent, commandLimits);
+            success = brokerAndroidCommandSucceeded(execution);
         }
-        if (success && running?.serial) {
-            const stopFailure = await confirmStop(plan?.device, running.serial);
+        if (success && target) {
+            const stopFailure = await confirmStop(plan?.device, target);
             if (stopFailure) return {
                 kind: "stop-unconfirmed", error: "android-emulator-stop-unconfirmed", ownerId, backend: parsed.backend, deviceId: parsed.deviceId,
                 detail: stopFailure, plan: plan || null, device: plan?.device, invoked: true, mutatesHost: true, execution,
             };
         }
         if (deletingArtifacts) {
-            const name = brokerAndroidField(plan?.device, "avdName");
             const root = ports.approvedAvdRoot(brokerAndroidField(plan?.device, "avdRoot"));
             try {
                 if (!name || !root) throw new Error("missing-provider-metadata");

@@ -1,8 +1,8 @@
-import type { Outcome, References, RepositorySummary, Request, Status } from "../../src/git/domain/model";
+import type { Outcome, Preview, References, RepositorySummary, Request, Row, Status } from "../../src/git/domain/model";
 import { RequestError, type App, type Change, type Scope, type Send } from "../app/contract";
 import { createIntent, mayBeDone } from "../app/change";
 import type { Choices } from "./choices";
-import { isPartial } from "./facts";
+import { isPartial, type askedBy } from "./facts";
 import type { Git } from "./git";
 import { requests } from "./words";
 
@@ -43,13 +43,19 @@ export class Folder {
     refs: References | undefined;
     actions: PluginAction[] = [];
     visible = false;
-    /** Running fetches of all folders, by request ID. */
-    private readonly fetching = new Map<string,{checkout?: string; remote: string}>();
+    /** What waits for a remote, in all folders, by request ID. A remote may never answer, so the user can end these. */
+    private readonly waiting = new Map<string,{checkout?: string; kind: "fetch" | "push"; remote: string}>();
     /** The branches could not be read. */
     missed = false;
     private stale = true;
     private reads = new AbortController();
     private timer = 0;
+    /** Until the next look. Slower for repositories that need long to answer. */
+    private pause = 3000;
+    /** When that is. What was only heard does not put it off. */
+    private due = 0;
+    /** Looks of its own that go on now. */
+    private looking = 0;
     /** How many changes run or are being prepared, by folder. One that takes long in a folder is no reason to wait in another one. */
     private readonly working = new Map<string | undefined,number>();
     /** Folders whose next state comes from a change made here, so nobody has to be told that something else changed a file. */
@@ -62,10 +68,10 @@ export class Folder {
     /** Aborted as soon as the panel is hidden or shows another folder. */
     get signal() { return this.reads.signal; }
     get busy() { return this.working.has(this.checkout); }
-    /** Running fetches of the shown folder: request ID and remote. */
-    get fetches() { return new Map([...this.fetching].flatMap(([id,{checkout,remote}]) => checkout === this.checkout ? [[id,remote] as const] : [])); }
-    /** Whether this fetch still runs, whichever folder is shown by now. */
-    isFetching(requestId: string) { return this.fetching.has(requestId); }
+    /** Running ones of the shown folder: request ID and remote. */
+    waits(kind: "fetch" | "push") { return new Map([...this.waiting].flatMap(([id,one]) => one.checkout === this.checkout && one.kind === kind ? [[id,one.remote] as const] : [])); }
+    /** Whether this one still runs, whichever folder is shown by now. */
+    isWaiting(requestId: string) { return this.waiting.has(requestId); }
     /** Answers the end of the work. */
     private work() {
         const {checkout} = this, count = (by: number) => {
@@ -127,10 +133,10 @@ export class Folder {
     /** Never sent twice: every press is a new request ID, and a lost answer leads to a new look instead. */
     private step({request,seen}: Step, send: Send, at: {checkout: string}) {
         return createIntent().run("",async requestId => {
-            if (request.kind === "fetch") this.fetching.set(requestId,{checkout:at.checkout,remote:request.remote});
+            if (request.kind === "fetch" || request.kind === "push") this.waiting.set(requestId,{checkout:at.checkout,kind:request.kind,remote:request.remote});
             this.host.draw();
             try { return await send<Outcome>("gitRun",{...at,requestId,request,seen}); }
-            finally { this.fetching.delete(requestId); }
+            finally { this.waiting.delete(requestId); }
         });
     }
 
@@ -163,15 +169,15 @@ export class Folder {
         this.refs = undefined;
         this.missed = false;
     }
-    /** `listed`: folders or sessions of the project may be different. `touched`: this repository is. */
-    news(listed: boolean, touched: boolean) {
+    /** `listed`: folders or sessions of the project may be different. `touched`: this repository is. `how`: what to do about it now, see `askedBy`. */
+    news(listed: boolean, touched: boolean, how: ReturnType<typeof askedBy>) {
         this.stale ||= listed || touched;
         if (!this.visible) return;
         if (listed) {
             void this.loadRepositories();
             void this.loadReferences();
         }
-        if (touched) void this.poll();
+        if (how) void this.poll(how === "heard");
     }
     forgetRepositories() {
         this.repositories = [];
@@ -198,13 +204,24 @@ export class Folder {
         // Cut off by hiding the panel, it is read again when the panel is shown.
         else if (!signal.aborted) this.host.none(listed ? "연결된 폴더가 없습니다." : undefined);
     }
-    /** Reads the real state. While the panel is visible it asks again, slower for repositories that need long to answer. */
-    async poll() {
+    /** Reads the real state, and while the panel is visible it asks again. `heard`: only what the look has found that told of a change. */
+    async poll(heard = false) {
+        // The own look has an answer at least as new.
+        if (heard && this.looking) return;
         clearTimeout(this.timer);
         if (!this.visible || !this.checkout) return;
         const here = this.choices.now("folder"), {signal} = this, started = performance.now(), {checkout} = this, own = this.own.has(checkout), turn = ++this.looks;
+        const wait = () => { this.due = performance.now() + this.pause; };
+        if (!heard) this.looking++;
         try {
-            const next = await this.read<Status | {unchanged: true}>("gitStatus",this.status ? {known:this.status.stamp} : {});
+            const next = await this.read<Status | {unchanged: true}>("gitStatus",{...(this.status ? {known:this.status.stamp} : {}),...(heard ? {heard} : {})})
+                // Only the look itself, not the history that is read and drawn for it.
+                .finally(() => {
+                    if (heard) return;
+                    this.looking--;
+                    this.pause = Math.min(60000,Math.max(3000,(performance.now() - started) * 8));
+                    wait();
+                });
             if (!here()) return;
             this.host.readable();
             // Several looks can be on their way at once. An earlier one that answers late does not bring back an old state.
@@ -215,10 +232,17 @@ export class Folder {
         if (own && !this.working.has(checkout)) this.own.delete(checkout);
         if (!here() || !this.visible) return;
         clearTimeout(this.timer);
-        this.timer = window.setTimeout(() => void this.poll(),Math.min(60000,Math.max(3000,(performance.now() - started) * 15)));
+        if (!heard) wait();
+        this.timer = window.setTimeout(() => void this.poll(),Math.max(0,this.due - performance.now()));
     }
     /** The state of now, also while the panel is hidden and reads nothing for itself. */
     now() { return this.app.request<Status>("gitStatus",{project:this.scope.project,checkout:this.checkout}); }
+    /** Which of these staged files nobody could stage again, because Git ignores them. */
+    async onlyStaged(rows: Row[]): Promise<Set<string>> {
+        if (!rows.some(r => ["A","C","R"].includes(r.code))) return new Set();
+        const {facts:{ignored = []}} = await this.app.request<Preview>("gitPreview",{project:this.scope.project,checkout:this.checkout,request:{kind:"unstage",files:rows.map(r => r.id)}});
+        return new Set(ignored);
+    }
     private apply(next: Status) {
         const before = this.status, listed = this.repositories.find(r => r.checkout === this.checkout);
         this.status = next;
@@ -226,12 +250,12 @@ export class Folder {
             truncated:isPartial(next),operation:next.operation?.kind});
         return this.host.status(before,this.own.has(this.checkout));
     }
-    /** Changed files by what happened to them, each file once. */
+    /** Changed files by what happened to them, each file once. `more`: there are others that the list leaves out. */
     get kinds() {
         const signs = new Map<string,"edited" | "added" | "removed">();
         for (const {path,code} of this.status?.changes ?? []) signs.set(path,code === "D" ? "removed" : code === "A" || code === "?" ? "added" : signs.get(path) ?? "edited");
         const all = [...signs.values()], count = (sign: string) => all.filter(s => s === sign).length;
-        return {edited:count("edited"),added:count("added"),removed:count("removed")};
+        return {edited:count("edited"),added:count("added"),removed:count("removed"),more:!!this.status && isPartial(this.status)};
     }
     /** Number of changed files. A file can be staged and changed again. */
     get changes() { return new Set(this.status?.changes.map(r => r.path)).size; }
@@ -256,5 +280,7 @@ export class Folder {
         if (!read) this.missed = true;
     }
 }
+/** The user has ended it, and nothing was changed. */
+export const isCancelled = (error: unknown): error is RequestError => error instanceof RequestError && error.code === "cancelled";
 /** The request may have been carried out although nobody can say so. */
 export const maybeDone = (error: unknown) => mayBeDone(error) || error instanceof RequestError && error.code === "timeout";

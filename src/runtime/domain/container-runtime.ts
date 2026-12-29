@@ -1,8 +1,12 @@
+import { CccError } from "../../failure/domain/index.js";
+
 export type RuntimeName = "docker" | "podman";
 
-export class ContainerEngineUnavailableError extends Error {
-    constructor(message: string) {
-        super(message);
+/** Foreseen on the page as well, which starts sessions in containers. */
+export class ContainerEngineUnavailableError extends CccError {
+    /** `lostContext`: Docker is set to use a context that no longer exists. */
+    constructor(message: string, readonly lostContext = false) {
+        super("engine-unavailable", message);
         this.name = "ContainerEngineUnavailableError";
     }
 }

@@ -3,7 +3,9 @@ import { h, type Child } from "../ui/element";
 /** The text of an agent as elements. Only what agents really use: everything else stays the text that it is, never HTML. */
 export function markdown(text: string): HTMLElement[] {
     const lines = text.replace(/\r\n?/g,"\n").split("\n"), out: HTMLElement[] = [];
-    const bullet = /^\s*(?:[-*+]|(\d{1,9})[.)])\s+(.*)$/, heading = /^#{1,6}\s+(.*)$/, fence = /^\s*(`{3,}|~{3,})/, cells = /^\s*\|(.*)\|\s*$/;
+    const bullet = /^\s*(?:[-*+]|(\d{1,9})[.)])\s+(.*)$/, heading = /^#{1,6}\s+(.*)$/, cells = /^\s*\|(.*)\|\s*$/, rule = /^[\s|:]*-[\s|:-]*$/;
+    // With backticks behind it, it is code within its line and opens nothing.
+    const fence = /^\s*(`{3,}(?!.*`)|~{3,})/;
     const isPlain = (line: string) => line.trim() && !bullet.test(line) && !heading.test(line) && !fence.test(line) && !cells.test(line) && !/^\s*>/.test(line);
     const depth = (line: string) => /^\s*/.exec(line)![0].replace(/\t/g,"    ").length;
     let i = 0;
@@ -27,7 +29,7 @@ export function markdown(text: string): HTMLElement[] {
     while (i < lines.length) {
         const line = lines[i], open = fence.exec(line)?.[1], title = heading.exec(line)?.[1], first = bullet.exec(line);
         if (open) {
-            const end = lines.findIndex((l,at) => at > i && l.trim() === open), to = end < 0 ? lines.length : end;
+            const end = lines.findIndex((l,at) => at > i && l.trim().length >= open.length && !l.trim().replaceAll(open[0],"")), to = end < 0 ? lines.length : end;
             out.push(h("pre",{},lines.slice(i + 1,to).join("\n")));
             i = to + 1;
         }
@@ -36,8 +38,9 @@ export function markdown(text: string): HTMLElement[] {
             out.push(listAt(depth(line),!!first[1]));
         }
         else if (cells.test(line)) {
-            const rows: string[][] = [];
-            for (; i < lines.length && cells.test(lines[i]); i++) if (!/^[\s|:-]+$/.test(lines[i])) rows.push(cells.exec(lines[i])![1].split("|").map(c => c.trim()));
+            const rows: string[][] = [], begin = i;
+            // Only the line below the head is no row. Further down, dashes are what the cells say.
+            for (; i < lines.length && cells.test(lines[i]); i++) if (i > begin + 1 || !rule.test(lines[i])) rows.push(cells.exec(lines[i])![1].split(/(?<!\\)\|/).map(c => c.trim().replaceAll("\\|","|")));
             out.push(h("div",{class:"talk-table"},h("table",{},...rows.map((row,at) => h("tr",{},...row.map(c => h(at ? "td" : "th",{},...inline(c))))))));
         }
         else if (/^\s*>/.test(line)) {
@@ -54,16 +57,33 @@ export function markdown(text: string): HTMLElement[] {
     }
     return out;
 }
+const code = /(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/;
+/** Also over lines. Two stars in code end nothing. In `2**3` and `f(**a)` they are no style: none begins behind a letter or ends behind a
+ *  bracket that opens, and one from an earlier line doesn't end before a letter either. */
+const strong = /(?<![\w)\]])\*\*(?=\S)((?:`[^`\n]+`|`(?![^`\n]+`)|[^`*]|\*(?!\*))+)(?<![\s([{])\*\*(?:(?!\w)|(?<=\*\*[^\n]+\*\*))/;
+/** With brackets in its label and in its address, as long as they come in pairs. */
+const link = /\[((?:[^[\]\n]|\[[^[\]\n]*\])+)\]\((https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)\)/;
+/** What stands in angle brackets is an address to its end. */
+const enclosed = /<(https?:\/\/[^\s<>]+)>/;
+/** Characters of an address (RFC 3986), and letters of other languages where a word of the address begins: behind a sign, or a dot in the
+ *  name of the server. Right behind an English letter or a digit they are a Korean particle, unless the word began with such letters. */
+const plain = (() => {
+    const sign = "[!#-&*-;=?-~]", letter = "(?:(?![\\x00-\\x7f])[\\p{L}\\p{M}\\p{N}])", word = `${letter}(?:\\w*${letter})*`;
+    return new RegExp(`(https?://(?:${sign}|\\(${sign}*\\)|(?<=_)\\((?:${sign}|${letter})*\\)|(?<=[/?=&#%_-]|://[^\\s/?#]*\\.)${word})+(?<![.,;:!?]))`,"u");
+})();
+/** A file, as agents name one that they changed. A page cannot follow that, so its name stays without the marks. */
+const file = /(?<![\w\])])!?\[([^[\]\n]+)\]\(((?![\w+.-]{2,}:(?!\d))(?=[^\s()<>]*[./])[^\s()<>]+)\)/;
+const parts = new RegExp([code,strong,link,enclosed,plain,file].map(p => p.source).join("|"),"gu");
 /** Code first: nothing in it means anything else. Only web addresses become links, and each shows where it leads. */
 function inline(text: string): Child[] {
-    const out: Child[] = [], parts = /`([^`\n]+)`|\*\*(?=\S)([^\n]+?)\*\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()"']*[^\s<>()"'.,;:!?])/g;
+    const out: Child[] = [];
     let from = 0;
     for (const found of text.matchAll(parts)) {
         out.push(text.slice(from,found.index));
         from = found.index + found[0].length;
-        const [,code,strong,label,address,plain] = found, href = address ?? plain;
-        out.push(code !== undefined ? h("code",{},code) : strong !== undefined ? h("strong",{},...inline(strong))
-            : h("a",{href,tip:href,target:"_blank",rel:"noopener noreferrer"},label ?? plain));
+        const [,,code,strong,label,address,enclosed,plain,name,path] = found, href = address ?? enclosed ?? plain;
+        out.push(code !== undefined ? h("code",{},code.replace(/^ (?=.*\S)(.*) $/,"$1")) : strong !== undefined ? h("strong",{},...inline(strong)) : name !== undefined ? h("span",{tip:path},name)
+            : h("a",{href,tip:href,target:"_blank",rel:"noopener noreferrer"},label ?? href));
     }
     out.push(text.slice(from));
     return out;

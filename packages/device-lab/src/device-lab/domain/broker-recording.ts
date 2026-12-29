@@ -85,6 +85,18 @@ export function recordingCopyPending(value: unknown): boolean {
         && value.startedBy === "broker.device.recording.start";
 }
 
+/** Both lie in the machine and go with it when it is turned off. */
+const RECORDED_IN_MACHINE: readonly unknown[] = ["windows-helper-frame-archive", "ssh-screencapture-video"];
+export function recordingLostWithMachine(value: unknown): boolean {
+    return recordingObject(value) && RECORDED_IN_MACHINE.includes(value.provider);
+}
+/** Whether a program on this computer records: one that the broker started itself, or the ssh of a macOS VM.
+ *  A Windows Sandbox is recorded by its own helper. */
+export function recorderRunsOnHost(value: unknown): boolean {
+    return recordingObject(value) && (value.provider === "ssh-screencapture-video"
+        || value.authority === "host-broker" && value.processOwner === "host-broker" && value.startedBy === "broker.device.recording.start");
+}
+
 /** A recorder that ended by itself. Its record is kept until somebody was told where the video is. */
 export function recordingEndedUnseen(value: unknown): boolean {
     return recordingObject(value) && !Array.isArray(value)

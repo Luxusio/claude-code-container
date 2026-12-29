@@ -37,7 +37,7 @@ export const parts = {
             await t.settle();
         }
     },
-    async "two conversations are taken out of the archive one right after the other, and the focus goes on to the next"(t) {
+    async "two conversations are taken out of the archive one right after the other, and a further Enter takes out no third one"(t) {
         await begin(t);
         await t.on("conversationFolders",{answer:folders([talk("a",3),talk("b",2),talk("c",1)])});
         await t.on("conversationArchive",{held:true});
@@ -53,7 +53,10 @@ export const parts = {
         await t.on("conversationFolders",{answer:folders([talk("b",2),talk("c",1)])});
         await t.answer(asked[0].number,{inTool:true});
         await t.page.waitForFunction(() => document.querySelectorAll('[data-key^="a:"]').length === 2);
-        assert.equal(await t.page.evaluate(() => document.activeElement.dataset.key),"a:b");
+        assert.equal(await t.page.evaluate(() => document.activeElement.type),"search");
+        await t.page.keyboard.press("Enter");
+        await t.settle();
+        assert.equal((await t.calls("conversationArchive")).length,2);
     },
     async "a plugin that cannot start is not started again because its failure was noted"(t) {
         const plugin = more => ({plugins:[{id:"kit",state:"running",active:"1",...more}]});
@@ -89,6 +92,28 @@ export const parts = {
         await t.page.getByRole("button",{name:"moved 연결"}).click();
         await t.settle();
         assert.deepEqual((await t.calls("repositoryRelink")).map(c => c.params),[{project:"p",path:"/w/moved",checkout:"d"}]);
+    },
+    async "a folder that is not there is said once, and no longer after another path"(t) {
+        await begin(t);
+        await t.on("folderBrowse",{answer:{path:"/w",entries:[]}});
+        await t.relink("p","d");
+        const path = t.page.getByLabel("폴더의 전체 경로"), notices = t.page.locator("dialog .ui-notice");
+        await t.settle();
+        for (const action of ["folderBrowse","repositoryRelink"]) await t.on(action,{failure:{code:"folder-missing"}});
+        await path.fill("/w/nowhere");
+        await t.page.getByRole("button",{name:"nowhere 연결"}).click();
+        await t.page.waitForTimeout(500);
+        assert.deepEqual(await notices.count(),1);
+        assert.match(await notices.innerText(),/이 경로에 폴더가 없습니다/);
+        await t.on("folderBrowse",{answer:{path:"/w/moved",entries:[]}});
+        await path.fill("/w/moved");
+        await t.settle();
+        assert.equal(await notices.count(),0);
+        // A folder that can be read keeps the reason why it was refused.
+        await t.on("repositoryRelink",{failure:{code:"folder-taken"}});
+        await t.page.getByRole("button",{name:"moved 연결"}).click();
+        await t.page.waitForTimeout(500);
+        assert.match(await notices.innerText(),/다른 프로젝트에 연결된/);
     },
     async "a conversation that is on its way out of the archive stays busy when the list is drawn anew, and all of a project keep the focus"(t) {
         const all = Array.from({length:12},(_,i) => talk("t" + i,100 - i));

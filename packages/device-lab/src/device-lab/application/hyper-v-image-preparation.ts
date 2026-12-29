@@ -49,9 +49,9 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
         const stagedSource = await ports.stageFile(ports.resolvePath(ports.cwd), sourceImage, ownerProfileRoot, "hyper-v-base-image-source", deadlineAt);
         let removeStagedSource = true;
         let recorded = false;
-        let publishedIdentity: { dev: number; ino: number } | null = null;
+        let publishedIdentity: { dev: bigint; ino: bigint } | null = null;
         let manifestTemporaryPath: string | null = null;
-        let publishedManifestIdentity: { dev: number; ino: number } | null = null;
+        let publishedManifestIdentity: { dev: bigint; ino: bigint } | null = null;
         const storage = async (readPartitionStyle: boolean, cleanup = false) => {
             const stage = await effects.storage(
                 ownerProfileRoot, stagedSource, readPartitionStyle,
@@ -527,7 +527,11 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
                     ? "review the Microsoft Windows Server evaluation terms, then run ccc devices setup hyper-v --confirm --accept-windows-evaluation-license"
                     : notPrepared
                         ? "provide --source-image with a generalized Windows 11 VHDX, or use the automatic windows-server profile"
-                        : profileConflict ? conflictRemedy(detail, Boolean(sourceImage), profile, ownerId) : undefined,
+                       
+                        : profileConflict ? conflictRemedy(detail, Boolean(sourceImage), profile, ownerId)
+                            : detail.includes("hyper-v-host-disk-capacity-exceeded")
+                                ? "free disk space on the drive of the CCC folder (the image and 10 GB on top of it have to fit), then try again"
+                                : undefined,
             };
         }
     }

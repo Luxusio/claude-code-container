@@ -69,7 +69,8 @@ local("shows the server, announces an update and holds it for the session that b
     const events = createEvents(Date.now,vi.fn());
     const inbox: InboxService = {raise:notice => { raised.push(notice); return "n"; },close:key => { closed.push(key); },onAnswer:(_feature,handle) => { answers.push(handle); }};
     const hidden = new Set<string>();
-    const context = {projects,owner,sessions:{isClosed:(_project: string, id: string) => hidden.has(id)},events,operations:nativeOperations(),services:{inbox},origin:() => "",report:vi.fn(),
+    const names = new Map<string,string>();
+    const context = {projects,owner,sessions:{isClosed:(_project: string, id: string) => hidden.has(id),names:() => names},events,operations:nativeOperations(),services:{inbox},origin:() => "",report:vi.fn(),
         server:{id:randomUUID(),release:"1.0.0",startedAt:Date.now(),entry,replace,end:vi.fn()}} as unknown as FeatureContext;
     const login = {state:async () => "off" as const,set:vi.fn(async () => undefined)};
     const feature = systemFeature({login,ready:async () => ready,every:30})(context);
@@ -84,6 +85,10 @@ local("shows the server, announces an update and holds it for the session that b
         expect(events.since(0).events.map(e => [e.type,e.data])).toEqual([["system.update",{version:"2.0.0"}]]);
         const live = [{id:session.id,project:project.id,projectName:project.name,title:"Shell 1"}];
         expect(await ask("systemState")).toMatchObject({release:"1.0.0",update:{version:"2.0.0"},owner:{state:"running"},sessions:live});
+        // Called as in the list of the page.
+        names.set(session.id,"메뉴판 만들기");
+        expect(await ask("systemState")).toMatchObject({sessions:[{...live[0],title:"메뉴판 만들기"}]});
+        names.clear();
         // One that the user has just closed needs no decision any more.
         hidden.add(session.id);
         expect(await ask("systemState")).toMatchObject({owner:{state:"running"},sessions:[]});
@@ -249,6 +254,22 @@ await import(${JSON.stringify(pathToFileURL(args.at(-1)!).href)});`);
     // Node.js was updated and its old folder removed.
     const removed = alone(join(home,"removed/node"),[once]);
     try { await expect(begin(removed)).rejects.toMatchObject({code:"restart-needed"}); } finally { removed.close(); }
+});
+
+it.runIf(process.platform === "linux")("says that the terminal library is missing if npm did not compile it, and works once it did",async () => {
+    const library = join(home,"node-pty"), from = dirname(dirname(createRequire(import.meta.url).resolve("node-pty"))), use = join(home,"use.mjs"), {command,args} = launcher;
+    for (const part of ["package.json","lib"]) cpSync(join(from,part),join(library,part),{recursive:true});
+    writeFileSync(use,`import Module from "node:module";
+const {_resolveFilename} = Module;
+Module._resolveFilename = function(name,...rest) { return _resolveFilename.call(this,name.replace(/^node-pty(?=\\/|$)/,${JSON.stringify(library)}),...rest); };`);
+    const client = alone(command,["--import",use,...args]), file = join(home,".ccc/server/pty/owner.log");
+    try {
+        await expect(begin(client)).rejects.toMatchObject({code:"owner-library-missing",details:{file}});
+        expect(readFileSync(file,"utf8")).toContain("npm install -g --allow-scripts=node-pty claude-code-container");
+        // The same server goes on after the repair.
+        cpSync(join(from,"build/Release"),join(library,"build/Release"),{recursive:true});
+        expect(await begin(client)).toMatchObject({state:"running"});
+    } finally { client.close(); }
 });
 
 it.runIf(process.platform === "darwin")("a running owner opens terminals although an update replaced or moved the program of node-pty",async () => {

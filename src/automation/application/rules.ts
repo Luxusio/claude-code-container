@@ -1,5 +1,5 @@
-import { AutomationError, type Json, type JsonObject } from "../domain/json.js";
-import { activeVersion, check, needsProject, needsTrust, reachesComputer, trustText, reviews, scope, type Catalog, type Definition, type Origin, type Rule } from "../domain/rule.js";
+import { AutomationError, canonical, type Json, type JsonObject } from "../domain/json.js";
+import { activeVersion, check, clockBehind, countsFrom, needsProject, needsTrust, reachesComputer, trustText, reviews, scope, type Catalog, type Definition, type Origin, type Rule } from "../domain/rule.js";
 import { madeByAgent, nextRule, type RuleEvent } from "../domain/rule-state.js";
 import { holds } from "../domain/template.js";
 
@@ -47,6 +47,11 @@ export function createRules(ports: RulePorts) {
         if (rule.project === undefined) return false;
         const known = archived();
         return known ? known.has(rule.project) : !!rule.resting;
+    };
+    /** Without this a rule would hear nothing until a clock that was ahead is as late again. */
+    const clocked = (rule: Rule, at: number, newest?: number): RuleEvent[] => {
+        const behind = rule.enabled ? clockBehind(rule,at,newest) : undefined;
+        return canonical((behind ?? null) as Json) === canonical((rule.behind ?? null) as Json) ? [] : [{type:"clock",behind}];
     };
     /** Asks at most once. */
     const once = () => { let asked: {archived: ReadonlySet<string> | undefined} | undefined; return () => (asked ??= {archived:ports.archived()}).archived; };
@@ -122,7 +127,7 @@ export function createRules(ports: RulePorts) {
             let open: string | undefined;
             // What a container says about the words of the user proves nothing outside of it.
             const contained = (d: Definition | undefined) => {
-                if (confined && d && reachesComputer(d)) throw new AutomationError("review-needed","컨테이너 안의 세션이 만든, 컨테이너 밖의 이 컴퓨터에서 일할 수 있는 자동화입니다. 자동화 화면에서 내용을 확인한 뒤 직접 켜세요.");
+                if (confined && d && reachesComputer(d)) throw new AutomationError("review-needed","컨테이너 안의 세션이 만든, 컨테이너 밖에서 일할 수 있는 자동화입니다. 자동화 화면에서 내용을 확인한 뒤 직접 켜세요.");
             };
             const id = "id" in at ? at.id : ports.uuid("rule|" + at.requestId);
             return store.update(rules => {
@@ -162,12 +167,20 @@ export function createRules(ports: RulePorts) {
         stop(id: string, why: string) { change(id,() => [{type:"stopped",why}]); },
         /** Its project is archived now, so only the user starts it. */
         resting: (rule: Rule) => isResting(rule,ports.archived),
-        /** Notes which rules have their project archived. True if that changed for one that is on. */
+        /** Notes which rules have their project archived, and for which of those that are on the clock is behind. True if that changed something for one that is on. */
         rest() {
-            const archived = once(), differs = (r: Rule) => !r.deleted && !!r.resting !== isResting(r,archived);
-            const found = store.read().filter(differs);
-            if (found.length) store.update(rules => rules.forEach((r,i) => { if (differs(r)) rules[i] = nextRule(r,{type:"rested",on:!r.resting},now()); }));
+            const archived = once(), at = now();
+            const follow = (r: Rule): RuleEvent[] => r.deleted ? [] : [...(!!r.resting !== isResting(r,archived) ? [{type:"rested" as const,on:!r.resting}] : []),
+                ...clocked(r,at)];
+            const found = store.read().filter(r => follow(r).length);
+            if (found.length) store.update(rules => rules.forEach((r,i) => { rules[i] = follow(r).reduce((rule,event) => nextRule(rule,event,at),r); }));
             return found.some(r => r.enabled);
+        },
+        /** Whether what a service dates so is from before the user turned the rule on. `newest`: the newest date in the same report. */
+        isOld(rule: Rule, dated: number, newest: number) {
+            const at = now();
+            if (clocked(rule,at,newest).length) rule = change(rule.id,r => clocked(r,at,newest));
+            return dated < countsFrom(rule,rule.on ?? rule.since);
         },
         /** Open runs keep going. Only new events are affected. */
         enable:(id: string, enabled: boolean) => change(id,rule => switched(rule,enabled)),

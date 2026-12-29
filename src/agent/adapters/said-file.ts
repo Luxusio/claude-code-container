@@ -3,7 +3,7 @@ import { z } from "zod";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { CccError } from "../../failure/domain/index.js";
 import { readPrivateJson } from "../../private-json.js";
-import { featureDirectory } from "../../server/adapters/json-store.js";
+import { featureDirectory, keepEarlier } from "../../server/adapters/json-store.js";
 import type { SavedSaid } from "../application/said.js";
 
 export const content = z.object({version:z.literal(2),sessions:z.record(z.string(),z.object({
@@ -12,7 +12,8 @@ export const content = z.object({version:z.literal(2),sessions:z.record(z.string
 /** Version 1 knew no refused messages. */
 const current = (value: unknown) => typeof value === "object" && value !== null && "version" in value && value.version === 1 ? {...value,version:2} : value;
 
-/** What the user wrote to sessions and their CLIs do not have yet. Private, and a text stays in it only until its CLI has it. */
+/** What the user wrote to sessions and their CLIs do not have yet. Private, and a text stays in it only until its CLI has it.
+ *  What an earlier version left stays beside it for the time of a backup. */
 export function saidFile(project: string, report: (error: unknown) => void) {
     const path = () => join(featureDirectory("said"),z.uuid().parse(project) + ".json");
     return {
@@ -25,7 +26,10 @@ export function saidFile(project: string, report: (error: unknown) => void) {
             report(new CccError("messages-unreadable","Waiting messages of one project could not be read."));
             return {};
         },
-        keep(sessions: SavedSaid) { writeJsonFileAtomically(path(),{version:2,sessions}); },
+        keep(sessions: SavedSaid) {
+            keepEarlier(path(),2);
+            writeJsonFileAtomically(path(),{version:2,sessions});
+        },
         later(run: () => void) { setTimeout(run,5000).unref(); },
     };
 }

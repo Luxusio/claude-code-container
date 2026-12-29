@@ -209,7 +209,7 @@ sandbox(async t => {
     await panel.getByText("컨테이너 없음").waitFor();
     await look("none");
     await refresh({container:{...kept,outdated:true,socket:true},sessions,newSocket:true},[{name:"ccc-old",path:"/work/old",profile:"work",container:{...kept,id:"c".repeat(64)},sessions:[],operation:null}]);
-    await panel.getByText("연결이 끊긴 폴더의 컨테이너").waitFor();
+    await panel.getByText("목록에 없는 폴더의 컨테이너").waitFor();
     await look("running");
     await refresh({container:{...kept,kept:false},sessions:[{key:"1",title:"Shell",tool:"shell",from:"page",conversation:"lost"}]});
     await panel.getByText("실행 중인 세션 1개").waitFor();
@@ -225,8 +225,8 @@ sandbox(async t => {
     await button("교체").click();
     await question.getByText("컨테이너를 교체할까요?").waitFor();
     await question.getByText("Antigravity · 웹 · 다시 이어서 열 수 없습니다").waitFor();
-    await question.getByText("Antigravity 대화 기록과 작업 파일은 먼저 ~/.gemini/ccc-kept로 옮깁니다.").waitFor();
-    await question.getByText("사라지는 임시 파일 3개").waitFor();
+    await question.getByText("Antigravity 대화 기록과 작업 파일은 먼저 이 프로필의 컨테이너가 함께 쓰는 ~/.gemini/ccc-kept로 옮깁니다.").waitFor();
+    await question.getByText("사라지는 파일 3개").waitFor();
     await look("replace","dialog");
     // Nobody chose a profile here. "work" is the one of the project in Docker, also while its sessions start on this computer.
     await question.getByText("app · 프로필 work",{exact:true}).waitFor();
@@ -298,6 +298,10 @@ sandbox(async t => {
     assert.equal(await question.count(),1,"without a project the question stays too");
     await answer("취소").click();
     await page.unroute(server.url + "/api",noProject);
+    // Another folder is at the path of the project now. The container still runs, so it can be stopped as well as prepared.
+    await refresh({container:{...kept,empty:true},sessions:[]});
+    await panel.getByText("지금 프로젝트 폴더가 컨테이너에 연결되어 있지 않습니다").waitFor();
+    for (const name of ["준비","중지"]) assert.ok(await button(name).isVisible(),name);
     await refresh({container:kept,sessions:[]});
     // The question about the container of a project ends with this project.
     await button("중지").click();
@@ -316,9 +320,17 @@ sandbox(async t => {
     // Here the server answers itself: this sandbox really has no Docker, and the agent is a stand-in.
     await page.setViewportSize({width:1280,height:1000});
     t.program("claude",'process.stdout.write("asked: "+(process.argv.at(-1).includes("docker 명령을 찾지 못했습니다")?"no docker":"other")+"\\r\\n");setInterval(()=>{},1000);');
+    await refresh({container:{state:"unavailable",reason:"engine-forbidden"}});
+    await panel.getByText("sudo usermod").waitFor();
+    await button("Docker 문제를 AI에게 맡기기").waitFor();
+    await look("no-right");
+    await page.setViewportSize({width:400,height:900});
+    await look("no-right-narrow");
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= 400),"a cause with its remedy fits a narrow page");
+    await page.setViewportSize({width:1280,height:1000});
     await refresh({container:{state:"unavailable",reason:"engine-missing"}});
     await look("no-docker");
-    await button("AI에게 맡기기").click();
+    await button("Docker 문제를 AI에게 맡기기").click();
     await page.getByText("asked: no docker").first().waitFor();
     if (pictures) await page.screenshot({path:join(pictures,"repair.png")});
     console.log("PASS an agent is asked to get Docker to work, in a session that the user sees");

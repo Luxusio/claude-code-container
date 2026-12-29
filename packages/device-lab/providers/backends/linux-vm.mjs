@@ -15,6 +15,7 @@ import { spawn, spawnSync } from "child_process";
 import { closeSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
+import { cccHome } from "../state/ccc-home.mjs";
 import { ownerId as canonicalOwnerId } from "../context.mjs";
 import { commitLocalOutputStage, createLocalOutputStage, populateLocalOutputStage } from "../transfer-file.mjs";
 import { isSecretFileName, secretContentPattern } from "../policy/files.mjs";
@@ -25,7 +26,7 @@ import { inspectRecordedRuntime, processIsAlive } from "../adapters/recorded-run
 import { programFile } from "@ccc/device-lab/program-search.js";
 import { waitForExpectedRuntimeExitSync } from "@ccc/device-lab/device-lab/adapters/process/runtime-exit.js";
 
-export const DEFAULT_LAB_STATE_DIR = join(homedir(), ".ccc/labs");
+export const DEFAULT_LAB_STATE_DIR = join(cccHome(), "labs");
 export const PROVIDER_NAME = "container-qemu";
 export const LINUX_VM_BACKEND = "linux-vm";
 const DEFAULT_SSH_CONNECT_TIMEOUT_SEC = 5;
@@ -115,6 +116,8 @@ function readLab(ctx, labId) {
     const file = metadataPath(ctx, labId);
     if (!existsSync(file)) return { ok: false, error: "lab-not-found", labId };
     const lab = readJson(file);
+    // It ended by itself, or with its container: the record could not follow.
+    const ended = lab.runtimeState === "running" && inspectQemuRuntime(lab.runtime).status === "exited";
     const paths = ownerLabPaths(ctx, labId);
     const guest = normalizeStoredGuest(ctx, lab.guest, paths);
     const diskImage = join(paths.labDir, "disks", "root.qcow2");
@@ -123,6 +126,7 @@ function readLab(ctx, labId) {
         ok: true,
         lab: {
             ...lab,
+            ...(ended ? { runtimeState: "stopped", runtime: null } : {}),
             id: labId,
             ownerId: ctx.owner,
             guest,
@@ -726,14 +730,15 @@ function qemuLifecycleApplication(options = {}) {
         diskExists: (file) => existsSync(file),
         imageDiskTargetApplication: () => qemuImageDiskTargetApplication(options),
         providerStatus: () => labProviderStatus(options),
-        launch: (input, ctx, status) => {
+        launch: (input, ctx, status, spawned) => {
             const args = nativeQemuArgs(input);
             if (input.dryRun) return { ok: true, presentation: {}, preview: { command: status.qemu || "qemu-system-x86_64", args: publicQemuArgs(args) } };
             const runner = options.commandRunner || defaultCommandRunner;
-            const result = runner(status.qemu, args, { cwd: input.labDirectory, env: ctx.env });
+            const runtime = (child) => ({ pid: child.pid || null, processIdentity: child.processIdentity || null, command: status.qemu, args });
+            const result = runner(status.qemu, args, { cwd: input.labDirectory, env: ctx.env, spawned: (child) => spawned?.(runtime(child)) });
             const presentation = publicExecution(result);
             if (!result?.ok) return { ok: false, presentation };
-            return { ok: true, runtime: { pid: result.pid || null, processIdentity: result.processIdentity || null, command: status.qemu, args }, presentation };
+            return { ok: true, runtime: runtime(result), presentation };
         },
         clock: () => nowIso(options),
         runtimeId: () => randomUUID(),
@@ -860,6 +865,11 @@ function defaultCommandRunner(command, args, runOptions) {
     }
     rememberOwnChild(child, processIdentity);
     child.unref();
+    try { runOptions.spawned?.({ pid: child.pid, processIdentity }); }
+    catch (error) {
+        try { process.kill(-child.pid, "SIGKILL"); } catch { /* process already exited */ }
+        throw error;
+    }
     if (waitForExpectedRuntimeExitSync(processIdentity, QEMU_REFUSAL_MS) === "ended") {
         return { ok: false, error: "runtime-process-ended", stderr: said(), command, args };
     }

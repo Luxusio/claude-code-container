@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { nativePlaces } from "../repository/adapters/places.js";
 import { objections } from "../repository/domain/removal.js";
-import { outsideUsers, runningContainers } from "../repository/adapters/users.js";
+import { getContainerName } from "../docker.js";
+import { outsideUsers, runningContainers, stoppedContainers } from "../repository/adapters/users.js";
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
 import { systemFolders } from "./helpers/programs.js";
 import { client } from "./helpers/repository-client.js";
-import { at, git, id, refusal, repository, served, useRepositoryHome } from "./helpers/repository-home.js";
+import { address, at, git, id, refusal, repository, served, useRepositoryHome } from "./helpers/repository-home.js";
 
 // What CCC notes about repositories and copies, once the disk or another program says something else.
 
@@ -121,6 +122,13 @@ it.skipIf(process.platform === "win32").each([
     expect(await runningContainers(async () => { throw new Error("The look timed out."); })).toEqual(names);
 });
 
+it.skipIf(process.platform === "win32")("finds the stopped containers of a folder for every profile, and of no other one", async () => {
+    const own = getContainerName(at("work"));
+    writeFileSync(at("bin","docker"),`#!/bin/sh\ncase "$*" in *status=exited*) printf '%s\\n' ${own}--p--b ${own} ${own}x other;; esac\n`,{mode:0o755});
+    vi.stubEnv("PATH",at("bin") + ":/bin:/usr/bin");
+    expect(await stoppedContainers([at("work"),at("empty")],async () => { throw new Error("The look timed out."); })).toEqual(new Map([[at("work"),[own,own + "--p--b"]]]));
+});
+
 it("does not name sessions that nobody saw when the container engine does not answer", async () => {
     const find = async (): Promise<never> => { throw new Error("The look timed out."); };
     writeFileSync(at("bin","docker"),"#!/bin/sh\necho 'context deadline exceeded' >&2; exit 1\n",{mode:0o755});
@@ -135,4 +143,37 @@ it.each([null,{items:[]}])("names the plugin whose search answers with %j", asyn
     const feature = createRepositoryFeature({projects:{},sessions:{},events:{},operations:{},services:{contributions:{list:() => [provider]}}} as never);
     const search = Object.entries(feature.actions!).find(([name]) => /search/i.test(name))![1];
     await expect(search.run({provider:"p",query:""} as never)).rejects.toMatchObject({code:"provider-failed",message:expect.stringContaining("plug")});
+});
+
+it("follows a repository to its new address, and only if the same one is there", async () => {
+    const {url,bare} = served("one"), {projects,repositories} = client();
+    git(at(),"init","--quiet",at("second"));
+    git(at("second"),"commit","--quiet","--allow-empty","-m","another first one");
+    const other = {url:address(at("second"))};
+    mkdirSync(at("p"));
+    const project = projects.open(at("p")).project.id, {repository:own,checkout} = await repositories.add({requestId:id(),project,url});
+    const folder = projects.resolve(project,checkout).cwd, branches = git(folder,"for-each-ref"), to = at("moved.git"), moved = address(to);
+    const now = async () => (await repositories.overview(project)).repositories.find(r => r.id === own)!.url;
+    const fork = (branch: string) => repositories.prepare({requestId:id(),project,repositories:[{repository:own,mode:"fork",branch}]});
+    renameSync(bare,to);
+    expect((await refusal(fork("a"))).code).toBe("remote-unreachable");
+    expect((await refusal(repositories.readdress(project,own,url))).code).toBe("remote-unreachable");
+    expect((await refusal(repositories.readdress(project,own,other.url))).code).toBe("address-other");
+    expect([await now(),git(folder,"for-each-ref"),git(folder,"remote","get-url","origin")]).toEqual([url,branches,url]);
+    git(folder,"config","remote.origin.pushurl",url);
+    await repositories.readdress(project,own,moved);
+    await repositories.readdress(project,own,moved);
+    expect([await now(),git(folder,"remote","get-url","origin"),git(folder,"remote","get-url","--push","origin")]).toEqual([moved,moved,moved]);
+    expect((await fork("a")).checkouts[0].branch).toBe("a");
+    // The new address leads to the same original. What is at the former one now is another repository.
+    expect((await repositories.add({requestId:id(),project,url:moved})).repository).toBe(own);
+    git(at(),"clone","--quiet","--bare",at("second"),bare);
+    const newer = await repositories.add({requestId:id(),project,url});
+    expect(newer.repository).not.toBe(own);
+    expect((await repositories.add({requestId:id(),project,url})).repository).toBe(newer.repository);
+    expect(await now()).toBe(moved);
+    await repositories.add({requestId:id(),project,url:other.url});
+    expect((await refusal(repositories.readdress(project,own,other.url))).code).toBe("address-taken");
+    const mine = projects.open(repository("mine")).project.id, [{id:kept}] = repositories.list(mine);
+    expect((await refusal(repositories.readdress(mine,kept,moved))).code).toBe("not-ours");
 });

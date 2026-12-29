@@ -1,3 +1,5 @@
+import { CccError } from "../../failure/domain/index.js";
+
 export const IDENTITY_CONTRACT_VERSION = "1";
 
 export interface ContainerIdentity {
@@ -22,13 +24,13 @@ export function normalizeImageId(imageId: string): string {
 
 export function validateIdentityId(value: number | undefined, name: string): asserts value is number {
     if (!Number.isSafeInteger(value) || value! <= 0 || value! >= 4294967295) {
-        throw new Error(`Invalid host ${name}: ${value}. Run CCC as a non-root user with a valid UID and GID.`);
+        throw new CccError("unsupported", `Invalid host ${name}: ${value}. Run CCC as a non-root user with a valid UID and GID.`);
     }
 }
 
 export function resolveIdentity(runtime: IdentityRuntime, platform: string, uid: number | undefined, gid: number | undefined): ContainerIdentity {
     if (runtime.runtime === "docker" && (runtime.rootless || runtime.flavor === "docker-rootless")) {
-        throw new Error("Rootless Docker identity mapping is unsupported. Use rootful Docker or rootless Podman to preserve project ownership.");
+        throw new CccError("unsupported", "Rootless Docker identity mapping is unsupported. Use rootful Docker or rootless Podman to preserve project ownership.");
     }
     if (runtime.runtime === "podman" && (runtime.rootless || runtime.flavor === "podman-machine")) {
         return { uid: 1000, gid: 1000, mapping: "podman-keep-id", contractVersion: IDENTITY_CONTRACT_VERSION };

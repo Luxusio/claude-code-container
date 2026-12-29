@@ -1,5 +1,6 @@
 /* 홈 as tiles. The ground is grey and every tile a white piece on it, so nothing needs a line around it. Color is only in the icons. */
 body>main:has([data-page=home]:not([hidden]) .tiles){background:var(--wall)}
+@media(max-width:830px){body:has(>main [data-page=home]:not([hidden]) .tiles)>footer{background:var(--wall)}}
 .tiles{box-sizing:border-box;min-height:100%;max-width:1176px;margin:0 auto;padding:12px 24px 40px;font-size:14.5px}
 .panel-body:has(>.tiles){container-type:inline-size}
 .tiles :is(.tile-body,.tiles-talk) .panel-body{height:auto;overflow:visible}
@@ -21,8 +22,8 @@ body>main:has([data-page=home]:not([hidden]) .tiles){background:var(--wall)}
 .tile .ui-button:not(.main,[aria-disabled=true]):hover{background:var(--active)}
 .tile .ui-button:focus-visible{outline-offset:2px}.tile .ui-button.icon{width:30px;padding:0}.tile header .ui-button{margin-block:-3px;background:none;color:var(--muted)}.tile header .ui-button:hover{background:var(--tile-fill)}.tile header .ui-button:last-of-type{margin-right:-8px}
 .tile .ui-quiet{color:var(--muted);font-size:12.5px}.tile p.ui-quiet{margin:4px 0;font-size:13.5px}
-/* What a list can do is there when somebody turns to the tile. A finger cannot point, so there it always is. */
-@media(hover:hover){.tile header .ui-button{opacity:0}.tile:is(:hover,:focus-within) header .ui-button{opacity:1}}
+/* What a list can do is there when somebody turns to the tile. A finger cannot point, so there it always is, as in a tile with nothing in it yet. */
+@media(hover:hover){.tile header .ui-button{opacity:0}.tile:is(:hover,:focus-within,:has(p.ui-quiet:only-child)) header .ui-button{opacity:1}}
 .tile-body :is(p.ui-quiet,.ui-empty):only-child{display:grid;place-items:center;align-content:center;min-height:100px;margin:0;padding:0;text-align:center}
 /* One line of a list. Only a thin line parts it from the next one. */
 .tile[data-part] :is(.ui-row,.home-job){position:relative;min-height:62px;column-gap:12px}.tile .ui-row+.ui-row:before,.tile .home-job+.home-job:before{content:"";position:absolute;inset:0 0 auto;height:1px;background:var(--tile-line)}
@@ -36,6 +37,9 @@ body>main:has([data-page=home]:not([hidden]) .tiles){background:var(--wall)}
 .tile .board .ui-details{margin-top:6px;border-top:1px solid var(--tile-line)}
 .tile .board :is(.board-group:not(:first-child),div:not([hidden])+div>.board-group)+.ui-row:before{content:"";position:absolute;inset:0 0 auto;height:1px;background:var(--tile-line)}
 .tile .inbox-list{display:grid;gap:12px;padding:0;overflow:visible}.tile .inbox-card{gap:8px;padding:0;border:0;border-radius:0;background:none}.tile .inbox-card+.inbox-card{padding-top:12px;border-top:1px solid var(--tile-line)}
+/* The answers are in view without scrolling, however long the text is. */
+.tile .ui-actions>.ui-button.quiet:first-child{margin-left:0}.tile .inbox-text{line-height:1.45}.tile .inbox-text+.inbox-text{margin:0}.tile .inbox-card:has(>.inbox-text+.inbox-text){gap:5px}
+.tile:not([data-size=large]) .inbox-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .tile .board .inbox-list:not(:empty){padding-bottom:12px}
 .tile .inbox-card>header h3{font-size:14.5px;font-weight:550}.tile .notice-head{min-height:0}.tile .notice-head h3{flex:none}
 .tile :is(textarea,input:not([type=checkbox])).ui-input{padding:10px 14px;border:0;border-radius:var(--radius-dialog);background:var(--tile-fill)}
@@ -58,7 +62,7 @@ body>main:has([data-page=home]:not([hidden]) .tiles){background:var(--wall)}
 .tile[data-size=small][data-said] .tile-open{display:block;position:absolute;inset:0;z-index:2;border-radius:inherit}.tile[data-size=small][data-said] .tile-open:hover{background:none}
 .tile[data-open]>.tile-close{display:inline-flex;position:absolute;right:12px;top:15px;z-index:2;background:none}.tile[data-open] header{padding-right:30px}
 /* The place to write to the main agent, always on top. Turned to, the conversation takes the page. */
-.tiles .assistant[data-aside]{padding:0;text-align:left}.tiles .assistant[data-aside]>:not(.talk-write){display:none}
+.tiles .assistant[data-aside]{padding:0;text-align:left}.tiles .assistant[data-aside]>:not(.talk-write,.ui-problem){display:none}
 .tiles .assistant .talk-write{min-height:50px;box-sizing:border-box;padding:6px 8px 6px 12px;border:0;border-radius:25px;background:var(--tile);box-shadow:var(--tile-shadow)}.tiles .talk-write:focus-within{box-shadow:0 0 0 2px var(--focus)}
 .tiles .talk-write .talk-send{width:34px;height:34px}
 .tiles[data-talking]{display:flex;flex-direction:column;max-width:860px;height:100%;padding-bottom:20px}.tiles[data-talking]>.tiles-talk{flex:1;min-height:0}

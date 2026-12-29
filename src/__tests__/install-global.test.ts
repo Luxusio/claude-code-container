@@ -879,7 +879,8 @@ function sudoSourceBuildFixture(options: {
         function owners(){return JSON.parse(fs.readFileSync(statePath,'utf8'));}
         export function lstatSync(path,...options){
             const stat=fs.lstatSync(path,...options);
-            return Object.assign(stat,owners()[resolve(path)]||{uid:501,gid:20});
+            const {uid,gid}=owners()[resolve(path)]||{uid:501,gid:20},kind=typeof stat.uid==='bigint'?BigInt:Number;
+            return Object.assign(stat,{uid:kind(uid),gid:kind(gid)});
         }
         let repairCount=0;
         export function lchownSync(path,uid,gid){
@@ -934,6 +935,32 @@ function sudoSourceBuildFixture(options: {
     };
     return { ...f, ...runRecovery(), runRecovery };
 }
+
+describe.skipIf(process.platform === "win32")("installation without the right to write", () => {
+    it.each([
+        [["--skip-image"], "npm run install:global -- --skip-image"], [[], "npm run install:global"], [["--uninstall"], "npm run uninstall:global"],
+    ])("names the folder and a command that also works where sudo has another PATH: %j", (args, expected) => {
+        const f = fixture(), denied = join(f.root, "denied.mjs");
+        // Root may write everywhere, so the refusal of the system is played.
+        writeFileSync(denied, `import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module";
+            const owned = ${JSON.stringify(f.installDir)};
+            for (const name of ["accessSync", "mkdirSync", "openSync", "writeFileSync", "linkSync"]) { const native = fs[name];
+                fs[name] = (path, ...more) => { if ([path, more[0]].some(p => String(p).startsWith(owned))) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); return native(path, ...more); }; }
+            syncBuiltinESMExports();`);
+        writeFileSync(join(f.installDir, "ccc"), "earlier");
+        const refused = f.run(args, {}, ["--import", pathToFileURL(denied).href]);
+        expect(refused.status).toBe(1);
+        expect(refused.stderr).toContain(f.installDir);
+        expect(readFileSync(join(f.installDir, "ccc"), "utf8")).toBe("earlier");
+        expect(f.calls()).toBe("");
+        const commands = join(f.root, "commands");
+        writeFileSync(join(commands, "sudo"), '#!/bin/sh\nPATH=/usr/bin:/bin\nexec "$@"\n', { mode: 0o755 });
+        const typed = refused.stderr.split("\n").find(line => line.startsWith("  sudo "))!;
+        const run = spawnSync("/bin/sh", ["-c", typed], { encoding: "utf8", env: { PATH: `${commands}:/usr/bin:/bin`, FIXTURE_LOG: join(f.root, "calls") } });
+        expect(run.status, run.stderr).toBe(0);
+        expect(f.calls()).toBe(`${expected}\n`);
+    });
+});
 
 describe.skipIf(process.platform === "win32")("sudo source build ownership", () => {
     it.each([
@@ -1363,16 +1390,17 @@ describe("native Windows installer materialization and presentation", () => {
         const launcher = join(f.installDirectory, "ccc.cmd");
         expect(readFileSync(launcher, "utf8")).toBe(windowsCommand);
         expect(f.calls[0]).toEqual({ command: "npm run build", args: [], options: { cwd: f.root, stdio: "inherit" } });
-        expect(f.calls).toHaveLength(3);
-        expect(f.calls[1]).toEqual({
+        expect(f.calls).toHaveLength(4);
+        expect(f.calls[1].args.at(-1)).toContain("Get-CimInstance Win32_Process");
+        expect(f.calls[2]).toEqual({
             command: f.powershell,
             // As it is saved, and as Base64, because the code page of the system has no place for most letters.
             args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", expect.stringMatching(/'DoNotExpandEnvironmentNames'.*ToBase64String/)],
             options: { encoding: "utf8", windowsHide: true },
         });
-        expect(f.calls[2].command).toBe(f.powershell);
-        expect(f.calls[2].args).toEqual(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", expect.stringContaining("$K.SetValue('Path', $env:__CCC_NEW_PATH, $T)")]);
-        expect(f.calls[2].options).toMatchObject({ encoding: "utf8", windowsHide: true, env: { __CCC_NEW_PATH: `%USERPROFILE%\\도구;C:\\Tools;${f.installDirectory}` } });
+        expect(f.calls[3].command).toBe(f.powershell);
+        expect(f.calls[3].args).toEqual(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", expect.stringContaining("$K.SetValue('Path', $env:__CCC_NEW_PATH, $T)")]);
+        expect(f.calls[3].options).toMatchObject({ encoding: "utf8", windowsHide: true, env: { __CCC_NEW_PATH: `%USERPROFILE%\\도구;C:\\Tools;${f.installDirectory}` } });
         expect(f.result.stdout).toContain(`Installed: ${launcher}`);
         expect(f.result.stdout).toContain("Added to User PATH. Open a new terminal to pick it up.");
         expect(f.result.stdout).toContain("CLI installed.");
@@ -1383,7 +1411,7 @@ describe("native Windows installer materialization and presentation", () => {
         const f = nativeWindowsInstallerFixture(failure);
         expect(f.result.status, f.result.stderr).toBe(0);
         expect(readFileSync(join(f.installDirectory, "ccc.cmd"), "utf8")).toBe(windowsCommand);
-        expect(f.calls).toHaveLength(failure === "read" ? 2 : 3);
+        expect(f.calls).toHaveLength(failure === "read" ? 3 : 4);
         expect(f.result.stdout).toContain(`PATH update skipped (${failure === "read" ? "READ_ERROR" : "WRITE_ERROR"}): User PATH ${failure} denied`);
         expect(f.result.stdout).toContain("Add it manually in PowerShell:");
         expect(f.result.stdout).toContain(`[Environment]::SetEnvironmentVariable("Path", ([Environment]::GetEnvironmentVariable("Path","User") + ";${f.installDirectory}"), "User")`);
@@ -1428,6 +1456,7 @@ function distributionCommandFixture() {
     const script = join(payload, "scripts/build-distribution-image.mjs");
     writeFileSync(script, readFileSync(resolve("scripts/build-distribution-image.mjs"), "utf8"));
     writeFileSync(join(payload, "Dockerfile.distribution"), readFileSync(resolve("Dockerfile.distribution"), "utf8"));
+    writeFileSync(join(payload, "package.json"), '{"version":"3.2.1"}');
     const capture = join(f.root, "runtime-capture.json");
     const module = `import {writeFileSync} from 'node:fs'; export function spawnSync(runtime,args,options){
         writeFileSync(process.env.FIXTURE_CAPTURE,JSON.stringify({runtime,args,options}));
@@ -1453,10 +1482,10 @@ function distributionCommandFixture() {
 }
 
 describe("explicit distribution image recovery command", () => {
-    it.each(["docker", "podman"])("uses actual payload URL and separate %s argv without caller cwd", runtime => {
+    it.each(["docker", "podman"])("uses actual payload URL, the version of the payload and separate %s argv without caller cwd", runtime => {
         const f = distributionCommandFixture(); const result = f.run(["--runtime", runtime]);
         expect(result.status, result.stderr).toBe(0);
-        expect(result.capture).toEqual({ runtime, args: ["build", "-t", "ccc", "-f", join(f.payload, "Dockerfile.distribution"), f.payload], options: { cwd: f.payload, stdio: "inherit", shell: false, timeout: 1200000 } });
+        expect(result.capture).toEqual({ runtime, args: ["build", "-t", "ccc", "--label", "cli.version=3.2.1", "-f", join(f.payload, "Dockerfile.distribution"), f.payload], options: { cwd: f.payload, stdio: "inherit", shell: false, timeout: 1200000 } });
         expect(result.stdout).toContain("CCC distribution image built (tag: ccc).");
     });
     it.each([[], ["--runtime"], ["--runtime", "other"], ["--runtime", "docker", "--label", "extra"]].map(args => ({ args })))("rejects invalid required runtime arguments before effects: $args", ({ args }) => {

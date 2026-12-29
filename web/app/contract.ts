@@ -14,6 +14,8 @@ export interface Scope {
     run?: string;
     /** Only for the tasks: the one that is meant. */
     task?: string;
+    /** Only for Git: the local branch that the user wants to merge into the one of this folder. */
+    merge?: string;
     /** Only for `install`: the tool whose command is missing. */
     tool?: string;
     /** Only for the automations: starts with a new rule. */
@@ -30,23 +32,33 @@ interface Answered {
     uncertain?: boolean;
     /** The request that failed. */
     action?: string;
+    /** What it was for. What helps leads there, and not to what another page shows. */
+    about?: Scope;
     /** The message as the server wrote it. */
     original?: string;
 }
-/** A request that was refused or got no answer. `web/app/errors.ts` turns it into words. */
+/** The project that a request is for, with the session, the folder and the profile if it names them. */
+export function aboutOf(params: object): Scope | undefined {
+    const {project,session,checkout,profile} = params as Record<string,unknown>;
+    return typeof project !== "string" ? undefined : {project,...(typeof session === "string" ? {session} : {}),...(typeof checkout === "string" ? {checkout} : {}),...(typeof profile === "string" ? {profile} : {})};
+}
+/** A request that was refused or got no answer. `web/app/errors.ts` turns it into words.
+ *  `message` is shown where the page has no text of its own for the code, unless the server wrote another `original`. */
 export class RequestError extends Error {
     readonly kind: Kind;
     readonly incident?: string;
     readonly uncertain: boolean;
     readonly action?: string;
+    readonly about?: Scope;
     readonly original: string;
     constructor(readonly code: string, message: string, readonly details?: unknown,
-        {kind = "state",incident,uncertain = false,action,original = ""}: Answered = {}) {
+        {kind = "state",incident,uncertain = false,action,about,original = message}: Answered = {}) {
         super(message);
         this.kind = kind;
         this.incident = incident;
         this.uncertain = uncertain;
         this.action = action;
+        this.about = about;
         this.original = original;
     }
 }
@@ -95,7 +107,7 @@ export interface App {
     failed(error: unknown, actions?: {again?(): unknown; check?(): unknown; about?: string; why?: string; scope?: Scope}): void;
     say(text: string, kind?: "info" | "error"): void;
     /** False also if the question cannot be shown. The page says why. Never rejects. `signal` closes an open question, which then counts as declined. */
-    confirm(question: {title: string; text: string; action: string; danger?: boolean; signal?: AbortSignal}): Promise<boolean>;
+    confirm(question: {title: string; text: string; action: string; /** The other answer, where “취소” could be taken for the action. */ keep?: string; danger?: boolean; sudden?: boolean; signal?: AbortSignal}): Promise<boolean>;
 }
 export interface Panel {
     /** While hidden a panel must not draw, poll or keep a request open. */

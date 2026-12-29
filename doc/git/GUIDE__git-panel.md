@@ -30,7 +30,7 @@ the browser as `ccc-git-level`). A new user begins with the simple one.
 | --- | --- | --- |
 | Shows | The history first. Its first line opens the changes that are not saved yet, a commit opens its review | Also branches, staging, remotes, stashes, search, recovery |
 | Words | No word of Git beside the history, except the button "Git 전체 보기" and the names of branches | Those of Git |
-| "변경 저장" | Stages every listed file and commits. Never pushes | Commit of what is staged |
+| "변경 저장" | Stages every listed file and commits, except submodules that only wait for `git submodule update` (`behind`). Never pushes | Commit of what is staged |
 | "되돌리기" of a file | Puts it into a stash, so that "되돌린 변경 다시 가져오기" brings it back | Stash, chosen by the user |
 | Conflict, unfinished operation | One sentence and the way to all of Git | Solved here |
 
@@ -173,6 +173,14 @@ A deleted branch comes back at its commit, but without its settings, such as the
   is the one of the panel is what Git itself answers to `git commit`, kept apart from the output of hooks. The content
   proves nothing, because everybody who commits the same index gets the same. If Git fails and HEAD has moved, the answer
   is `unconfirmed`. No message of a reflog is read for this.
+- A submodule whose folder is at an older commit than the recorded one is `behind`, as after a Pull of somebody's update. Staging
+  everything leaves it out, because that would undo the update. Its own button still stages it. A folder with a commit of its
+  own, or one that was set back from the recorded commit on purpose, is not `behind`.
+- A disk or setting without executable bits or links does not tell what a file is, so a resolved conflict keeps what one side has.
+- Push goes to `branch.<name>.pushRemote` or `remote.pushDefault` if that names a remote (`pushRemote`). Pull stays with the followed one.
+  An automation sends to `origin`, where the merge request is made, or without one to the followed or only remote.
+- Fetch ends after 2 minutes without a word of Git, Push after 15. Neither has a limit while data flows. The question to the
+  remote before a push waits 5 minutes, because it can lead to a sign-in in the browser. Without a person it waits one.
 - `truncated` says that the list of changes ends at a limit (`src/git/domain/limits.ts`). `unlisted` counts changes whose name is not
   UTF-8. They stop no simple save, whose message names them. An untracked repository inside the folder is no change.
 - The commit sheet reads the staged files from the index, not from the limited list. Each has an ID of its content. A
@@ -292,12 +300,11 @@ connects follow the same rule, because Git on this computer would send the user'
 - Reading and changing use a copy of the settings from the moment of the check, so a command that is added later has no effect.
   A change gets a private folder of its own in `~/.ccc/server/git-changes` (`frozen.ts`), which Git takes for the shared Git
   directory: the allowed settings and the allowed content of the hooks are in there, everything else leads to the real
-  directory. `core.worktree` is left out, so Git writes in the folder that the panel shows. Hooks and the
-  files next to them run from a copy in which they find each other, with the project around them as links (`hook-tree.ts`), and
-  they get the variables that Git itself gives. What a hook writes into a file reaches the real one at once.
-  A file that it makes, or puts in the place of another one, on the way up from its own folder is put into the real folder once Git has
-  ended, if nobody else has changed that one: it can be missing in the commit, and the answer names it. Except on Windows the hook
-  finds a `git` of CCC first (`hook-git.ts`), which starts the usual one in the real folder. Filters,
+  directory. `core.worktree` is left out, so Git writes in the folder that the panel shows. A hook runs at its real place, among the real
+  files and with the variables that Git itself gives (`hook-start.ts`). CCC never moves or deletes a file for it. The text of a shell
+  script comes from the private folder, with the real path as `$0`. Any other hook, and every file next to a hook, is the real one and is
+  compared with the allowed content right before the start. If one has changed or is new, a hook that can stop Git stops it, and the next
+  try asks about the new content. One that runs after Git has changed something is left out, and the answer names it. Filters,
   merge drivers, credential helpers and signature programs get no variables that lead to the private folders, so they can work in
   another repository. Only Git LFS keeps them, because it reads settings that name programs. Edits inside of submodules are not looked for, because Git would start itself
   there with other settings. Automatic cleanup of Git does not start after a change of the panel. The next start of CCC removes the folders of

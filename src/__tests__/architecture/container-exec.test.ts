@@ -1,16 +1,18 @@
 import {describe, expect, it, vi} from "vitest";
 import {createContainerExec, containerExecReplacementBlockReason} from "../../container/application/container-exec.js";
 import type {ContainerExecPorts} from "../../container/ports/container-exec.js";
+import {replacementQuestion} from "../../container/domain/container-replacement.js";
 import type {RuntimeBindGuard} from "../../runtime/ports/runtime-bind-authority.js";
 import {createDefaultToolCatalog} from "../../tooling/domain/tool-registry.js";
 import {createContainerExistingLifecycle} from "../../container/application/container-existing-lifecycle.js";
-import {createNativeContainerExecPorts} from "../../container/composition/container-exec.js";
+import {createNativeContainerExecPorts, tellingWait} from "../../container/composition/container-exec.js";
 import {assertBindMountSourceIdentity, captureBindMountSourceIdentity} from "../../container/adapters/container-mount-observations.js";
 import {inspectSessionContainerOwnership} from "../../docker.js";
 import * as nativeRuntime from "../../container-runtime.js";
+import {formatContainerStartupError} from "../../container-restart-guidance.js";
 import {getProjectId} from "../../utils.js";
 import {locksDir} from "../../home-layout.js";
-import {getSessionsHoldingContainer} from "../../session.js";
+import {getActiveSessionsForContainer, getSessionsHoldingContainer} from "../../session.js";
 import {encodeSessionClaim} from "../../session/domain/session-claims.js";
 import {createNativeSessionClaimObservationStore} from "../../session/adapters/session-claim-observation.js";
 import {captureNativeSessionOwnership} from "../../session/adapters/session-ownership.js";
@@ -48,34 +50,34 @@ function fixture(options: {running?: boolean; replace?: boolean} = {}) {
         async familyLock<T>(_id: string, operation: () => Promise<T> | T): Promise<T> { return operation(); },
         acquireOwnership: async () => ({lockFile: "/owned/session.lock", existingId: options.running ? "final-id" : null}),
         inspectSessionContainer: () => ({known: true, containerId: options.running ? "final-id" : null}),
-        verifyStoppedSessionContainerForReplacement: vi.fn(() => false),
+        verifySessionContainerForReplacement: vi.fn(() => false),
         ensureClipboard: async () => null, validateClipboard: async selection => selection,
         clipboardPortFile: () => "/owned/clipboard.port", clipboardConnection: () => ({}),
-        worktreeMounts: () => [], containerName: () => "ccc-repo",
+        assertReadable: vi.fn(), worktreeMounts: () => [], containerName: () => "ccc-repo",
         containerStatus: () => ({exists: true, running: Boolean(options.running), containerId: options.running ? "final-id" : "setup-id", imageId: "image-id"}),
-        sessionClaims: () => ["session.lock"], lockName: () => "session.lock", prepareDeviceBroker: async () => undefined,
+        sessionClaims: () => ["session.lock"], holdingClaims: () => ["session.lock"], lockName: () => "session.lock", askReplacement: vi.fn(async () => undefined), startCommand: (path, profile) => `a POSIX shell: ccc in ${path} with ${profile}`, prepareDeviceBroker: async () => undefined,
         async lifecycleLock<T>(_prefix: string, operation: () => Promise<T> | T): Promise<T> { return operation(); },
         async setupLock<T>(_prefix: string, operation: () => Promise<T> | T): Promise<T> { return operation(); },
         async stateLock<T>(operation: (guard: RuntimeBindGuard) => Promise<T> | T): Promise<T> { return operation(stateGuard); },
-        prepareContainer: () => ({start: (...args) => ports.startContainer(...args), initialize: vi.fn()}),
+        prepareContainer: () => ({start: (...args) => ports.startContainer(...args), initialize: vi.fn(), tryNewOne: vi.fn()}),
         startContainer: (_path, _ensure, {onReady, onStarted, onBeforeMutation}) => {
             const id = options.replace && first ? "setup-id" : "final-id"; first = false;
             if (!options.running) { onBeforeMutation?.(); onStarted(id); } onReady(id, {startedByInvocation: !options.running}); return "ccc-repo";
         },
-        beginSessionStartupInHeldLifecycleLock: vi.fn(), recordSessionOwnStartInHeldLifecycleLock: vi.fn(),
+        beginSessionStartupInHeldLifecycleLock: vi.fn(), withdrawSessionStartupInHeldLifecycleLock: vi.fn(), recordSessionOwnStartInHeldLifecycleLock: vi.fn(),
         publishSessionReadyInHeldLifecycleLock: vi.fn(), setCleanupEnabled: vi.fn(),
         confirmOwnership: vi.fn(async () => { events.push("confirm"); }),
         configLock<T>(operation: () => T): T { return operation(); },
-        containerSetup: vi.fn(() => ({state: options.running ? "complete" as const : "begun" as const, begin: vi.fn(), finish: vi.fn()})),
+        containerSetup: vi.fn(() => ({state: options.running ? "complete" as const : "begun" as const, begin: vi.fn(), finish: vi.fn(), postpone: vi.fn()})),
         restoreConfig: vi.fn(() => { events.push("restore"); }), ensureUv: vi.fn(), buildMcpConfig: vi.fn(async () => []), setupProxy: vi.fn(),
-        containerRunning: id => id !== "setup-id", installTools: vi.fn(), ensureClaude: vi.fn(), prepareCodexConfig: vi.fn(), assertCodexState: vi.fn(), ensureCodexHarness: vi.fn(),
+        containerRunning: id => id !== "setup-id", containerAnswers: () => true, installTools: vi.fn(), ensureClaude: vi.fn(), prepareCodexConfig: vi.fn(), assertCodexState: vi.fn(), ensureCodexHarness: vi.fn(),
         syncClipboard: vi.fn(), ensureSocketAccess: vi.fn(), isRestartRequired: () => false,
         attachClipboardImage: vi.fn(async (_path, args) => { events.push("attach"); return {args}; }),
         installProjectTools: vi.fn(() => true), startClipboardBridge: vi.fn(() => { events.push("bridge"); }),
         observeCommandEnvironment: vi.fn(() => ({forwarded, skippedKeys: [], containerMarker: ["container", "docker"] as const, hostLangPresent: true, hostTimezone: "Host/Zone", observedTimezone: "Observed/Zone"})),
         prepareCommand: vi.fn<ContainerExecPorts<symbol>["prepareCommand"]>(() => { events.push("prepare"); return handle; }),
         prepareCodexCommand: vi.fn<ContainerExecPorts<symbol>["prepareCodexCommand"]>(() => ({ok: true})),
-        launchCommand: vi.fn(async () => { events.push("launch"); return 0; }),
+        hasProgram: vi.fn(() => true), launchCommand: vi.fn(async () => { events.push("launch"); return 0; }),
         disposeCommand: vi.fn(() => { events.push("dispose"); }),
         reportConversationFiles: vi.fn(), setupFailure: cause => new Error("Container setup failed", {cause}),
         setupToolFailure: cause => new Error("Failed to install tools", {cause}),
@@ -96,6 +98,50 @@ async function settled<T>(promise: Promise<T>) {
     catch (error) { return {ok: false as const, error}; }
 }
 
+describe("a stopped container that has to be made anew", () => {
+    function outdated() {
+        const f = fixture(), start = f.ports.startContainer, removed = vi.fn(), held = new Set<string>();
+        for (const lock of ["setupLock", "stateLock", "lifecycleLock"] as const) {
+            const take = f.ports[lock] as (...args: unknown[]) => Promise<unknown>;
+            Object.assign(f.ports, {[lock]: async (...args: unknown[]) => { held.add(lock); try { return await take(...args); } finally { held.delete(lock); } }});
+        }
+        f.ports.startContainer = (path, ensure, options) => {
+            options.replacementGuard(() => { options.assertReplacementApproved({containerId: "setup-id", running: false, reason: "image changed"}); removed(); });
+            return start(path, ensure, options);
+        };
+        const ask = vi.fn<ContainerExecPorts<symbol>["askReplacement"]>();
+        f.ports.askReplacement = async replacement => { expect([...held]).toEqual([]); return ask(replacement); };
+        return {...f, ask, removed};
+    }
+
+    it("asks once, without holding a lock, and goes on after a yes", async () => {
+        const f = outdated();
+        f.ask.mockResolvedValue(true);
+        await expect(f.exec("/repo", ["codex"])).resolves.toBe(0);
+        expect(f.ask).toHaveBeenCalledExactlyOnceWith({containerId: "setup-id", running: false, reason: "image changed"});
+        expect(f.removed).toHaveBeenCalledOnce();
+    });
+
+    it.each([[false, true, 1], [undefined, true, 1], [true, false, 0]] as const)("removes nothing and names the ways on: answer %s, interactive %s", async (answer, interactive, asked) => {
+        const f = outdated();
+        f.ask.mockResolvedValue(answer);
+        const result = await settled(f.exec("/repo", ["codex"], {interactive}, "work"));
+        expect(f.ask).toHaveBeenCalledTimes(asked);
+        expect(f.removed).not.toHaveBeenCalled();
+        expect(f.ports.launchCommand).not.toHaveBeenCalled();
+        expect(f.ports.cleanupSession).toHaveBeenCalled();
+        const said = formatContainerStartupError(result.ok ? undefined : result.error);
+        expect(said).toMatch(/othing was removed[^]*docker cp setup-id:[^]*answer y after this command in a POSIX shell: ccc in \/project\/repo with work/);
+        expect(said).not.toContain("docker start");
+    });
+});
+
+it("says before a replacement that what runs in the container ends, and keeps only the tools of the project", () => {
+    const replacement = {containerId: "0123456789abcdef", running: true, reason: "image changed"};
+    expect(replacementQuestion(replacement)).toMatch(/It is running\. What still runs in it ends\.[^]*the tools of mise\.toml/);
+    expect(replacementQuestion({...replacement, running: false})).not.toContain("It is running");
+});
+
 describe("setup of a container that runs already", () => {
     /** The records as versions of CCC wrote them, for a process that lives: this one. */
     const records = {
@@ -104,13 +150,14 @@ describe("setup of a container that runs already", () => {
         "this version": () => JSON.stringify({version: 3, pid: process.pid, startToken: processStartToken(process.pid), ownershipKind: "direct"}),
     };
     function joined(state: "unknown" | "begun", others: string[]) {
-        const f = fixture({running: true}), recreate = vi.fn(), setup = {state, begin: vi.fn(), finish: vi.fn()};
+        const f = fixture({running: true}), recreate = vi.fn(), setup = {state, begin: vi.fn(), finish: vi.fn(), postpone: vi.fn()};
         const directory = locksDir(), prefix = "repo-id";
         mkdirSync(directory, {recursive: true, mode: 0o700});
         const files = ["own", ...others.map((_, index) => `other${index}`)].map(name => join(directory, `${prefix}--${name}.lock`));
         files.forEach((file, index) => { writeFileSync(file, index ? others[index - 1] : records["this version"](), {mode: 0o600}); });
         f.ports.acquireOwnership = async () => ({lockFile: files[0], existingId: "final-id"});
-        f.ports.sessionClaims = getSessionsHoldingContainer;
+        f.ports.sessionClaims = getActiveSessionsForContainer;
+        f.ports.holdingClaims = getSessionsHoldingContainer;
         // On Windows a program answers which processes live.
         stoppedNative.spawnSync.mockReset().mockImplementation(processes.spawnSync);
         f.ports.lockName = basename;
@@ -142,7 +189,7 @@ describe("setup of a container that runs already", () => {
     });
 
     it("sets up a container that it started itself, although others wait for it", async () => {
-        const f = fixture(), setup = {state: "unknown" as const, begin: vi.fn(), finish: vi.fn()};
+        const f = fixture(), setup = {state: "unknown" as const, begin: vi.fn(), finish: vi.fn(), postpone: vi.fn()};
         f.ports.containerSetup = () => setup;
         f.ports.lockName = path => path === "/owned/session.lock" ? "session.lock" : path;
         f.ports.sessionClaims = () => ["session.lock", "waiting.lock"];
@@ -151,12 +198,45 @@ describe("setup of a container that runs already", () => {
         expect(setup.finish).toHaveBeenCalledOnce();
     });
 
+    it("records nothing when Ctrl+C ended an installation that looks like a success", async () => {
+        const f = fixture(), setup = {state: "begun" as const, begin: vi.fn(), finish: vi.fn(), postpone: vi.fn()}, ended = new Error("the signal ended this session");
+        f.ports.containerSetup = () => setup;
+        vi.mocked(f.ports.installProjectTools).mockImplementation(() => {
+            vi.mocked(f.ports.confirmOwnership).mockRejectedValue(ended);
+            return true;
+        });
+        expect((await settled(f.exec("/repo", ["codex"]))).ok).toBe(false);
+        expect(f.ports.installProjectTools).toHaveBeenCalledOnce();
+        expect(setup.finish).not.toHaveBeenCalled();
+    });
+
+    it.each([[137, false, 1], [137, true, 0], [1, false, 0]] as const)("says that the container is gone: exit code %s, answers %s", async (status, answers, said) => {
+        const f = fixture({running: true});
+        f.ports.containerAnswers = id => { f.events.push("asked"); return id === "final-id" && answers; };
+        vi.mocked(f.ports.launchCommand).mockImplementation(async () => { f.events.length = 0; return status; });
+        await expect(f.exec("/repo", ["codex"])).resolves.toBe(status);
+        expect(vi.mocked(f.ports.report).mock.calls.filter(([report]) => report.kind === "container-lost")).toHaveLength(said);
+        // The end of the last session stops the container itself.
+        expect(f.events).toEqual([...(status === 137 ? ["asked"] : []), "restore", "dispose", "cleanup"]);
+    });
+
+    it("ends quietly when the container was removed while the session was about to stop it", async () => {
+        const f = fixture({running: true});
+        f.ports.containerAnswers = () => false;
+        vi.mocked(f.ports.launchCommand).mockResolvedValue(137);
+        vi.mocked(f.ports.cleanupSession).mockImplementationOnce(() => { throw new Error("Container shutdown failed"); });
+        await expect(f.exec("/repo", ["codex"])).resolves.toBe(137);
+        expect(f.ports.cleanupSession).toHaveBeenCalledTimes(2);
+        expect(f.ports.report).toHaveBeenLastCalledWith({kind: "container-lost"});
+    });
+
     it("does not count an interrupted installation as done", async () => {
-        const f = fixture(), setup = {state: "begun" as const, begin: vi.fn(), finish: vi.fn()};
+        const f = fixture(), setup = {state: "begun" as const, begin: vi.fn(), finish: vi.fn(), postpone: vi.fn()};
         f.ports.containerSetup = () => setup;
         vi.mocked(f.ports.installProjectTools).mockReturnValue(false);
         await f.exec("/repo", ["codex"]);
         expect(setup.finish).not.toHaveBeenCalled();
+        expect(setup.postpone).toHaveBeenCalledExactlyOnceWith("final-id");
 
         const ports = createNativeContainerExecPorts({ensureDirectories: vi.fn(), ensureProjectTools: async () => {}, assetDirectory: "/fixture/dist", trustedCliPath: "/fixture/cli.js"});
         const answers = [{status: 0, signal: null}, {status: 130, signal: null}, {status: null, signal: "SIGINT"}, {status: null, signal: null, error: new Error("no engine")}];
@@ -240,7 +320,7 @@ describe("acquired session lifetime", () => {
         {name: "container preparation", wrapped: true, restores: 0, install: (f, failure) => { f.ports.prepareContainer = () => { throw failure; }; }},
         {name: "state admission", wrapped: true, restores: 0, install: (f, failure) => { f.ports.stateLock = async () => { throw failure; }; }},
         {name: "lifecycle admission", wrapped: true, restores: 0, install: (f, failure) => { f.ports.lifecycleLock = async () => { throw failure; }; }},
-        {name: "startup initialization", wrapped: true, restores: 0, install: (f, failure) => { f.ports.prepareContainer = () => ({start: f.ports.startContainer, initialize: () => { throw failure; }}); }},
+        {name: "startup initialization", wrapped: true, restores: 0, install: (f, failure) => { f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start: f.ports.startContainer, initialize: () => { throw failure; }}); }},
         {name: "asynchronous MCP setup", wrapped: true, restores: 1, install: (f, failure) => { vi.mocked(f.ports.buildMcpConfig).mockRejectedValue(failure); }},
         {name: "project tool setup", wrapped: true, restores: 1, install: (f, failure) => { vi.mocked(f.ports.installProjectTools).mockImplementation(() => { throw failure; }); }},
         {name: "Codex configuration", wrapped: true, restores: 1, install: (f, failure) => { vi.mocked(f.ports.prepareCodexConfig).mockImplementation(() => { throw failure; }); }},
@@ -297,7 +377,7 @@ describe("acquired session lifetime", () => {
             else {
                 let acknowledgements = 0;
                 if (checkpoint === "failure-ack") {
-                    f.ports.prepareContainer = () => ({start: f.ports.startContainer, initialize: () => { throw primary; }});
+                    f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start: f.ports.startContainer, initialize: () => { throw primary; }});
                     vi.mocked(f.ports.report).mockImplementation(report => { if (report.kind === "ownership-unconfirmed") throw new Error("report failed"); });
                 }
                 vi.mocked(f.ports.confirmOwnership).mockImplementation(async () => {
@@ -351,10 +431,10 @@ describe("acquired session lifetime", () => {
         f.ports.containerStatus = () => ({exists: true, running: false, containerId: oldId, imageId: "old-image"});
         f.ports.stateLock = async operation => { stateHeld = true; try { return await operation(f.stateGuard); } finally { stateHeld = false; } };
         f.ports.lifecycleLock = async (_prefix, operation) => { lifecycleHeld = true; try { return await operation(); } finally { lifecycleHeld = false; } };
-        f.ports.verifyStoppedSessionContainerForReplacement = vi.fn((path, profile, expectedId, guard) => {
+        f.ports.verifySessionContainerForReplacement = vi.fn((path, expectedId, guard, startedHere) => {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(true);
-            expect([path, profile, expectedId, guard]).toEqual(["/project/repo", undefined, oldId, f.stateGuard]);
-            if (outcome === "peer") f.ports.sessionClaims = () => ["session.lock", "other.lock"];
+            expect([path, expectedId, guard, startedHere]).toEqual(["/project/repo", oldId, f.stateGuard, false]);
+            if (outcome === "peer") f.ports.holdingClaims = () => ["session.lock", "other.lock"];
             if (outcome === "changed-id") f.ports.containerStatus = () => ({exists: true, running: false, containerId: nextId, imageId: "other-image"});
             return outcome !== "unverified";
         });
@@ -364,7 +444,7 @@ describe("acquired session lifetime", () => {
             throw new Error("controlled preflight ends here");
         };
         return expect(f.exec("/repo", ["codex"])).rejects.toMatchObject({cause: {message: "controlled preflight ends here"}}).then(() => {
-            expect(f.ports.verifyStoppedSessionContainerForReplacement).toHaveBeenCalledOnce();
+            expect(f.ports.verifySessionContainerForReplacement).toHaveBeenCalledOnce();
             expect(replacement).toHaveBeenCalledTimes(outcome === "verified" ? 1 : 0);
             expect(f.ports.beginSessionStartupInHeldLifecycleLock).not.toHaveBeenCalled();
             expect(f.ports.recordSessionOwnStartInHeldLifecycleLock).not.toHaveBeenCalled();
@@ -414,22 +494,16 @@ describe("acquired session lifetime", () => {
         const lifecycle = createContainerExistingLifecycle({
             listContainer: () => ({known: true, containerId: removed ? null : oldId}),
             identity: () => removed ? null : ({containerId: oldId, running: false}),
-            managedIdentity: () => { throw new Error("running authority must not be used for stopped replacement"); },
-            assertProjectSources: () => { assertBindMountSourceIdentity(root, sourceIdentity); },
-            assertDeviceSources: noEffect, assertFilesystemSources: noEffect,
-            inspectContract: (_id, reason) => { reason("container UID/GID does not match the host identity"); return false; },
-            verifyBeforeSetup: noEffect,
-            safeToDefer: (_id, reason) => { reason("container is not confirmed running for safe defer"); return false; },
-            isRunning: () => false, canExec: () => false,
-            deviceSourcesMatch: () => true, syncMcp: noEffect, fixSsh: noEffect, syncGit: noEffect,
-            start: () => { throw new Error("old image must never start"); }, stop: () => { throw new Error("stopped target needs no stop"); },
+            managedIdentity: () => removed ? null : ({containerId: oldId, running: false}),
+            assertSources: () => { assertBindMountSourceIdentity(root, sourceIdentity); },
+            fitness: () => ({kind: "anew", because: "user", reason: "it was made for another user ID"}),
+            synchronize: noEffect, report: noEffect, finish: noEffect,
+            start: () => { throw new Error("it must never start"); }, assertNewOneCanStart: noEffect, stop: () => { throw new Error("stopped target needs no stop"); },
             remove: id => { nativeRuntime.runtimeSpawnSync(["rm", id], {encoding: "utf8", timeout: 30000}); },
-            reportContractMismatch: noEffect, reportContractMatch: noEffect, reportRestart: noEffect,
-            reportRecreation: noEffect, reportDeferred: noEffect,
-            throwUnsafeDefer: reason => { throw new Error(reason); }, finish: noEffect,
+            refuseRunning: reason => { throw new Error(reason); }, refuseStopped: reason => { throw new Error(reason); }, leave: (_id, reason) => { throw new Error(reason); },
         });
         f.ports.startContainer = (...args) => {
-            expect(lifecycle.run({containerName: "ccc-repo", managedProjectPath: root, replacementGuard: args[2].replacementGuard})).toEqual({kind: "continue-to-create"});
+            expect(lifecycle.run({containerName: "ccc-repo", replacementGuard: args[2].replacementGuard, assertReplacementApproved: () => {}})).toEqual({kind: "continue-to-create"});
             args[2].onBeforeMutation?.(); args[2].onStarted(nextId); args[2].onReady(nextId, {startedByInvocation: true}); return "ccc-repo";
         };
         f.ports.containerRunning = () => true;
@@ -467,7 +541,7 @@ describe("acquired session lifetime", () => {
 
     it("reused startup failure never grants permission to stop the joined container", async () => {
         const f = fixture({running: true}), failure = new Error("join initialization failed");
-        f.ports.prepareContainer = () => ({start: f.ports.startContainer, initialize: () => { throw failure; }});
+        f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start: f.ports.startContainer, initialize: () => { throw failure; }});
         await expect(f.exec("/repo", ["codex"])).rejects.toMatchObject({cause: failure});
         expect(f.ports.publishSessionReadyInHeldLifecycleLock).toHaveBeenLastCalledWith("final-id", {startedByInvocation: false});
         expect(f.ports.recordSessionOwnStartInHeldLifecycleLock).not.toHaveBeenCalled();
@@ -523,6 +597,20 @@ describe("acquired session lifetime", () => {
         if (rejects) expect(f.ports.report).toHaveBeenCalledWith({kind: "ownership-unconfirmed"});
     });
 
+    it.each([false, true])("takes the intent to start back when nothing was started, but never after a start (started=%s)", async started => {
+        const f = fixture();
+        f.ports.startContainer = (_path, _directories, start) => {
+            start.onNothingStarted?.();
+            start.onBeforeMutation?.();
+            if (started) start.onStarted("partial-start-id");
+            start.onNothingStarted?.(); start.onNothingStarted?.();
+            throw new Error("the engine refused the start");
+        };
+        expect(await settled(f.exec("/repo", ["codex"]))).toMatchObject({ ok: false });
+        expect(f.ports.withdrawSessionStartupInHeldLifecycleLock).toHaveBeenCalledTimes(started ? 0 : 1);
+        expect(f.ports.cleanupSession).toHaveBeenCalledOnce();
+    });
+
     it.each([undefined, "primitive failure", 17, {reason: "opaque failure"}])("preserves sole thrown value %j in startup and command including undefined", async failure => {
         for (const checkpoint of ["startup", "command"]) {
             const f = fixture();
@@ -542,7 +630,6 @@ describe("acquired session lifetime", () => {
         const f = fixture();
         vi.mocked(f.ports.observeCommandEnvironment).mockImplementation(() => { throw primary; });
         vi.mocked(f.ports.cleanupSession).mockImplementation(() => { throw cleanup; });
-        vi.mocked(f.ports.report).mockImplementation(report => { if (report.kind === "cleanup-failed") throw new Error("report failed"); });
         const result = await settled(f.exec("/repo", ["codex"]));
         expect(result.ok).toBe(false);
         if (result.ok) throw new Error("startup and cleanup failures were swallowed");
@@ -551,7 +638,6 @@ describe("acquired session lifetime", () => {
         expect(aggregate.errors).toEqual([primary, cleanup]);
         expect(aggregate.cause).toBe(primary);
         expect(Object.hasOwn(aggregate, "cause")).toBe(true);
-        expect(f.ports.report).toHaveBeenCalledWith({kind: "cleanup-failed", cause: cleanup});
         expect(f.ports.cleanupSession).toHaveBeenCalledOnce();
         expect(f.ports.disposeCommand).not.toHaveBeenCalled();
     });
@@ -598,7 +684,7 @@ describe("acquired session lifetime", () => {
 
     it.each([false, true])("retains setupFailure's exact wrapper for undefined setup failure (cleanup failure=%s)", async cleanupFails => {
         const f = fixture(), wrapper = new Error("wrapped undefined", {cause: undefined}), cleanup = new Error("cleanup failed");
-        f.ports.prepareContainer = () => ({start: f.ports.startContainer, initialize: () => { throw undefined; }});
+        f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start: f.ports.startContainer, initialize: () => { throw undefined; }});
         f.ports.setupFailure = vi.fn(() => wrapper);
         if (cleanupFails) vi.mocked(f.ports.cleanupSession).mockImplementation(() => { throw cleanup; });
         const result = await settled(f.exec("/repo", ["codex"]));
@@ -816,7 +902,7 @@ describe("container exec semantic workflow", () => {
         };
         vi.mocked(f.ports.confirmOwnership).mockImplementation(async () => { expect(held).toBe(false); publications.push("ack"); });
         const initialize = vi.fn(() => { expect(held).toBe(false); expect(publications.slice(0, 5)).toEqual(["intent", "own-start", "ready", "released", "ack"]); });
-        f.ports.prepareContainer = () => ({start: f.ports.startContainer, initialize});
+        f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start: f.ports.startContainer, initialize});
         await expect(f.exec("/repo", ["codex"])).resolves.toBe(0);
         expect(initialize).toHaveBeenCalledOnce();
         expect(f.ports.recordSessionOwnStartInHeldLifecycleLock).toHaveBeenCalledOnce();
@@ -826,7 +912,7 @@ describe("container exec semantic workflow", () => {
     it.each(["intent", "own-start", "ready"] as const)("a failed durable %s publication cannot continue into initialization or command execution", async checkpoint => {
         const f = fixture(), failure = new Error("durable publication rejected: " + checkpoint);
         const initialize = vi.fn();
-        f.ports.prepareContainer = () => ({start: f.ports.startContainer, initialize});
+        f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start: f.ports.startContainer, initialize});
         if (checkpoint === "intent") f.ports.beginSessionStartupInHeldLifecycleLock = vi.fn(() => { throw failure; });
         else if (checkpoint === "own-start") f.ports.recordSessionOwnStartInHeldLifecycleLock = vi.fn(() => { throw failure; });
         else f.ports.publishSessionReadyInHeldLifecycleLock = vi.fn(() => { throw failure; });
@@ -841,7 +927,7 @@ describe("container exec semantic workflow", () => {
 
     it("a reused ready target publishes no own-start compensation before a failing helper", async () => {
         const f = fixture({running: true}), failure = new Error("joined initialization failed");
-        f.ports.prepareContainer = () => ({start: f.ports.startContainer, initialize: () => { throw failure; }});
+        f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start: f.ports.startContainer, initialize: () => { throw failure; }});
         await expect(f.exec("/repo", ["codex"])).rejects.toMatchObject({cause: failure});
         expect(f.ports.beginSessionStartupInHeldLifecycleLock).not.toHaveBeenCalled();
         expect(f.ports.publishSessionReadyInHeldLifecycleLock).toHaveBeenCalledExactlyOnceWith("final-id", {startedByInvocation: false});
@@ -863,7 +949,7 @@ describe("container exec semantic workflow", () => {
         });
         const prepare = vi.fn(() => {
             expect(setupHeld).toBe(true); expect(stateHeld).toBe(false); expect(lifecycleHeld).toBe(false);
-            return {start: f.ports.startContainer, initialize};
+            return {start: f.ports.startContainer, initialize, tryNewOne: vi.fn()};
         });
         f.ports.prepareContainer = prepare;
         await f.exec("/repo", ["codex"]);
@@ -886,7 +972,7 @@ describe("container exec semantic workflow", () => {
             try { return await operation(f.stateGuard); }
             finally { held = false; }
         };
-        f.ports.prepareContainer = () => ({start, initialize: id => {
+        f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start, initialize: id => {
             expect(held).toBe(false);
             expect(id).toBe("final-id");
         }});
@@ -913,7 +999,7 @@ describe("container exec semantic workflow", () => {
     });
     it("helper failure retains acknowledged exact startup identity for cleanup", async () => {
         const f = fixture(), failure = new Error("SSH initialization failed");
-        f.ports.prepareContainer = () => ({start: f.ports.startContainer, initialize: () => {
+        f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start: f.ports.startContainer, initialize: () => {
             expect(f.ports.publishSessionReadyInHeldLifecycleLock).toHaveBeenLastCalledWith("final-id", {startedByInvocation: true});
             expect(f.ports.confirmOwnership).toHaveBeenCalled(); throw failure;
         }});
@@ -926,11 +1012,19 @@ describe("container exec semantic workflow", () => {
         if (commandFails) vi.mocked(f.ports.launchCommand).mockRejectedValue(primary);
         vi.mocked(f.ports.disposeCommand).mockImplementation(() => { f.events.push("dispose"); throw disposal; });
         vi.mocked(f.ports.cleanupSession).mockImplementation(() => { f.events.push("cleanup"); throw cleanup; });
-        vi.mocked(f.ports.report).mockImplementation(report => { if (report.kind === "cleanup-failed") throw new Error("diagnostic failed"); });
         const errors = commandFails ? [primary, disposal, cleanup] : [disposal, cleanup];
         await expect(f.exec("/repo", ["codex"])).rejects.toMatchObject({cause: errors[0], errors});
-        expect(f.ports.report).toHaveBeenCalledWith(expect.objectContaining({kind: "cleanup-failed", cause: cleanup}));
         expect(f.events.slice(-3)).toEqual(["restore", "dispose", "cleanup"]);
+    });
+    it("refuses a folder that a container cannot read before anything is made", async () => {
+        const f = fixture(), deep = new Error("too deep");
+        vi.mocked(f.ports.assertReadable).mockImplementation(folders => { if (folders.includes("/project/repo")) throw deep; });
+        await expect(f.exec("/repo", ["codex"])).rejects.toBe(deep);
+        const g = fixture();
+        g.ports.worktreeMounts = () => [{hostPath: "/source/.git", containerPath: "/source/.git"}] as never;
+        vi.mocked(g.ports.assertReadable).mockImplementation(folders => { if (folders.includes("/source/.git")) throw deep; });
+        await expect(g.exec("/repo", ["codex"])).rejects.toBe(deep);
+        expect([...f.events, ...g.events].filter(event => /start|create/.test(String(event)))).toEqual([]);
     });
     it.each(["initial", "readiness", "tool-retry"] as const)("awaits the %s lifecycle guard before proceeding with its pinned identity", async checkpoint => {
         const f = fixture();
@@ -1089,7 +1183,7 @@ describe("container exec semantic workflow", () => {
         const cleanupFailure = new Error("cleanup denied");
         vi.mocked(f.ports.cleanupSession).mockImplementation(() => { throw cleanupFailure; });
         vi.mocked(f.ports.report).mockImplementation(report => {
-            if (report.kind === "restore-failed" || report.kind === "cleanup-failed") throw new Error("diagnostic denied");
+            if (report.kind === "restore-failed") throw new Error("diagnostic denied");
         });
         await expect(f.exec("/repo", ["codex"])).rejects.toMatchObject({cause: original, errors: [original, cleanupFailure]});
         expect(confirmations).toBe(rejectedAcknowledgement);
@@ -1110,6 +1204,16 @@ describe("container exec semantic workflow", () => {
         expect(vi.mocked(f.ports.prepareCommand).mock.calls[0][0]).toMatchObject({environment: [...f.entries, ["CCC_CLIPBOARD_URL", "http://clipboard"], ["CCC_CLIPBOARD_TOKEN", "token"], ["LANG", "session-lang"], ["TZ", "Session/Zone"]], command: {kind: "command", arguments: ["codex", "--image", "/tmp/image with spaces.png"]}});
         expect(f.events.indexOf("attach")).toBeLessThan(f.events.indexOf("prepare")); expect(f.events.indexOf("bridge")).toBeLessThan(f.events.indexOf("prepare"));
         expect(f.ports.report).toHaveBeenCalledWith({kind: "environment-skipped", keys: ["LARGE_A", "LARGE_B"]});
+    });
+    it.each([[127, false, true], [127, true, false], [1, false, false]])("says of a word that is no program what else to type: exit code %i, program there %s", async (code, there, told) => {
+        const f = fixture();
+        vi.mocked(f.ports.launchCommand).mockResolvedValue(code);
+        // The container stops with the session, so it is asked before.
+        vi.mocked(f.ports.hasProgram).mockImplementation(() => { expect(f.events).not.toContain("cleanup"); return there; });
+        await expect(f.exec("/repo", ["stauts", "now"], {shell: "ccc @a shell"})).resolves.toBe(code);
+        const report = {kind: "program-missing", name: "stauts", shell: "ccc @a shell"};
+        if (told) expect(f.ports.report).toHaveBeenCalledWith(report); else expect(f.ports.report).not.toHaveBeenCalledWith(report);
+        if (code === 127) expect(f.ports.hasProgram).toHaveBeenCalledExactlyOnceWith("final-id", "/project/repo-id", "stauts");
     });
     it("preserves original Claude argument intent and requests its Node environment", async () => {
         const f = fixture(), args = ["literal with spaces", "$(never executed)"];
@@ -1178,7 +1282,7 @@ describe("container exec semantic workflow", () => {
         const cleanupFailure = new Error("cleanup denied");
         vi.mocked(f.ports.restoreConfig).mockImplementationOnce(() => {}).mockImplementation(() => { f.events.push("restore"); throw new Error("restore denied"); });
         vi.mocked(f.ports.cleanupSession).mockImplementation(() => { f.events.push("cleanup"); throw cleanupFailure; });
-        vi.mocked(f.ports.report).mockImplementation(report => { if (report.kind === "restore-failed" || report.kind === "cleanup-failed") throw new Error("diagnostic denied"); });
+        vi.mocked(f.ports.report).mockImplementation(report => { if (report.kind === "restore-failed") throw new Error("diagnostic denied"); });
         if (outcome === "failure") vi.mocked(f.ports.launchCommand).mockRejectedValue(failure); else vi.mocked(f.ports.launchCommand).mockResolvedValue(23);
         const pending = f.exec("/repo", ["codex"]);
         if (outcome === "failure") await expect(pending).rejects.toMatchObject({cause: failure, errors: [failure, cleanupFailure]}); else await expect(pending).rejects.toBe(cleanupFailure);
@@ -1219,7 +1323,7 @@ describe("workspace execution admission", () => {
         const f = fixture(), admission: string[] = [];
         const mounts: ReturnType<typeof f.ports.worktreeMounts> = ["root", "child"].map(name => ({
             hostPath: `/source/${name}/.git`, containerPath: `/source/${name}/.git`,
-            identity: {realpath: `/source/${name}/.git`, dev: "1", ino: name}, presence: "core" as const,
+            identity: {realpath: `/source/${name}/.git`, dev: "1", ino: name},
         }));
         let familyHeld = false;
         f.ports.isWorktreeWorkspace = vi.fn(() => true);
@@ -1339,9 +1443,12 @@ describe("replacement ownership observations", () => {
             const own = open("own"), other = open("other");
             record(other.publication);
             const ports = createNativeContainerExecPorts({ensureDirectories: vi.fn(), ensureProjectTools: async () => {}, assetDirectory: "/fixture/dist", trustedCliPath: "/fixture/cli.js"});
-            expect(containerExecReplacementBlockReason("name", prefix, own.lockFile, id, {claims: ports.sessionClaims, lockName: ports.lockName,
-                status: () => ({exists: true, containerId: id, running: false, imageId: "image"})}))
-                .toEqual(free ? null : {reason: "other-claims", claims: [basename(other.lockFile)]});
+            const reason = (running: boolean) => containerExecReplacementBlockReason("name", prefix, own.lockFile, id, {claims: ports.sessionClaims,
+                holdingClaims: ports.holdingClaims, lockName: ports.lockName, status: () => ({exists: true, containerId: id, running, imageId: "image"})});
+            const held = {reason: "other-claims", claims: [basename(other.lockFile)]};
+            expect(reason(false)).toEqual(free ? null : held);
+            // Joined and not yet at its command looks the same as waiting.
+            expect(reason(true)).toEqual(held);
         } finally {
             nativeRuntime._resetRuntimeCacheForTest();
             stoppedNative.spawnSync.mockReset();
@@ -1357,7 +1464,7 @@ describe("replacement ownership observations", () => {
         {claims: ["session.lock"], id: "changed", exists: true, result: {reason: "identity-changed"}},
         {claims: ["session.lock"], id: "expected", exists: true, result: null},
     ])("returns bounded ownership facts for $result", ({claims, id, exists, result}) => {
-        expect(containerExecReplacementBlockReason("name", "prefix", "/owned/session.lock", "expected", {claims: () => claims, lockName: () => "session.lock", status: () => ({exists, containerId: id, running: true, imageId: "image"})})).toEqual(result);
+        expect(containerExecReplacementBlockReason("name", "prefix", "/owned/session.lock", "expected", {claims: () => claims, holdingClaims: () => claims, lockName: () => "session.lock", status: () => ({exists, containerId: id, running: true, imageId: "image"})})).toEqual(result);
     });
 });
 
@@ -1596,4 +1703,16 @@ describe("native clipboard session handoff", () => {
         expect(calls[0][1]).toEqual(["exec", "-d", "--env-file", expect.any(String), "exact-container-id", "/usr/local/bin/ccc-x11-bridge"]);
         expect(calls[1][1]).toEqual(["exec", "--env-file", expect.any(String), "exact-container-id", "/usr/local/bin/ccc-x11-bridge", "--wait-ready"]);
     });
+});
+
+it("says that it waits for the setup of another session, and says nothing when it need not wait", async () => {
+    let release = () => {};
+    const tell = vi.fn(), held = new Promise<void>(done => { release = done; });
+    const free = tellingWait(async (_prefix, operation) => operation(), tell, 5);
+    expect(await free("p", async () => { await new Promise(done => setTimeout(done, 30)); return "ready"; })).toBe("ready");
+    expect(tell).not.toHaveBeenCalled();
+    const busy = tellingWait(async (_prefix, operation) => { await held; return operation(); }, tell, 5)("p", () => "after");
+    await vi.waitFor(() => expect(tell).toHaveBeenCalledOnce());
+    release();
+    expect(await busy).toBe("after");
 });

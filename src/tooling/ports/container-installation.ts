@@ -15,6 +15,8 @@ export type ClaudeConfirmation<Evidence> =
     | { kind: "unusable"; evidence: Evidence };
 export type NpmWrapperObservation<Evidence> =
     | { kind: "present" }
+    /** The launcher is there, but nobody recorded that the tool behind it is whole. */
+    | { kind: "unchecked" }
     | { kind: "missing" }
     | { kind: "failed"; reason: ContainerToolFailureReason; evidence: Evidence };
 export type NpmCacheObservation<Evidence> =
@@ -42,7 +44,7 @@ export type ContainerToolMutation =
     | "claude-install" | "npm-cache"
     | "npm-runtime" | "npm-install" | "npm-wrapper"
     | "bubblewrap-probe" | "bubblewrap-update" | "bubblewrap-install"
-    | "bubblewrap-confirmation" | "uv-install";
+    | "bubblewrap-confirmation";
 export type ContainerToolFailure =
     | { kind: "claude-probe-failed"; reason: ContainerToolFailureReason }
     | { kind: "claude-probe-invalid" }
@@ -59,7 +61,8 @@ export type ContainerToolEvent =
     | { kind: "npm-installing"; command: string }
     | { kind: "npm-repairing"; command: string; reason: string }
     | { kind: "bubblewrap-installing" }
-    | { kind: "uv-installing" };
+    | { kind: "uv-installing" }
+    | { kind: "uv-missing"; reason: ContainerToolFailureReason };
 
 /** Native handles and evidence are opaque; applications consume finite facts. */
 export interface ContainerToolInstallationPorts<ProbeHandle, Evidence = unknown> {

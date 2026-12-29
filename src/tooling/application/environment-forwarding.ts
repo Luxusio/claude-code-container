@@ -25,7 +25,7 @@ export const EXCLUDE_ENV_KEYS = new Set([
     "CONTAINER_HOST", "CONTAINER_CONNECTION", "CONTAINER_SSHKEY", "CONTAINER_PROXY", "PODMAN_CONNECTIONS_CONF",
     "CONTAINERS_CONF", "CONTAINERS_CONF_OVERRIDE", "CONTAINERS_CONF_MODULE", "CONTAINERS_STORAGE_CONF", "STORAGE_DRIVER", "STORAGE_OPTS",
     // CCC internal
-    "CCC_TOOL", "CCC_CONTAINER_NAME",
+    "CCC_TOOL", "CCC_CONTAINER_NAME", "CCC_TEST_HOME",
     // Windows system (paths are meaningless inside Linux container)
     "APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
     "ProgramFiles", "ProgramFiles(x86)", "ProgramData",
@@ -50,8 +50,8 @@ export const EXCLUDE_ENV_KEYS = new Set([
     "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "AWS_CA_BUNDLE", "PIP_CERT",
 ]);
 
-// Options for programs. A path in them names a file of this computer, and the program would not start without it.
-const OPTION_KEYS = new Set(["NODE_OPTIONS", "JAVA_OPTS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "MAVEN_OPTS", "GRADLE_OPTS", "RUBYOPT", "PERL5OPT"]);
+// Options and commands of programs. A path in them names a file of this computer, and the program would not start without it.
+const OPTION_KEYS = new Set(["NODE_OPTIONS", "JAVA_OPTS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "MAVEN_OPTS", "GRADLE_OPTS", "RUBYOPT", "PERL5OPT", "GIT_SSH_COMMAND"]);
 
 const EXCLUDE_ENV_PREFIXES = [
     "__MISE_",
@@ -73,7 +73,7 @@ export function isValidEnvKey(key: string): boolean {
 }
 
 function isWindowsPathLike(value: string): boolean {
-    return /^[A-Za-z]:[/\\]/.test(value) || /;[A-Za-z]:[/\\]/.test(value);
+    return /^["']?[A-Za-z]:[/\\]/.test(value) || /;[A-Za-z]:[/\\]/.test(value);
 }
 
 /** Inside the container there is no home folder of this computer, so such a path leads nowhere. */
@@ -83,7 +83,9 @@ function isBelowHome(value: string, home: string | undefined): boolean {
 }
 
 function namesFile(options: string): boolean {
-    return /(?:^|[\s="',;]|:(?!\/\/))\//.test(options);
+    // `/dev/null` is the same everywhere. Windows starts a path with a drive or two backslashes, also right after an option such as `-I`.
+    const names = options.replace(/\/dev\/null(?![^\s"',;:])/g, "");
+    return /(?:^|[\s="',;]|:(?!\/\/))\//.test(names) || /[A-Za-z]:\\|(?:^|[\s="',;:])(?:[A-Za-z]:\/|\\\\)/.test(names);
 }
 
 function shouldExcludeEnvKey(key: string, excludeUpper: Set<string>): boolean {

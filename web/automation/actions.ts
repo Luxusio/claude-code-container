@@ -3,7 +3,7 @@ import type { questions } from "../accounts/parts/question";
 import { createIntents, mayBeDone } from "../app/change";
 import { RequestError, type App, type Send } from "../app/contract";
 import type { workHead } from "./head";
-import type { Json, Problem, RuleDetail } from "./model";
+import { startedFrom, type Json, type Problem, type RuleDetail } from "./model";
 import { reviewing, sending } from "./review";
 import { content, example, snapshot, unreadIn, type Asked, type Snapshot, type Work } from "./work";
 
@@ -41,16 +41,26 @@ const uncertain = (error: unknown) => mayBeDone(error) || error instanceof Reque
 /** What changes a rule on the server. The request, its lock and its answer belong to the Work that asked, whatever is open by then. */
 export function ruleActions(ports: ActionPorts) {
     const {app,head,question,onScreen,stored,list,refresh,failed} = ports, starts = createIntents();
-    /** The one request of each Work that runs now, and what the user had done until then. */
-    const running = new Map<Work,{done: Promise<void>; used: number}>();
+    /** The one request of each Work that runs now, and what the user had done until then. `quiet`: CCC saves by itself. */
+    const running = new Map<Work,{done: Promise<void>; used: number; quiet: boolean}>();
+    /** Works with a click that waits for the end of such a save. */
+    const waiting = new Set<Work>();
     /** Rules that are being created. Until the answer nobody knows which one of the list it is. It is none of `others`. */
     const creating = new Set<{others: string[]; done: Promise<unknown>}>();
     /** What was changed while a request ran is saved after it. */
     const later = new Set<Work>();
     const free = (w: Work) => onScreen(w) && running.get(w)?.used === ports.used();
 
-    /** One click, one request. While an earlier one about this Work runs, the user hears that this click did nothing. */
-    async function once(w: Work, act: (send: Send) => Promise<End | undefined>) {
+    /** One click, one request. While an earlier one about this Work runs, the user hears that this click did nothing.
+     *  Of a save that nobody pressed they know nothing, so the first click after it waits for its end and counts. */
+    async function once(w: Work, act: (send: Send) => Promise<End | undefined>, quiet = false) {
+        const used = ports.used();
+        if (running.get(w)?.quiet && !waiting.has(w)) {
+            waiting.add(w);
+            // What was changed during the save is saved right after it.
+            for (let now = running.get(w); now; now = running.get(w)) await now.done;
+            waiting.delete(w);
+        }
         if (running.has(w)) {
             // A switch may show already what was not done.
             head.draw(true);
@@ -58,7 +68,7 @@ export function ruleActions(ports: ActionPorts) {
             return;
         }
         let end!: () => void;
-        running.set(w,{done:new Promise<void>(done => { end = done; }),used:ports.used()});
+        running.set(w,{done:new Promise<void>(done => { end = done; }),used,quiet});
         head.tell();
         try {
             const {value,told} = await app.change({about:"‘" + w.name + "’ 자동화",shown:() => onScreen(w),done:end => end?.there,run:act});
@@ -150,13 +160,21 @@ export function ruleActions(ports: ActionPorts) {
         return fresh && "rule" in fresh ? start(w,fresh.rule,send) : fresh;
     }
     async function start(w: Work, rule: RuleDetail, send: Send): Promise<End | undefined> {
+        const from = startedFrom(w.draft);
+        // An example of the user says it.
+        if (from && w.sample === undefined) {
+            head.tell(from === "issue" ? "이 자동화는 홈의 이슈 목록에서 시작 버튼을 눌러 실행합니다. 여기서는 어떤 이슈인지 알 수 없어 실행하지 않았습니다."
+                : "이 자동화는 홈의 앱에서 실행합니다. 여기서는 입력한 내용이 없어 실행하지 않았습니다.",{label:"홈 열기",run:() => app.open("home")});
+            return undefined;
+        }
         const event = example(w);
         let input: Json;
         try { input = JSON.parse(event) as Json; }
         catch { head.tell("미리보기의 예시 이벤트 내용이 올바른 JSON이 아닙니다."); return undefined; }
-        const empty = JSON.stringify(input) === "{}";
-        const text = empty ? "적용된 버전을 실제로 실행합니다." : "적용된 버전을 이 내용으로 실제 실행합니다.\n\n" + event.slice(0,2000);
-        const sure = await app.confirm({title:"직접 시작",text,action:"실행"});
+        // A time says nothing to the user. An example of an event does, because the blocks work with it.
+        const plain = JSON.stringify(input) === "{}" || w.sample === undefined && w.draft.trigger.type === "schedule";
+        const text = "연습이 아니라 실제로 실행합니다." + (plain ? "" : "\n\n시작할 때 받은 것으로 칠 예시 내용:\n" + event.slice(0,2000));
+        const sure = await app.confirm({title:"지금 한 번 실행할까요?",text,action:"실행"});
         if (!sure) return undefined;
         const place = rule.needsProject ? {project:w.startIn} : {};
         const asked = {rule:rule.id,input,...place,...(rule.enabled ? {} : {off:true})};
@@ -209,12 +227,15 @@ export function ruleActions(ports: ActionPorts) {
     /** Saves by itself what the user did. Nobody pressed anything, so nobody is told to press again. */
     const keep = (w: Work) => running.has(w) ? void later.add(w) : keeping(w);
     /** With a complete draft only. */
-    const whole = (act: (w: Work, send: Send) => Promise<End | undefined>) => (w: Work) => once(w,async send => refused(w) ? undefined : act(w,send));
-    const keeping = whole(async (w,send) => {
+    const whole = (act: (w: Work, send: Send) => Promise<End | undefined>, quiet = false) => (w: Work) => once(w,async send => refused(w) ? undefined : act(w,send),quiet);
+    const stores = async (w: Work, send: Send) => {
         w.sent = snapshot(w).text;
         await save(w,send);
         return {there:"저장했습니다."};
-    });
+    };
+    const keeping = whole(stores,true);
+    /** The rule as it is when the click gets its turn. */
+    const current = (act: (w: Work, rule: RuleDetail, send: Send) => Promise<End | undefined>) => (w: Work, rule: RuleDetail) => once(w,send => act(w,w.rule ?? rule,send));
     return {
         refused,
         /** Ends when it is known of every Work whether it is this rule. */
@@ -226,13 +247,10 @@ export function ruleActions(ports: ActionPorts) {
         async settled(rule: string) {
             await Promise.all([...running].filter(([w]) => w.rule?.id === rule).map(([,{done}]) => done));
         },
-        keep,save:keeping,
+        keep,save:whole(stores),
         apply:whole(apply),
         attempt:whole(attempt),
-        start:(w: Work, rule: RuleDetail) => once(w,send => start(w,rule,send)),
-        remove:(w: Work, rule: RuleDetail) => once(w,send => remove(w,rule,send)),
-        undo:(w: Work, rule: RuleDetail) => once(w,send => undo(w,rule,send)),
-        enable:(w: Work, rule: RuleDetail) => once(w,send => enable(w,rule,send)),
+        start:current(start),remove:current(remove),undo:current(undo),enable:current(enable),
         renew:(w: Work) => once(w,send => renew(w,w.rule!,send)),
         moved:(w: Work) => once(w,send => moved(w,w.rule!,send)),
     };

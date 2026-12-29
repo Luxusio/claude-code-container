@@ -1,5 +1,5 @@
 import type { AgentHost, Finish, Gate, TerminalRequest, WorkPlace } from "../ports/host.js";
-import { afterAbsence, askedWithout, follow, stillAsked, type Activity, type ActivityEvent, type Asked, type ToolUse } from "../domain/activity.js";
+import { afterAbsence, askedAfter, askedWithout, follow, stillAsked, type Activity, type ActivityEvent, type Asked, type ToolUse } from "../domain/activity.js";
 import { assigned as assignment, called, maximumAnswer, mostWrong, notKnown, overdue, questions, reminder, restoredWithin, type Field, type FieldValue, type Report } from "../domain/assignment.js";
 import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, mainAgent, operator, reporter, type Delivered } from "../domain/message.js";
 import {
@@ -56,8 +56,10 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     /** When each session started others lately. */
     const starts = new Map<string, number[]>();
 
+    /** When the user wrote in this session last. An earlier version did not tell their prompts from those of CCC. */
+    const wroteAt = (s: Session | undefined) => s?.wrote ?? s?.prompted ?? 0;
     /** The one rule for a question that waits for the user: nobody answered it, and the user did not go on in the session after it was asked. */
-    const isAwaited = ({session,kind,status,at}: Notice) => status === "new" && asks(kind) && at > (find(session)?.prompted ?? 0);
+    const isAwaited = ({session,kind,status,at}: Notice) => status === "new" && asks(kind) && at > wroteAt(find(session));
     /** A question to the user waits until the user answers it, or types in the session after all. */
     function activityOf(s: Session): Activity | undefined {
         if (!working(s)) return undefined;
@@ -367,15 +369,38 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             });
         }
     }
+    /** Also narrows everything below, so taking a permission back leaves no way around it. Never widens a child.
+     *  Nor does it give a session more than its own parent has. True if it was reduced for that reason.
+     *  If it cannot be stored, only what it takes back applies. */
+    function permit(id: string, create: CreatePermission) {
+        const session = lookup(undefined, id), above = find(session.parent), before = permission(session);
+        const wanted = {...create,depth:Math.min(create.depth,maximumDepth),children:Math.min(create.children,maximumChildren)};
+        const allowed = above ? within(wanted,permission(above)) : wanted;
+        const narrow = (parent: Session) => { for (const child of sessions.filter(s => s.parent === parent.id)) { child.create = within(permission(child),permission(parent)); narrow(child); } };
+        session.create = allowed;
+        narrow(session);
+        if (changed(id)) return !covered(wanted,allowed);
+        session.create = common(before,allowed);
+        narrow(session);
+        const widened = !covered(allowed,before), narrowed = !covered(before,allowed);
+        if (widened && !narrowed) throw new AgentError("unavailable","CCC could not store this permission, so nothing was changed.");
+        throw new AgentError("not-saved","What this takes back applies now, but CCC could not store that yet. "
+            + "A crash before it can would bring the earlier permission back. Nothing more was allowed.");
+    }
     return {
-        /** Reported by the hooks of the CLI: the name of an event and of a notification, never a text. */
-        heard(caller: string, event: ActivityEvent, notification?: string, byUser = false, tool?: ToolUse) {
+        /** Reported by the hooks of the CLI: the name of an event and of a notification, never a text. `byUser`: whether the user wrote this prompt.
+         *  An agent of an earlier version does not tell that. Its questions then count as answered, but nothing counts as wanted by the user. */
+        heard(caller: string, event: ActivityEvent, notification?: string, byUser?: boolean, tool?: ToolUse) {
             const s = lookup(caller,caller), before = s.activity?.state;
             if (s.job || !working(s)) return;
             delete s.starting;
             if (event === "UserPromptSubmit") {
-                s.prompted = host.now();
-                s.turn = byUser && s.turn !== "given" ? "user" : "other";
+                const own = byUser !== false && s.turn !== "given", at = host.now();
+                s.wrote = own ? at : wroteAt(s);
+                s.prompted = at;
+                s.turn = own && byUser ? "user" : "other";
+                // The user answered in the terminal, so nobody shows these questions any more.
+                if (own) for (const n of notices) if (n.session === s.id && n.status === "new" && asks(n.kind)) n.status = "closed";
             }
             if (s.assigned) {
                 // Without a report only `stopping` knows what a stop means.
@@ -395,6 +420,17 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (event === "StopFailure" && unreported(s)) question(s,"failed");
             tell(s);
         },
+        /** The user has decided what its CLI asked about the use of a tool. `key`: which one, if the CLI says it.
+         *  Without this it would seem to wait until that tool has ended. */
+        answered(caller: string, key?: string) {
+            const s = find(caller), open = asked.get(caller);
+            if (!s || s.activity?.state !== "waiting") return;
+            const left = open && askedAfter(open,key);
+            if (left) return void asked.set(caller,left);
+            asked.delete(caller);
+            s.activity = {state:"working",since:host.now()};
+            tell(s);
+        },
         /** Whether it has its first prompt and still said nothing about it. */
         isStarting(id: string) { const s = find(id); return !!s?.starting && !s.activity && working(s); },
         /** A CLI that asks something before it begins, such as whether the folder is trusted, runs no hook until it has the answer. */
@@ -402,6 +438,13 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             const s = find(id);
             if (!s?.starting || s.activity || !working(s)) return;
             s.activity = {state:"waiting",since:host.now()};
+            tell(s);
+        },
+        /** Its CLI asks for messages for the first time. That is after the questions with which it began, although its first prompt is still to come. */
+        listens(id: string) {
+            const s = find(id);
+            if (!s?.starting || s.activity?.state !== "waiting" || asked.has(id)) return;
+            delete s.activity;
             tell(s);
         },
         /** The user sent something in its terminal. The CLI takes it only once nothing waits there any more. */
@@ -441,7 +484,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             held.delete(s.id);
             if (task.reported !== undefined) {
                 // The user who went on in it keeps it.
-                if ((s.prompted ?? 0) <= task.reported) dismiss(s);
+                if (wroteAt(s) <= task.reported) dismiss(s);
                 return nothing;
             }
             if (task.cancelled) return nothing;
@@ -520,8 +563,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (!working(s) || !text.trim() || text.length > (choices ? 2200 : 1000)) throw new AgentError("invalid","Ask one short question while the session is open.");
             const pending = notices.filter(n => n.session === caller && n.status === "new");
             const previous = pending.find(n => n.kind === kind && n.text === text);
-            // Typing in the session answered it, see `activityOf`. After that the same words are a new question.
-            const again = previous !== undefined && previous.at <= (s.prompted ?? 0);
+            // Typing in the session answered it. After that the same words are a new question, also one that an earlier server knew.
+            const again = previous !== undefined && !isAwaited(previous);
             if (previous && !again) return previous.id;
             const open = pending.filter(isAwaited).length;
             if (open >= 8) throw new AgentError("limit","The user has not answered your earlier questions yet.");
@@ -690,24 +733,9 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                     receives:hasChannel(far.session.provider),messages:true}] : [];
             });
         },
-        /** Also narrows everything below, so taking a permission back leaves no way around it. Never widens a child.
-         *  Nor does it give a session more than its own parent has. True if it was reduced for that reason.
-         *  If it cannot be stored, only what it takes back applies. */
-        permit(id: string, create: CreatePermission) {
-            const session = lookup(undefined, id), above = find(session.parent), before = permission(session);
-            const wanted = {...create,depth:Math.min(create.depth,maximumDepth),children:Math.min(create.children,maximumChildren)};
-            const allowed = above ? within(wanted,permission(above)) : wanted;
-            const narrow = (parent: Session) => { for (const child of sessions.filter(s => s.parent === parent.id)) { child.create = within(permission(child),permission(parent)); narrow(child); } };
-            session.create = allowed;
-            narrow(session);
-            if (changed(id)) return !covered(wanted,allowed);
-            session.create = common(before,allowed);
-            narrow(session);
-            const widened = !covered(allowed,before), narrowed = !covered(before,allowed);
-            if (widened && !narrowed) throw new AgentError("unavailable","CCC could not store this permission, so nothing was changed.");
-            throw new AgentError("not-saved","What this takes back applies now, but CCC could not store that yet. "
-                + "A crash before it can would bring the earlier permission back. Nothing more was allowed.");
-        },
+        permit,
+        /** The user lets it work in one more environment. What else it may do stays. */
+        letLeaveTo(id: string, environment: string) { const own = permission(lookup(undefined,id)); if (!own.environments.includes(environment)) permit(id,{...own,environments:[...own.environments,environment]}); },
         list(caller?: string) {
             messages.expire();
             return sessions.filter(s => visible(caller, s, sessions)).map(s => ({
@@ -731,6 +759,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         },
         /** When the user last gave this session a prompt. */
         prompted:(id: string) => find(id)?.prompted,
+        /** When the user wrote in it last. Undefined: never, as far as anybody knows. */
+        wrote:(id: string) => wroteAt(find(id)) || undefined,
         /** Whether messages can go between two sessions right now. */
         connected(id: string, other: string) {
             const a = find(id), b = find(other) ?? outside.find(other)?.session;
@@ -773,11 +803,12 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (phase === "completed") return {state:phase,...(answered ? {answer:result} : {})};
             return {state:phase as "failed" | "cancelled" | "unknown",...(result && !answered ? {reason:result} : {})};
         },
-        /** Reported by the CLI's own hooks. An end without a known start is still a fact. */
+        /** Reported by the CLI's own hooks. An end without a known start is still a fact. Without a type as well, it was no helper:
+         *  Claude reports such ends of requests that it makes for itself, for example to shorten the conversation. */
         subagent(caller: string, id: string, type: string, state: Subagent["state"]) {
             const s = lookup(caller, caller), list = s.subagents ??= [];
             const known = list.find(helper => helper.id === id);
-            if (known) known.state = state; else list.push({id, type, state});
+            if (known) known.state = state; else if (type || state !== "ended") list.push({id, type, state});
             const ended = list.filter(helper => helper.state === "ended"), oldest = [...ended, ...list.filter(helper => helper.state !== "ended")];
             const surplus = new Set(oldest.slice(0, Math.max(0, ended.length - 10, list.length - 64)));
             s.subagents = list.filter(helper => !surplus.has(helper));

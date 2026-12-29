@@ -1,7 +1,9 @@
 import { sessionWords } from "../../src/agent/domain/index.js";
 import type { Ask } from "../../src/agent/application/asks.js";
 import type { Decision, Thread } from "../../src/thread/domain/index.js";
-import type { TalkEntry } from "../talk/model";
+import { talkRuntimes } from "../../src/agent/domain/conversation.js";
+import { relations, treeRows, type TreeSession } from "../app/tree";
+import { ownTool, type TalkEntry } from "../talk/model";
 
 export interface ShownThread extends Thread { /** Why it waits. */ why?: string; /** What its CLI wants to know now. */ asks?: Ask[] }
 export interface Read {
@@ -13,48 +15,62 @@ export interface Read {
     threads: ShownThread[];
     /** Some conversations of before could not be read. */
     incomplete?: true;
+    /** There are earlier ones. */
+    older?: true;
     decisions: (Omit<Decision,"over"> & {thread?: string})[];
 }
 export type State = Thread["state"];
+/** `running`: its program is open and waits for the next words. A thread that rests has none, and the next words open one. */
+type Place = State | "elsewhere" | "running";
 /** The same words as for a session. */
-export const stateWords: Record<State | "elsewhere",string> = {elsewhere:"다른 곳에서 열림",waiting:sessionWords({state:"running",activity:"waiting"}).label,working:sessionWords({state:"running",activity:"working"}).label,
+export const stateWords: Record<Place,string> = {elsewhere:"다른 곳에서 열림",running:sessionWords({state:"running"}).label,waiting:sessionWords({state:"running",activity:"waiting"}).label,working:sessionWords({state:"running",activity:"working"}).label,
     resting:"이어갈 수 있음",done:sessionWords({state:"exited",job:true,phase:"completed"}).label};
 /** Another program has it open, so nothing can be said to it from here. */
 export const isElsewhere = ({open,runs}: Pick<ShownThread,"open" | "runs">) => !!open && !runs;
 /** What the user is told about a thread, the same wherever it stands. */
-export const placeOfThread = (t: ShownThread): State | "elsewhere" => isElsewhere(t) ? "elsewhere" : t.state;
+export const placeOfThread = (t: ShownThread): Place => isElsewhere(t) ? "elsewhere" : t.state === "resting" && t.runs ? "running" : t.state;
 export const wordOf = (t: ShownThread) => stateWords[placeOfThread(t)];
 /** What needs the user comes first. A group without threads is left out. */
-export const groups = (threads: readonly ShownThread[]) => (["waiting","working","resting","elsewhere","done"] as const).flatMap(state => {
+export const groups = (threads: readonly ShownThread[]) => (["waiting","working","running","resting","elsewhere","done"] as const).flatMap(state => {
     const own = threads.filter(t => placeOfThread(t) === state);
     return own.length ? [{state,threads:own}] : [];
 });
 /** One line below the title. */
-export function lineOf({state,text,why,asks,words,app,failed}: ShownThread) {
+export function lineOf({state,text,why,asks,words,app,unopenable,failed,cut}: ShownThread) {
     if (state === "waiting") return text ?? (asks?.length ? asks[0].choices?.[0].question ?? "허락을 기다립니다" : why === "stuck" ? "막혔습니다" : "답을 기다립니다");
     if (state === "working") return text ?? "일하는 중";
     if (text) return text;
     if (failed) return "답하지 못했습니다. 터미널에서 이어가면 까닭을 볼 수 있습니다.";
+    if (cut) return "프로그램이 꺼져 하던 일이 끊겼습니다. 이어서 해 달라고 말하면 계속합니다.";
     if (app) return "앱에서 나눈 대화";
+    if (unopenable) return "이어갈 수 없는 대화";
     return words?.answer ? "마지막 답: " + words.answer : words?.said ? "내 마지막 말: " + words.said : "";
 }
 /** Only these take what the user writes here. The others open in their terminal or their app. */
-export const talksHere = ({tool,app}: Pick<ShownThread,"tool" | "app">) => !app && (tool === "claude" || tool === "codex" || isAsked({tool}));
-/** Every message to it is a run of its own, so no session shows the conversation. */
-export const isAsked = ({tool}: Pick<ShownThread,"tool">) => tool === "antigravity";
+export const talksHere = ({tool,app,runs,asked}: Pick<ShownThread,"tool" | "app" | "runs" | "asked">) => !app && (tool === "claude" || tool === "codex" || isAsked({tool,runs,asked}));
+/** Every message to it is a run of its own, so no session shows the conversation, unless it is open in a terminal. */
+export const isAsked = ({tool,runs,asked}: Pick<ShownThread,"tool" | "runs" | "asked">) => tool === "antigravity" && (!runs || asked === true);
 
 export interface Made { thread?: ShownThread; title: string; how: "started" | "sent" }
 /** The threads that steps of the main conversation started or wrote to. */
 export function madeBy(steps: readonly (TalkEntry & {kind: "step"})[], threads: readonly ShownThread[]): Made[] {
     return steps.flatMap(({tool,about,state,at}): Made[] => {
         if (state === "failed" || !about) return [];
-        if (/thread_start$/.test(tool)) {
+        if (ownTool(tool) === "thread_start") {
             // Its answer has the ID, but the conversation only keeps what was asked. Of several with one name the one that began next is meant.
             const same = threads.filter(t => t.byMain && t.title === about);
             return [{thread:same.sort((a,b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0],title:about,how:"started"}];
         }
-        if (!/thread_message$/.test(tool)) return [];
+        if (ownTool(tool) !== "thread_message") return [];
         const thread = threads.find(t => t.id === about || t.session === about);
         return thread ? [{thread,title:thread.title,how:"sent"}] : [];
     });
+}
+
+/** What stands below the threads: sessions that hold no conversation, and those in other terminals that no thread leads to. The extra shells of a session are in its
+ *  terminal tool, but one that goes on after its session is over, or beside the main conversation, has no thread that leads to it. */
+export function terminalsOf<S extends TreeSession & {refs: {runtime: string}}>(sessions: S[], threads: readonly Pick<ShownThread,"open" | "tool" | "session">[]): S[] {
+    const open = new Set(threads.filter(t => t.open).map(t => t.tool)), reached = new Set(threads.map(t => t.session)), {shells} = relations(sessions);
+    const own = treeRows(sessions).active.flatMap(({session:s}) => s && (s.source === "external" ? !reached.has(s.id) && !open.has(s.refs.runtime) : !(talkRuntimes as readonly string[]).includes(s.refs.runtime)) ? [s] : []);
+    return [...own,...sessions.filter(s => !reached.has(s.id)).flatMap(s => shells(s.id))];
 }

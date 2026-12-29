@@ -1,6 +1,7 @@
 import { spawnSync } from "child_process";
 import { hostProgram } from "@ccc/device-lab/program-search.js";
 import { containerGitConfig, writtenGitConfig } from "../../container/domain/git-config.js";
+import { insteadOfGit } from "../../process/adapters/git-places.js";
 import { gitSigningKeyRewriteShell } from "./ssh-material.js";
 
 export const stagedGitConfig = "/tmp/ccc-host-gitconfig";
@@ -21,7 +22,8 @@ home = os.stat(os.path.dirname(own))
 root = os.geteuid() == 0
 def as_user(on):
     # The file, or where a link of it leads, belongs to the user. Root must not write there.
-    if not root: return
+    # Only root may change the groups, so a second time in a row must do nothing.
+    if not root or on == (os.geteuid() != 0): return
     if on: os.setgroups([]); os.setegid(home.st_gid); os.seteuid(home.st_uid)
     else: os.seteuid(0); os.setegid(0)
 def late(*_): raise TimeoutError("the Git settings took too long")
@@ -171,7 +173,7 @@ const git = (args: string[]) => {
 
 /** Writes into the copy who commits in this project, also if another file says so that this one includes. */
 export function withIncludedIdentity(file: string, project: string): void {
-    if (!project) return;
+    if (!project || insteadOfGit(project,{})) return;
     const asked = git(["-C", project, "config", "--show-scope", "-z", "--get-regexp", "^(user\\.(name|email|signingkey)|gpg\\.format)$"]);
     if (asked.status !== 0) return;
     const values = new Map<string, string>(), parts = asked.stdout.split("\0");

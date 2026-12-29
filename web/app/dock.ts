@@ -8,10 +8,11 @@ import type { App, PanelEntry, Scope } from "./contract";
 import { h, icon, keepPut } from "./dom";
 import { createHost, type Host } from "./host";
 import "./icons";
+import { hasKeys } from "./keys";
 import { setTip } from "../ui/atoms/tip";
 import { bare } from "../ui/atoms/bare";
 
-const sessionPanel: Pick<PanelEntry,"id" | "title" | "load"> = {id:"session",title:"세션",load:() => import("../sessions/view")};
+const sessionPanel: Pick<PanelEntry,"id" | "title" | "load"> = {id:"session",title:"대화",load:() => import("../sessions/view")};
 
 /** Groups, tabs and rough proportions. Resizing the window is not a change of the user. */
 const shape = (node?: LayoutNode): string => !node ? "" : "tabs" in node ? node.tabs + "*" + node.active
@@ -50,8 +51,11 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     }
     async function close(id: string) {
         if (parts.get(id)?.host.dirty() && !await app.confirm({title:"저장하지 않은 변경이 있습니다",text:"이 탭을 닫으면 저장하지 않은 변경을 잃습니다.",action:"변경을 버리고 닫기",danger:true})) return;
+        const isHere = root.contains(document.activeElement);
         remove(id);
         if (narrow) edited(removePanel(desktop,id));
+        // The closed tab had the keyboard. The user goes on with the session, unless another tab covers it. A phone would open its keyboard for that.
+        if (isHere && hasKeys() && document.activeElement === document.body && dock.getPanel(sessionPanel.id)?.api.isVisible) app.select(scope);
     }
     function remove(id: string) {
         const panel = dock.getPanel(id);

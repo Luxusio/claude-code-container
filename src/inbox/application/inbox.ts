@@ -98,8 +98,9 @@ export function createInbox(ports: InboxPorts) {
                 const same = notices.find(n => n.key === next.key && n.state === "open");
                 if (same) {
                     const {id,at,revision,read,state,...before} = same;
-                    if (JSON.stringify(normalized(before)) === JSON.stringify(next)) return {notice:same,news:false};
-                    for (const name of ["text","choices","reply","project","session","origin"] as const) delete same[name];
+                    // Another run of the same automation that waits for the same thing is no news, but the notice leads to this one.
+                    if (JSON.stringify(normalized({...before,about:next.about})) === JSON.stringify(next)) return {notice:Object.assign(same,next.about && {about:next.about}),news:false};
+                    for (const name of ["text","choices","reply","project","session","about","origin"] as const) delete same[name];
                     Object.assign(same,next,{at:ports.now(),revision:revision + 1,read:false});
                     return {notice:same,news:true};
                 }

@@ -105,7 +105,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await button("교체").click();
   await dialog.getByText("컨테이너를 교체할까요?").waitFor();
   const text=await dialog.innerText();
-  for(const part of ["끝나는 세션 2개","Shell · 웹 · 다시 이어서 열 수 없습니다","Claude · 터미널 · 진행 중인 작업은 끊기고 대화 기록은 남습니다","사라지는 임시 파일 3개","/home/ccc/<b>x</b> · 2개"])assert(text.includes(part),part);
+  for(const part of ["끝나는 세션 2개","Shell · 웹 · 다시 이어서 열 수 없습니다","Claude · 터미널 · 진행 중인 작업은 끊기고 대화 기록은 남습니다","사라지는 파일 3개","/home/ccc/<b>x</b> · 2개",":/컨테이너/안의/경로 ."])assert(text.includes(part),part);
   await picture("replace");
   assert.equal(await count("environmentReplace"),0);
   await press("취소");
@@ -152,7 +152,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   console.log("PASS the keyboard focus stays through questions, cancelling, work and background events");
 
   await page.evaluate(()=>{window.server.left=[{name:"ccc-old",path:"/work/<b>old</b>",profile:"work",container:{state:"running",id:"c".repeat(64),kept:true},sessions:[{key:"o1",tool:"codex",from:"terminal",conversation:"kept"}],operation:null}];window.emit([{type:"environment.changed",project:"other"}],false);});
-  await root.getByText("연결이 끊긴 폴더의 컨테이너").waitFor();
+  await root.getByText("목록에 없는 폴더의 컨테이너").waitFor();
   assert.match(await root.innerText(),/\/work\/<b>old<\/b> · work/);
   await button("중지").nth(1).click();
   await dialog.getByText("끝나는 세션 1개").waitFor();
@@ -162,7 +162,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await root.getByText("중지하는 중",{exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(()=>{const {requestId,...rest}=window.log.find(l=>l[0]==="environmentStopLeft")[1];return rest;}),{name:"ccc-old",container:"c".repeat(64),accepted:["o1"]});
   await page.evaluate(()=>{window.server.left=[];window.emit([{type:"environment.changed",project:"other"}],false);});
-  await root.getByText("연결이 끊긴 폴더의 컨테이너").waitFor({state:"detached"});
+  await root.getByText("목록에 없는 폴더의 컨테이너").waitFor({state:"detached"});
   assert.equal(await dialog.count(),0);
   // Nobody can look at one of them. It says so, offers another look and does not hide the other one.
   const running={name:"ccc-b",path:"/work/b",profile:"default",container:{state:"running",id:"d".repeat(64),kept:true},sessions:[],operation:null};
@@ -177,7 +177,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await button("다시 확인").and(root.locator('[data-key="left-ccc-a"]')).click();
   await root.getByText("/work/a",{exact:true}).waitFor({state:"detached"});
   await page.evaluate(()=>{window.server.left=[];window.emit([{type:"environment.changed",project:"other"}],false);});
-  await root.getByText("연결이 끊긴 폴더의 컨테이너").waitFor({state:"detached"});
+  await root.getByText("목록에 없는 폴더의 컨테이너").waitFor({state:"detached"});
   // The answer is lost. Nothing is sent again, and the user can look at the present state.
   await page.evaluate(()=>{window.failures.length=0;});
   await button("중지").click();await dialog.waitFor();
@@ -279,15 +279,18 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   console.log("PASS a late question does not open elsewhere, names its container and shows a late refusal");
   console.log("PASS a container of a disconnected folder is shown and stopped");
 
-  await page.evaluate(()=>{Object.assign(window.server,{container:{state:"stopped",id:"b".repeat(64),outdated:true,socket:true},newSocket:true,operation:{id:"x",action:"prepare",state:"failed",phase:"starting",at:1,code:"replace-needed",message:"<i>raw</i>"}});window.emit([],true);});
-  await root.getByText(/시작하려면 교체하세요/).waitFor();
+  await page.evaluate(()=>{Object.assign(window.server,{container:{state:"stopped",id:"b".repeat(64),outdated:true,socket:true},newSocket:false,operation:{id:"x",action:"prepare",state:"failed",phase:"starting",at:1,code:"replace-needed",message:"<i>raw</i>"}});window.emit([],true);});
+  await root.getByText(/끄려면 교체하세요/).waitFor();
   assert.equal(await button("시작").count(),0);
   assert.match(await root.innerText(),/Docker 전체를 제어할 수 있습니다/);
   assert.equal(await root.locator("i:not([class])").count(),0);
   await picture("outdated");
+  await page.evaluate(()=>{Object.assign(window.server,{newSocket:true,operation:null});window.emit([],true);});
+  await root.getByText(/지금 컨테이너도 그대로 쓸 수 있습니다/).waitFor();
+  await button("시작").waitFor();
   await page.evaluate(()=>{Object.assign(window.server,{container:{state:"unavailable",reason:"engine"},operation:null});window.emit([],true);});
   await root.getByText(/Docker가 꺼져 있거나 응답하지 않습니다/).waitFor();
-  await button("AI에게 맡기기").waitFor();
+  await button("Docker 문제를 AI에게 맡기기").waitFor();
   assert.equal(await button("중지").count()+await button("준비").count()+await button("교체").count(),0);
   await page.setViewportSize({width:360,height:800});
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=360),"fits a narrow page");

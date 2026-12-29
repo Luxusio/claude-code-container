@@ -1,29 +1,34 @@
 import { randomUUID } from "node:crypto";
-import { fstatSync } from "node:fs";
+import { fstatSync, type Stats } from "node:fs";
 import { observeContainerSetup } from "../adapters/setup-record.js";
-import { PROGRESS_STDIO } from "../../progress-output.js";
+import { PROGRESS_STDIO, writeProgress } from "../../progress-output.js";
+import { terminalSafe } from "../../typed-command.js";
 import { accountEnvironment } from "../../credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
 import { terminalEnvironment } from "../../tooling/domain/terminal-environment.js";
-import { basename, resolve } from "path";
+import { basename, join, resolve } from "path";
+import { replacementQuestion } from "../domain/container-replacement.js";
+import { tooDeep } from "../domain/folder-depth.js";
 import type { ContainerExecPorts, ContainerExecReport, ContainerExecReplacementReason } from "../ports/container-exec.js";
 import { finishScript, runContainerCommand, sessionMarker } from "../../container-command.js";
+import { CccError } from "../../failure/domain/index.js";
 import { deviceBrokerSharing } from "../../device-broker-sharing.js";
-import { getProjectId, collectForwardedEnv, writeOwnedEnvFile, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE } from "../../utils.js";
+import { getProjectId, collectForwardedEnv, writeOwnedEnvFile, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, prompt } from "../../utils.js";
 import { ensureExecClipboard, validateClipboardSelection } from "../../clipboard-server.js";
-import { clipboardPortFile } from "../../home-layout.js";
+import { cccHome, clipboardPortFile } from "../../home-layout.js";
+import { tooWideForProject } from "../../folder-access.js";
 import { runtimeCli, runtimeSpawnSync, getRuntimeInvocation, currentNativeRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation, type BoundNativeRuntimeRunner } from "../../container-runtime.js";
 import { getToolByName, getDefaultTool } from "../../tool-registry.js";
 import { isWorktreeWorkspace, assertWorkspaceReady, getWorktreeGitMounts } from "../../worktree.js";
 import {
     ensureDockerRunning, inspectSessionContainerOwnership, getManagedProjectContainerIdentity, getContainerName, getContainerStatus,
-    prepareProjectContainerStartup, withProjectContainerStateLockAsync, restoreCodexConfigHostOwnership, isContainerRunning,
+    prepareProjectContainerStartup, withProjectContainerStateLockAsync, restoreCodexConfigHostOwnership, isContainerRunning, canExecContainer,
     prepareCodexConfigForContainer, syncClipboardShims, assertClipboardClientAssetsCurrent, ensureContainerManagerSocketAccess, installDockerNote, isDockerDesktop,
 } from "../../docker.js";
 import {
     acquireHostSessionOwnership, withProjectFamilyLifecycleLockAsync, withContainerLifecycleLockAsync,
-    withContainerSetupLockAsync, getSessionsHoldingContainer,
-    beginSessionStartupInHeldLifecycleLock, recordSessionOwnStartInHeldLifecycleLock,
+    withContainerSetupLockAsync, getActiveSessionsForContainer, getSessionsHoldingContainer,
+    beginSessionStartupInHeldLifecycleLock, withdrawSessionStartupInHeldLifecycleLock, recordSessionOwnStartInHeldLifecycleLock,
     publishSessionReadyInHeldLifecycleLock,
     setSessionCleanupEnabled, confirmSessionOwnership, cleanupSession, getCurrentSessionOwnershipReceipt,
 } from "../../session.js";
@@ -33,7 +38,7 @@ import { buildMcpConfig } from "../../mcp-forward.js";
 import { setupLocalhostProxy } from "../../localhost-proxy-setup.js";
 import { assertCodexStateAccessible } from "../../codex-state-ownership.js";
 import { ensureCodexHarness } from "../../codex-harness.js";
-import { ContainerRestartRequiredError, ContainerSocketAccessError } from "../../container-restart-guidance.js";
+import { ContainerRestartRequiredError, formatContainerLifecycleCommandHint } from "../../container-restart-guidance.js";
 import { maybeAttachCodexClipboardImage, readClipboardImagePng } from "../../codex-clipboard-image.js";
 import { prepareCodexLaunchSemantic, presentCodexLaunchPreparation } from "../../codex-launch.js";
 import { DEVICE_BROKER_DEFAULT_HOST, DEVICE_BROKER_DEFAULT_PORT, ensureHostDeviceBroker } from "@ccc/device-lab/device-lab-broker.js";
@@ -45,9 +50,15 @@ export function clipboardImageAsPng(target: string, image: Buffer): Buffer {
     if (isPng(image)) return image;
     const converted = runtimeSpawnSync(["exec", "-i", target, "sh", "-c",
         'f=$(mktemp) && cat >"$f" && /usr/local/bin/ccc-clipboard-png "$f"; s=$?; rm -f -- "$f"; exit "$s"'],
-    { input: image, stdio: ["pipe", "pipe", "ignore"], timeout: 15000, maxBuffer: 256 * 1024 * 1024 });
+    { input: image, stdio: ["pipe", "pipe", "ignore"], timeout: 30_000, maxBuffer: 256 * 1024 * 1024 });
     const png = converted.stdout as unknown;
     return !converted.error && converted.status === 0 && Buffer.isBuffer(png) && isPng(png) ? png : image;
+}
+
+/** Asked before anything is made. Stopping and removing an earlier container of such a folder does not come here. */
+export function assertProjectFolder(path: string): void {
+    if (tooWideForProject(path)) throw new CccError("folder-too-wide", `${resolve(path)} cannot be a project. Its container could change everything in your home folder or the settings of CCC, also your logins. `
+        + "Nothing was started or changed. Make or choose a folder for the project, and run ccc in it. To remove a container that this folder has from before, run here: ccc rm");
 }
 
 export interface ContainerExecNativeBindings {
@@ -58,9 +69,11 @@ export interface ContainerExecNativeBindings {
 }
 
 /** Input from a pipe or a file, as in `git diff | ccc claude -p "..."`. */
-function inputIsHandedOver(): boolean {
+export function inputIsHandedOver(platform = process.platform, terminal = process.stdin.isTTY, look: () => Pick<Stats, "isFIFO" | "isFile" | "isSocket"> = () => fstatSync(0)): boolean {
+    // On Windows fstat says of a pipe that it is nothing of these. Without a terminal there is something to read, or its end.
+    if (platform === "win32") return !terminal;
     try {
-        const input = fstatSync(0);
+        const input = look();
         return input.isFIFO() || input.isFile() || input.isSocket();
     } catch { return false; }
 }
@@ -84,13 +97,21 @@ export function presentContainerExecReplacementReason(evidence: ContainerExecRep
     }
 }
 
+/** Another session can take minutes to prepare the container. Whoever waits for it is told so. */
+export const tellingWait = (lock: ContainerExecPorts<unknown>["setupLock"], tell: () => void, afterMs = 1500): typeof lock =>
+    async (prefix, operation) => {
+        const timer = setTimeout(tell, afterMs);
+        try { return await lock(prefix, () => { clearTimeout(timer); return operation(); }); }
+        finally { clearTimeout(timer); }
+    };
+
 export function presentContainerExecReport(report: ContainerExecReport): void {
     switch (report.kind) {
         case "progress": {
             const messages = { checking: "Checking container...", starting: "Starting container...", broker: "Preparing device broker...",
-                setup: "Synchronizing container setup...", uv: "Ensuring uv...", mcp: "Building MCP config...", proxy: "Setting up localhost proxy...",
+                setup: "Synchronizing container setup...", waiting: "Waiting for another session that prepares this container...", uv: "Ensuring uv...", mcp: "Building MCP config...", proxy: "Setting up localhost proxy...",
                 mise: "Installing project tools (mise)...", tools: "Checking tools...", clipboard: "Syncing clipboard shims..." };
-            process.stderr.write(`\x1b[2m▸ ${messages[report.phase]}\x1b[0m\n`);
+            writeProgress(messages[report.phase]);
             return;
         }
         case "exec-debug":
@@ -108,12 +129,14 @@ export function presentContainerExecReport(report: ContainerExecReport): void {
         case "broker-failed": console.warn(`[ccc] WARNING: device broker auto-start failed (${report.cause instanceof Error ? report.cause.message : String(report.cause)}). Host-backed device MCP tools may be unavailable.`); return;
         case "restore-failed": console.warn(`[ccc] Unable to restore Codex config access after command exit: ${report.cause instanceof Error ? report.cause.message : String(report.cause)}`); return;
         case "ownership-unconfirmed": console.warn("[ccc] Unable to confirm session ownership after setup failure."); return;
-        case "cleanup-failed": console.warn(`[ccc] Session cleanup failed after command exit: ${report.cause instanceof Error ? report.cause.message : String(report.cause)}`); return;
         case "restarted": console.error("Container became unavailable during setup, restarting..."); return;
+        // The cut off program left the cursor anywhere.
+        case "container-lost": console.error("\n[ccc] The container of this project was stopped or removed from outside, so this session has ended. Your project files are safe. To go on, run the same command again."); return;
         case "mcp-forwarded": console.error(`MCP forwarded: ${report.names.join(", ")}`); return;
         case "environment-skipped": console.error(`Skipped ${report.keys.length} host env var(s) to keep exec size bounded; use --env KEY=VALUE for required overrides.`); return;
         case "environment-multiline": console.warn(`[ccc] Not passed on, because the value has several lines: ${report.keys.join(", ")}. Put such a value into a file of the project and pass the path of the file instead.`); return;
         case "clipboard-unavailable": console.warn(`[ccc] Copy and paste between this computer and the container does not work in this session (${report.cause instanceof Error ? report.cause.message : String(report.cause)}). Everything else does. To try it again, start another session.`); return;
+        case "program-missing": console.error(`[ccc] ${terminalSafe(report.name)} is neither a command of ccc nor a program in the container. To see the commands: ccc --help. To look around in the container: ${report.shell}`); return;
         case "codex-preparation": {
             const preparation = presentCodexLaunchPreparation({ ...report.result, command: [] });
             if (!preparation.ok) console.error(`[ccc] ${preparation.error}`);
@@ -132,7 +155,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
     }
     const ports: ContainerExecPorts<PreparedContainerExecCommand> = {
         ensureRuntime: ensureDockerRunning,
-        resolveProject: resolve,
+        resolveProject: path => { assertProjectFolder(path); return resolve(path); },
         ensureDirectories: profile => bindings.ensureDirectories(profile),
         ensureProjectTools: path => bindings.ensureProjectTools(path),
         projectId: getProjectId,
@@ -146,10 +169,10 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         familyLock: withProjectFamilyLifecycleLockAsync,
         acquireOwnership: acquireHostSessionOwnership,
         inspectSessionContainer: inspectSessionContainerOwnership,
-        verifyStoppedSessionContainerForReplacement(path, _profile, exactOldId, guard) {
+        verifySessionContainerForReplacement(path, exactOldId, guard, startedHere) {
             if (!/^[a-f0-9]{64}$/i.test(exactOldId)) return false;
             const observed = getManagedProjectContainerIdentity(exactOldId, path, guard);
-            return observed?.containerId === exactOldId && !observed.running;
+            return observed?.containerId === exactOldId && (startedHere || !observed.running);
         },
         ensureClipboard: () => ensureExecClipboard(getCurrentSessionOwnershipReceipt()),
         validateClipboard: validateClipboardSelection,
@@ -160,11 +183,24 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
             return { url: `http://${host}:${selection.port}`, hostUrl: `http://127.0.0.1:${selection.port}`,
                 token: selection.token, ...(selection.generation ? { generation: selection.generation } : {}) };
         },
+        assertReadable(folders) {
+            if (runtimeCli() !== "docker") return;
+            // Every container also gets folders of CCC, up to three levels below its own.
+            const deep = folders.map(folder => tooDeep(folder)).find(Boolean) ?? tooDeep(join(cccHome(), "profiles", "default", "claude"), true);
+            if (deep) throw deep;
+        },
         worktreeMounts: getWorktreeGitMounts,
         containerName: getContainerName,
         containerStatus: getContainerStatus,
-        sessionClaims: getSessionsHoldingContainer,
+        sessionClaims: getActiveSessionsForContainer,
+        holdingClaims: getSessionsHoldingContainer,
         lockName: basename,
+        async askReplacement(replacement) {
+            if (!process.stdin.isTTY || !(process.stdout.isTTY || process.stderr.isTTY)) return undefined;
+            const answer = await prompt(replacementQuestion(replacement), true);
+            return answer === "y" || answer === "yes";
+        },
+        startCommand: (workspacePath, profile) => formatContainerLifecycleCommandHint({ workspacePath, runtime: runtimeCli(), profile }),
         async prepareDeviceBroker(path, profile) {
             const result = await ensureHostDeviceBroker({ ...deviceBrokerSharing(), cwd: path, profile, trustedCliPaths: [bindings.trustedCliPath],
                 bindHost: DEVICE_BROKER_DEFAULT_HOST, probeHost: DEVICE_BROKER_DEFAULT_HOST, startupTimeoutMs: 2500, keepStarting: true });
@@ -177,10 +213,11 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
             return "port" in result && result.port !== DEVICE_BROKER_DEFAULT_PORT ? result.port : undefined;
         },
         lifecycleLock: withContainerLifecycleLockAsync,
-        setupLock: withContainerSetupLockAsync,
+        setupLock: tellingWait(withContainerSetupLockAsync, () => presentContainerExecReport({ kind: "progress", phase: "waiting" })),
         prepareContainer: prepareProjectContainerStartup,
         stateLock: withProjectContainerStateLockAsync,
         beginSessionStartupInHeldLifecycleLock,
+        withdrawSessionStartupInHeldLifecycleLock,
         recordSessionOwnStartInHeldLifecycleLock,
         publishSessionReadyInHeldLifecycleLock,
         setCleanupEnabled: setSessionCleanupEnabled,
@@ -192,6 +229,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         buildMcpConfig,
         setupProxy: setupLocalhostProxy,
         containerRunning: isContainerRunning,
+        containerAnswers: id => canExecContainer(id),
         installTools: ensureTools,
         ensureClaude: ensureClaudeInContainer,
         prepareCodexConfig: prepareCodexConfigForContainer,
@@ -199,16 +237,18 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         ensureCodexHarness,
         syncClipboard: id => syncClipboardShims(id, bindings.assetDirectory),
         ensureSocketAccess(id) { installDockerNote(id); ensureContainerManagerSocketAccess(id); },
-        isRestartRequired: error => error instanceof ContainerRestartRequiredError || error instanceof ContainerSocketAccessError,
+        isRestartRequired: error => error instanceof ContainerRestartRequiredError,
         attachClipboardImage: (path, command, { target, ...options }) => maybeAttachCodexClipboardImage(path, command, { ...options,
             readImage: async (url, token) => {
                 const image = await readClipboardImagePng(url, token);
                 return image && clipboardImageAsPng(target, image);
             } }),
         installProjectTools(target, workdir) {
-            // Keep download progress visible and retain the existing nonfatal shell.
+            // Keep download progress visible. A failure does not stop the session; the setup stays open, so the next one tries again.
             const result = runtimeSpawnSync(["exec", "-w", workdir, target, "sh", "-c",
-                "mise trust -a >/dev/null 2>&1 || true; mise install -y || true"], { stdio: PROGRESS_STDIO });
+                "mise trust -a >/dev/null 2>&1 || true; mise install -y"], { stdio: PROGRESS_STDIO });
+            if (!result.error && !result.signal && result.status !== 0)
+                console.error("Some project tools could not be installed. The next ccc start with no other session in this project tries again; or run mise install in a shell of this project.");
             return !result.error && !result.signal && result.status === 0;
         },
         startClipboardBridge(target, connection, readiness = { required: true }) {
@@ -269,6 +309,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
             if (result.ok) return { ok: true, ...(result.reason ? { reason: result.reason } : {}) };
             return { ok: false, status: result.status, reason: result.reason, ...(result.cause === undefined ? {} : { cause: result.cause }) };
         },
+        hasProgram: (target, workdir, name) => runtimeSpawnSync(["exec", "-w", workdir, target, "which", "--", name], { stdio: "ignore", timeout: 15000 }).status !== 1,
         launchCommand(prepared, interaction) {
             const session = randomUUID();
             return runContainerCommand(prepared.runtime,
@@ -306,17 +347,20 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         familyLock: (path, operation) => inRuntime(() => ports.familyLock(path, operation)),
         acquireOwnership: (request, inspect) => inRuntime(() => ports.acquireOwnership(request, inspect)),
         inspectSessionContainer: (path, profile) => inRuntime(() => ports.inspectSessionContainer(path, profile)),
-        verifyStoppedSessionContainerForReplacement: (...args) => inRuntime(() => ports.verifyStoppedSessionContainerForReplacement(...args)),
+        verifySessionContainerForReplacement: (...args) => inRuntime(() => ports.verifySessionContainerForReplacement(...args)),
         ensureClipboard: () => inRuntime(ports.ensureClipboard),
         clipboardConnection: selection => inRuntime(() => ports.clipboardConnection(selection)),
         validateClipboard: (selection, guard) => inRuntime(() => ports.validateClipboard(selection, guard)),
+        assertReadable: (...args) => inRuntime(() => { ports.assertReadable(...args); }),
         worktreeMounts: (...args) => inRuntime(() => ports.worktreeMounts(...args)),
         containerStatus: name => inRuntime(() => ports.containerStatus(name)),
+        startCommand: (path, profile) => inRuntime(() => ports.startCommand(path, profile)),
         lifecycleLock: (path, operation) => inRuntime(() => ports.lifecycleLock(path, operation)),
         setupLock: (path, operation) => inRuntime(() => ports.setupLock(path, operation)),
         prepareContainer: restriction => inRuntime(() => ports.prepareContainer(restriction)),
         stateLock: operation => inRuntime(() => ports.stateLock(operation)),
         beginSessionStartupInHeldLifecycleLock: () => inRuntime(ports.beginSessionStartupInHeldLifecycleLock),
+        withdrawSessionStartupInHeldLifecycleLock: () => inRuntime(ports.withdrawSessionStartupInHeldLifecycleLock),
         recordSessionOwnStartInHeldLifecycleLock: id => inRuntime(() => ports.recordSessionOwnStartInHeldLifecycleLock(id)),
         publishSessionReadyInHeldLifecycleLock: (id, handoff) => inRuntime(() => ports.publishSessionReadyInHeldLifecycleLock(id, handoff)),
         setCleanupEnabled: enabled => inRuntime(() => ports.setCleanupEnabled(enabled)),
@@ -327,6 +371,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         buildMcpConfig: (...args) => inRuntime(() => ports.buildMcpConfig(...args)),
         setupProxy: id => inRuntime(() => ports.setupProxy(id)),
         containerRunning: (...args) => inRuntime(() => ports.containerRunning(...args)),
+        containerAnswers: id => inRuntime(() => ports.containerAnswers(id)),
         installTools: (...args) => inRuntime(() => ports.installTools(...args)),
         ensureClaude: id => inRuntime(() => ports.ensureClaude(id)),
         prepareCodexConfig: (...args) => inRuntime(() => ports.prepareCodexConfig(...args)),

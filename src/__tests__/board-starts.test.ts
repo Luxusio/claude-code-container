@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { gitlab, jira } from "../../scripts/real-tests/integration-standins.mjs";
@@ -28,7 +28,7 @@ beforeEach(async () => {
     projects = nativeProjects();
     const context = {projects,owner:{},events:createEvents(Date.now,report),operations:nativeOperations(),report,origin:() => "",
         sessions:{list:async () => ({sessions:listed}),start:async (request: typeof opened[number]) => {
-            const id = "s-" + request.requestId;
+            const id = request.requestId;
             opened.push(request);
             if (!listed.some(l => l.id === id)) listed.push({id,state:"running"});
             return {id};
@@ -313,4 +313,65 @@ it("opens one session for a review, in the project that has the repository", asy
         lab.reviews.length = 0;
         await expect(call("boardReviewStart",{item:first.item})).rejects.toMatchObject({code:"not-found"});
     } finally { lab.close(); }
+});
+
+/** Every issue of the tracker is worked on in one folder. */
+async function mapped() {
+    const folder = join(home,"app");
+    mkdirSync(folder);
+    const {project,checkout} = projects.open(folder);
+    projects.trust(project.id,true);
+    await call("integrationMappingSave",{revision:0,mapping:{solutionField:"fixVersions",cycleField:"Release Cycle",runtime:"claude",profile:"default",environment:"local",prompt:"{{issue.key}}",
+        solutions:[{id:randomUUID(),name:"TMF",match:["TMF *"],project:project.id,repositories:[{repository:checkout.id,mode:"shared",bases:[{cycle:"정기",branch:"develop"}]}]}]}});
+    return {project:project.id,connection:(await call("integrationState")).connections[0].id as string};
+}
+it("shows a session of the integration in the list, whose button starts no second one before that is over", async () => {
+    await connect("Jira");
+    const {project,connection} = await mapped(), automation = await rule(), press = (again?: string) => call("boardStart",{connection:"Jira",key:"AB-1",automation,again});
+    const {session} = await call("integrationIssueStart",{connection,key:"AB-1"});
+    // Pressed before the list was read again.
+    expect(await press()).toMatchObject({progress:{state:"doing",over:false,session:{project,session}}});
+    expect((await rows("Jira")).map(r => r.progress?.state)).toEqual(["doing",undefined]);
+    await call("integrationIssueStart",{connection,key:"AB-2"});
+    expect((await call("boardProgress",{connection:"Jira",keys:["AB-2"]})).progress["AB-2"]).toMatchObject({state:"doing"});
+    expect(await runs()).toEqual([]);
+    listed.length = 0;
+    expect((await rows("Jira"))[0].progress).toMatchObject({over:true});
+    // The page that does not know this yet gets to see it first.
+    expect((await press()).progress).toMatchObject({over:true,session:{session}});
+    expect(await runs()).toEqual([]);
+    await press("");
+    expect(await runs()).toHaveLength(1);
+});
+
+it("shows the issues although nobody can read what the other side works on, but starts nothing then", async () => {
+    await connect("Jira");
+    const {connection} = await mapped(), automation = await rule();
+    const damage = (name: string) => { mkdirSync(join(home,".ccc/server",name,".."),{recursive:true,mode:0o700}); writeFileSync(join(home,".ccc/server",name),"{",{mode:0o600}); };
+    damage("board/starts.json");
+    expect((await call("integrationIssues",{connection,query:"x"})).issues).toHaveLength(2);
+    await expect(call("integrationIssueStart",{connection,key:"AB-1"})).rejects.toMatchObject({code:"state-unreadable"});
+    rmSync(join(home,".ccc/server/board/starts.json"));
+    damage("integration/issues.json");
+    expect(await rows("Jira")).toHaveLength(2);
+    await expect(call("boardStart",{connection:"Jira",key:"AB-1",automation})).rejects.toMatchObject({code:"state-unreadable"});
+    expect(opened).toEqual([]);
+});
+
+it("opens no session of the integration beside the work of a list, but beside work that is over", async () => {
+    await connect("Jira");
+    const {project,connection} = await mapped(), start = () => call("integrationIssueStart",{connection,key:"AB-1"});
+    expect((await call("integrationIssues",{connection,query:"x"})).issues[0]).not.toHaveProperty("elsewhere");
+    const automation = await rule();
+    await call("boardStart",{connection:"Jira",key:"AB-1",automation});
+    await vi.waitFor(async () => expect((await rows("Jira"))[0].progress?.over).toBe(true));
+    // Its session goes on.
+    listed.push({id:"s-own",state:"running"});
+    startStore().update(all => { all[0].sessions.push({project,session:"s-own"}); });
+    expect(await start()).toEqual({elsewhere:{session:{project,session:"s-own"}}});
+    expect((await call("integrationIssues",{connection,query:"x"})).issues[0]).toMatchObject({key:"AB-1",elsewhere:{session:{session:"s-own"}}});
+    expect(opened).toEqual([]);
+    listed.length = 0;
+    expect(await start()).toMatchObject({state:"started"});
+    expect(opened).toHaveLength(1);
 });

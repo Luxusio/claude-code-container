@@ -8,6 +8,7 @@ import { createContainerExec } from "../container/application/container-exec.js"
 import { createDefaultToolCatalog } from "../tooling/domain/tool-registry.js";
 import type { ContainerExecPorts } from "../container/ports/container-exec.js";
 import type { RuntimeBindGuard } from "../runtime/ports/runtime-bind-authority.js";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 const prefix = ["exec", "-w", "/project/with spaces", "--env-file", "/tmp/private-env", "ccc-fixture"];
 const bypass = "--dangerously-bypass-approvals-and-sandbox";
@@ -34,15 +35,15 @@ function execFixture() {
         async familyLock<T>(_id: string, operation: () => Promise<T> | T) { return operation(); },
         acquireOwnership: async () => ({ lockFile: "/fixture/session.lock", existingId: "final-id" }),
         inspectSessionContainer: () => ({ known: true, containerId: "final-id" }),
-        verifyStoppedSessionContainerForReplacement: vi.fn(() => false),
+        verifySessionContainerForReplacement: vi.fn(() => false),
         ensureClipboard: async () => null,
         validateClipboard: vi.fn<ContainerExecPorts<symbol>["validateClipboard"]>(async (selection, guard) => {
             expect(stateHeld).toBe(true); expect(guard).toBe(bindGuard); return selection;
         }),
         clipboardPortFile: () => "/fixture/clipboard.port", clipboardConnection: () => ({}),
-        worktreeMounts: () => [], containerName: () => "fixture-container",
+        assertReadable: () => undefined, worktreeMounts: () => [], containerName: () => "fixture-container",
         containerStatus: () => ({ exists: true, running: true, containerId: "final-id", imageId: "image" }),
-        sessionClaims: () => ["session.lock"], lockName: () => "session.lock", prepareDeviceBroker: async () => undefined,
+        sessionClaims: () => ["session.lock"], holdingClaims: () => ["session.lock"], lockName: () => "session.lock", askReplacement: async () => undefined, startCommand: () => "ccc", prepareDeviceBroker: async () => undefined,
         async lifecycleLock<T>(_id: string, operation: () => Promise<T> | T): Promise<T> {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(false); lifecycleHeld = true;
             try { return await operation(); } finally { lifecycleHeld = false; }
@@ -52,7 +53,7 @@ function execFixture() {
             expect(stateHeld).toBe(false); stateHeld = true;
             try { return await operation(bindGuard); } finally { stateHeld = false; }
         },
-        prepareContainer: () => ({ start: ports.startContainer, initialize: id => {
+        prepareContainer: () => ({ tryNewOne: vi.fn(), start: ports.startContainer, initialize: id => {
             expect(stateHeld).toBe(false); expect(lifecycleHeld).toBe(false);
             expect(id).toBe(readyId); expect(cleanupEnabled).toBe(false);
         } }),
@@ -65,6 +66,7 @@ function execFixture() {
         beginSessionStartupInHeldLifecycleLock: vi.fn(() => {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(true); readyId = null; cleanupEnabled = false;
         }),
+        withdrawSessionStartupInHeldLifecycleLock: vi.fn(),
         recordSessionOwnStartInHeldLifecycleLock: vi.fn(() => { throw new Error("Reused fixture container must not publish an own start"); }),
         publishSessionReadyInHeldLifecycleLock: vi.fn<ContainerExecPorts<symbol>["publishSessionReadyInHeldLifecycleLock"]>((id, handoff) => {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(true);
@@ -73,9 +75,9 @@ function execFixture() {
         }),
         setCleanupEnabled: vi.fn<ContainerExecPorts<symbol>["setCleanupEnabled"]>(enabled => { cleanupEnabled = enabled; }), confirmOwnership: vi.fn(async () => { events.push("confirm"); }),
         configLock<T>(operation: () => T) { return operation(); },
-        containerSetup: () => ({ state: "complete", begin: vi.fn(), finish: vi.fn() }),
+        containerSetup: () => ({ state: "complete", begin: vi.fn(), finish: vi.fn(), postpone: vi.fn() }),
         restoreConfig: vi.fn(() => { events.push("restore"); }), ensureUv: vi.fn(), buildMcpConfig: async () => [],
-        setupProxy: vi.fn(), containerRunning: () => true, installTools: vi.fn(), ensureClaude: vi.fn(),
+        setupProxy: vi.fn(), containerRunning: () => true, containerAnswers: () => true, installTools: vi.fn(), ensureClaude: vi.fn(),
         prepareCodexConfig: vi.fn(), assertCodexState: vi.fn(), ensureCodexHarness: vi.fn(), syncClipboard: vi.fn(), ensureSocketAccess: vi.fn(),
         isRestartRequired: () => false, attachClipboardImage: async (_path, args) => { events.push("attach"); return { args }; },
         installProjectTools: vi.fn(), startClipboardBridge: () => { events.push("bridge"); },
@@ -85,7 +87,7 @@ function execFixture() {
         }),
         prepareCommand: vi.fn(() => { events.push("prepare"); return handle; }),
         prepareCodexCommand: vi.fn<ContainerExecPorts<symbol>["prepareCodexCommand"]>(() => { events.push("codex"); return { ok: true }; }),
-        launchCommand: vi.fn(async () => { events.push("launch"); return 23; }),
+        hasProgram: vi.fn(() => true), launchCommand: vi.fn(async () => { events.push("launch"); return 23; }),
         disposeCommand: vi.fn(() => { events.push("dispose"); }), reportConversationFiles: vi.fn(),
         setupFailure: cause => new Error("setup failed", { cause }),
         setupToolFailure: cause => new Error("tool setup failed", { cause }),
@@ -216,11 +218,11 @@ describe("non-destructive Codex launch", () => {
         expect(mock).toHaveBeenCalledTimes(3);
     });
 
-    it.each([["-p", "custom"], ["--profile=custom"]])("does not initialize a daemon under a silently different profile: %j", (...profile) => {
+    it.each([["-p", "custom"], ["--profile=custom"]])("starts a named profile also before Codex ran for the first time: %j", (...profile) => {
         const command = ["codex", ...profile, "resume", "session-id"];
-        const mock = runner(missingDaemon(), probe(0, startHelp));
-        expect(prepare(command, mock)).toEqual(expect.objectContaining({ ok: false, command, status: 1, error: expect.stringMatching(/profile/i) }));
-        expect(mock).toHaveBeenCalledTimes(2);
+        const mock = runner(missingDaemon(), probe(0, startHelp), probe(0));
+        expect(prepare(command, mock)).toEqual(ready(command));
+        expect(mock).toHaveBeenCalledTimes(3);
     });
 
     it("does not block profiles on older CLIs without daemon start support", () => {
@@ -243,7 +245,7 @@ describe("non-destructive Codex launch", () => {
             if (scriptIndex >= 0) {
                 return spawnSync(process.execPath, ["-e", args[scriptIndex + 1]], {
                     encoding: "utf8", timeout: 120000,
-                    env: { ...process.env, HOME: home, CODEX_HOME: selectedHome },
+                    env: { ...process.env, ...trialHome(home), CODEX_HOME: selectedHome },
                 });
             }
             return probe(0, args.includes("--help") ? startHelp : "");
@@ -254,11 +256,13 @@ describe("non-destructive Codex launch", () => {
             mkdirSync(join(selectedHome, "packages", "app-server-daemon", "current", "bin"), { recursive: true });
             writeFileSync(executable, "#!/bin/sh\nexit 0\n");
             chmodSync(executable, 0o755);
+            // On Windows the tests write such a script a little differently.
+            const written = readFileSync(executable, "utf8");
             mock.mockClear();
             expect(prepare(command, mock)).toEqual(ready(command));
             expect(mock).toHaveBeenCalledTimes(1);
             expect(readFileSync(session, "utf8")).toBe("existing-session-history\n");
-            expect(readFileSync(executable, "utf8")).toBe("#!/bin/sh\nexit 0\n");
+            expect(readFileSync(executable, "utf8")).toBe(written);
         } finally {
             rmSync(home, { recursive: true, force: true });
         }

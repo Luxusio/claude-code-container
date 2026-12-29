@@ -1,4 +1,4 @@
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -57,7 +57,7 @@ it("saves only over the version the user edited, keeps encoding marks and mode, 
     if (process.platform !== "win32") chmodSync(file,0o750);
     const first = await call("fileRead",{...at,path});
     expect(first.text).toBe("\uFEFFconst a = 1;\r\n");
-    expect(await call("fileRead",{...at,path,known:first.revision})).toEqual({revision:first.revision});
+    expect(await call("fileRead",{...at,path,known:first.revision})).toEqual({revision:first.revision,mode:first.mode});
     const text = "\uFEFFconst a = 2;\r\n";
     const saved = await call("fileWrite",{...at,path,text,revision:first.revision});
     expect(readFileSync(file,"utf8")).toBe(text);
@@ -78,6 +78,18 @@ it("saves only over the version the user edited, keeps encoding marks and mode, 
     await expect(call("fileWrite",{...at,path,text:"again",revision})).rejects.toMatchObject({code:"file-shared"});
     for (const name of [file,join(home,"b/second.ts")]) expect(readFileSync(name,"utf8")).toBe("mine");
     expect(readdirSync(join(home,"a/src"))).toEqual(["한글.ts"]);
+});
+
+it.skipIf(process.platform === "win32")("makes a deleted file again with the permissions it had", async () => {
+    const {call,at} = setup(), file = join(home,"a/src/한글.ts"), path = "src/한글.ts";
+    // The last two have more than the umask leaves to a new file.
+    for (const wanted of [0o755,0o600,0o664,0o777]) {
+        chmodSync(file,wanted);
+        const {mode} = await call("fileRead",{...at,path});
+        rmSync(file);
+        await call("fileWrite",{...at,path,text:"mine",revision:null,mode});
+        expect(statSync(file).mode & 0o777).toBe(wanted);
+    }
 });
 
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("does not replace a write-protected file", async () => {
@@ -153,4 +165,13 @@ it("opens text up to its limit and nothing else", async () => {
     await expect(call("fileRead",{...at,path:"latin"})).rejects.toMatchObject({code:"file-binary"});
     await expect(call("fileRead",{...at,path:"large"})).rejects.toMatchObject({code:"file-large"});
     await expect(call("fileRead",{...at,path:"none"})).rejects.toMatchObject({code:"file-missing"});
+});
+
+it.skipIf(process.getuid?.() !== 0 && !process.getgroups?.().some(g => g !== process.getgid!()))("keeps the owner and the group of a file that it saves", async () => {
+    const {call,at} = setup(), path = "src/한글.ts", file = join(home,"a",path), isRoot = process.getuid!() === 0;
+    const uid = isRoot ? 1234 : process.getuid!(), gid = isRoot ? 2345 : process.getgroups!().find(g => g !== process.getgid!())!;
+    chownSync(file,uid,gid);
+    const {revision} = await call("fileRead",{...at,path});
+    await call("fileWrite",{...at,path,text:"mine",revision});
+    expect([readFileSync(file,"utf8"),statSync(file).uid,statSync(file).gid]).toEqual(["mine",uid,gid]);
 });

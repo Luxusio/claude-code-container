@@ -4,10 +4,14 @@ import type { SessionAcquisitionRequest, SessionAcquisitionInspection, SessionAc
 import type { ClipboardSelection } from "../../clipboard/domain/index.js";
 import type { RuntimeBindGuard } from "../../runtime/ports/index.js";
 
+import type { ContainerReplacement } from "../domain/container-replacement.js";
+
 export interface ContainerExecOptions {
     /** The user named the profile for this CLI. Keys of the host environment would replace its login. */
     routed?: boolean;
     interactive?: boolean;
+    /** What the user types to open a shell in the same container. */
+    shell?: string;
     env?: Record<string, string>;
     tool?: ToolDefinition;
     worktreeWorkspace?: boolean;
@@ -19,7 +23,6 @@ export interface ContainerExecMount {
     hostPath: string;
     containerPath: string;
     identity: { realpath: string; dev: string; ino: string };
-    presence: "core" | "additive";
 }
 export interface ContainerExecReadinessPorts {
     running(id: string, target: "id"): boolean;
@@ -29,6 +32,8 @@ export interface ContainerExecReadinessPorts {
 }
 export interface ContainerExecReplacementPorts {
     claims(prefix: string, currentLockFile: string): string[];
+    /** Without sessions that only wait. This is enough while the container is stopped. */
+    holdingClaims(prefix: string, currentLockFile: string): string[];
     status(name: string): ContainerExecStatus;
     lockName(path: string): string;
 }
@@ -56,16 +61,16 @@ export type ContainerExecCodexPreparation =
     | Omit<Extract<CodexLaunchSemanticPreparation, { ok: true }>, "command">
     | Omit<Extract<CodexLaunchSemanticPreparation, { ok: false }>, "command">;
 export type ContainerExecReport =
-    | { kind: "progress"; phase: "checking" | "starting" | "broker" | "setup" | "uv" | "mcp" | "proxy" | "mise" | "tools" | "clipboard" }
+    | { kind: "progress"; phase: "checking" | "starting" | "broker" | "setup" | "waiting" | "uv" | "mcp" | "proxy" | "mise" | "tools" | "clipboard" }
     | { kind: "exec-debug"; projectPath: string; fullPath: string; projectId: string; command: string[] }
     | { kind: "mounts-debug"; mounts: ContainerExecMount[] }
     | { kind: "replacement-blocked"; evidence: ContainerExecReplacementReason }
     | { kind: "broker-failed" | "restore-failed"; cause: unknown }
-    | { kind: "ownership-unconfirmed" | "restarted" }
-    | { kind: "cleanup-failed"; cause: unknown }
+    | { kind: "ownership-unconfirmed" | "restarted" | "container-lost" }
     | { kind: "mcp-forwarded"; names: string[] }
     | { kind: "environment-skipped" | "environment-multiline"; keys: string[] }
     | { kind: "clipboard-unavailable"; cause: unknown }
+    | { kind: "program-missing"; name: string; shell: string }
     | { kind: "codex-preparation"; result: ContainerExecCodexPreparation };
 export interface ContainerWorkspacePorts {
     ensureRuntime(): void;
@@ -85,7 +90,8 @@ export interface ContainerOwnershipPorts {
     familyLock<T>(projectId: string, operation: () => Promise<T> | T): Promise<T>;
     acquireOwnership(request: SessionAcquisitionRequest, inspect: (request: SessionAcquisitionRequest) => SessionAcquisitionInspection): Promise<SessionAcquisitionResult>;
     inspectSessionContainer(path: string, profile?: string): SessionContainerInspection;
-    verifyStoppedSessionContainerForReplacement(projectPath: string, profile: string | undefined, exactOldId: string, bindGuard: RuntimeBindGuard): boolean;
+    /** `startedHere`: this invocation started it, so nobody else needs it for running. */
+    verifySessionContainerForReplacement(projectPath: string, exactOldId: string, bindGuard: RuntimeBindGuard, startedHere: boolean): boolean;
 }
 export interface ContainerClipboardPorts {
     ensureClipboard(): Promise<ClipboardSelection | null>;
@@ -103,6 +109,8 @@ export interface ContainerStartOptions {
     /** Asked immediately before an existing container is replaced, which loses the files in it. Answers whether that happened.
      *  The caller holds the lifecycle lock and refuses while another live or indeterminate CCC session owns the container. */
     replacementGuard: (recreate: () => void) => boolean;
+    /** Called right before the first change of a replacement. Throws unless the user agreed to it. */
+    assertReplacementApproved: (replacement: ContainerReplacement) => void;
     /** Receives the pinned ID and whether this start began it, under its lock. */
     onReady(id: string, handoff: { startedByInvocation: boolean }): void;
     /** ID of a container that was observed running before this start. */
@@ -113,22 +121,35 @@ export interface ContainerStartOptions {
     bindGuard?: RuntimeBindGuard;
     /** Publishes intent immediately before this start first changes retained state or containers. */
     onBeforeMutation?(): void;
+    /** After such an intent: the engine answered that no container runs, so nobody has to look after one. */
+    onNothingStarted?(): void;
 }
 export interface ContainerLifecyclePorts {
+    /** Throws for a folder that a container could not read. */
+    assertReadable(folders: readonly string[]): void;
     worktreeMounts(path: string, required: boolean, mountPath: string): ContainerExecMount[];
     containerName(path: string, profile?: string): string;
     containerStatus(name: string): ContainerExecStatus;
     sessionClaims(prefix: string, currentLockFile: string): string[];
+    holdingClaims(prefix: string, currentLockFile: string): string[];
     lockName(path: string): string;
+    /** Asks whether the files of a container may be lost. `undefined`: nobody can answer here. */
+    askReplacement(replacement: ContainerReplacement): Promise<boolean | undefined>;
+    /** The command that starts CCC for this container in a terminal, with the shell it is for. */
+    startCommand(path: string, profile?: string): string;
     /** Answers the port of the device broker for this session, unless it is the one that every container knows. */
     prepareDeviceBroker(path: string, profile?: string): Promise<number | undefined>;
-    prepareContainer(restriction?: { existingContainerId: string } | { joinedContainerId?: string }): { start: (path: string, ensureDirectories: () => void, options: ContainerStartOptions) => string; initialize(id: string): void };
+    /** `existing`: a container that is there. It keeps its own image, so none is pulled or built for it. */
+    prepareContainer(existing?: string): { start: (path: string, ensureDirectories: () => void, options: ContainerStartOptions) => string; initialize(id: string): void;
+        /** Throws unless a new container of this project could start now. Changes no container. */
+        tryNewOne(path: string, ensureDirectories: () => void, options: Pick<ContainerStartOptions, "mounts" | "profile" | "bindGuard">): void };
     stateLock<T>(operation: (guard: RuntimeBindGuard) => Promise<T> | T): Promise<T>;
     lifecycleLock<T>(prefix: string, operation: () => Promise<T> | T): Promise<T>;
     setupLock<T>(prefix: string, operation: () => Promise<T> | T): Promise<T>;
 }
 export interface ContainerPublicationPorts {
     beginSessionStartupInHeldLifecycleLock(): void;
+    withdrawSessionStartupInHeldLifecycleLock(): void;
     recordSessionOwnStartInHeldLifecycleLock(id: string): void;
     publishSessionReadyInHeldLifecycleLock(id: string, handoff: { startedByInvocation: boolean }): void;
     setCleanupEnabled(enabled: boolean): void;
@@ -141,6 +162,8 @@ export interface ContainerSetupRecord {
     begin(): void;
     /** Writes down that it is finished, unless the container was started again or replaced meanwhile. */
     finish(id: string): void;
+    /** It ran to its end and something of it failed: due again, but not beside other sessions, which work in the container already. */
+    postpone(id: string): void;
 }
 export interface ContainerProvisioningPorts {
     containerSetup(id: string): ContainerSetupRecord;
@@ -150,6 +173,8 @@ export interface ContainerProvisioningPorts {
     buildMcpConfig(profile: string | undefined, restoreAccess: () => void): string[] | Promise<string[]>;
     setupProxy(id: string): void;
     containerRunning(id: string, target: "id"): boolean;
+    /** Whether a command can run in it at this moment. */
+    containerAnswers(id: string): boolean;
     installTools(id: string, tool: ToolDefinition): void;
     ensureClaude(id: string): void;
     prepareCodexConfig(id: string, profile?: string): void;
@@ -167,6 +192,8 @@ export interface ContainerCommandPorts<Prepared> {
     observeCommandEnvironment(): ContainerExecEnvironmentFacts;
     prepareCommand(intent: ContainerExecCommandIntent): Prepared | Promise<Prepared>;
     prepareCodexCommand(prepared: Prepared): ContainerExecCodexPreparation;
+    /** `false` only if the container says that it has none of this name. */
+    hasProgram(target: string, workdir: string, name: string): boolean;
     launchCommand(prepared: Prepared, interaction: { interactive: boolean; terminal: boolean }): Promise<number>;
     disposeCommand(prepared: Prepared): void;
 }

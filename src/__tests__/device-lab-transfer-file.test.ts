@@ -10,6 +10,7 @@ import {
     restoreLocalOutputStage,
     stageLocalInputFile,
 } from "@ccc/device-lab/providers/transfer-file.mjs";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 describe("device-lab transfer file boundaries", () => {
     const roots: string[] = [];
@@ -93,7 +94,7 @@ assert.equal(fs.readFileSync(destination, 'utf8'), 'after');
 console.log(JSON.stringify({ completed: true }));
 `, new URL("../../packages/device-lab/providers/transfer-file.mjs", import.meta.url).href, actual, alias], {
             encoding: "utf8", timeout: 15000,
-            env: {...process.env, HOME: root, USERPROFILE: root, TMPDIR: alias, TMP: alias, TEMP: alias},
+            env: {...process.env, ...trialHome(root), TMPDIR: alias, TMP: alias, TEMP: alias},
         });
         expect(result.status, result.stderr).toBe(0);
         expect(JSON.parse(result.stdout)).toEqual({completed: true});
@@ -118,7 +119,7 @@ console.log(JSON.stringify({ ok: results.map(result => result.ok), parentCreated
     source: fs.readFileSync(source, 'utf8'), destination: fs.readFileSync(destination, 'utf8') }));
 `, new URL("../../packages/device-lab/providers/transfer-file.mjs", import.meta.url).href, root, missing], {
             encoding: "utf8", timeout: 15000,
-            env: {...process.env, HOME: root, USERPROFILE: root, TMPDIR: missing, TMP: missing, TEMP: missing},
+            env: {...process.env, ...trialHome(root), TMPDIR: missing, TMP: missing, TEMP: missing},
         });
         expect(result.status, result.stderr).toBe(0);
         expect(JSON.parse(result.stdout)).toEqual({ok: [false, false, false, false], parentCreated: false,
@@ -154,7 +155,7 @@ try {
 }
 `, new URL("../../packages/device-lab/providers/transfer-file.mjs", import.meta.url).href, root], {
             encoding: "utf8", timeout: 15000,
-            env: {...process.env, HOME: root, USERPROFILE: root, TMPDIR: root, TMP: root, TEMP: root},
+            env: {...process.env, ...trialHome(root), TMPDIR: root, TMP: root, TEMP: root},
         });
         expect(result.status, result.stderr).toBe(0);
         expect(JSON.parse(result.stdout)).toEqual({caught: true, code: "EPERM", sameError: true, attempts: 1, retainedBytes: "snapshot"});
@@ -192,7 +193,7 @@ try {
 }
 `, new URL("../../packages/device-lab/providers/transfer-file.mjs", import.meta.url).href, root, mode], {
             encoding: "utf8", timeout: 15000,
-            env: {...process.env, HOME: root, USERPROFILE: root, TMPDIR: root, TMP: root, TEMP: root},
+            env: {...process.env, ...trialHome(root), TMPDIR: root, TMP: root, TEMP: root},
         });
         expect(result.status, result.stderr).toBe(0);
         expect(JSON.parse(result.stdout)).toEqual({sameError: true, attempts: 1, retainedBytes: "snapshot", destinationBytes: mode === "output" ? "snapshot" : "original"});
@@ -233,7 +234,7 @@ try {
 }
 `, new URL("../../packages/device-lab/providers/transfer-file.mjs", import.meta.url).href, root], {
             encoding: "utf8", timeout: 15000,
-            env: {...process.env, HOME: root, USERPROFILE: root, TMPDIR: root, TMP: root, TEMP: root},
+            env: {...process.env, ...trialHome(root), TMPDIR: root, TMP: root, TEMP: root},
         });
         expect(result.status, result.stderr).toBe(0);
         expect(JSON.parse(result.stdout)).toEqual({aggregate: true, message: "Transfer staging and cleanup failed.", errorCount: 2,
@@ -273,7 +274,7 @@ try {
 }
 `, new URL("../../packages/device-lab/providers/transfer-file.mjs", import.meta.url).href, root], {
             encoding: "utf8", timeout: 15000,
-            env: {...process.env, HOME: root, USERPROFILE: root, TMPDIR: root, TMP: root, TEMP: root},
+            env: {...process.env, ...trialHome(root), TMPDIR: root, TMP: root, TEMP: root},
         });
         expect(result.status, result.stderr).toBe(0);
         expect(JSON.parse(result.stdout)).toEqual({

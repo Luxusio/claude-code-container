@@ -5,6 +5,7 @@ import {createRequire} from "node:module";
 import {join} from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
 import {afterEach, beforeEach, describe, expect, it} from "vitest";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 // Real Source-loaded Node processes, private native files and an inert runtime
 // executable. No Docker/Podman engine, container payload or user process runs.
@@ -104,7 +105,7 @@ else if (command === 'inspect') {
     else output({Id: id, Image: image, State: {Running: true}, Mounts: [], Config: {Labels: {}}, HostConfig: {}});
 } else if (command === 'ps') output('');
 else if (command === 'run') output(args.includes(oldImage) ? previousUid + ':' + previousGid : uid + ':' + gid + ':/home/ccc:ccc');
-else if (command === 'info') output(args.includes('{{.ID}}') ? 'inert-daemon' : '');
+else if (command === 'info') output(args.includes('{{.ID}}') ? 'inert-daemon' : JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Ubuntu', SecurityOptions: [] }));
 else if (command === 'rm') { try { (await import('node:fs')).unlinkSync(join(root, 'materialized')); } catch {} }
 else if (command === 'exec' && args.at(-1)?.includes('printf "%s:%s:%s:%s"')) output(uid + ':' + gid + ':ccc:/home/ccc');
 `);
@@ -185,7 +186,7 @@ if (mode === 'hold') {
     });
 
     function environment(mode: string): NodeJS.ProcessEnv {
-        return {...process.env, HOME: home, USERPROFILE: home, TMPDIR: join(root, "tmp"), TMP: join(root, "tmp"), TEMP: join(root, "tmp"),
+        return {...process.env, ...trialHome(home), TMPDIR: join(root, "tmp"), TMP: join(root, "tmp"), TEMP: join(root, "tmp"),
             CCC_BIND_WITNESS_MODE: mode, container: "", CCC_DISABLE_PROXY: "1"};
     }
 
@@ -257,6 +258,10 @@ if (mode === 'hold') {
         // Written down for good: the container had the project, whatever became of it.
         const {content} = JSON.parse(readFileSync(join(home, ".ccc", "server", "containers", "folders.json"), "utf8")) as {content: {folders: string[]}};
         expect(content.folders).toContain(realpathSync.native(join(root, "project")));
+        // The folder of the user itself is nowhere in a container, only what the tools of both share in it.
+        const mounted = witnesses().find(w => w.args.some(arg => arg.includes("/home/ccc/.gemini")))!.args.join("\n");
+        expect(mounted).toContain(join(home, ".ccc/tools/default/home/.gemini"));
+        expect(mounted).not.toMatch(new RegExp(home + "/(?:\\.gemini|\\.config/opencode|\\.agents|\\.omx)(?:[:,/]|$)", "m"));
     });
 
     it("caller SIGKILL and a late native effect leave durable uncertainty that a later successful helper cannot clear", async () => {

@@ -2,20 +2,30 @@ import { expect, it } from "vitest";
 import { codes, kindOf } from "../failure/domain/index.js";
 import { RequestError } from "../../web/app/contract.js";
 import "../../web/files/texts.js";
-import { explain, hasText, register, setBuild } from "../../web/app/errors.js";
+import { explain, hasText, placeOfNext, register, setBuild } from "../../web/app/errors.js";
 import "../../web/app/messages.js";
 // Registers its texts.
 import "../../web/repositories/panel.js";
 // They register the texts of their area.
 import "../../web/accounts/words.js";
+import "../../web/boards/source.js";
 import { explainCode } from "../../web/environments/words.js";
 // They register the texts of their area.
+import { containerOf } from "../../web/sessions/place.js";
+import { refusal } from "../automation/domain/refusal.js";
 import "../../web/plugins/words.js";
 import "../../web/sessions/resume.js";
 
 const secret = "ghp_VerySecretToken1234567890";
 const failure = (code: string, more: ConstructorParameters<typeof RequestError>[3] = {}, details?: unknown) => new RequestError(code,"",details,more);
 
+it("takes no folder of one project into another one", () => {
+    const next = {label:"",panel:"environments",scope:{project:"a",checkout:"tree",profile:"work"}};
+    expect(placeOfNext(next,{project:"b"})).toEqual({project:"b"});
+    expect(placeOfNext(next,{project:"a",checkout:"main"})).toEqual({project:"a",checkout:"main",profile:"work"});
+    expect(placeOfNext(next)).toEqual(next.scope);
+    expect(placeOfNext({label:"",panel:"install",scope:{tool:"codex"}},{project:"b"})).toEqual({project:"b",tool:"codex"});
+});
 it("shows nothing for what the user cancelled", () => {
     expect(explain(failure("aborted"))).toBeUndefined();
     expect(explain(new DOMException("x","AbortError"))).toBeUndefined();
@@ -26,6 +36,22 @@ it("takes the kind from the server, and never calls an answer without one an err
         text:expect.stringContaining("Docker가 꺼져")});
     expect(explain(failure("something-new",{kind:"input"}))).toMatchObject({kind:"input",text:expect.stringMatching(/\(something-new\)$/)});
     expect(explain(failure("invalid"))?.kind).toBe("state");
+});
+
+it.each([["engine-forbidden",/권한이 없습니다.*usermod.*docker-users/],["engine-context-missing",/docker context use default/],
+    ["engine-remote",/다른 컴퓨터.*DOCKER_HOST/],["engine-colima",/colima start/]])("says why Docker cannot be reached and what to do, everywhere: %s",(code,text) => {
+    for (const shown of [explain(failure(code,{kind:"outside"})),explainCode(code)])
+        expect(shown).toMatchObject({title:"Docker를 사용할 수 없습니다",text:expect.stringMatching(text),next:{panel:"environments"}});
+    expect(containerOf({ready:false,reason:"unavailable",code}).text).toMatch(text);
+    expect(refusal(code)).toMatchObject({means:"user",about:"container",text:expect.stringMatching(text)});
+});
+
+it("says how many sessions fill a project and which of them rest", () => {
+    const text = (details?: object) => explain(failure("limit",{kind:"state"},details))?.text;
+    expect(text({running:8,resting:["로그인 고치기","Claude 2"]})).toMatch(/8개.*종료하세요.*‘로그인 고치기’, ‘Claude 2’/);
+    expect(text({running:8,resting:[]})).not.toContain("쉬고 있는");
+    // All projects together are full, or the program that holds the terminals is of an earlier version.
+    expect(text()).toContain("열린 터미널이 너무 많습니다");
 });
 
 it("names the next step, and the time when a limit ends", () => {
@@ -114,6 +140,13 @@ it("does not send the user to another project if the folder belongs to this one"
     expect(shown).toMatchObject({kind:"input",text:"이미 이 프로젝트에 연결된 폴더입니다. 다른 폴더를 고르세요."});
 });
 
+it("names what stops Git from writing into a repository, and what to do about it", () => {
+    const path = "/r/.git/config.worktree";
+    const said = (details: object) => explain(failure("not-permitted",{action:"repositoryPrepare",original:"Git would change files elsewhere."},details));
+    expect(said({path,to:"/home/u/.bashrc"})).toMatchObject({next:{panel:"git"},text:expect.stringMatching(/변경 화면.*허용[\s\S]*\n링크: \/r\/\.git\/config\.worktree → \/home\/u\/\.bashrc$/)});
+    expect(said({path})?.text).toMatch(/지우거나[\s\S]*\n항목: \/r\/\.git\/config\.worktree$/);
+});
+
 it("explains a code that a finished operation left like the same failure of a request", () => {
     expect(explainCode("interrupted")).toMatchObject({kind:"unsure",text:expect.stringContaining("현재 상태를 확인하세요")});
     expect(explainCode("engine-missing")).toMatchObject({kind:"outside",title:"Docker를 사용할 수 없습니다"});
@@ -122,17 +155,20 @@ it("explains a code that a finished operation left like the same failure of a re
 
 /** They show the general sentence of their kind and the code, until their feature registers a text. The list may only become shorter. */
 const withoutText = `
-    cancelled code confirm conflicts container contribution-refused delivery-missing disabled diverged duplicate ended exists fetch-first
+    cancelled code confirm conflicts contribution-refused delivery-missing diverged duplicate ended exists fetch-first
     gone held here hidden id-changed inbox-full incompatible input integrity invalid-name lost-commits main manifest-invalid merge-commit
     missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote not-a-repository not-allowed not-configured
-    not-connected not-linked not-permitted nothing nothing-staged options others-staged output outside overlap overwrites package-invalid
+    not-connected not-linked nothing nothing-staged options others-staged output outside overlap overwrites package-invalid
     package-too-large package-unsafe permission-review place-unknown plugin-missing project-needed raced replay repository-invalid
     review-needed running same sessions setting-invalid several-addresses staged step-missing stopped target-folder too-large unauthorized
     uncertain unknown-session unknown-state untrusted up-to-date upload-incomplete whole-file
 `.trim().split(/\s+/);
 /** No request is answered with them, so the page never shows them. */
+it("says what to do with a file whose folder is no longer connected", () => {
+    for (const action of ["fileRead","fileWrite"]) expect(explain(failure("unknown-checkout",{kind:"input",action}))?.text).toMatch(/복사해 두고.*다시 연결/);
+});
 const onlyInLog = ["links-not-saved","messages-unreadable"];
 it("lists the codes without a text of their own", () => {
     expect(Object.values(codes).flat().filter(code => !onlyInLog.includes(code) && code !== "aborted" && kindOf(code) !== "defect" && !hasText(code)).sort()).toEqual(withoutText);
-    expect(withoutText.length).toBeLessThanOrEqual(79);
+    expect(withoutText.length).toBeLessThanOrEqual(76);
 });

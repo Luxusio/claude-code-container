@@ -1,6 +1,8 @@
+import { workspaceMark } from "./workspace-command.js";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
+import { namedPlace } from "../../real-path.js";
 import { formatWorkspaceSiblingBasename, iterateWorkspaceSourceBasenames } from "../domain/workspace-naming.js";
 import { assertWorkspaceBranchIsExclusive } from "./branch-conflicts.js";
 import { pathExistsStrict, sameObservedPath } from "./file-identity.js";
@@ -16,8 +18,9 @@ import {
 import { commitWithoutRef } from "./lost-commits.js";
 import { formerRepository, repositoryAroundWorkspace } from "./repository-notices.js";
 import { scanSourceDirectory, scanUnifiedNestedRepositories } from "./repository-scan.js";
+import { commandsToFree, strandedBranchRegistrations } from "./stale-registration.js";
 import { isNestedTrackedGitlink, isOwnedTrackedWorkspaceRepository, isUntrackedNestedRepository } from "./submodules.js";
-import { pasteableArgument, terminalSafe } from "./terminal-text.js";
+import { pasteableArgument, terminalSafe, terminalSafeLiteral } from "./terminal-text.js";
 
 export function assertWorkspaceBranch(
     workspacePath: string,
@@ -27,7 +30,10 @@ export function assertWorkspaceBranch(
     options: { allowTrackedGitlinks?: boolean; allowMissingRepositories?: boolean; allowAnyBranch?: boolean } = {},
 ): void {
     if (!existsSync(workspacePath)) {
-        throw new Error(`Workspace for branch '${expectedBranch}' no longer exists.`);
+        const commands = sourcePath === undefined ? [] : strandedBranchRegistrations(sourcePath, expectedBranch)
+            .flatMap(({ repository }) => commandsToFree(repository, expectedBranch));
+        throw new Error(`Workspace for branch '${expectedBranch}' no longer exists.`
+            + (commands.length === 0 ? ` To see the workspaces: ccc ${workspaceMark("")}` : `\nGit still keeps the branch for the deleted folder. To free it:\n${commands.map(command => `  ${command}`).join("\n")}`));
     }
     if (sourcePath) {
         assertWorkspaceOwnership(workspacePath, sourcePath, options);
@@ -89,7 +95,7 @@ export function assertWorkspaceBranch(
             throw new Error(
                 `Workspace repository '${repository.name}' belongs to branch '${actualBranch}', not '${expectedBranch}'.`
                 + ` ${known ? "Go back" : "Give it its old name again"} with \`git -C ${pasteableArgument(repository.path)} ${way}\`,`
-                + ` or use \`ccc @${expectedBranch} rm -f\` to delete the workspace. The branch stays.`,
+                + ` or use \`ccc ${workspaceMark(expectedBranch)} rm -f\` to delete the workspace. The branch stays.`,
             );
         }
     }
@@ -97,7 +103,7 @@ export function assertWorkspaceBranch(
     const other = [...branches].find(branch => folderOf(branch) === folderOf(expectedBranch));
     if (options.allowAnyBranch && other !== undefined && !branches.has(expectedBranch)) {
         throw new Error(`This workspace belongs to the branch '${other}', which has the same folder as '${expectedBranch}'.`
-            + ` To delete it: ccc ${pasteableArgument("@" + other)} rm -f`);
+            + ` To delete it: ccc ${workspaceMark(other)} rm -f`);
     }
 }
 
@@ -232,6 +238,10 @@ export function branchRepositories(
     return (worktrees.length > 0 ? worktrees : repositories).map(({ name, path }) => ({ name, path }));
 }
 
+/** Such as one that a program made again while CCC deleted the workspace. */
+const withoutGit = (name: string, place: string) => new Error(`${terminalSafe(place)} has no Git data, so it is not the worktree of '${terminalSafeLiteral(name)}' that ccc made.`
+    + " Another program may have made this folder again. Move what you want to keep elsewhere and delete the folder. Then run this command again.");
+
 /** The rest of `git worktree add` for a repository that the workspace lacks. The others there show the branch. */
 function additionArguments(source: string, destination: string, others: readonly string[]): string {
     const ask = (cwd: string, ...args: string[]) => hostGit("git", args, { cwd, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] });
@@ -277,6 +287,7 @@ export function assertWorkspaceOwnership(
                     sourceRepositoryEntries,
                     source,
                 ))) {
+                if (pathExistsStrict(join(workspacePath, source.name))) throw withoutGit(source.name, join(workspacePath, source.name));
                 throw new Error(
                     `Workspace repository '${source.name}' is not owned by its source repository.`,
                 );
@@ -303,7 +314,7 @@ export function assertWorkspaceOwnership(
                 if (kind === "gitlink" && options.allowTrackedGitlinks && isNestedTrackedGitlink(
                     workspacePath, destinationRepositories, destination,
                 )) continue;
-                throw new Error(`Workspace contains unowned Git repository '${destination.name}'.`);
+                throw new Error(`Workspace contains unowned Git repository '${destination.name}'. Move ${terminalSafe(destination.path)} elsewhere, or delete it. Then run this command again.`);
             }
             const kind = gitLinkKind(join(destination.path, ".git"));
             if (kind === "gitlink"
@@ -346,14 +357,18 @@ export function assertWorkspaceOwnership(
         const destination = join(workspacePath, source.name);
         if (!pathExistsStrict(destination) || !options.allowMissingRepositories && isMissingOrEmpty(destination)) {
             if (options.allowMissingRepositories) continue;
+            const places = sourceRepositories.map(({ name }) => join(workspacePath, name)), isLeft = places.some(place => !isMissingOrEmpty(place));
+            // `ccc rm` takes a folder without Git data for one that somebody made, also an empty one.
+            const emptied = places.filter(place => pathExistsStrict(place) && isMissingOrEmpty(place)).map(terminalSafe).join(", ");
             throw new Error(
                 `Workspace repository '${source.name}' is missing: ${terminalSafe(destination)}`
-                + `\nTo add it: git -C ${pasteableArgument(source.path)} worktree add ${additionArguments(source.path, destination, sourceRepositories.map(({ name }) => join(workspacePath, name)))}`
-                + (hasWorktree ? "\nTo delete the rest of the workspace: ccc rm @<branch>"
-                    : "\nIt has no worktree left. If you do not need what is in the folder, delete its content yourself and run: ccc rm @<branch>"),
+                + `\nTo add it: git -C ${pasteableArgument(source.path)} worktree add ${additionArguments(source.path, destination, places)}`
+                + (isLeft ? `\nTo delete the rest of the workspace${emptied && `, first delete what is empty (${emptied}), then run`}: ccc rm ${workspaceMark("<branch>")}`
+                    : `\nIt has no worktree left. If you do not need what is in the folder, delete its content yourself and run: ccc rm ${workspaceMark("<branch>")}`),
             );
         }
         if (!isValidWorktree(destination, source.path)) {
+            if (!pathExistsStrict(join(destination, ".git"))) throw withoutGit(source.name, destination);
             throw new Error(`Workspace repository '${source.name}' is not owned by its source repository.`);
         }
     }
@@ -363,7 +378,7 @@ export function assertWorkspaceOwnership(
             const former = formerRepository(destination);
             // Somebody works with a repository of their own in there.
             if (!former && gitLinkKind(join(destination.path, ".git")) === "directory") continue;
-            throw former ?? new Error(`Workspace contains unowned Git repository '${destination.name}'.`);
+            throw former ?? new Error(`Workspace contains unowned Git repository '${destination.name}'. Move ${terminalSafe(destination.path)} elsewhere, or delete it. Then run this command again.`);
         }
     }
 }
@@ -380,7 +395,7 @@ export function assertWorkspaceRootOwnership(
             if (lstatSync(gitFile).isFile()) {
                 const match = readFileSync(gitFile, "utf-8").trim().match(/^gitdir:\s*(.+)$/);
                 if (match) {
-                    const managementEntry = resolve(dirname(gitFile), match[1].trim());
+                    const managementEntry = namedPlace(workspacePath, match[1].trim());
                     const sourceIdentity = captureNestedRepositoryIdentity(resolvedSource);
                     if (isSourceWorktreeManagementRoot(
                         dirname(managementEntry),

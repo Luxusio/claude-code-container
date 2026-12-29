@@ -96,22 +96,38 @@ const ask = async (path,data,signal = AbortSignal.timeout(30_000)) => {
 let thread, turn, busy = false, wake = () => undefined;
 /** How often Codex said that a turn began or ended. An answer that was on its way meanwhile may be older than that. */
 let turns = 0;
+/** CCC begins a turn, and Codex has not answered yet. What Codex says has ended by then is the turn before: it reports that end twice, some moments apart. */
+let starting = false;
 
 async function connect(address, linked) {
     const socket = new WebSocket(address,{headers:{Authorization:"Bearer " + token}}), waiting = new Map(), open = new Map();
     let last = 0;
     const send = value => socket.send(JSON.stringify(value));
     const call = (method,params) => new Promise((done,fail) => { const id = ++last; waiting.set(id,{done,fail}); send({id,method,params}); });
+    let subscribed;
     /** Subscribes to a conversation of the user. Those of helpers of the agent have a parent. Before its first prompt there is nothing to subscribe to. */
     async function follow(id) {
         if (thread === id) return;
         const {thread:found} = await call("thread/read",{threadId:id,includeTurns:false});
         if (found.parentThreadId || found.ephemeral) return;
+        const earlier = thread, isSwitch = earlier !== undefined;
         thread = id;
         busy = found.status?.type === "active";
         turn = undefined;
+        wake();
+        // Codex says nothing when the screen goes back to a conversation that is still loaded. Without a client it unloads one after a while.
+        if (subscribed === earlier && isSwitch) { subscribed = undefined; await call("thread/unsubscribe",{threadId:earlier}).catch(() => undefined); }
+        if (isSwitch) await ask("/conversation",{id}).catch(() => undefined);
     }
-    let subscribed;
+    /** What the app server said last about each conversation. The screen opens one that is not loaded, or begins a turn in one that rests.
+     *  Codex does not say which one the screen shows. One that goes on by itself, or comes to its end, is not a sign. */
+    const states = new Map();
+    let following = Promise.resolve(), target;
+    const turnTo = id => {
+        target = id;
+        // A helper of the agent is no conversation of the user.
+        following = following.then(() => follow(id)).catch(() => undefined).then(() => { if (target === id) target = thread; });
+    };
     async function subscribe() {
         if (!thread || subscribed === thread) return;
         const id = thread, before = turns, answer = await call("thread/resume",{threadId:id}).catch(() => undefined);
@@ -120,17 +136,34 @@ async function connect(address, linked) {
         turn ??= answer.thread.turns?.findLast(t => t.status === "inProgress")?.id;
         if (turns === before) busy = answer.thread.status?.type === "active";
     }
+    /** Conversations whose last turn failed. Codex runs no hook then, and the session would seem to work for ever. */
+    const failed = new Set();
+    const fail = id => {
+        if (failed.has(id)) return;
+        failed.add(id);
+        // The first prompt can fail before it is known here that the conversation is the one of the user.
+        void following.then(() => id === thread && ask("/activity",{event:"StopFailure",type:""})).catch(() => undefined);
+    };
     const told = {
-        "thread/started":({thread:t}) => { void follow(t.id).catch(() => undefined); },
+        "thread/started":({thread:t}) => { states.set(t.id,t.status?.type ?? "idle"); turnTo(t.id); },
         "thread/status/changed":({threadId,status}) => {
-            if (threadId !== thread) return void (status.type === "active" && follow(threadId).catch(() => undefined));
+            const before = states.get(threadId) ?? "notLoaded";
+            states.set(threadId,status.type);
+            if (status.type === "active") failed.delete(threadId);
+            if (threadId !== target && status.type !== "notLoaded" && (before === "notLoaded" || before !== "active" && status.type === "active")) turnTo(threadId);
+            // This is told to everybody, the end of the turn only to whoever had subscribed by then.
+            if (status.type === "systemError") fail(threadId);
+            if (threadId !== thread || starting && status.type !== "active") return;
             turns++;
             busy = status.type === "active";
             if (!busy) turn = undefined;
             wake();
         },
-        "turn/started":({threadId,turn:t}) => { if (threadId === thread) { turns++; busy = true; turn = t.id; } },
-        "turn/completed":({threadId}) => { if (threadId === thread) { turns++; busy = false; turn = undefined; wake(); } },
+        "turn/started":({threadId,turn:t}) => { if (threadId === thread) { turns++; starting = false; busy = true; turn = t.id; } },
+        "turn/completed":({threadId,turn:t}) => {
+            if (t.status === "failed") fail(threadId);
+            if (threadId === thread && !starting && (turn === undefined || turn === t.id)) { turns++; busy = false; turn = undefined; wake(); }
+        },
         "serverRequest/resolved":({requestId}) => { open.get(requestId)?.abort(); },
     };
     /** These say nothing about what the user allows: which step asks, how a screen may draw it, and what else could be answered. */
@@ -190,7 +223,9 @@ async function connect(address, linked) {
     await enter(call,linked);
     while (socket.readyState === WebSocket.OPEN) {
         try {
-            if (!thread) for (const id of (await call("thread/loaded/list",{})).data) await follow(id);
+            if (!thread) for (const id of (await call("thread/loaded/list",{})).data) { if (!states.has(id)) states.set(id,"idle"); await follow(id); }
+            await following;
+            target = thread;
             await subscribe();
             // CCC may only send once there is a conversation. Until then the screen asks the user something.
             if (!thread) { await pause(500); continue; }
@@ -202,10 +237,12 @@ async function connect(address, linked) {
             });
             if (order.op === "stop" && turn) await call("turn/interrupt",{threadId:thread,turnId:turn}).catch(() => undefined);
             if (order.op !== "prompt") continue;
-            busy = true;
+            await following;
+            busy = starting = true;
             const {ids} = order;
             let unsure = false;
             const entered = await call("turn/start",{threadId:thread,input:[{type:"text",text:order.text,text_elements:[]}]}).then(({turn:t}) => { turn = t.id; return true; },error => { unsure = error.message === "closed"; return false; });
+            starting = false;
             if (!entered) busy = false;
             await ask(entered ? "/link/entered" : "/link/refused",{ids,...(!entered && unsure ? {unsure} : {})}).catch(() => undefined);
         } catch { await pause(500); }

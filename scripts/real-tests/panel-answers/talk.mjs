@@ -17,6 +17,18 @@ async function begin(t) {
 const row = (t,text) => t.page.locator(".talk-log > *").filter({hasText:text});
 
 export const parts = {
+    async "a message beside the work leaves the field and the way to the terminal free, also on a page that comes after it"(t) {
+        const {hear} = await begin(t);
+        await t.page.evaluate(() => { document.querySelector(".session-talk").hidden = true; });
+        await t.toast("세션을 닫았습니다.");
+        await t.settle();
+        await t.page.evaluate(() => { document.querySelector(".session-talk").hidden = false; });
+        await t.settle();
+        const over = () => t.page.evaluate(() => { const r = document.querySelector(".ui-toasts").getBoundingClientRect(); return [".talk-compose",".talk-now"].filter(s => { const o = document.querySelector(s).getBoundingClientRect(); return o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top; }); });
+        assert.deepEqual(await over(),[]);
+        await hear({busy:true});
+        assert.deepEqual(await over(),[]);
+    },
     async "what is written stays with its session"(t) {
         const {field,other,hear} = await begin(t);
         await field.fill("가에게");
@@ -76,7 +88,13 @@ export const parts = {
         const {write} = await begin(t), call = await write("고쳐 줘");
         await t.fail(call.number,{code:"runtime-missing",kind:"outside",details:{tool:"codex"}});
         await row(t,"고쳐 줘").getByRole("button",{name:"Codex 설치"}).click();
-        assert.deepEqual(await t.opened(),[["install",{tool:"codex"}]]);
+        assert.deepEqual(await t.opened(),[["install",{project,checkout:"c",tool:"codex"}]]);
+    },
+    async "the way to the container leads to the one of this session, and of this project"(t) {
+        const {write} = await begin(t), call = await write("고쳐 줘");
+        await t.fail(call.number,{code:"environment-not-ready",text:"준비되지 않았습니다."});
+        await row(t,"고쳐 줘").getByRole("button",{name:"실행 환경 열기"}).click();
+        assert.deepEqual(await t.opened(),[["environments",{project,checkout:"c"}]]);
     },
     async "a file that did not arrive holds the message back"(t) {
         const {field,send} = await begin(t);
@@ -88,6 +106,11 @@ export const parts = {
         await t.page.getByRole("button",{name:"a.txt 빼기"}).click();
         assert.notEqual(await send.getAttribute("aria-disabled"),"true");
         assert.equal(await field.inputValue(),"보세요");
+    },
+    async "a command is asked about in the same way in every shell"(t) {
+        const {hear} = await begin(t);
+        await hear({asks:["Bash","PowerShell"].map(tool => ({id:tool,tool,about:{command:"npm test"}}))});
+        assert.deepEqual(await t.page.locator(".talk-ask strong").allTextContents(),Array(2).fill("이 명령을 실행할까요?"));
     },
     async "an answer to a question is sent once, and can be given again when it failed"(t) {
         const {hear} = await begin(t), ask = {id:"q",tool:"AskUserQuestion",about:{},choices:[{question:"어디에?",options:[{label:"여기"},{label:"저기"}]}]};
@@ -116,6 +139,60 @@ export const parts = {
         await t.settle();
         assert.equal(await log.evaluate(e => e.scrollTop),200);
         assert.equal(await t.page.getByLabel("어디에? 직접 쓰기").inputValue(),"거기");
+    },
+    async "the end stays in view while pictures get their height, unless the user has scrolled up"(t) {
+        const {field,send,hear} = await begin(t), log = t.page.locator(".talk-log");
+        await t.page.setViewportSize({width:900,height:460});
+        // As with a big picture: its size is known before the browser tells that the page scrolled, and all of it is there only later.
+        await log.evaluate(e => {
+            new MutationObserver(all => {
+                for (const picture of all.flatMap(({addedNodes}) => [...addedNodes]).filter(n => n.nodeName === "IMG")) {
+                    const {src} = picture;
+                    Object.assign(picture.parentElement.style,{width:"320px",height:"220px"});
+                    picture.removeAttribute("src");
+                    setTimeout(() => { picture.src = src; },100);
+                }
+            }).observe(e,{childList:true,subtree:true});
+        });
+        // Bigger than the window together.
+        const picture = Buffer.from(await t.page.evaluate(() => {
+            const canvas = Object.assign(document.createElement("canvas"),{width:1600,height:1100});
+            canvas.getContext("2d").fillRect(0,0,1600,1100);
+            return canvas.toDataURL().split(",")[1];
+        }),"base64");
+        const names = ["a.png","b.png"], paths = names.map(name => "/files/1/" + name), left = () => log.evaluate(e => Math.round(e.scrollHeight - e.scrollTop - e.clientHeight));
+        const drawn = count => t.page.waitForFunction(n => { const all = [...document.querySelectorAll(".talk-log img")]; return all.length === n && all.every(i => i.complete && i.naturalWidth); },count);
+        await t.page.locator('input[type="file"]').setInputFiles(names.map(name => ({name,mimeType:"image/png",buffer:picture})));
+        for (const path of paths) await t.answer((await t.open("file")).number,{path});
+        await field.fill("보세요");
+        await send.click();
+        const call = await t.open("talkSay");
+        await drawn(2);
+        await t.settle();
+        assert.equal(await left(),0,"what was sent");
+        await t.answer(call.number,{});
+        const said = {kind:"user",id:"u",at:Date.now(),text:call.params.text}, answers = n => ({kind:"answer",id:"n" + n,at:Date.now() + n,text:"답 " + n});
+        await hear({entries:[said,answers(1)]});
+        await drawn(2);
+        await t.settle();
+        assert.equal(await left(),0,"the answer below the pictures");
+        // Pictures that are read from the server come later than what stands around them.
+        await t.on("talkPicture",{held:true});
+        const shown = (id, at) => ({...said,id,at,text:said.text.replaceAll("/files/1/","/files/" + id + "/")});
+        await hear({entries:[said,answers(1),shown("2",Date.now() + 2),answers(3)]});
+        for (let i = 0; i < 2; i++) await t.answer((await t.open("talkPicture")).number,{data:picture.toString("base64")});
+        await drawn(4);
+        await t.settle();
+        assert.equal(await left(),0,"pictures of the server");
+        await hear({entries:[said,answers(1),shown("2",Date.now() + 2),answers(3),shown("4",Date.now() + 4),answers(5)]});
+        await log.hover();
+        await t.page.mouse.wheel(0,-300);
+        await t.page.waitForTimeout(200);
+        const at = await log.evaluate(e => e.scrollTop);
+        for (let i = 0; i < 2; i++) await t.answer((await t.open("talkPicture")).number,{data:picture.toString("base64")});
+        await drawn(6);
+        await t.settle();
+        assert.equal(await log.evaluate(e => e.scrollTop),at,"the user reads further up");
     },
     async "what was written for a removed session is no reason to ask"(t) {
         const {field,other} = await begin(t);

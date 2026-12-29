@@ -13,7 +13,7 @@ import { archiveProject, complete } from "./menu";
 import type { FoundTalk } from "./past";
 import { nameOf, sessionState, talkName, toolName } from "./parts/state";
 import { archiveTalk } from "./talk-archive";
-import { onArchive, openTalk, type TalkFolder } from "./talks";
+import { olderWords, onArchive, openTalk, type TalkFolder } from "./talks";
 
 type Answer = Answers["conversationFolders"];
 /** One thing that was archived: a conversation that a CLI keeps, or a session of CCC. */
@@ -55,7 +55,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
     const busy = new Set<string>();
     const search = input({type:"search",label:"보관한 대화 검색",placeholder:"보관한 대화 검색",oninput:() => draw()}), chosen = select([],{label:"프로젝트",onchange:() => draw()});
     const tools = h("div",{class:"put-tools"},search,chosen), problem = h("div",{class:"ui-stack"}), list = h("div",{class:"put-list"});
-    const own = h("div",{},h("p",{class:"ui-quiet"},"보관한 대화는 왼쪽 목록에 나오지 않습니다. 보관을 해제하면 원래 자리로 돌아갑니다."),tools,problem,list);
+    const own = h("div",{},h("p",{class:"ui-quiet"},"보관한 대화는 스레드 목록에 나오지 않습니다. 보관을 해제하면 원래 자리로 돌아갑니다."),tools,problem,list);
     root.append(own);
     const reading = createReading(app), talks = reading.reader({of:() => "all",place:problem,waiting:"보관한 대화를 찾는 중",every:60_000,
         read:(_all,signal) => app.request("conversationFolders",{},signal),draw(value) { answer = value; draw(); }});
@@ -71,7 +71,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
         detail:h("span",{},[placeOfCheckout(store.project(s.project),s.refs.cwdRef)?.text,toolName(s.refs.runtime),s.refs.environment === "docker" && "Docker",sessionState({...s,completed:undefined}).label].filter(Boolean).join(" · "),at ? " · " : "",at ? time(at) : ""),
         actions:[button("보관 해제",() => doing(s.id,() => complete(app,s,false)),{data:{key:"a:" + s.id}})]});
     const talkOf = (folder: TalkFolder, talk: FoundTalk) => row({lead:toolIcon(talk.runtime),title:talkName(talk),tip:talkName(talk) + "\n" + folder.path,data:{talk:talk.id},
-        detail:h("span",{},[placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.environment === "docker" && "Docker"].filter(Boolean).join(" · ") + " · ",time(talk.at)),
+        detail:h("span",{},[placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.unopenable && "이어갈 수 없음",talk.environment === "docker" && "Docker"].filter(Boolean).join(" · ") + " · ",time(talk.at)),
         actions:[button("보관 해제",() => doing(talk.id,() => archiveTalk(app,talk,{},() => void doing("open",() => openTalk(app,folder,{...talk,archived:undefined})))),{data:{key:"a:" + talk.id}})]});
     function groupOf(group: Group, all: boolean) {
         const shown = all || open.has(group.id) ? group.items : group.items.slice(0,first), left = group.items.length - shown.length;
@@ -98,6 +98,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
             return item && "a:" + ("session" in item ? item.session.id : item.talk.id);
         };
         keepFocus(list,search,() => { list.replaceChildren(...(incomplete ? [h("p",{class:"ui-quiet"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다.")] : []),
+            ...(answer?.folders.some(f => f.older) ? [h("p",{class:"ui-quiet"},olderWords)] : []),
             ...(projects.length ? [section("보관한 프로젝트",projects.map(p => row({lead:icon("folder"),title:p.name,tip:p.checkouts.map(c => c.path).join("\n"),
                 open() { app.select({project:p.id}); void store.loadSessions(p.id); },actions:[button("복원",() => doing(p.id,() => archiveProject(app,p)),{data:{key:"r:" + p.id}})]})))] : []),
             ...wanted.map(g => groupOf(g,!!query)),

@@ -18,6 +18,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isolatedDocker } from "./4-docker.mjs";
+import { trialHome } from "../real-tests/trial-home.cjs";
 
 process.chdir(join(dirname(fileURLToPath(import.meta.url)),"../.."));
 process.env.PW ||= "/opt/homebrew/lib/node_modules/openclaw/node_modules/playwright-core";
@@ -136,7 +137,7 @@ await sandbox(async t => {
 
     try { box = isolatedDocker(home,t.program); }
     catch (error) { return report("NOT VERIFIED","The whole scenario, because it needs real containers","real",error.message); }
-    const env = {HOME:home,CCC_PROFILE:"default",PATH:at("bin") + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0",...box.env};
+    const env = {...trialHome(home),CCC_PROFILE:"default",PATH:at("bin") + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0",...box.env};
     let child, watch;
     try {
         child = spawn(process.execPath,["--require",at("services.cjs"),join(process.cwd(),"dist/index.js"),"agent","serve"],{cwd:app,env,stdio:["ignore","pipe","pipe"]});
@@ -336,7 +337,7 @@ await sandbox(async t => {
             await settings("environments"); await environments().locator('[data-key="profile"]').selectOption("work"); await status("실행 중");
             const question = page.locator("dialog",{has:page.locator(".env-review")});
             await environments().getByRole("button",{name:"교체",exact:true}).click(); await question.getByText("끝나는 세션 2개").waitFor();
-            await question.getByText(/사라지는 임시 파일 \d+개/).waitFor(); await question.getByText(/^\/home\/ccc/).first().waitFor();
+            await question.getByText(/사라지는 파일 \d+개/).waitFor(); await question.getByText(/^\/home\/ccc/).first().waitFor();
             const shown = (await question.locator("li").allTextContents()).join("; ");
             assert.equal((shown.match(/진행 중인 작업은 끊기고 대화 기록은 남습니다/g) ?? []).length,2,shown);
             await picture("replace-question");

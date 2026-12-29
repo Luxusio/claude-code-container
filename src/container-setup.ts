@@ -5,7 +5,7 @@
 
 import { prepareWindowsCredentialAccess } from "./credentials/adapters/windows-credential-access.js";
 import { prepareCodexDaemonPackage } from "./codex/adapters/codex-daemon-package.js";
-import { buildNpmToolInstallScript, type NpmToolChange } from "./tooling/domain/npm-tool-script.js";
+import { buildNpmToolInstallScript, npmToolRecord, type NpmToolChange } from "./tooling/domain/npm-tool-script.js";
 import { getNpmTools, getToolByName, type ToolDefinition } from "./tool-registry.js";
 import { prepareOpenCodeDataDirectory } from "./opencode-data-access.js";
 import { runtimeCli, getRuntimeInfo, runtimeSpawnSync, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "./container-runtime.js";
@@ -13,7 +13,8 @@ import { CLAUDE_BIN_PATH } from "./tooling/domain/tool-layout.js";
 import { createRequestedToolSetup } from "./tooling/application/requested-tool-setup.js";
 import { createContainerToolInstallation } from "./tooling/application/container-installation.js";
 import type { NpmInstallationDefinition } from "./tooling/ports/container-installation.js";
-import { PROGRESS_STDIO } from "./progress-output.js";
+import { PROGRESS_STDIO, writeProgress } from "./progress-output.js";
+import { CccError } from "./failure/domain/index.js";
 
 // Claude's native install layout inside the container.
 //
@@ -788,20 +789,103 @@ export function buildClaudeLauncherReportCommand(
  * The launcher starts the tool from the newest installed Node 24, so it is only present when the
  * tool is there too: another project can bring a newer Node into the shared volume. A launcher for
  * an earlier Node version counts as missing, so that containers from before move over.
+ * Prints the tool where something is missing, `unchecked` where no finished installation is recorded.
  */
 export function buildNpmWrapperProbe(tool: NpmInstallationDefinition): string {
     const wrapper = `/home/ccc/.local/bin/${tool.cmd}`;
     return `{ [ -x ${wrapper} ] && grep -qF ' exec node@24 -- ' ${wrapper} && `
         + "node_dir=$(MISE_OFFLINE=1 timeout -k 1s 5s ~/.local/bin/mise where node@24 2>/dev/null) && "
-        + `[ -x "$node_dir/bin/${tool.cmd}" ]; } || echo ${tool.cmd}`;
+        + `[ -x "$node_dir/bin/${tool.cmd}" ]; } && { [ "$(cat "$node_dir/${npmToolRecord(tool.cmd)}" 2>/dev/null)" = ready ] || echo unchecked; } || echo ${tool.cmd}`;
 }
 
-/** Downloading Node gets its own time limit; an installed one is not updated here. */
-export const NPM_RUNTIME_INSTALL =
-    "MISE_OFFLINE=1 ~/.local/bin/mise where node@24 >/dev/null 2>&1 || ~/.local/bin/mise install node@24";
+/** Tries the tool in the shared volume: READY, BROKEN with the reason, or MISSING, also where Node itself has to be installed first. */
+export function buildNpmCacheProbe(tool: NpmInstallationDefinition): string {
+    return `if [ ! -x /usr/bin/timeout ]; then echo "Tool verification requires timeout" >&2; exit 1; fi
+[ -x ~/.local/bin/mise ] || { echo "mise is unavailable for tool verification" >&2; exit 1; }
+data="\${MISE_DATA_DIR:-$HOME/.local/share/mise}"
+node_installed=false
+for node_binary in "$data"/installs/node/24.*/bin/node; do
+    if [ -x "$node_binary" ]; then node_installed=true; break; fi
+done
+if [ "$node_installed" = false ]; then echo MISSING; exit 0; fi
+node_dir=$(MISE_OFFLINE=1 /usr/bin/timeout -k 1s 3s ~/.local/bin/mise where node@24)
+status=$?
+case "$status" in
+    0) ;;
+    124|137) exit "$status" ;;
+    # mise does not name a Node that is marked as unfinished: it has to be installed first.
+    *) for mark in "$HOME"/.cache/mise/node/24.*/incomplete "$HOME"/.local/state/mise/incomplete-installs/node/24.*/incomplete; do
+        if [ -e "$mark" ]; then echo MISSING; exit 0; fi
+    done
+    exit "$status" ;;
+esac
+if [ ! -x "$node_dir/bin/node" ] || [ ! -x "$node_dir/bin/${tool.cmd}" ]; then echo MISSING; exit 0; fi
+record="$node_dir/${npmToolRecord(tool.cmd)}"
+# Nothing is recorded while an installation holds the lock.
+exec 9>"$data/.ccc-npm.lock"
+locked=true; flock -n -s 9 || locked=false
+if [ "$(cat "$record" 2>/dev/null)" = partial ]; then echo "its installation was not finished" >&2; echo BROKEN; exit 0; fi
+PATH="$node_dir/bin:$PATH" /usr/bin/timeout -k 1s 10s "$node_dir/bin/${tool.cmd}" --version >/dev/null 9>&-
+status=$?
+case "$status" in
+    0) if [ "$locked" = true ]; then echo ready > "$record"; fi; echo READY ;;
+    124) echo "Timed out verifying persisted ${tool.cmd}" >&2; exit "$status" ;;
+    137) echo "Verification of persisted ${tool.cmd} was killed (exit 137)" >&2; exit "$status" ;;
+    *) echo BROKEN ;;
+esac`;
+}
+
+/**
+ * The tools of mise lie in the volume of all containers. Which installation is unfinished (state; cache in
+ * earlier versions) and the locks (cache) belong beside them, or a download that was cut off here counts as installed elsewhere.
+ * Links instead of variables: they also reach running containers and the user's own shells, and what
+ * mise trusts, which lies in the same state folder, stays in each container.
+ */
+export const SHARE_MISE_RECORDS = `whole() { [ -x "$1/bin/node" ] && [ -x "$1/bin/npm" ]; }
+share() {
+    volume="$HOME/.local/share/mise/$2"
+    mkdir -p "$volume" "\${1%/*}" || return
+    [ ! -L "$1" ] || return 0
+    # What was cut off here may have been finished by another container since then.
+    for mark in "$1"/node/*/incomplete; do
+        node_dir="\${mark%/incomplete}" node_dir="$HOME/.local/share/mise/installs/node/\${node_dir##*/}"
+        if whole "$node_dir"; then rm -f "$mark" || return; fi
+    done
+    [ ! -d "$1" ] || (cd "$1" && find . -name incomplete -type f -exec cp --parents -t "$volume" {} +) || return
+    rm -rf "$1" && ln -sT "$volume" "$1"
+}
+share "$HOME/.cache/mise" .mise-cache
+share "$HOME/.local/state/mise/incomplete-installs" .mise-incomplete
+`;
+
+/**
+ * Downloading Node gets its own time limit; an installed one is not updated here.
+ * A Node without its programs is left over from a download that was cut off unnoticed. Marked as unfinished, mise replaces it
+ * under its own lock. One that has a mark already may be on its way in another container.
+ */
+export const NPM_RUNTIME_INSTALL = `${SHARE_MISE_RECORDS}mise=~/.local/bin/mise
+installed() { node_dir=$(MISE_OFFLINE=1 "$mise" where node@24 2>/dev/null) && whole "$node_dir"; }
+if installed; then exit 0; fi
+marked=
+for node_dir in "\${MISE_DATA_DIR:-$HOME/.local/share/mise}"/installs/node/24.*; do
+    [ -d "$node_dir" ] && [ ! -L "$node_dir" ] || continue
+    old="$HOME/.cache/mise/node/\${node_dir##*/}/incomplete" new="$HOME/.local/state/mise/incomplete-installs/node/\${node_dir##*/}/incomplete"
+    if [ -e "$old" ] || [ -e "$new" ] || whole "$node_dir"; then continue; fi
+    mkdir -p "\${old%/*}" "\${new%/*}" && touch "$old" "$new" || exit 1
+    marked="$marked $node_dir"
+done
+if ! installed; then
+    "$mise" install node@24 || exit $?
+    if installed; then marked="$marked $node_dir"; fi
+fi
+# An earlier mise takes away only its own of the two marks.
+for node_dir in $marked; do
+    if whole "$node_dir"; then rm -f "$HOME/.cache/mise/node/\${node_dir##*/}/incomplete" "$HOME/.local/state/mise/incomplete-installs/node/\${node_dir##*/}/incomplete"; fi
+done
+`;
 
 /** `mise ls` also lists what is only configured, for example after an interrupted download. */
-const UV_PROBE = "MISE_OFFLINE=1 ~/.local/bin/mise ls --global --installed 2>/dev/null | grep -q '^uv '";
+const UV_PROBE = SHARE_MISE_RECORDS + "MISE_OFFLINE=1 ~/.local/bin/mise ls --global --installed 2>/dev/null | grep -q '^uv '";
 
 type ToolProcessEvidence = Pick<ReturnType<typeof runtimeSpawnSync>, "status" | "error"> & {
     stdout?: string | Buffer | null;
@@ -860,29 +944,13 @@ function nativeContainerToolInstallation() {
                 { encoding: "utf-8", timeout: CONTAINER_TOOL_PROBE_TIMEOUT_MS },
             );
             if (result.error || result.status !== 0) return failed(result, false);
-            return { kind: (result.stdout ?? "").trim() === tool.cmd ? "missing" : "present" };
+            const state = (result.stdout ?? "").trim();
+            return { kind: state === tool.cmd ? "missing" : state === "unchecked" ? "unchecked" : "present" };
         },
         probeNpmCache: (containerName: string, tool: NpmInstallationDefinition) => {
             const result = runtimeSpawnSync([
                 "exec", "-w", "/home/ccc", containerName, "sh", "-c",
-                `if [ ! -x /usr/bin/timeout ]; then echo "Tool verification requires timeout" >&2; exit 1; fi
-[ -x ~/.local/bin/mise ] || { echo "mise is unavailable for tool verification" >&2; exit 1; }
-node_installed=false
-for node_binary in "\${MISE_DATA_DIR:-$HOME/.local/share/mise}"/installs/node/24.*/bin/node; do
-    if [ -x "$node_binary" ]; then node_installed=true; break; fi
-done
-if [ "$node_installed" = false ]; then echo MISSING; exit 0; fi
-node_dir=$(MISE_OFFLINE=1 /usr/bin/timeout -k 1s 3s ~/.local/bin/mise where node@24) || exit $?
-[ -x "$node_dir/bin/node" ] || { echo "Installed Node 24 binary is unavailable" >&2; exit 1; }
-if [ ! -x "$node_dir/bin/${tool.cmd}" ]; then echo MISSING; exit 0; fi
-PATH="$node_dir/bin:$PATH" /usr/bin/timeout -k 1s 10s "$node_dir/bin/${tool.cmd}" --version >/dev/null
-status=$?
-case "$status" in
-    0) echo READY ;;
-    124) echo "Timed out verifying persisted ${tool.cmd}" >&2; exit "$status" ;;
-    137) echo "Verification of persisted ${tool.cmd} was killed (exit 137)" >&2; exit "$status" ;;
-    *) echo BROKEN ;;
-esac`,
+                buildNpmCacheProbe(tool),
             ], { encoding: "utf-8", timeout: 20_000 });
             if (result.error || result.status !== 0) return failed(result);
             const state = result.stdout.trim();
@@ -952,7 +1020,7 @@ esac`,
             return { kind: result.status === 0 ? "available" : "missing" };
         },
         installUv: (containerName: string) => {
-            const result = runtimeSpawnSync(["exec", "-w", "/home/ccc", "-e", "MISE_VERBOSE=1", containerName, "sh", "-c",
+            const result = runtimeSpawnSync(["exec", "-w", "/home/ccc", containerName, "sh", "-c",
                 boundedContainerMutation("~/.local/bin/mise use -g uv@latest")],
                 { stdio: PROGRESS_STDIO, timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS },
             );
@@ -962,10 +1030,11 @@ esac`,
             switch (event.kind) {
                 case "claude-restored": console.error(event.version ? `Reusing claude ${event.version} from the shared volume.` : "Reusing claude from the shared volume."); break;
                 case "claude-installing": console.error("Installing claude (first run)..."); break;
-                case "npm-installing": console.error(`Installing ${event.command}...`); break;
+                case "npm-installing": console.error(`Installing ${event.command} (first run, this can take a minute)...`); break;
                 case "npm-repairing": console.error(`${event.command} is installed but does not run${event.reason ? ` (${event.reason})` : ""}. Installing it again...`); break;
                 case "bubblewrap-installing": console.error("Installing bubblewrap for Codex..."); break;
-                case "uv-installing": process.stderr.write("\x1b[2m▸ Installing uv (one-time, ~30-60s)...\x1b[0m\n"); break;
+                case "uv-installing": writeProgress("Installing uv (one-time, ~30-60s)..."); break;
+                case "uv-missing": console.error(`uv could not be installed${event.reason === "timeout" ? " in time" : ""}, so hooks that use it do not run yet. Everything else works. The next start tries again.`); break;
             }
             return undefined;
         },
@@ -977,7 +1046,7 @@ esac`,
                 case "claude-confirmation-failed": throw new Error(`Claude installation left no usable launcher${diagnostic}`);
                 case "npm-definition-missing": throw new Error(`Requested tool ${failure.toolName} has no npm installation definition`);
                 case "npm-wrapper-failed": throw new Error(`Container npm tool probe ${failure.reason === "timeout" ? "timed out" : "failed"}`);
-                case "npm-still-broken": throw new Error(`${failure.command} was installed again and still does not run${failure.detail ? ` (${failure.detail})` : ""}. `
+                case "npm-still-broken": throw new CccError("failed", `${failure.command} was installed and still does not run${failure.detail ? ` (${failure.detail})` : ""}. `
                     + "Run the same command again later; a newer version may repair it. The other tools work without it.");
                 case "npm-cache-invalid": throw new Error(`Container ${failure.command} cached executable probe returned an invalid result`);
                 case "uv-probe-failed": throw new Error(`Container uv probe ${failure.reason === "timeout" ? "timed out" : "failed"}`);
@@ -992,7 +1061,6 @@ esac`,
                         "bubblewrap-update": "Codex bubblewrap package index update",
                         "bubblewrap-install": "Codex bubblewrap installation",
                         "bubblewrap-confirmation": "Codex bubblewrap readiness check after installation",
-                        "uv-install": "Container uv installation",
                     };
                     throw new Error(`${operations[failure.mutation]} ${failure.reason === "timeout" ? "timed out" : "failed"}${diagnostic}`);
                 }
@@ -1031,14 +1099,14 @@ export function ensureTools(containerName: string, activeTool: ToolDefinition): 
                 const check = probe();
                 if (check.status === 0) return undefined;
                 if (check.error || (check.status !== 126 && check.status !== 127)) {
-                    throw new Error("Antigravity CLI probe failed. Check the container and existing agy executable.");
+                    throw new CccError("failed", "Antigravity CLI probe failed. Check the container and existing agy executable.");
                 }
                 const install = getToolByName("agy")!.installCommand;
                 const result = runtimeSpawnSync(["exec", "-w", "/tmp", target,
                     "timeout", "-k", "5s", `${CONTAINER_TOOL_MUTATION_INNER_TIMEOUT_SECONDS}s`, "bash", "-o", "pipefail", "-c", install],
                     { stdio: PROGRESS_STDIO, timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS });
                 if (result.error || result.status !== 0 || probe().status !== 0) {
-                    throw new Error("Antigravity CLI installation failed. Check access to antigravity.google and retry.");
+                    throw new CccError("failed", "Antigravity CLI installation failed. Check access to antigravity.google and retry.");
                 }
                 return undefined;
             },

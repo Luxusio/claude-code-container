@@ -11,7 +11,7 @@ interface Named { id: string; name: string }
 const order = ["attention","doing","todo"] as const, keptOpen = 10;
 
 /** What agents and the user do in all projects. Agents report it themselves; CCC only adds what it knows about their sessions. */
-function mountList(root: HTMLElement, app: App): Panel {
+function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string>, projects: ReadonlySet<string>) => void): Panel {
     const problem = h("div"), list = h("div"), reading = createReading(app);
     let allDone = false;
     const add = button("작업 추가",() => void create(),{icon:"plus",kind:"quiet"});
@@ -45,6 +45,7 @@ function mountList(root: HTMLElement, app: App): Panel {
     function draw(now: {tasks: TaskRow[]; projects: Named[]} | undefined) {
         const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
         if (!now) return list.replaceChildren();
+        tell(new Set(now.tasks.map(t => t.id)),new Set(now.projects.map(p => p.id)));
         const names = new Map(now.projects.map(p => [p.id,p.name])), group = (state: string) => now.tasks.filter(t => t.shown.state === state).sort((a,b) => b.changed - a.changed);
         const parts: HTMLElement[] = order.flatMap(state => {
             const own = group(state);
@@ -53,14 +54,14 @@ function mountList(root: HTMLElement, app: App): Panel {
         const done = group("done"), listed = allDone ? done : done.slice(0,keptOpen);
         if (done.length) parts.push(h("h3",{},states.done.label),...listed.flatMap(t => entry(t,names)));
         if (listed.length < done.length) parts.push(button("이전 작업 " + (done.length - listed.length) + "개 더 보기",() => { allDone = true; draw(found.value()); },{kind:"quiet"}));
-        list.replaceChildren(...(parts.length ? parts : [h("p",{class:"ui-quiet"},"작업이 없습니다. 에이전트가 여러 단계의 일을 시작하면 여기에 표시됩니다.")]));
+        list.replaceChildren(...(parts.length ? parts : [h("p",{class:"ui-quiet"},"작업이 없습니다. AI가 여러 단계로 나눈 일을 시작하면 여기에 표시됩니다. 대화는 홈에 있습니다.")]));
         if (focused) list.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
     }
     return reading.panel({dispose() { root.replaceChildren(); }});
 }
 /** The list of all tasks, or the page of the one that the scope names. */
 export const mount: PanelModule["mount"] = (root,app,scope) => {
-    const places = [h("div"),h("div")], list = mountList(places[0],app), item = mountItem(places[1],app,() => app.open("tasks",{}));
+    const places = [h("div"),h("div")], item = mountItem(places[1],app,() => app.open("tasks",{})), list = mountList(places[0],app,item.listed);
     let task = scope.task, visible = false;
     root.replaceChildren(...places);
     function draw() {

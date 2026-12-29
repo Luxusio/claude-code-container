@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dockerInfoAnswer } from "../helpers/docker-info.js";
 import { EventEmitter } from "node:events";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -506,9 +507,11 @@ describe("native Podman capture", () => {
     it("normalizes legacy scalar image-store/mount-program options and older absent storage fields", () => {
         native.spawnSync.mockReturnValueOnce(successful(podmanInfo(false, { graphOptions: { "overlay.mount_program": "/fixture/bin/fuse-overlayfs", "overlay.imagestore": "/fixture/images/legacy" } })));
         const legacy = captureNativeRuntimeInvocation("podman", { env: captureEnvironment(), cwd: "/fixture/work", platform: "linux" });
-        expect(legacy.transport).toMatchObject({ storageOptions: ["overlay.imagestore=/fixture/images/legacy", "overlay.mount_program=/fixture/bin/fuse-overlayfs"], transientStore: false });
+        expect(legacy.transport).toMatchObject({ storageOptions: ["overlay.imagestore=/fixture/images/legacy", "overlay.mount_program=/fixture/bin/fuse-overlayfs"], transientStore: null });
+        // Podman 4.3 refuses every command with an option that it does not know.
+        expect(compileNativeRuntimeInvocation(legacy, ["ps"]).args.join(" ")).not.toContain("--transient-store");
         native.spawnSync.mockReturnValueOnce(successful(podmanInfo(false)));
-        expect(captureNativeRuntimeInvocation("podman", { env: captureEnvironment(), cwd: "/fixture/work", platform: "linux" }).transport).toMatchObject({ storageOptions: [], transientStore: false });
+        expect(captureNativeRuntimeInvocation("podman", { env: captureEnvironment(), cwd: "/fixture/work", platform: "linux" }).transport).toMatchObject({ storageOptions: [], transientStore: null });
     });
 
     it("selects connection metadata ahead of HOST and SSHKEY, retaining machine and TLS references", () => {
@@ -699,7 +702,7 @@ describe("captured native invocation validation", () => {
     it("retains the validated identity through nested async scopes and repeated native dispatch", async () => {
         const owned = validateNativeRuntimeInvocation(dockerRecord());
         native.spawnSync.mockImplementation((_program, args: string[]) => successful(args.includes("--version")
-            ? "Docker version 27.0.0\n" : args.includes("{{.OperatingSystem}}") ? "Fixture Linux\n" : "[]"));
+            ? "Docker version 27.0.0\n" : args.includes("info") ? dockerInfoAnswer("Fixture Linux") : "[]"));
         await runWithNativeRuntimeInvocation(owned, async () => {
             expect(currentNativeRuntimeInvocation()).toBe(owned);
             expect(getRuntimeInvocation()).toBe(owned);
@@ -717,8 +720,7 @@ describe("captured native invocation validation", () => {
             runtimeSpawnSync(["stop", "same-id"]);
         });
         expect(native.spawnSync.mock.calls.filter(call => call[1].includes("--version"))).toHaveLength(1);
-        expect(native.spawnSync.mock.calls.filter(call => call[1].includes("{{.OperatingSystem}}"))).toHaveLength(1);
-        expect(native.spawnSync.mock.calls.filter(call => call[1].includes("{{json .SecurityOptions}}"))).toHaveLength(process.platform === "linux" ? 1 : 0);
+        expect(native.spawnSync.mock.calls.filter(call => call[1].includes("info"))).toHaveLength(1);
         expect(native.spawnSync.mock.calls.filter(call => call[1].includes("same-id"))).toHaveLength(2);
         for (const [, args] of native.spawnSync.mock.calls) expect(flagValue(args, "--host")).toBe("unix:///fixture/engine-a.sock");
         expect(currentNativeRuntimeInvocation()).toBeFalsy();

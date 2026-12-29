@@ -7,6 +7,7 @@ import { getActiveSessionsForContainer, withContainerLifecycleLock } from "./ses
 import { createClean } from "./clean/application/clean.js";
 import type { CleanPorts, CleanRuntimePorts } from "./clean/ports/clean.js";
 import type { CleanFailure, CleanInventoryResult, CleanOptions, CleanProgress, ContainerInfo, ImageInfo } from "./clean/domain/clean.js";
+import { CccError } from "./failure/domain/index.js";
 
 export type { CleanOptions } from "./clean/domain/clean.js";
 
@@ -22,6 +23,7 @@ function formatCleanProgress(progress: CleanProgress): string {
         case "volume-selected": return `  ${progress.name}`;
         case "dry-run": return "\n(dry run - no changes made)";
         case "aborted": return "Aborted.";
+        case "unanswered": return "\nNothing was removed, because nobody answered. To clean without the question, add --yes to the same command.";
         case "container-claimed": return `Skipping ${progress.name}: ${progress.claimCount} CCC session ownership claim(s).`;
         case "container-kept": return `Skipping ${progress.name}: ${progress.reason}`;
         case "stopping-container": return `Stopping ${progress.name}...`;
@@ -157,6 +159,7 @@ const clean = createClean(nativePorts);
 /** Public CLI projection; reusable cleanup policy never exits its caller. */
 export async function cleanContainers(options: CleanOptions): Promise<void> {
     const outcome = await clean(options);
-    if (outcome.kind === "failed") throw new Error(formatCleanFailure(outcome.failure));
+    if (outcome.kind === "failed") throw new CccError("failed", formatCleanFailure(outcome.failure));
+    if (outcome.kind === "unanswered") process.exit(1);
     if (outcome.kind === "completed") process.exit(0);
 }

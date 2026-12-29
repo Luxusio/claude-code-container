@@ -5,7 +5,7 @@ import { spawnSync } from "child_process";
 import { existsSync, readdirSync } from "fs";
 import { resolve } from "path";
 import {
-    isDockerRunning,
+    engineTrouble,
     getContainerName,
     isContainerRunning,
     isContainerExists,
@@ -18,6 +18,7 @@ import { getActiveSessionsForProjectFamily, observeActiveSessionsForContainer } 
 import { getRuntimeInfo, runtimeCli } from "./container-runtime.js";
 import { buildClaudeLauncherReportCommand, sanitizeForTerminal, CLAUDE_BIN_PATH } from "./container-setup.js";
 
+import { distributionImageBuildCommand } from "./container/composition/container-image-preparation.js";
 import { createDoctor } from "./doctor/application/doctor.js";
 
 import type { DoctorReport } from "./doctor/domain/doctor.js";
@@ -31,14 +32,14 @@ function renderDoctorReport(report: DoctorReport): void {
             case "runtime": {
                 name = "Runtime";
                 const label = check.info.runtime === "podman" ? "Podman" : "Docker";
-                message = check.status === "error" ? `${label} not running`
+                message = check.status === "error" ? `${label} ${check.problem.replace(/^\S+ /, "")} ${check.help}`
                     : `${label} running (v${check.version || "unknown"}, ${check.info.flavor})`;
                 break;
             }
             case "image":
                 name = "Image";
                 message = check.image.kind === "missing"
-                    ? `Not found -- run 'ccc' to auto-pull, or '${runtimeCli()} build -t ccc .' for local build`
+                    ? `Not found -- run 'ccc' to auto-pull, or build it locally: ${distributionImageBuildCommand(runtimeCli())}`
                     : check.image.kind === "local" ? "Built locally (dev)"
                     : check.status === "warn"
                         ? `Registry (v${check.image.version} -- CLI expects v${check.expectedVersion}, run 'ccc' to update)`
@@ -91,7 +92,7 @@ export function runDoctor(projectPath: string, profile?: string): boolean {
 
     const ports: DoctorPorts = {
         runtimeInfo: () => getRuntimeInfo(),
-        daemonRunning: () => isDockerRunning(),
+        engineTrouble: () => engineTrouble(),
         runtimeVersion: () => {
             const result = spawnSync(runtimeCli(),
                 ["version", "--format", "{{.Server.Version}}"], { encoding: "utf-8" });

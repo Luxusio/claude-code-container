@@ -38,6 +38,9 @@ const long = "아주 긴 이름 ".repeat(12) + "끝";
 const kinds = ["main","plain","danger","quiet"] as const, icons = ["brand","search","home","graph","dashboard","automation","account","folder","git",
     "repositories","editor","terminal","layout","sidebar","plus","minus","fit","undo","redo","close","usage","messages","plugin","up","down","more","refresh","menu"];
 const changing = button("실행 환경 준비",undefined,{kind:"main",blocked:"먼저 프로젝트를 고르세요."});
+/** The reason becomes another one while the pointer rests on it, as when the page has just read the state. */
+const learning = button("원격으로 보내기",undefined,{blocked:"아직 읽는 중입니다."});
+learning.addEventListener("pointerenter",() => setTimeout(() => setButton(learning,{blocked:"연결된 원격이 없습니다."}),300),{once:true});
 const tipped = iconButton("graph","세션 관계"), mixed = checkbox("일부만"), partly = mixed.querySelector("input")!;
 partly.indeterminate = true;
 setTip(tipped,"세션 관계\n누가 누구에게 일을 맡겼는지 봅니다");
@@ -45,7 +48,7 @@ const atoms = [
     part("button",line(...kinds.map(kind => button({main:"세션 시작",plain:"다시 읽기",danger:"삭제",quiet:"닫기"}[kind],() => wait(),{kind}))),
         line(...kinds.map(kind => button("막힘",() => { throw new Error("A blocked button ran."); },{kind,blocked:"Docker가 꺼져 있습니다. Docker를 실행하면 누를 수 있습니다."}))),
         line(...kinds.map(kind => button("진행 중인 버튼",() => { throw new Error("A busy button ran."); },{kind,busy:true}))),
-        line(button("아이콘과 함께",undefined,{icon:"plus"}),changing,toggle("프로젝트 고르기",{onchange:on => setButton(changing,{blocked:on ? "" : "먼저 프로젝트를 고르세요."})}))),
+        line(button("아이콘과 함께",undefined,{icon:"plus"}),changing,learning,toggle("프로젝트 고르기",{onchange:on => setButton(changing,{blocked:on ? "" : "먼저 프로젝트를 고르세요."})}))),
     part("button (pressed)",line(...[true,false].map(on => { const made: HTMLButtonElement = button(on ? "켜진 필터" : "꺼진 필터",
         () => setButton(made,{pressed:made.ariaPressed !== "true"}),{pressed:on}); return made; }))),
     part("iconButton",line(iconButton("refresh","다시 읽기",() => wait()),iconButton("close","닫기",undefined,{blocked:"저장하지 않은 내용이 있습니다."}),
@@ -189,7 +192,7 @@ const domain = [
     part("inbox/notice",wide(...(Object.keys(noticeKinds) as NoticeKind[]).map(kind => noticeHead({kind,state:"open",title:"배포할까요?",at})),
         ...states.map(state => wide(noticeHead({kind:"question",state,title:"배포할까요?",at}),noticeProgress(state))))),
     part("repositories/folder",wide(folderPlace({path:"/Users/me/app",state:"ready"},{title:"feature/login",marks:[badge("변경 3","wait")]}),
-        folderPlace({path:"/Users/me/app",state:"ready"}),folderPlace({path:"/Users/me/app",state:"missing"}),folderPlace({path:"/Users/me/app",state:"replaced"}),
+        folderPlace({path:"/Users/me/app",state:"ready"}),folderPlace({path:"/Users/me/app",state:"missing"}),folderPlace({path:"/Users/me/app",state:"replaced"}),folderPlace({path:"/Volumes/team/app",state:"away"}),
         folderPlace({path:"/Users/me/app",state:"ready",links:"source-missing"}),folderPlace({path:"/Users/me/app",state:"ready",links:"path-mismatch"}),
         folderPlace({path:"/Users/me/" + long,state:"ready",unreadable:true}))),
 ];

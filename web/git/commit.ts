@@ -1,19 +1,23 @@
 import type { CommitDetail, Status } from "../../src/git/domain/model";
-import { createDrafts, joinTexts } from "../app/drafts";
+import { createTexts } from "../app/drafts";
 import { button, checkbox, h, iconButton, setButton, textarea } from "../ui";
-import { isPartial } from "./facts";
+import { isPartial, isWork } from "./facts";
 import type { Git } from "./git";
 import { short } from "./words";
 
 const messageOf = ({subject,body}: Pick<CommitDetail,"subject" | "body">) => subject + (body ? "\n\n" + body : "");
 const plain = (text: string) => text.replace(/\s+/g," ").trim();
 
+/** What the empty box already says. */
+const unwritten = {simple:"무엇을 바꿨는지 적으세요.",full:"커밋 메시지를 입력하세요."};
 const saved = "저장을 취소했습니다. 바뀐 파일과 적은 내용은 그대로 있습니다.";
 
 /** The message, and the commit of what is staged. */
 export class CommitBox {
     /** Messages that are not committed yet, by place. */
-    private readonly drafts = createDrafts<string>({fresh:() => "",written:text => !!text.trim(),join:(early,kept) => joinTexts(kept,early)});
+    private readonly drafts = createTexts("commit",(_,to) => { if (to === this.place) this.message.value = this.drafts.known(to) ?? ""; },
+        // The last message is no text of the user, and later nobody would know that it was to be corrected.
+        text => !!text.trim() && text !== this.filled);
     /** The folder that the message is for, or the project as long as nobody knows which of its folders is shown. */
     private place = "";
     /** A commit whose answer was lost. */
@@ -41,6 +45,7 @@ export class CommitBox {
         });
     }
 
+    end() { this.drafts.end(); }
     get written() { return this.drafts.written(); }
     /** The message belongs to the folder that is shown. */
     private follow() {
@@ -68,10 +73,12 @@ export class CommitBox {
             this.git.message.say("그 사이 마지막 커밋이 바뀌어 ‘마지막 커밋 고치기’를 껐습니다. 지금의 마지막 커밋을 고치려면 다시 켜세요.",{kind:"state"});
         }
         this.lookButton.hidden = !full;
-        this.root.hidden = !full && !!status && !status.changes.length && !this.message.value.trim();
+        this.git.showPart(this.root,full || !status || !!status.changes.length || !!this.message.value.trim());
         this.message.placeholder = this.message.ariaLabel = full ? "커밋 메시지" : "무엇을 바꿨는지 적어 두세요";
         const missing = blocked ? "" : this.missing();
-        setButton(this.commitButton,{label:missing || this.action(),blocked:blocked || missing});
+        // The empty box above says the same, and the button then says what it is for.
+        const isOnlyEmpty = missing === unwritten.simple || missing === unwritten.full;
+        setButton(this.commitButton,{label:isOnlyEmpty ? this.action() : missing || this.action(),blocked:blocked || missing});
         setButton(this.lookButton,{blocked:blocked || missing});
     }
     /** What the button does now. */
@@ -86,12 +93,12 @@ export class CommitBox {
     private missing() {
         const status = this.git.folder.status!;
         if (!this.git.full) return status.conflicts || status.operation ? "Git 전체 보기에서 진행 중인 작업을 먼저 마치세요."
-            : status.truncated ? "파일이 너무 많습니다. Git 전체 보기에서 저장하세요." : !status.changes.length ? "저장할 변경이 없습니다."
-            : this.message.value.trim() ? "" : "무엇을 바꿨는지 적으세요.";
+            : status.truncated ? "파일이 너무 많습니다. Git 전체 보기에서 저장하세요." : !status.changes.some(isWork) ? status.changes.length ? "업데이트 전인 서브모듈뿐이라 저장할 변경이 없습니다." : "저장할 변경이 없습니다."
+            : this.message.value.trim() ? "" : unwritten.simple;
         const staged = isPartial(status) || status.changes.some(r => r.layer === "staged");
         if (status.conflicts) return "충돌을 먼저 해결하세요.";
         if (!staged && !this.amend.checked && status.operation?.kind !== "merge") return "스테이징한 변경이 없습니다.";
-        return this.message.value.trim() ? "" : "커밋 메시지를 입력하세요.";
+        return this.message.value.trim() ? "" : unwritten.full;
     }
     /** The box was changed. An empty message becomes the last one, unless the user goes on typing or changes the box again. */
     private async fillAmend() {
@@ -106,6 +113,7 @@ export class CommitBox {
             if (!current()) return;
             this.message.value = messageOf(last);
             this.filled = this.message.value;
+            this.drafts.save();
             this.draw();
         },{choice});
     }
@@ -125,8 +133,11 @@ export class CommitBox {
     private detail(commit: string) { return this.git.folder.read<CommitDetail>("gitCommitDetail",{commit}); }
     /** Everything that is listed, for who does not choose with Git what goes in. */
     private async save() {
-        const {folder} = this.git, asked = folder.status!, {changes} = asked, paths = new Set(changes.map(r => r.path)), rest = changes.filter(r => r.layer !== "staged");
-        const here = this.git.choices.now("folder");
+        const {folder} = this.git, asked = folder.status!, paths = new Set(asked.changes.map(r => r.path)), here = this.git.choices.now("folder");
+        // A file that was changed a moment ago is not in the list yet, or stands there with what it was before.
+        await folder.hold(() => folder.poll());
+        if (!here()) return;
+        const rest = folder.status!.changes.filter(r => r.layer !== "staged" && isWork(r) && paths.has(r.path));
         if (rest.length && !await this.git.runAll([{request:{kind:"stage",files:rest.map(r => r.id)},seen:Object.fromEntries(rest.map(r => [r.id,r.seen]))}])) return;
         // Something that was not in the list has to be read first.
         if (here()) await this.commit(folder.status!.changes.some(r => r.layer === "staged" && !paths.has(r.path)),asked);
@@ -168,6 +179,8 @@ export class CommitBox {
         await this.git.ask({title:full ? "마지막 커밋 취소" : "마지막 저장 취소",action:full ? "커밋 취소" : "저장 취소",quick:true,request:() => ({kind:"uncommit",commit}),
             says:() => ({text:full ? "커밋을 취소했습니다. 내용은 스테이징에, 메시지는 입력란에 그대로 있습니다." : saved}),done:() => {
                 const isHere = this.place === place;
+                // It was about the commit that is gone now, and its message comes back below.
+                if (isHere && this.amend.checked) this.untick();
                 if ((isHere ? this.message.value : this.drafts.known(place) ?? "").trim()) return;
                 this.drafts.set(place,words);
                 if (!isHere) return;
@@ -176,8 +189,10 @@ export class CommitBox {
                 this.draw();
             }});
         // Who does not see what is staged must not leave anything there. What was there before stays.
-        const files = staged();
-        if (!full && !own && files.length && folder.status?.head !== commit && here())
+        if (full || own || !staged().length || folder.status?.head === commit || !here()) return;
+        const fixed = await folder.onlyStaged(staged()).catch(error => { this.git.failed(error); return undefined; });
+        const files = staged().filter(r => !fixed?.has(r.path));
+        if (fixed && files.length && here())
             await this.git.run({kind:"unstage",files:files.map(r => r.id)},Object.fromEntries(files.map(r => [r.id,r.seen])),saved);
     }
     private forget(place: string, message: string) {
