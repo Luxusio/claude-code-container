@@ -27,13 +27,14 @@ import { placeOf } from "./where";
 import { panels } from "./panels";
 import { ask, prepare } from "./questions";
 import { createSidebar } from "./sidebar";
-import { firstPlace, remember, remembered } from "./last";
+import { firstPlace, keepTask, remember, remembered, taskKept } from "./last";
 import { createStore, type Session } from "./store";
 import type { TaskRow } from "../tasks/words";
 import { startTheme } from "./theme";
 import { relations } from "./tree";
 import { workspacePanels } from "./workspace";
 import { setTip } from "../ui/atoms/tip";
+import { restFocus } from "../ui/atoms/rest";
 
 startTheme();
 // Order of life: connection, then events, then state, then panels. Each part only knows the earlier ones.
@@ -124,7 +125,7 @@ const app: App = {
     },
     sessionName:(project,session) => store.session(project,session)?.title,
 };
-const changing = createChange({...app,send:connection.request,allow:async (send,refusal) => (await import("../automation/trust")).askTrust(app,send,refusal),projectName:id => store.project(id)?.name,
+const changing = createChange({...app,send:connection.request,allow:async (send,refusal) => (await import("../automation/trust")).askTrust(app,send,refusal),projectName:id => { const own = store.project(id); return own?.loose ? undefined : own?.name; },
     tell(content,key) { toast(notice(content),{stay:true,key}); }});
 const isPage = (id: string) => panels.some(p => p.id === id && (p.entry === "page" || p.overview)), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
 const creating = () => load(() => import("../sessions/create"));
@@ -184,6 +185,7 @@ document.body.append(sidebar.root,h("main",{},header,
 
 /** Pages stay loaded after the first visit, hidden and silent. */
 const pageScopes = new Map<string,Scope>();
+if (location.hash === "#v/tasks" && taskKept() !== undefined) pageScopes.set("tasks",{task:taskKept()});
 const pages = new Map<string,{root: HTMLElement; host: Host}>();
 const settings: Pick<PanelEntry,"id" | "load"> = {id:"settings",load:() => import("./settings")};
 let chosen = "", dock: Dock | undefined, loadingDock: Promise<void> | undefined, pending: [id: string, scope?: Scope][] = [], visits = 0;
@@ -248,7 +250,7 @@ function drawStart(shown: boolean) {
     }).catch(error => { started = false; failed(error); }); // the next drawing tries again
 }
 function draw() {
-    const view = store.view(), choice = JSON.stringify([store.visits(),view]);
+    const used = document.activeElement, view = store.view(), choice = JSON.stringify([store.visits(),view]);
     if (chosen !== choice) uncover();
     chosen = choice;
     const asked = "page" in view ? view.page : undefined;
@@ -306,6 +308,10 @@ function draw() {
         if (shown) host.setScope(pageScopes.get(page!) ?? {});
         host.setVisible(shown && !document.hidden);
     }
+    if (page === "tasks") keepTask(pageScopes.get(page)?.task);
+    // What led here is out of sight with the page it stood on. The keys go to what is shown now, if that did not take them itself.
+    const front = shownPage === undefined ? undefined : pages.get(shownPage)?.root;
+    if (front && used?.closest("[hidden]") && (document.activeElement === used || document.activeElement === document.body)) restFocus(front);
     if (!usable) dock?.hide();
     else if (!dock) loadDock();
     else {

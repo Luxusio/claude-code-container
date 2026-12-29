@@ -3,7 +3,7 @@ import type { App } from "../../web/app/contract.js";
 import type { Session, Store } from "../../web/app/store.js";
 
 /** Notices of the system, and the other windows of the browser. */
-let notices: {title: string; open: boolean; onclick?: () => void}[], channels: {onmessage?: (event: {data: unknown}) => void; sent: unknown[]}[];
+let notices: {title: string; body: string; open: boolean; onclick?: () => void}[], channels: {onmessage?: (event: {data: unknown}) => void; sent: unknown[]}[];
 const page = {title:"CCC",hidden:true,body:{classList:{toggle:vi.fn()}},addEventListener:vi.fn()};
 beforeEach(() => {
     vi.resetModules();
@@ -12,7 +12,8 @@ beforeEach(() => {
     class Notice {
         static permission = "granted";
         open = true;
-        constructor(readonly title: string) { notices.push(this); }
+        readonly body: string;
+        constructor(readonly title: string, {body}: {body: string}) { this.body = body; notices.push(this); }
         close() { this.open = false; }
     }
     vi.stubGlobal("window",{Notification:Notice,focus:vi.fn()});
@@ -25,9 +26,9 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 /** A window that nobody sees, with sessions that the test changes. */
-async function hidden() {
+async function hidden(loose = false) {
     const listeners: (() => void)[] = [], all = new Map<string,Partial<Session>>(), show = vi.fn();
-    const store = {projects:() => [{id:"p",name:"shop",archived:false}],project:() => ({name:"shop"}),sessions:() => [...all.values()],session:(_p: string, id: string) => all.get(id),
+    const store = {projects:() => [{id:"p",name:"shop",archived:false}],project:() => ({name:"shop",...(loose ? {loose} : {})}),sessions:() => [...all.values()],session:(_p: string, id: string) => all.get(id),
         view:() => ({page:"home"}),show,on(listener: () => void) { listeners.push(listener); return () => undefined; }};
     const {createAttention} = await import("../../web/app/attention.js");
     createAttention({} as App,store as unknown as Store);
@@ -50,6 +51,18 @@ it("takes a notice back once the session no longer waits, wherever the user answ
     expect(open()).toEqual(["b"]);
     notices[1].onclick!();
     expect(show).toHaveBeenCalledWith({project:"p",session:"b"});
+});
+
+it("names the project in a notice, but not the folder of a session without one", async () => {
+    for (const loose of [false,true]) {
+        notices = [];
+        const {is} = await hidden(loose);
+        is("a","working");
+        is("a","waiting");
+        await vi.waitFor(() => expect(open()).toEqual(["a"]));
+        expect(notices[0].body.startsWith("shop · ")).toBe(!loose);
+        expect(notices[0].body).not.toBe("");
+    }
 });
 
 it("takes the notice of a session back that ended while it asked", async () => {
