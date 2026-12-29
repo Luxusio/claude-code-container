@@ -1,3 +1,4 @@
+export * from "./job-words.js";
 export * from "./runtimes.js";
 export * from "./shown.js";
 export { answerTo, isAnswer, mainAgent, maximumPrompt, operator, wakingWords } from "./message.js";

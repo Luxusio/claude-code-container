@@ -45,7 +45,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
     const show = select([{value:"attention",label:"확인 필요"},{value:"all",label:"전체"},...Object.entries(noticeKinds).map(([value,label]) => ({value,label}))],
         {value:"attention",label:"표시할 알림",onchange() { touched = true; draw(); }});
     const project = select([everyProject],{label:"프로젝트",onchange:() => draw()});
-    const count = h("span",{class:"ui-quiet",attrs:{role:"status"}}), problem = h("div"), list = h("div",{class:"inbox-list"});
+    const count = h("span",{class:"ui-quiet",attrs:{role:"status"}}), problem = h("div"), list = h("div",{class:"inbox-list",tabIndex:-1});
     const all = button("모두 확인",() => act("","모두 확인",async send => {
         const ids = shown().filter(n => !n.read && !n.answerable).map(n => n.id);
         for (let i = 0; i < ids.length; i += 1000) await send("inboxRead",{ids:ids.slice(i,i + 1000)});
@@ -164,10 +164,15 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
     }
     const none = (text: string) => brief ? h("p",{class:"ui-quiet"},text) : empty(text,show.value === "attention" && notices.length ? {action:{label:"지난 알림 보기",
         run() { touched = true; show.value = "all"; draw(); }}} : {});
+    /** The focus was in a card that is drawn anew: the same button has it again. Without one the list has it, because the next card asks something else. */
+    function focusAgain(id: string | undefined, before: HTMLElement) {
+        const card = id === undefined ? undefined : cards.get(id)?.element;
+        ([...card?.querySelectorAll<HTMLElement>("button,textarea") ?? []].find(e => e.tagName === before.tagName && e.ariaLabel === before.ariaLabel && (e.tagName === "TEXTAREA" || e.textContent === before.textContent) && !e.closest("[hidden]")) ?? list).focus({preventScroll:true});
+    }
     /** Unchanged cards stay in place, so focus and an open composition survive an update. */
     function draw() {
         if (!found.value()) return;
-        const rows = shown(), wanted: Node[] = [];
+        const rows = shown(), wanted: Node[] = [], active = document.activeElement as HTMLElement | null, held = [...cards].find(([,c]) => c.element.contains(active))?.[0], had = !!active && active !== list && (list.contains(active) || active === all);
         for (const [i,n] of rows.entries()) {
             const first = !i && !!brief?.lead, key = JSON.stringify([n,first,brief?.names?.(n),sending.has(n.id),n.project && projects.get(n.project)]), old = cards.get(n.id);
             if (old?.key !== key) cards.set(n.id,{key,element:brief ? short(n,first) : card(n)});
@@ -189,6 +194,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
         const text = "확인 필요 " + notices.filter(n => n.attention).length + "개";
         if (count.textContent !== text) count.textContent = text;
         all.hidden = !rows.some(n => !n.read && !n.answerable);
+        if (had && (active === all ? all.hidden : !list.contains(active))) focusAgain(held,active);
     }
     // The saved preference decides only how the list starts. Without it the list starts as usual.
     if (!brief) app.request<{inbox?: {showRead?: boolean}}>("settingsRead").then(s => { if (s.inbox?.showRead && !touched && root.contains(show)) { show.value = "all"; draw(); } },() => {});

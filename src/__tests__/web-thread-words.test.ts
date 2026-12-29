@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createChange } from "../../web/app/change.js";
 import { RequestError, type App, type Change } from "../../web/app/contract.js";
 import { setPage } from "../../web/app/page.js";
-import { groups, isAsked, lineOf, talksHere, wordOf, type ShownThread } from "../../web/threads/model.js";
+import { groups, isAsked, lineOf, madeBy, talksHere, wordOf, type ShownThread } from "../../web/threads/model.js";
 import { createProjectTalk } from "../../web/threads/view.js";
 import { senderOf } from "../../web/talk/wrapped.js";
 import { standInPage, StandInElement } from "./helpers/page-elements.js";
@@ -15,16 +15,25 @@ it("says the same about a thread that is open elsewhere in its head and in the l
     expect(groups([there,here,free]).map(g => [g.state,g.threads.map(t => t.id)])).toEqual([["running",["h"]],["resting",["f"]],["elsewhere",["t"]]]);
     expect(lineOf(there)).toBe("마지막 답: 끝");
 });
+it("does not say of a conversation that nothing opens that it can go on", () => {
+    expect(groups([thread({unopenable:true}),thread({unopenable:true,state:"done"})]).map(g => g.state)).toEqual(["lost","done"]);
+    expect(wordOf(thread({unopenable:true}))).toBe("이어갈 수 없음");
+});
 it("does not list a session that runs among the conversations that have ended", () => {
     const of = (state: ShownThread["state"], runs: boolean) => groups([thread({state,runs})])[0].state;
     expect([of("resting",true),of("resting",false),of("working",true),of("waiting",true),of("done",true)]).toEqual(["running","resting","working","waiting","done"]);
+});
+it("leads from the main conversation to a thread that has another name by now", () => {
+    const step = {kind:"step" as const,id:"1",at:1,tool:"mcp__ccc_agent__thread_start",about:"장바구니",state:"done" as const};
+    expect(madeBy([step],[thread({title:"새 이름",byMain:true,startedAs:"장바구니"})])).toMatchObject([{thread:{id:"t"},title:"새 이름"}]);
+    expect(madeBy([step],[thread({title:"장바구니",byMain:true,startedAs:"다른 일"})])[0].thread).toBeUndefined();
 });
 it("takes words for Antigravity only while no terminal has its conversation", () => {
     const of = (more: Partial<ShownThread>) => { const t = thread({tool:"antigravity",...more}); return [isAsked(t),talksHere(t)]; };
     expect([of({}),of({runs:true,asked:true}),of({runs:true})]).toEqual([[true,true],[true,true],[false,false]]);
 });
 
-async function projectPage(threads: ShownThread[], more: {session?: object; send?(action: string): Promise<unknown>} = {}) {
+async function projectPage(threads: ShownThread[], more: {session?: object; send?(action: string): Promise<unknown>; talk?(): Promise<unknown>} = {}) {
     standInPage();
     vi.stubGlobal("Node",StandInElement);
     vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
@@ -35,7 +44,7 @@ async function projectPage(threads: ShownThread[], more: {session?: object; send
     setPage({store:{on:() => () => undefined,projects:() => [project],project:(id: string) => id === "other" ? undefined : project,session:(_project: string, id?: string) => id === undefined ? undefined : more.session,sessions:() => [],rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]})}} as never);
     const failed = vi.fn(), asked: string[] = [], change = createChange({allow:async () => false,failed,say() {},send:more.send as never,tell() {},projectName:() => undefined});
     const app = {select,failed,change:(wanted: Change<unknown>) => change({...wanted,shown:() => view.root.isConnected && (wanted.shown?.() ?? true)}),onEvents:(_types: string[],react: typeof changed) => { changed = react; return () => undefined; },
-        request:async (action: string) => { asked.push(action); return action === "threadRead" ? structuredClone(answer) : {entries:[],more:false,readable:true}; }} as unknown as App;
+        request:async (action: string) => { asked.push(action); return action === "threadRead" ? structuredClone(answer) : action === "threadTalk" && more.talk ? more.talk() : {entries:[],more:false,readable:true}; }} as unknown as App;
     const view = createProjectTalk(app,() => document.createElement("div")), root = view.root as unknown as StandInElement;
     view.show(project as never,false); view.setVisible(true);
     const row = await vi.waitFor(() => { const found = root.all.find(e => e.dataset.thread === "t" && e.className.includes("thread-main-button")); expect(found).toBeDefined(); return found!; });
@@ -45,6 +54,13 @@ it("opens the terminal in which Antigravity runs", async () => {
     const {row,select,view} = await projectPage([thread({tool:"antigravity",runs:true,session:"s"})]);
     row.press();
     expect(select).toHaveBeenCalledWith({project:"p",session:"s"});
+    view.dispose();
+});
+it("offers to read a conversation again that could not be read", async () => {
+    const {row,view,failed,asked} = await projectPage([thread({talk:kept})],{talk:async () => { throw new RequestError("failed","x"); }}), reads = () => asked.filter(a => a === "threadTalk").length;
+    row.press(); await vi.waitFor(() => { expect(failed).toHaveBeenCalledOnce(); });
+    const [,{again}] = failed.mock.calls[0] as [unknown,{again(): void}], before = reads();
+    again(); expect(reads()).toBe(before + 1);
     view.dispose();
 });
 it("keeps a thread on screen that another window archived while the user was writing in it", async () => {

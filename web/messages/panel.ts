@@ -201,7 +201,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             h("div",{class:"msgs-row"},h("span",{class:"msgs-name"},name(m.from) + " → " + name(m.to)),badge(states[m.state],tones[m.state]),
                 h("span",{class:"ui-quiet"},timeText(m.at))),
             m.reason && h("p",{class:"ui-problem"},why(m)),
-            m.text === undefined ? quiet("본문은 남아 있지 않습니다.") : h("div",{class:"msgs-body"},bodyOf(m)))) : [quiet("주고받은 메시지가 없습니다.")]);
+            m.text === undefined ? quiet("본문은 남아 있지 않습니다.") : h("div",{class:"msgs-body"},bodyOf(m)),
+            // The user reads what CCC wrote for the agent.
+            m.from === "ccc" && !ended(m) && m.text !== undefined && quiet("AI가 읽는 글이라 영어로 씁니다."))) : [quiet("주고받은 메시지가 없습니다.")]);
 
         const own = others.filter(o => o.relation === "child");
         const job = ({listed}: Other, running: boolean) => {

@@ -3,6 +3,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { createPermission } from "../adapters/server.js";
 import { commandWords } from "../../slash-words.js";
+import { resultForUser } from "../domain/job-words.js";
 import { AgentError, hasChannel, isProvider, working, type Provider } from "../domain/session.js";
 import type { Registry } from "../application/registry.js";
 
@@ -98,7 +99,7 @@ export const createMessageFeature: FeatureFactory = ({services,sessions,agents:h
             })),
         delegateResult:reading(z.strictObject(session),({project,session:id}) => plain(() => {
             const {phase,result,reading} = registry(project).result(undefined,id);
-            return {phase,...(result === undefined ? {} : {result}),...(reading ? {reading} : {})};
+            return {phase,...(result === undefined ? {} : {result:resultForUser(result)}),...(reading ? {reading} : {})};
         })),
         delegateCancel:action(z.strictObject(session),({project,session:id}) => plain(() => { registry(project).cancel(undefined,id); })),
     }};

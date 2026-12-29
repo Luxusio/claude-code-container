@@ -25,6 +25,8 @@ export interface Note {
     key: string;
     /** The main session started it. */
     byMain?: true;
+    /** What the main session called it then. The user can give it another name. */
+    title?: string;
     /** The request that started it. */
     request?: string;
     work?: Work;
@@ -50,12 +52,13 @@ export function note(state: Notes, keys: readonly string[]): Note {
     known.key = keys[0];
     return known;
 }
-export function give(state: Notes, keys: readonly string[], work: Work, {byMain,request}: Pick<Note,"byMain" | "request"> = {}) {
+export function give(state: Notes, keys: readonly string[], work: Work, {byMain,request,title}: Pick<Note,"byMain" | "request" | "title"> = {}) {
     const own = note(state,keys);
     own.work = work;
     delete own.done;
     if (byMain) own.byMain = byMain;
     if (request !== undefined) own.request = request;
+    if (title !== undefined) own.title = title;
 }
 /** It never got there: what was before counts again. */
 export function takeBack(state: Notes, keys: readonly string[], order: string, earlier: Pick<Note,"work" | "done">) {
