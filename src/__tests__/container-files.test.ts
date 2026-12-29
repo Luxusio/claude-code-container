@@ -29,10 +29,11 @@ import { plainName } from "../talk/domain/files.js";
 import { taskImages } from "../task/adapters/images.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
-const exchange = vi.hoisted(() => ({fault:undefined as Error | undefined}));
+const exchange = vi.hoisted(() => ({fault:undefined as Error | undefined,held:undefined as Error | undefined}));
 vi.mock("@ccc/safe-files",async original => {
     const actual = await original<typeof import("@ccc/safe-files")>();
-    return {...actual,exchangeIn:(...all: Parameters<typeof actual.exchangeIn>) => { if (exchange.fault) throw exchange.fault; actual.exchangeIn(...all); }};
+    return {...actual,exchangeIn:(...all: Parameters<typeof actual.exchangeIn>) => { if (exchange.fault) throw exchange.fault; actual.exchangeIn(...all); },
+        readIn:(...all: Parameters<typeof actual.readIn>) => { if (exchange.held) throw exchange.held; return actual.readIn(...all); }};
 });
 
 /** What a container can leave in the folders that CCC reads and writes, against each part of CCC that does so. */
@@ -324,6 +325,18 @@ it("says that another program has a file open when Windows does not let it be re
         try { await expect((async () => actions!.fileWrite.run({...at,text:"new",revision} as never))()).rejects.toMatchObject({code:"busy"}); }
         finally { exchange.fault = undefined; }
     }
+    expect(readFileSync(path,"utf8")).toBe("old");
+});
+
+it("does not speak of permissions when another program lets nobody read its file", async () => {
+    const root = join(home,"work"), path = put(join(root,"a.txt"),"old");
+    const projects = nativeProjects(), {project:found,checkout} = projects.open(root), {actions} = createFileFeature({projects} as never);
+    const at = {project:found.id,checkout:checkout.id,path:"a.txt"}, {revision} = await actions!.fileRead.run(at as never) as {revision: string};
+    exchange.held = Object.assign(new Error("EBUSY"),{code:"EBUSY",syscall:"open"});
+    try {
+        await expect((async () => actions!.fileRead.run(at as never))()).rejects.toMatchObject({code:"file-held"});
+        await expect((async () => actions!.fileWrite.run({...at,text:"new",revision} as never))()).rejects.toMatchObject({code:"busy"});
+    } finally { exchange.held = undefined; }
     expect(readFileSync(path,"utf8")).toBe("old");
 });
 

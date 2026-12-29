@@ -26,7 +26,9 @@ function reach<T>(use: () => T): T {
     catch (error) {
         if (error instanceof UnsafeFile) throw unsafe[error.trouble]();
         if (isOneOf(error,["ENOENT","ENOTDIR","ENAMETOOLONG"])) throw missing();
-        if (isOneOf(error,["EACCES","EPERM","EBUSY"])) throw new ServerError("file-unreadable","CCC may not read this file or folder. Change its permissions.");
+        // Windows says this of a file that another program opened for itself alone. No permission would help.
+        if (isOneOf(error,["EBUSY"])) throw new ServerError("file-held","Another program has this file open and lets nobody read it. Close it there.");
+        if (isOneOf(error,["EACCES","EPERM"])) throw new ServerError("file-unreadable","CCC may not read this file or folder. Change its permissions.");
         if (isOneOf(error,["ELOOP"])) throw linked();
         throw error;
     }
@@ -39,12 +41,13 @@ const writing = <T>(use: () => T, refusal: () => ServerError): T => reach(() => 
         throw refusal();
     }
 });
+const heldOpen = () => new ServerError("busy","Another program has this file open. Close it there, then save again. Nothing was saved.");
 const inFolder = <T>(use: () => T): T => writing(() => {
     try { return use(); }
     catch (error) {
         // A new file was just made in the same folder, so that one is not the reason.
         if (process.platform === "win32" && (error as NodeJS.ErrnoException)?.syscall === "rename" && isOneOf(error,["EPERM","EACCES","EBUSY"]))
-            throw new ServerError("busy","Another program has this file open. Close it there, then save again. Nothing was saved.");
+            throw heldOpen();
         throw error;
     }
 },() => new ServerError("folder-readonly","The folder of this file is write-protected. Nothing was saved."));
@@ -111,7 +114,9 @@ function create(root: string, path: string, wanted: Buffer, mode?: number) {
 export function writeText(root: string, path: string, text: string, expected: string | null, mode?: number) {
     const wanted = Buffer.from(text,"utf8"), revision = digest(wanted);
     if (wanted.length > maxBytes) throw new ServerError("file-large","Only text files up to 2 MB can be saved.");
-    if (expected === null) create(root,path,wanted,mode); else replace(root,path,wanted,expected);
+    try { if (expected === null) create(root,path,wanted,mode); else replace(root,path,wanted,expected); }
+    // Before the save the file has to be read, too.
+    catch (error) { throw isOneOf(error,["file-held"]) ? heldOpen() : error; }
     if (digest(open(root,path).bytes) !== revision) throw new ServerError("unconfirmed","The saved content could not be confirmed. Read the file again.");
     return {revision};
 }
