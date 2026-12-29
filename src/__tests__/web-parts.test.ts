@@ -224,6 +224,25 @@ it("notices each thing that a panel must not bring", () => {
     expect(own("x/a.css",".x{color:#fff}")).toEqual(["color"]);
 });
 
+/** Late parts that the page asks for without `load`. After an update such a file is gone, and only `load` knows what to say then. */
+function unsaid(text: string): string[] {
+    const found: string[] = [];
+    const visit = (node: ts.Node, said: boolean): void => {
+        if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && !said) found.push(node.arguments[0].getText());
+        // The entry of a panel, which `createHost` loads.
+        const loads = ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "load"
+            || ts.isPropertyAssignment(node) && node.name.getText() === "load" && ts.isArrowFunction(node.initializer) && !ts.isBlock(node.initializer.body);
+        node.forEachChild(child => visit(child,said || loads));
+    };
+    visit(ts.createSourceFile("x.ts",text,ts.ScriptTarget.Latest,true),false);
+    return found;
+}
+it("asks for every late part in the way that says why it cannot come", () => {
+    expect(unsaid("load(() => import('./a')); const p = {load:() => on() ? import('./b') : import('./c')}; void import('./d'); const q = {load:async () => { await import('./e'); }}")).toEqual(["'./d'","'./e'"]);
+    // The connection does without the texts for refusals if they cannot come.
+    expect([...all].filter(([file]) => file.endsWith(".ts")).flatMap(([file,text]) => unsaid(text).map(part => file + " " + part))).toEqual(['app/connection.ts "./messages"']);
+});
+
 it("notices imports that go up and circles", () => {
     const files = new Map(Object.entries({"ui/atoms/a.ts":"import '../molecules/m'",
         "ui/molecules/m.ts":"import '../atoms/a'; import '../../git/parts/g'",

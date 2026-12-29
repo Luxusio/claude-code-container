@@ -16,8 +16,8 @@ export interface Seen { page: string; views: string; around: string[] }
 export interface PageRoutes {
     /** Number of the last event. A page asks for it before it reads anything, so that it misses nothing that happens meanwhile. */
     happened?(): number;
-    /** Requests of the page. Refusals are answers too, so this does not throw. */
-    api(request: unknown, from?: Seen): Promise<{status: number; body: unknown}>;
+    /** Requests of the page. Refusals are answers too, so this does not throw. `other`: the page that asks says that it is of another version. */
+    api(request: unknown, from?: Seen, other?: boolean): Promise<{status: number; body: unknown}>;
     image?(project: string, session: string, bytes: Buffer): Promise<{status: number; body: unknown}>;
     /** Any file that the user gives to an agent. */
     file?(project: string, name: string, bytes: Buffer): Promise<{status: number; body: unknown}>;
@@ -152,7 +152,8 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
         try { request = await json(req,maxRequest); }
         catch (error) { return refuse(res,
             error instanceof SyntaxError ? new CccError("bad-request","The page sent something that is not a request.",{cause:error}) : error); }
-        const {status,body} = await routes.api(request,seen);
+        const from = req.headers["ccc-build"];
+        const {status,body} = await routes.api(request,seen,from !== undefined && from !== assets.build);
         reply(res,status,body);
     }
     /** Whatever happens here is no refusal of a feature. Those are answers of `routes`. */

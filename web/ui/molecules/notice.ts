@@ -13,6 +13,8 @@ export interface NoticeContent {
     incident?: string;
     /** Doing the same again cannot help. */
     useless?: true;
+    /** This page is not of the version that runs. The notice offers to load it again if it gets no next step. */
+    reload?: true;
     /** Everything that helps to find the cause, to be copied. Without private values. */
     copy?: string;
 }
@@ -32,10 +34,11 @@ async function copyText(text: string) {
 }
 /** `strip`: along the edge of what it is about, such as a terminal or an editor, and as low as its text allows. */
 export function notice(content: NoticeContent, {again,check,next,close}: NoticeActions = {}, {strip = false}: {strip?: boolean} = {}) {
-    const {kind,title,text,output,incident,copy,useless} = content;
+    const {kind,title,text,output,incident,copy,useless,reload} = content;
     const copied = h("span",{class:"ui-quiet",attrs:{role:"status"}});
     const actions: Child[] = [
         ...[next ?? []].flat().map(({label,run,data}) => button(label,() => run(),{data})),
+        reload && !next && button("페이지 새로고침",() => location.reload()),
         again && !useless && kind === "outside" && button("다시 시도",again),
         check && (kind === "unsure" || kind === "defect") && button("상태 확인",check),
         copy !== undefined && button("오류 정보 복사",() => copyText(copy).then(() => { copied.textContent = "복사했습니다."; },

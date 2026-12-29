@@ -5,7 +5,7 @@ import { common, steps, titlesByCode, useless, type Next } from "./errors";
 import { installNext, lacking } from "./installs";
 import { workComputer } from "./within";
 
-/** Loaded with the first refusal of the server. */
+/** Loaded soon after the first screen, or with the first refusal of the server if that comes earlier. */
 Object.assign(common,{
     "abort-failed":"Git이 진행 중인 작업을 중단하지 못했습니다. 터미널에서 git status를 실행해 상태를 확인하세요.",
     "activation-failed":"플러그인이 시작하다 멈췄습니다. 설정의 플러그인에서 껐다 켜고, 계속되면 새 버전이 있는지 확인하세요.",

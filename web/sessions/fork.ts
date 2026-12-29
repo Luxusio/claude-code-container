@@ -1,5 +1,6 @@
 import type { App } from "../app/contract";
 import { failure } from "../app/failure";
+import { load } from "../app/page";
 import type { Session } from "../app/store";
 import { button, effects, form, h, leaveDialog } from "../ui";
 import { runtimes } from "./parts/state";
@@ -18,7 +19,7 @@ export function forkBlocked({fork,refs,state}: Session) {
 export async function forkSession(app: App, session: Session) {
     const place = samePlace(session), start = startSession({...place,forkOf:session.id});
     let made: Session | undefined, main: ((state: {blocked: string}) => void) | undefined, last = {blocked:""};
-    const docker = place.environment === "docker" ? await import("./container") : undefined, container = docker?.containerFor(app,place,state => { last = state; main?.(state); });
+    const docker = place.environment === "docker" ? await load(() => import("./container")) : undefined, container = docker?.containerFor(app,place,state => { last = state; main?.(state); });
     const copy = button("새 작업 사본 만들기",() => {
         if (leaveDialog(copy)) app.open("repositories",{project:session.project,checkout:session.refs.cwdRef});
     });

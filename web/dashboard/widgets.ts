@@ -6,6 +6,7 @@ import { createIntent, startedText } from "../app/change";
 import { RequestError, type App, type Panel, type Scope } from "../app/contract";
 import { explain, register } from "../app/errors";
 import { runtimes } from "../app/labels";
+import { load } from "../app/page";
 import { createReading } from "../app/reading";
 import { partly, unreadLine } from "../app/unread";
 import { runRow } from "../automation/parts/run";
@@ -152,7 +153,7 @@ function pluginView(body: HTMLElement, app: App, choice: {plugin: string; view: 
     const only = projects.length === 1 ? projects[0].id : undefined, at = (current: Scope) => ({project:project ?? current.project ?? only});
     const hint = empty("위젯의 설정에서 프로젝트를 고르면 표시됩니다."), root = h("div",{class:"dash-view"});
     const place = () => { hint.hidden = at(scope).project !== undefined; root.hidden = !hint.hidden; };
-    import("../plugins/view").then(({mountPluginView}) => {
+    load(() => import("../plugins/view")).then(({mountPluginView}) => {
         if (gone) return;
         root.replaceChildren();
         panel = mountPluginView(root,app,choice,at(scope));

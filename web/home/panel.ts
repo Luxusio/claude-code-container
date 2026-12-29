@@ -30,7 +30,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
         }})},
         {id:"notices",title:"확인 필요",heading:h("header",{},h("h2",{},"확인 필요"),count),
             async load() {
-                const {mountNotices} = await import("../inbox/panel");
+                const {mountNotices} = await load(() => import("../inbox/panel"));
                 return {mount:(root,app) => mountNotices(root,app,{
                     sessions:true,
                     count(number) {
