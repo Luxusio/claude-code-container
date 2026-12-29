@@ -324,12 +324,14 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             // A session that the user opened answers other sessions only when the user goes on with it. In a project with a main session that one and its threads work together.
             if (!busy && !signal.aborted && mayWake(id)) return {op: "prompt", ids: [], text: wakingWords, asUser: false};
             if (signal.aborted) return {op: "none"};
+            const answered = said.waits(id);
             let woken = () => { /* set below */ };
             await new Promise<void>(done => {
                 woken = done;
                 links.set(id, done);
                 signal.addEventListener("abort", () => done(), {once: true});
             });
+            answered();
             // The CLI may have asked again already, and that question must stay awake.
             if (links.get(id) === woken) links.delete(id);
             // It asks again when its turn is over.

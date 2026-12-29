@@ -3,7 +3,8 @@ import { AgentError } from "../domain/session.js";
 
 export type { Reach };
 export interface Said { id: string; text: string; at: number; reach: Reach }
-interface Listener { heard: number; busy: boolean; stop: boolean; said: Said[]; before: Map<string,string>; entered: string[] }
+/** `open`: its questions that wait for an answer now. */
+interface Listener { heard: number; open: Set<object>; busy: boolean; stop: boolean; said: Said[]; before: Map<string,string>; entered: string[] }
 /** By session. `done`: what its CLI has, so that the same request is not said twice after a restart. */
 export type SavedSaid = Record<string,{said: Said[]; done: string[]}>;
 export interface SaidStore { read(): SavedSaid; keep(sessions: SavedSaid): void; /** Runs it in a few seconds. */ later?(run: () => void): void }
@@ -15,12 +16,13 @@ const silence = 45_000, longest = 50;
 export function createSaid(now: () => number, wake: (session: string) => void, store?: SaidStore, isOpen: (session: string) => boolean = () => true,
     /** What a CLI gets for these words. It throws if they are nothing that can be said to it. */ wordsFor: (session: string, text: string) => string = (_session,text) => text) {
     const sessions = new Map<string,Listener>();
-    const of = (id: string) => { const found = sessions.get(id) ?? {heard:0,busy:false,stop:false,said:[],before:new Map<string,string>(),entered:[]}; sessions.set(id,found); return found; };
-    const listens = (one: Listener | undefined) => !!one && now() - one.heard < silence;
+    const of = (id: string) => { const found = sessions.get(id) ?? {heard:0,open:new Set<object>(),busy:false,stop:false,said:[],before:new Map<string,string>(),entered:[]}; sessions.set(id,found); return found; };
+    /** While its question is open it can be reached, however long this computer slept meanwhile. */
+    const listens = (one: Listener | undefined) => !!one && (one.open.size > 0 || now() - one.heard < silence);
     /** What is left of these texts if their CLI is gone. */
     const left = (said: Said[]) => said.map((s): Said => ({...s,reach:s.reach === "waiting" || s.reach === "kept" ? "kept" : s.reach === "refused" ? "refused" : "unsure"}));
     // A CLI that listened before the restart asks again in a moment.
-    for (const [id,{said,done}] of Object.entries(store?.read() ?? {})) sessions.set(id,{heard:isOpen(id) ? now() : -Infinity,busy:false,stop:false,said:isOpen(id) ? said : left(said),before:new Map(said.map(s => [s.id,s.text])),entered:done});
+    for (const [id,{said,done}] of Object.entries(store?.read() ?? {})) sessions.set(id,{heard:isOpen(id) ? now() : -Infinity,open:new Set(),busy:false,stop:false,said:isOpen(id) ? said : left(said),before:new Map(said.map(s => [s.id,s.text])),entered:done});
     /** Before anything is answered, so that nothing the user sent is known only to this process. */
     const keep = () => { store?.keep(Object.fromEntries([...sessions].map(([id,one]) => [id,{said:one.said,done:one.entered}]))); };
     /** For what no request waits for. The change counts already, and a file that another program holds is written a moment later. */
@@ -89,6 +91,12 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
             one.busy = true;
             return {op:"prompt" as const,ids:[next.id],text:next.text,asUser:true};
         },
+        /** Its question waits for an answer until the returned function is called. Then it is heard of once more. */
+        waits(session: string) {
+            const one = of(session), question = {};
+            one.open.add(question);
+            return () => { if (one.open.delete(question)) one.heard = now(); };
+        },
         entered(session: string, ids: string[]) { const one = of(session); for (const s of one.said) if (ids.includes(s.id)) s.reach = "entered"; one.entered = [...one.entered,...ids].slice(-longest); keep(); },
         /** Its conversation has messages of which the CLI never said that it entered them, for example because the server was away then. */
         settle(session: string, has: (text: string, at: number) => boolean) {
@@ -108,7 +116,7 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
         end(session: string) {
             const one = sessions.get(session);
             if (!one) return;
-            if (one.said.length) Object.assign(one,{heard:-Infinity,busy:false,stop:false,said:left(one.said)});
+            if (one.said.length) Object.assign(one,{heard:-Infinity,open:new Set(),busy:false,stop:false,said:left(one.said)});
             else sessions.delete(session);
             keepSoon();
         },

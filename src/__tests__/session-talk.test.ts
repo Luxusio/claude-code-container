@@ -166,6 +166,24 @@ describe("what the user says to a session", () => {
         expect(said.read("s").listens).toBe(false);
         expect(() => said.say("s","2","b")).toThrow();
     });
+    it("is taken right after the computer slept, while the question of its CLI is still open", () => {
+        const {said,later} = made();
+        said.asked("s",false);
+        const answered = said.waits("s");
+        later(3 * 3_600_000);
+        expect(said.read("s").listens).toBe(true);
+        said.say("s","1","a");
+        answered();
+        // It asks again in a moment. One that does not is gone.
+        later(44_000);
+        expect(said.read("s").listens).toBe(true);
+        later(2_000);
+        expect(said.read("s").listens).toBe(false);
+        const late = said.waits("s");
+        said.end("s");
+        late();
+        expect(said.read("s").listens).toBe(false);
+    });
     it("is handed over once, in order, when the CLI is idle", () => {
         const {said,wake} = made();
         said.asked("s",true);
@@ -453,4 +471,21 @@ it("wakes a CLI that asked again while its question before was given up",async (
         host.said.say(id,own,"그다음 일");
         expect(await Promise.race([now,new Promise(done => setTimeout(done,2000,"asleep"))])).toMatchObject({op:"prompt",ids:[own],text:"그다음 일"});
     } finally { host.shutdown(); }
+});
+
+it("takes the words of the user at once after the computer slept",async () => {
+    const real = Date.now; let slept = 0;
+    vi.spyOn(Date,"now").mockImplementation(() => real() + slept);
+    const host = coordinator(() => { throw new Error("nothing starts"); },20000), {id,key} = host.open("codex");
+    try {
+        host.server.listen(0,"127.0.0.1");
+        await once(host.server,"listening");
+        const url = "http://127.0.0.1:" + (host.server.address() as {port: number}).port + "/link/next";
+        const asks = fetch(url,{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify({busy:false})}).then(r => r.json());
+        await vi.waitFor(() => { expect(host.said.read(id).listens).toBe(true); });
+        const own = randomUUID();
+        slept = 3 * 3_600_000;
+        host.said.say(id,own,"잘 잤니");
+        expect(await asks).toMatchObject({op:"prompt",ids:[own],text:"잘 잤니"});
+    } finally { vi.restoreAllMocks(); host.shutdown(); }
 });
