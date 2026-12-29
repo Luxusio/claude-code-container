@@ -72,8 +72,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     let status: TerminalStatus = {state:"connecting",owner:false,connected:true,answered:false};
     /** Code of the failure that is shown. The same one again brings no news. */
     let failure = "";
-    /** The note that the last input is being checked. */
-    let checking: NoticeContent | undefined;
+    /** The note that the last input is being checked, or that input was blocked while offline. */
+    let checking: NoticeContent | undefined, offlineNote: NoticeContent | undefined;
     /** The user chose this terminal before the page had room for it. It takes the keyboard then, if they are still where they were. */
     let chosen: {from: Element | null} | undefined;
     let visible = false, disposed = false, opened = false, drawing = false, reading = false, drained = false, replaying = true;
@@ -111,8 +111,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         // Programs collect a paste for a moment. Two images in one collection would become one text.
         settle:(ms = 400) => wait(ms),
         problem(kind,error) {
-            tell({note:inputProblem(kind,error)});
+            const note = inputProblem(kind,error);
+            tell({note});
             if (kind === "unknown") checking = status.note;
+            if (kind === "offline") offlineNote = status.note;
         },
         ask:() => { abort?.abort(); schedule(0); },
     });
@@ -289,9 +291,11 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         asked = Date.now();
         try {
             const {lease} = await ports.request<{lease: number}>("sessionClaim",{...holder,open:await openTabs()});
-            if (disposed) return;
+            if (disposed || drained) return;
             input.claimed(lease);
-            tell({owner:true,answered:true,note:undefined});
+            const dropNote = status.note === early || status.note === offlineNote;
+            if (dropNote) offlineNote = undefined;
+            tell({owner:true,answered:true,...(dropNote ? {note:undefined} : {})});
             void resize();
         } catch { /* Somebody has it. The button stays. */ }
         finally { asking = false; }
@@ -345,7 +349,9 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             const current = mark === input.mark();
             if (output.owner && output.lease !== undefined) input.accept(mark,output.lease,output.sequence ?? 0);
             else if (status.answered) input.revoke(mark);
-            tell({connected:true,trouble:undefined,...(current ? {owner:output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
+            const dropOffline = !!offlineNote && status.note === offlineNote;
+            if (dropOffline) offlineNote = undefined;
+            tell({connected:true,trouble:undefined,...(dropOffline ? {note:undefined} : {}),...(current ? {owner:output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
             const {picture,sizes = [],end,console:build} = output;
             if (build !== undefined && term.options.windowsPty?.buildNumber !== build) term.options.windowsPty = {backend:"conpty",buildNumber:build};
             if (output.gap || late) {
@@ -418,6 +424,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         cancelAnimationFrame(frame);
         clearTimeout(timer);
         if (!placed()) { following = false; forgo(); return abort?.abort(); }
+        if (waits(status)) input.awaiting();
         if (!opened) { term.open(root); opened = true; seen.observe(root.querySelector(".xterm-screen")!); }
         if (chosen) {
             if (document.activeElement === chosen.from || document.activeElement === document.body) term.focus();
@@ -471,6 +478,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 schedule(0);
                 return;
             }
+            if (disposed || drained) return;
             input.claimed(lease);
             tell({owner:true,answered:true,note:undefined});
             void resize();
@@ -482,6 +490,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         async stop() {
             // Another window can have taken the input without this one having heard of it yet.
             const {lease} = await ports.request<{lease: number}>("sessionClaim",holder);
+            if (disposed || drained) return;
             input.claimed(lease);
             tell({owner:true,answered:true,note:undefined});
             await ports.request("sessionStop",{...holder,lease});

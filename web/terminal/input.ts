@@ -179,6 +179,8 @@ export function createInput(ports: InputPorts) {
         },
         lease: () => lease,
         busy: () => running || items.length > 0,
+        /** Allows early queuing again while still waiting for the first read answer. */
+        awaiting() { if (!doubt && lease === undefined) ready = true; },
     };
 }
 export type Input = ReturnType<typeof createInput>;

@@ -338,4 +338,49 @@ export const parts = {
         const small = await gap();
         assert.ok(small >= 0 && small < wide,"gap " + small);
     },
+    async "hiding and returning before the first answer does not report offline, and reconnecting clears an offline input note"(t) {
+        await t.on("sessionRead",{held:true});
+        await begin(t,shell("a"));
+        const first = await t.open("sessionRead");
+        await field(t).focus();
+        await t.page.keyboard.type("ls");
+        await t.visible(false);
+        await t.visible(true);
+        await t.settle();
+        await field(t).focus();
+        await t.page.keyboard.type("pwd");
+        await t.settle();
+        assert.equal(await t.page.getByText(/연결이 끊겨 입력을 보내지 않았습니다/).count(),0,"still connecting, not offline");
+        // Now actually go offline, trigger offline input note, then reconnect: the offline note clears without typing.
+        await t.fail(first.number,{code:"offline",kind:"outside",text:""}).catch(() => {});
+        const second = await t.open("sessionRead");
+        await t.answer(second.number,output("$ "));
+        await t.page.locator(".term-screen:not(.fixed)").waitFor();
+        await t.on("sessionInput",{failure:{code:"offline",kind:"outside",text:""}});
+        await t.on("sessionRead",{held:true});
+        await t.page.keyboard.type("x");
+        const off = t.page.getByText(/연결이 끊겨 입력을 보내지 않았습니다/);
+        await off.waitFor();
+        const third = await t.open("sessionRead");
+        await t.answer(third.number,output(""));
+        await off.waitFor({state:"detached",timeout:1500});
+    },
+    async "a claim that succeeds after the terminal ended does not unlock it"(t) {
+        await t.on("sessionClaim",{failure:{code:"not-owner"}});
+        await t.on("sessionRead",{answer:output("$ ",{owner:false})});
+        await begin(t,shell("a"));
+        const claim = t.page.getByRole("button",{name:"여기서 입력하기"});
+        await claim.waitFor();
+        await t.on("sessionRead",{held:true});
+        await t.on("sessionClaim",{held:true});
+        const read = await t.open("sessionRead");
+        await claim.click();
+        const asked = await t.open("sessionClaim");
+        await t.answer(read.number,output("",{owner:false,cursor:2,end:2,exited:true,state:"exited"}));
+        await claim.waitFor({state:"detached"});
+        await t.answer(asked.number,{lease:5});
+        await t.settle();
+        assert.equal(await t.page.locator(".term-screen.fixed").count(),1);
+        assert.equal(await t.page.locator(".stage").getAttribute("data-owner"),"false");
+    },
 };
