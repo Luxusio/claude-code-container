@@ -12,7 +12,7 @@ import type { SavedMessage } from "../domain/message.js";
 import type { AgentFact, AgentHost, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
 import { createAsks } from "../application/asks.js";
-import { asWords, isCommand } from "../../slash-words.js";
+import { asWords, isCommand } from "../domain/slash-words.js";
 import { wakingWords } from "../domain/message.js";
 import { createSaid, type SaidStore } from "../application/said.js";
 import { isCoordinatorHost } from "./launch.js";

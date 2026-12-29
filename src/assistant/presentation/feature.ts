@@ -5,7 +5,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { claudeEngine, codeOf } from "../adapters/engine.js";
 import { assistantState, conversationLog } from "../adapters/store.js";
-import { onlyWords } from "../../slash-words.js";
+import { onlyWords } from "../../agent/domain/slash-words.js";
 import { createAssistant } from "../application/index.js";
 import { automaticTurns, instructions, limits, repeatLimits, type Entry, type Place } from "../domain/index.js";
 import { registerMainTools } from "./tools.js";
