@@ -47,6 +47,11 @@ export interface Opened { rule?: RuleDetail; name: string; project?: string; dra
 
 export const blank = (): Definition => ({trigger:{type:"manual",settings:{}},steps:[],limit:3});
 export const content = (w: Work) => JSON.stringify([w.name,w.project,w.draft]);
+/** `saved` with the name that the user gives it now. */
+export function renamed(w: Work) {
+    const [,project,draft] = JSON.parse(w.saved) as unknown[];
+    return JSON.stringify([w.name,project,draft]);
+}
 export const snapshot = (w: Work): Snapshot => ({value:structuredClone({name:w.name,project:w.project,draft:w.draft}),text:content(w)});
 /** `before`: the same rule as it was open until now. Its example, the project to start in and the secret stay. */
 export function begin(value: Opened, before?: Work): Work {

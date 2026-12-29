@@ -10,7 +10,7 @@ export interface HeadPorts {
     /** What the tabs change. */
     panel: HTMLElement;
     now(): HeadState;
-    back(): void;
+    back(): unknown;
     moved(w: Work): void;
     /** The name was changed and left. */
     renamed(w: Work): void;
@@ -18,7 +18,7 @@ export interface HeadPorts {
     runList(): void;
     save(w: Work): Promise<unknown>;
     apply(w: Work): Promise<unknown>;
-    enable(w: Work, rule: RuleDetail): Promise<unknown>;
+    enable(w: Work, rule: RuleDetail, on: boolean): Promise<unknown>;
     start(w: Work, rule: RuleDetail): Promise<unknown>;
     share(w: Work): unknown;
     remove(w: Work, rule: RuleDetail): void;
@@ -26,11 +26,11 @@ export interface HeadPorts {
 
 /** Name, state and actions of what is open. */
 export function workHead(ports: HeadPorts) {
-    const root = h("header",{class:"auto-top"}), names = h("div",{class:"auto-bar auto-names"}), controls = h("div",{class:"auto-controls"});
+    const root = h("header",{class:"auto-top",attrs:{role:"group"}}), names = h("div",{class:"auto-bar auto-names"}), controls = h("div",{class:"auto-controls"});
     const trouble = h("div",{attrs:{role:"status"}}), told = h("div"), state = h("div",{class:"auto-actions"}),
         /** What can be done with the blocks. Their view fills it. */ bar = h("div",{class:"auto-actions"});
     const back = () => {
-        const made = button("← 자동화 목록",ports.back,{kind:"quiet"});
+        const made = button("← 자동화 목록",ports.back,{kind:"quiet",data:{key:"back"}});
         made.classList.add("auto-back");
         return made;
     };
@@ -59,9 +59,12 @@ export function workHead(ports: HeadPorts) {
             onchange(v) { w.startIn = v; tell(); }});
         return [where,go];
     }
-    function build(keepNames: boolean) {
-        tell();
-        const {work:w,view,run,importing,projects} = ports.now();
+    function build(answer: boolean) {
+        // What was told goes with the next thing that the user does, not with an answer.
+        if (!answer) tell();
+        const {work:w,view,run,importing,projects} = ports.now(), keepNames = answer && naming();
+        // The keyboard rests here when the control in use is gone.
+        root.ariaLabel = !w ? importing ? "자동화 가져오기" : "전체 실행 기록" : `자동화 ‘${w.name}’, ${w.rule?.enabled ? "켜짐" : "꺼짐"}`;
         if (!w) return root.replaceChildren(back(),h("h2",{},importing ? "자동화 가져오기" : "전체 실행 기록"));
         const {rule} = w, options = projects.map(p => ({value:p.id,label:p.name}));
         if (!keepNames) {
@@ -77,7 +80,7 @@ export function workHead(ports: HeadPorts) {
         }
         const more = rule && iconButton("more","자동화 메뉴");
         if (more) menu(more,() => [{label:"공유하기",run:() => ports.share(w)},{label:"삭제",danger:true,run:() => ports.remove(w,rule)}]);
-        const onOff = () => toggle(rule?.enabled ? "켜짐" : "꺼짐",{checked:!!rule?.enabled,onchange:() => ports.enable(w,rule!)});
+        const onOff = () => toggle(rule?.enabled ? "켜짐" : "꺼짐",{checked:!!rule?.enabled,onchange:on => ports.enable(w,rule!,on)});
         if (view === "blocks") {
             state.replaceChildren(...[rule?.enabled ? onOff() : badge("꺼짐"),bar,more].filter(n => !!n));
             controls.replaceChildren(told,trouble);
@@ -105,7 +108,7 @@ export function workHead(ports: HeadPorts) {
          *  alone while somebody types it. */
         draw(answer = false) {
             const active = document.activeElement, focused = active && root.contains(active) ? nameOf(active) : undefined;
-            build(answer && naming());
+            build(answer);
             if (focused) [...root.querySelectorAll<HTMLElement>("button,input,select")].find(e => nameOf(e) === focused)?.focus();
         },
     };

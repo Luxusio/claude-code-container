@@ -14,10 +14,12 @@ export interface HistoryPorts {
     /** Draws what is chosen now. */
     again(): Promise<void>;
     open(run?: string): void;
+    /** Ends when the user presses nothing. */
+    released(): Promise<void>;
     failed(error: unknown, actions: Parameters<App["failed"]>[1]): void;
 }
 /** The runs of one rule or of all, or one run, in `body`. */
-export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,open,failed}: HistoryPorts) {
+export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,open,released,failed}: HistoryPorts) {
     const replies = new Map<string,string>();
     /** What is on screen as it was read, so that an unchanged state is not drawn again. */
     let shown = "";
@@ -39,6 +41,7 @@ export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,o
             try {
                 const answer = run ? await app.request<RunDetail>("automationRun",{run})
                     : (await app.request<{runs: RunSummary[]}>("automationRuns",{...(rule ? {rule} : {}),limit:100})).runs;
+                await released();
                 const state = place + JSON.stringify(answer) + named();
                 if (!current() || shown === state) return;
                 const same = here(), scroll = same ? body.scrollTop : 0;
@@ -66,8 +69,9 @@ export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,o
                 const words = !shown && explain(error);
                 if (!words) return failed(error,{again});
                 // Nothing else is on screen, so the failure stands where the runs would be.
-                const back = run ? [h("div",{class:"auto-bar"},button("← 목록",() => open(),{kind:"quiet"}))] : [];
-                body.replaceChildren(...back,notice(words,{again,check:again}));
+                const ways = run ? [h("div",{class:"auto-bar"},button("← 목록",() => open(),{kind:"quiet"}))] : [];
+                body.replaceChildren(...ways,notice(words,{again,check:again}));
+                back();
             }
         },
     };

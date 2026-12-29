@@ -1,4 +1,5 @@
 import { button, code, h, notice, section, type Child } from "../ui";
+import { keepPlace } from "./focus";
 import type { Work } from "./work";
 
 export interface WebhookPorts {
@@ -33,10 +34,10 @@ export function webhookPart(w: Work, {moved,renew}: WebhookPorts) {
         const next = state();
         if (next === shown) return;
         shown = next;
-        const inside = root.contains(document.activeElement);
+        // A button that is gone gives its place to none: the other one ends the secret in use.
+        const back = keepPlace(root);
         root.replaceChildren(...content().filter((c): c is Node => c instanceof Node));
-        // The pressed button may be a new one now, or gone. The last one makes the secret.
-        if (inside) [...root.querySelectorAll("button")].at(-1)?.focus({preventScroll:true});
+        back();
     }
     show();
     return {root,show};

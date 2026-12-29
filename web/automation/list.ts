@@ -21,6 +21,7 @@ export function ruleList({rules,listed,projects,opened}: ListState, {create,impo
             detail:[state,place,r.open && `진행 ${r.open}`,r.failed && `실패 ${r.failed}`,r.changed && "적용 전 변경 있음",r.next && "다음 " + timeText(r.next)]
                 .filter(Boolean).join(" · ")});
         made.classList.add("auto-rule");
+        made.querySelector("button")!.dataset.key = "rule " + r.id;
         return made;
     }
     const start = button("새 자동화",create,{icon:"plus",kind:opened ? "plain" : "main"});

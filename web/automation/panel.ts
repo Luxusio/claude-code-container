@@ -4,6 +4,7 @@ import { createIntent } from "../app/change";
 import { RequestError, type App, type PanelModule, type Scope, type Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { h, lateDrawing, loading, notice, toast } from "../ui";
+import { pressing } from "../ui/organisms/late";
 import { ruleActions } from "./actions";
 import { choicesFrom, noChoices } from "./choices";
 import { codeView, importView } from "./document";
@@ -48,32 +49,45 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     let prepared: PreparedAutomation[] = [];
     const offers = choicesFrom(app), question = questions();
     /** A form that is open writes the names into its own fields. */
-    const names = namesFrom(app,() => { if (!disposed && view === "blocks") editor?.renew?.(); });
+    const names = namesFrom(app,() => { calm(() => { if (!disposed && view === "blocks") editor?.renew?.(); }); });
 
     const side = h("nav",{class:"auto-list",attrs:{"aria-label":"자동화 목록"}});
     const body = h("div",{class:"auto-body"});
-    const head = workHead({panel:body,now,back:() => work && view === "blocks" ? toList() : listShown(() => show("list")),moved,renamed:w => { if (view === "blocks" && w.name.trim() && edited(w)) void actions.keep(w); },turnTo:next => { void turnTo(next); },runList:() => choose("runs"),
-        save:w => actions.save(w),apply:w => actions.apply(w),enable:(w,rule) => actions.enable(w,rule),start:(w,rule) => actions.start(w,rule),
+    const head = workHead({panel:body,now,back:() => work && view === "blocks" ? toList() : void listShown(() => show("list")),moved,renamed:w => { if (view === "blocks") void actions.rename(w); },turnTo:next => { void turnTo(next); },runList:() => choose("runs"),
+        save:w => actions.save(w),apply:w => actions.apply(w),enable:(w,rule,on) => actions.enable(w,rule,on),start:(w,rule) => actions.start(w,rule),
         share:w => catalog && share(app,{rule:w.rule?.id ?? "",name:w.name,definition:w.draft,catalog,choices}).catch(failed),remove:(w,rule) => { void actions.remove(w,rule); }});
     const origin = h("div",{class:"auto-origin"}), main = h("div",{class:"auto-main"},head.root,origin,body);
     for (const type of ["pointerdown","keydown","input"]) main.addEventListener(type,() => { used++; },true);
     /** Where there is no room for both, only one of the list and the opened thing is shown. */
     const split = h("div",{class:"auto-split",data:{show:"list"}},side,main);
     root.replaceChildren(h("div",{class:"auto"},split));
+    /** Drawings for an answer that came while the user presses something. What is drawn anew under a press never gets the click. */
+    const waits: (() => void)[] = [];
+    const pressed = pressing(split,() => { if (!pressed()) for (const draw of waits.splice(0)) draw(); });
+    const calm = (draw: () => void) => { if (pressed()) waits.push(draw); else draw(); };
+    const released = () => new Promise<void>(calm);
     const show = (part: "list" | "main") => { split.dataset.show = part; };
     const title = (type: string) => type === "code" ? "TypeScript 코드" : catalog?.operations.find(o => o.id === type)?.title ?? type;
     const startedBy = (type: string) => (catalog?.triggers.find(t => t.id === type) ?? catalog?.events.find(e => e.type === type))?.title ?? type;
-    /** A rule that is on has a switch, and one that is off a button in its place. */
     const drawHead = (answer?: boolean) => {
-        const back = keepPlace(head.root,() => head.root.querySelector<HTMLElement>("[role=switch],.ui-button.main"));
-        head.draw(answer);
-        drawOrigin();
-        editor?.follow?.();
-        back();
+        const w = work, draw = () => {
+            if (work !== w || disposed) return;
+            const back = keepPlace(main,() => head.root);
+            head.draw(answer);
+            drawOrigin();
+            editor?.follow?.();
+            back();
+        };
+        if (answer) calm(draw); else draw();
     };
+    const drawAsking = () => calm(() => {
+        const back = keepPlace(body);
+        asking?.draw();
+        back();
+    });
     const actions = ruleActions({app,head:{...head,draw:drawHead},question,onScreen,used:() => used,listed:() => rules.map(r => r.id),stored,showProblems,started,
-        renewed,moved:w => { if (onScreen(w)) hook?.show(); },removed,replaced:rule => { void open(rule); },list,refresh,failed});
-    const history = runHistory(body,{app,title,startedBy,named:() => !!catalog,again:draw,open:id => choose("runs",id),failed});
+        renewed,moved:w => { calm(() => { if (onScreen(w)) hook?.show(); }); },removed,replaced:rule => { void open(rule); },list,refresh,failed});
+    const history = runHistory(body,{app,title,startedBy,named:() => !!catalog,again:draw,open:id => choose("runs",id),released,failed});
 
     function drawOrigin() {
         const w = work, rule = w?.rule;
@@ -86,7 +100,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
                 w.theirs = undefined;
                 drawHead();
                 return actions.save(w);
-            }}]}) : "",w && rule && madeByAgent(rule,{off:() => actions.enable(w,rule),remove:() => actions.remove(w,rule),
+            }}]}) : "",w && rule && madeByAgent(rule,{off:() => actions.enable(w,rule,false),remove:() => actions.remove(w,rule),
             undo:() => leave(() => { void actions.undo(w,rule); })}) || "",rule && newerOf(rule,prepared,use) || "");
     }
     const replace = (rule: RuleDetail) => openWork({rule,name:rule.name,project:rule.project,draft:structuredClone(rule.definition ?? blank()),problems:rule.problems},view);
@@ -104,7 +118,10 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         });
         // Without an answer everything stays. Newer than this is what the user has done meanwhile.
         if (!rule || !onScreen(w) || rule.revision < w.rule!.revision) return;
-        await actions.settled(id);
+        do {
+            await actions.settled(id);
+            await released();
+        } while (actions.busy(w));
         if (!onScreen(w) || rule.revision < w.rule!.revision) return;
         const now = found(w,rule);
         if (now === "newer") replace(rule);
@@ -122,6 +139,9 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     function failed(error: unknown, actions?: Parameters<App["failed"]>[1]) { if (!disposed) app.failed(error,actions); }
     function showProblems(w: Work, problems: Problem[], free: boolean) {
         w.problems = problems;
+        calm(() => tellProblems(w,problems,free));
+    }
+    function tellProblems(w: Work, problems: Problem[], free: boolean) {
         if (!onScreen(w)) return;
         const wrong = problems.some(p => !p.warning);
         if (view === "edit" || view === "blocks") editor?.show?.(problems);
@@ -135,7 +155,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         else head.tell("실행을 시작했습니다.",{label:"실행 보기",run:() => choose("runs",id)},"info");
     }
     function renewed(w: Work) {
-        if (onScreen(w)) hook?.show();
+        if (onScreen(w)) calm(() => { if (onScreen(w)) hook?.show(); });
         else if (work !== w || disposed) ended(w);
     }
     /** The Work is left. A secret that nobody saw is lost with it. */
@@ -152,19 +172,21 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         ({rules} = answer);
         listed = true;
         // The first time everything else must be there too: with no rules the start takes the place of the list.
-        if (!disposed && catalog) drawList();
+        if (catalog) calm(() => { if (!disposed) drawList(); });
     }
     /** Why the last reading failed, above what was known. It goes with the next one that works. */
     let unread: HTMLElement | undefined;
     function drawList() {
         head.drawTrouble();
         editor?.follow?.();
+        const back = keepPlace(side);
         side.replaceChildren(...(unread ? [unread] : []),...ruleList({rules,listed,projects,opened:work ? {rule:work.rule?.id} : importing ? {} : undefined},{
             create,
             importing:() => leave(openImport),
             everyRun:() => leave(() => { close(); show("main"); void draw(); }),
             open:id => leave(() => { void open(id); }),
         }));
+        back();
     }
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     /** What the user asked an agent for, until there is an automation for it. */
@@ -200,7 +222,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
     /** Something before there is a rule, over the whole width. */
     function alone(view: NonNullable<typeof asking> & {root: HTMLElement}) {
-        const back = keepPlace(split,() => body.querySelector("button"));
+        const back = keepPlace(split,() => body.querySelector("h2"));
         close();
         turn++;
         main.inert = body.inert = false;
@@ -226,10 +248,10 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     /** Where the list would only distract, it is away. */
     function layOut() { drawOrigin(); split.toggleAttribute("data-alone",!!asking || !!work && view === "blocks"); }
     /** From a screen that stands alone, so what was on it ends. */
-    const toList = () => { void leave(() => { listShown(() => { close(); show("list"); void draw(); }); }); };
+    const toList = () => leave(() => { listShown(() => { close(); show("list"); void draw(); }); });
     /** The keyboard goes to the line of what was open. */
     function listShown(act: () => void) {
-        const at = rules.findIndex(r => r.id === work?.rule?.id), back = keepPlace(split,() => side.querySelectorAll<HTMLElement>(".auto-rule button")[at] ?? side.querySelector("button"));
+        const at = rules.findIndex(r => r.id === work?.rule?.id), back = keepPlace(split,() => side.querySelectorAll<HTMLElement>(".auto-rule")[at] ?? side);
         act();
         back();
     }
@@ -260,8 +282,8 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         drawList();
         head.draw();
     }
-    function openWork(value: Opened, at: View = "blocks") {
-        const back = keepPlace(split,() => head.root.querySelector<HTMLElement>(".auto-back"));
+    const placeKept = () => keepPlace(split,() => head.root);
+    function openWork(value: Opened, at: View = "blocks", back = placeKept()) {
         question.end();
         const before = work?.rule && work.rule.id === value.rule?.id ? work : undefined;
         if (!before) ended(work);
@@ -287,7 +309,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
     /** A slower answer for something the user already left is dropped. */
     async function open(id: string) {
-        const mine = opening = {id};
+        const mine = opening = {id}, back = placeKept();
         // Nothing may be typed into what is about to be replaced.
         main.inert = true;
         try {
@@ -300,7 +322,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             if (disposed || opening !== mine) return;
             const rule = await app.request<RuleDetail>("automationRead",{rule:id});
             if (disposed || opening !== mine) return;
-            openWork({rule,name:rule.name,project:rule.project,draft:structuredClone(rule.definition ?? blank()),problems:rule.problems});
+            openWork({rule,name:rule.name,project:rule.project,draft:structuredClone(rule.definition ?? blank()),problems:rule.problems},"blocks",back);
         } catch (error) {
             if (disposed || opening !== mine) return;
             opening = undefined;
@@ -308,6 +330,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             // An answer for the rule on screen may have come meanwhile.
             head.draw();
             void draw();
+            back();
             failed(error,{again:() => leave(() => { void open(id); })});
         }
     }
@@ -316,12 +339,14 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     function stored(w: Work, rule: RuleDetail, sent: string) {
         const first = !w.rule;
         answered(w,rule,sent);
-        if (!onScreen(w)) return;
-        drawHead(true);
-        hook?.show();
-        if (view === "edit" || view === "blocks") editor?.show?.(w.problems);
-        // Until now this was the list of all rules.
-        if (first && view === "runs" && !run) void draw();
+        calm(() => {
+            if (!onScreen(w)) return;
+            drawHead(true);
+            hook?.show();
+            if (view === "edit" || view === "blocks") editor?.show?.(w.problems);
+            // Until now this was the list of all rules.
+            if (first && view === "runs" && !run) void draw();
+        });
     }
     async function removed(w: Work, rule: string, send: Send) {
         // Nobody needs the secret of a deleted rule.
@@ -329,8 +354,10 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         // Choosing the same rule again meanwhile leads nowhere any more.
         const left = work !== w || !!opening && opening.id !== rule;
         if (!left) {
+            const back = keepPlace(split,() => side);
             close();
             show("list");
+            back();
         }
         await list(send);
         if (!left && !work) void draw();
@@ -338,7 +365,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
 
     function choose(next: View, opened?: string) {
         // Among the runs the history finds the place itself, because they come later.
-        const back = next === "runs" && view === "runs" ? undefined : keepPlace(main,() => head.root.querySelector<HTMLElement>("[role=tab][aria-selected=true]") ?? head.root.querySelector<HTMLElement>(".auto-back"));
+        const back = next === "runs" && view === "runs" ? undefined : keepPlace(main,() => run === undefined && head.root.querySelector<HTMLElement>("[role=tab][aria-selected=true]") || head.root);
         view = next;
         run = opened;
         layOut();
@@ -361,8 +388,10 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         body.inert = view === "edit";
         editor?.follow?.();
         void loadChoices().then(() => {
-            if (work !== w || w.project !== choicesOf) return;
-            if (view === "edit") void draw(); else if (view === "blocks") editor?.renew?.();
+            calm(() => {
+                if (work !== w || w.project !== choicesOf) return;
+                if (view === "edit") void draw(); else if (view === "blocks") editor?.renew?.();
+            });
         });
     }
     function openImport() {
@@ -392,7 +421,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (view === "preview") return body.replaceChildren(...previewView(w,app,{title,ready:() => !actions.refused(w),failed}));
         const form = h("div"), webhook = hook = webhookPart(w,actions);
         if (view === "blocks" && catalog) {
-            const shown = editor = flowView(w,head.bar,{catalog,choices:() => choices,projects,title:startedBy,crew:() => ({runtime:ground.tool,environment:ground.environment ?? "local"}),
+            const shown = editor = flowView(w,head.bar,{catalog,choices:() => choices,projects,title:startedBy,calm,crew:() => ({runtime:ground.tool,environment:ground.environment ?? "local"}),
                 lacks:() => w.draft.trigger.type.startsWith("issue.") && ground.connections === 0 ? "연결 필요: 설정의 연동에서 이슈 서비스를 연결하세요" : undefined,
                 ran:() => rules.find(r => r.id === w.rule?.id)?.last !== undefined,skills:async project => (await app.request<{skills: Skill[]}>("pluginSkills",project ? {project} : {})).skills,
                 moved,open:panel => app.open(panel),advanced:() => { void turnTo("edit"); },history:() => choose("runs"),preview:() => { void turnTo("preview"); },
@@ -422,7 +451,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             app.request<{connections: unknown[]; mapping: {solutions: unknown[]}}>("integrationState").catch(() => undefined)]);
         if (disposed) return;
         ground = {environment:ground.environment,tool:page?.defaultTool === "codex" ? "codex" : "claude",...(links ? {connections:links.connections.length,solutions:links.mapping.solutions.length} : {})};
-        asking?.draw();
+        drawAsking();
     }
     let reading = Promise.resolve();
     function refresh() { return reading = read(); }
@@ -439,13 +468,17 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             projects = given.projects.filter(p => !p.loose);
             catalog = {...known,names};
             prepared = carried.automations;
-            drawOrigin();
             await loadChoices();
+            await released();
+            if (disposed) return;
+            const back = keepPlace(main,() => head.root);
+            drawOrigin();
+            back();
             unread = undefined;
             drawList();
             void reread();
             // Never replace a form that somebody is typing in. Only one that waited for its contents is drawn.
-            if (asking) return asking.draw();
+            if (asking) return drawAsking();
             // With nothing to list the first question says better what this is for.
             if (first && !rules.length && !work && !opening && !importing && !run) return openStart(wished);
             if (first) head.draw();
@@ -482,7 +515,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     /** Another page leads to a new rule, one rule or one run. */
     function asked({automation,run:wanted,create:fresh,list:every}: Scope) {
         if (fresh) void create();
-        else if (every) { if (work || importing || run !== undefined || asking && rules.length) toList(); }
+        else if (every) { if (work || importing || run !== undefined || asking && rules.length) void toList(); }
         else if (wanted) void leave(() => { close(); show("main"); choose("runs",wanted); });
         else if (automation && (opening?.id ?? work?.rule?.id) !== automation) void leave(() => { void open(automation); });
     }

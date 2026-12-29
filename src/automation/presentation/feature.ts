@@ -20,7 +20,7 @@ const draft = z.unknown().transform((value,context) => {
     context.addIssue({code:"custom",message:text,params:{typed:true}});
     return z.NEVER;
 });
-const content = {name:typed(name,"자동화 이름은 1자부터 200자까지 쓸 수 있습니다."),project:z.uuid().optional(),draft};
+const named = {name:typed(name,"자동화 이름은 1자부터 200자까지 쓸 수 있습니다.")}, content = {...named,project:z.uuid().optional(),draft};
 const json: z.ZodType<Json> = z.json();
 
 /** What the agent gets for a sentence that the user wrote for a new automation. Never the beginning of a command of its CLI. */
@@ -94,6 +94,8 @@ export const createAutomationFeature: FeatureFactory = context => {
             automationRead:reading(z.strictObject(rule),guarded(input => detail(rules.read(input.rule)))),
             automationCreate:action(z.strictObject({...request,...content,origin:origin.optional()}),guarded(({requestId,...value}) => { project(value.project); return changed(detail(rules.create(requestId,value))); })),
             automationSave:action(z.strictObject({...rule,...revision,...content}),guarded(({rule:id,revision:seen,...value}) => { project(value.project); return changed(detail(rules.save(id,seen,value))); })),
+            /** Only the name, while the user is still at work on the rest. */
+            automationRename:action(z.strictObject({...rule,...revision,...named}),guarded(input => changed(detail(rules.rename(input.rule,input.revision,input.name))))),
             automationReview:action(z.strictObject({...rule,hashes:z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(50)}),guarded(input => detail(rules.review(input.rule,input.hashes)))),
             automationActivate:action(z.strictObject({...rule,...revision,/** `false`: only makes the version ready. */ enabled:z.literal(false).optional()}),
                 guarded(input => changed(detail(rules.activate(input.rule,input.revision,input.enabled ?? true))))),

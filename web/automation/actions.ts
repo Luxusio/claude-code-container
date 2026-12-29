@@ -5,7 +5,7 @@ import { RequestError, type App, type Send } from "../app/contract";
 import type { workHead } from "./head";
 import { startedFrom, type Json, type Problem, type RuleDetail } from "./model";
 import { reviewing, sending } from "./review";
-import { content, example, snapshot, unreadIn, type Asked, type Snapshot, type Work } from "./work";
+import { content, example, renamed, snapshot, unreadIn, type Asked, type Snapshot, type Work } from "./work";
 
 export interface ActionPorts {
     app: App;
@@ -47,13 +47,13 @@ export function ruleActions(ports: ActionPorts) {
     const waiting = new Set<Work>();
     /** Rules that are being created. Until the answer nobody knows which one of the list it is. It is none of `others`. */
     const creating = new Set<{others: string[]; done: Promise<unknown>}>();
-    /** What was changed while a request ran is saved after it. */
-    const later = new Set<Work>();
+    /** What was changed while a request ran is saved after it: all of it, or the name alone. */
+    const later = new Map<Work,"all" | "name">();
     const free = (w: Work) => onScreen(w) && running.get(w)?.used === ports.used();
 
     /** One click, one request. While an earlier one about this Work runs, the user hears that this click did nothing.
      *  Of a save that nobody pressed they know nothing, so the first click after it waits for its end and counts. */
-    async function once(w: Work, act: (send: Send) => Promise<End | undefined>, quiet = false) {
+    async function once(w: Work, act: (send: Send) => Promise<End | undefined>, quiet: false | "all" | "name" = false) {
         const used = ports.used();
         if (running.get(w)?.quiet && !waiting.has(w)) {
             waiting.add(w);
@@ -68,8 +68,9 @@ export function ruleActions(ports: ActionPorts) {
             return;
         }
         let end!: () => void;
-        running.set(w,{done:new Promise<void>(done => { end = done; }),used,quiet});
-        head.tell();
+        running.set(w,{done:new Promise<void>(done => { end = done; }),used,quiet:!!quiet});
+        // Whoever has just left the name may be pressing something, so nothing moves away above it.
+        if (quiet !== "name") head.tell();
         try {
             const {value,told} = await app.change({about:"‘" + w.name + "’ 자동화",shown:() => onScreen(w),done:end => end?.there,run:act});
             if (!told && value?.here) app.say(value.here);
@@ -83,7 +84,9 @@ export function ruleActions(ports: ActionPorts) {
             end();
             if (onScreen(w)) head.wait(false);
             // Whoever left it has decided about the rest.
-            if (later.delete(w) && onScreen(w) && content(w) !== w.saved) void keep(w);
+            const rest = later.get(w);
+            later.delete(w);
+            if (rest && onScreen(w) && content(w) !== w.saved) void (rest === "all" ? keep(w) : rename(w));
         }
     }
     /** Nothing is saved or tried without all that was typed. */
@@ -189,9 +192,10 @@ export function ruleActions(ports: ActionPorts) {
         await ports.removed(w,rule.id,send);
         return {there:"삭제했습니다."};
     }
-    async function enable(w: Work, rule: RuleDetail, send: Send): Promise<End> {
+    /** `on` is what the user wants. The state that they saw may be out of date by now. */
+    async function enable(w: Work, rule: RuleDetail, send: Send, on: boolean): Promise<End> {
         try {
-            const next = await send<RuleDetail>("automationEnable",{rule:rule.id,enabled:!rule.enabled});
+            const next = await send<RuleDetail>("automationEnable",{rule:rule.id,enabled:on});
             Object.assign(rule,{enabled:next.enabled,revision:next.revision});
             await list(send);
             return {there:next.enabled ? "켰습니다." : "껐습니다."};
@@ -228,18 +232,31 @@ export function ruleActions(ports: ActionPorts) {
     const keep = (w: Work) => {
         // While somebody else's version waits, the user says first whose is kept.
         if (w.theirs || w.gone) return undefined;
-        return running.has(w) ? void later.add(w) : keeping(w);
+        return running.has(w) ? void later.set(w,"all") : keeping(w);
     };
+    /** The name goes alone, because the user may be in the middle of something else. A rule that was never saved has nothing to rename. */
+    function rename(w: Work) {
+        if (w.theirs || w.gone || !w.name.trim()) return undefined;
+        if (running.has(w)) { if (!later.has(w)) later.set(w,"name"); return undefined; }
+        const {rule,name} = w, next = rule && renamed(w);
+        if (!rule || !next || next === w.saved) return undefined;
+        return once(w,async send => {
+            w.sent = next;
+            stored(w,await send<RuleDetail>("automationRename",{rule:rule.id,revision:rule.revision,name}),next);
+            await list(send);
+            return {there:"저장했습니다."};
+        },"name");
+    }
     /** Ends with what CCC saves by itself for this Work now. */
     async function kept(w: Work) { for (let now = running.get(w); now?.quiet; now = running.get(w)) await now.done; }
     /** With a complete draft only. */
-    const whole = (act: (w: Work, send: Send) => Promise<End | undefined>, quiet = false) => (w: Work) => once(w,async send => refused(w) ? undefined : act(w,send),quiet);
+    const whole = (act: (w: Work, send: Send) => Promise<End | undefined>, quiet: false | "all" = false) => (w: Work) => once(w,async send => refused(w) ? undefined : act(w,send),quiet);
     const stores = async (w: Work, send: Send) => {
         w.sent = snapshot(w).text;
         await save(w,send);
         return {there:"저장했습니다."};
     };
-    const keeping = whole(stores,true);
+    const keeping = whole(stores,"all");
     /** The rule as it is when the click gets its turn. */
     const current = (act: (w: Work, rule: RuleDetail, send: Send) => Promise<End | undefined>) => (w: Work, rule: RuleDetail) => once(w,send => act(w,w.rule ?? rule,send));
     return {
@@ -253,10 +270,13 @@ export function ruleActions(ports: ActionPorts) {
         async settled(rule: string) {
             await Promise.all([...running].filter(([w]) => w.rule?.id === rule).map(([,{done}]) => done));
         },
-        keep,kept,save:whole(stores),
+        /** A request about it runs. */
+        busy:(w: Work) => running.has(w),
+        keep,kept,rename,save:whole(stores),
         apply:whole(apply),
         attempt:whole(attempt),
-        start:current(start),remove:current(remove),undo:current(undo),enable:current(enable),
+        start:current(start),remove:current(remove),undo:current(undo),
+        enable:(w: Work, rule: RuleDetail, on: boolean) => once(w,send => enable(w,w.rule ?? rule,send,on)),
         renew:(w: Work) => once(w,send => renew(w,w.rule!,send)),
         moved:(w: Work) => once(w,send => moved(w,w.rule!,send)),
     };

@@ -5,6 +5,7 @@ import * as blocks from "./blocks";
 import type { Group, Place } from "./blocks";
 import { detailOf, face, groupTitle, lacking, lookOf, offers, pictureOf, startPicture } from "./blockview";
 import { askCondition } from "./condition";
+import { restFocus } from "../ui/atoms/rest";
 import { keepPlace } from "./focus";
 import { insertAt, problemNotices, visualEditor } from "./editor";
 import { job, titleOf, type Catalog, type Choices, type Definition, type JsonObject, type Problem, type StepDefinition } from "./model";
@@ -34,6 +35,8 @@ export interface FlowPorts {
     keep(w: Work): unknown;
     apply(w: Work): Promise<unknown>;
     attempt(w: Work): Promise<unknown>;
+    /** Draws for a late answer once the user presses nothing. */
+    calm(draw: () => void): void;
     failed(error: unknown): void;
 }
 const placeText = (environment: string) => environment === "docker" ? "Docker 컨테이너에서 실행" : "이 컴퓨터에서 실행, 내 권한 전체";
@@ -79,8 +82,14 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         open = next;
         before = now();
         draw();
-        if (focus) root.querySelector<HTMLElement>(`[data-block="${CSS.escape(focus)}"] ${next ? ".auto-open :is(textarea,input,select,button)" : ".auto-face"}`)?.focus();
+        if (next && focus) root.querySelector<HTMLElement>(`[data-block="${CSS.escape(focus)}"] .auto-open :is(textarea,input,select,button)`)?.focus();
+        else if (focus && !document.activeElement?.classList.contains("auto-face")) restAt(focus);
         if (changed) kept();
+    }
+    /** The block itself, not a control in it. */
+    function restAt(key: string) {
+        const found = root.querySelector<HTMLElement>(`[data-block="${CSS.escape(key)}"]`);
+        if (found) restFocus(found);
     }
     function kept() {
         if (!waiting) blocks.forget(d());
@@ -91,7 +100,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         open = undefined;
         kept();
         draw();
-        if (focus) root.querySelector<HTMLElement>(`[data-block="${CSS.escape(focus)}"] .auto-face`)?.focus();
+        if (focus) restAt(focus);
     }
 
     function created(place: Place, type: string, group: Group | undefined, skill?: ChosenSkill) {
@@ -143,7 +152,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     }
     async function addCondition() {
         waiting = await condition("언제 할까요?",d().steps,undefined) ?? waiting;
-        if (waiting && !gone) { draw(); root.querySelector<HTMLElement>("[data-key=add-steps-group]")?.focus(); }
+        if (waiting && !gone) { draw(); const added = root.querySelector<HTMLElement>("[data-key=add-steps-group]")?.closest<HTMLElement>(".auto-group-of"); if (added) restFocus(added); }
     }
 
     function deleted(steps: StepDefinition[], name: string) {
@@ -161,7 +170,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     }
     const moves = (label: string, act: (d: Definition) => boolean, id: string): MenuItem => {
         const free = act(structuredClone(d()));
-        return {label,...(!free ? {blocked:"더 옮길 곳이 없습니다."} : blocks.tried(d(),act,false) ? {} : {blocked:"앞 블록의 결과를 쓰므로 그 앞으로 옮길 수 없습니다."}),run() { if (blocks.tried(d(),act)) changed(id); }};
+        return {label,...(!free ? {blocked:"더 옮길 곳이 없습니다."} : blocks.tried(d(),act,false) ? {} : {blocked:"앞 블록의 결과를 쓰므로 그 앞으로 옮길 수 없습니다."}),run() { if (blocks.tried(d(),act)) changed(); }};
     };
     function blockMenu(s: StepDefinition, group?: Group): MenuItem[] {
         return [{...moves("위로",x => blocks.step(x,s.id,-1),s.id),icon:"up"},{...moves("아래로",x => blocks.step(x,s.id,1),s.id),icon:"down"},
@@ -357,15 +366,17 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         const state = JSON.stringify([on,changed,byHand,ports.ran(),blocked]);
         if (drawn === state) return;
         drawn = state;
+        const back = [keepPlace(bar,() => bar.closest("header")),keepPlace(foot,() => root)];
         // What is typed in an open block counts, so it is closed first.
         const press = (act: (w: Work) => Promise<unknown>) => () => { open = undefined; draw(); return act(w); };
         bar.replaceChildren(...[byHand && button("한 번 실행해 보기",press(ports.attempt),{blocked}),!byHand && button("미리보기",() => { turn(undefined); ports.preview(); }),
             !on ? button("켜기",press(ports.apply),{kind:"main",blocked}) : changed && button("변경 적용",press(ports.apply),{kind:"main",blocked})].filter(n => !!n));
         foot.replaceChildren(...[ports.ran() && button("실행 기록",ports.history,{kind:"quiet"}),button("고급",() => { turn(undefined); ports.advanced(); },{kind:"quiet"})].filter(n => !!n));
+        for (const put of back) put();
     }
     draw();
     // The names of the skills are nicer than their folders. Nobody waits for them.
-    if (agents().some(s => s.input.skill)) void ports.skills(w.project).then(found => { skills = found; if (!open) draw(); },() => undefined);
+    if (agents().some(s => s.input.skill)) void ports.skills(w.project).then(found => { skills = found; ports.calm(() => { if (!open) draw(); }); },() => undefined);
     return {
         root:h("div",{class:"auto-simple"},w.said && h("p",{class:"ui-quiet"},"“" + w.said + "”로 만들었습니다. 확인하고 켜세요."),root,foot),
         show(next: Problem[]) { problems = next; tell(); },

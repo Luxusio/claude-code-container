@@ -46,7 +46,8 @@ export const parts = {
     async "a rule that CCC stopped shows it, and can still be saved"(t) {
         await begin(t);
         await t.on("automationRead",{answer:rule({revision:4,enabled:false})});
-        await t.on("automationSave",{answer:rule({revision:5,enabled:false,name:"저녁 정리"})});
+        await t.on("automationRename",{answer:rule({revision:5,enabled:false,name:"저녁 정리"})});
+        await t.on("automationSave",{answer:rule({revision:6,enabled:false,name:"저녁 정리"})});
         await name(t).fill("저녁 정리");
         await changed(t);
         await t.page.getByText("꺼짐",{exact:true}).waitFor();
@@ -54,7 +55,8 @@ export const parts = {
         await t.page.getByRole("button",{name:"잠깐 쉬기 메뉴"}).click();
         await t.page.getByRole("menuitem",{name:"복제"}).click();
         await t.settle();
-        assert.equal((await t.calls("automationSave"))[0].params.revision,4);
+        assert.equal((await t.calls("automationRename"))[0].params.revision,4);
+        assert.equal((await t.calls("automationSave"))[0].params.revision,5);
     },
     async "a rule that somebody else changed is shown as it is now, or asked about if the user has changes"(t) {
         await begin(t);
@@ -165,7 +167,7 @@ export const parts = {
         await page.getByRole("button",{name:"잠깐 쉬기 메뉴"}).click();
         await page.getByRole("menuitem",{name:"지우기"}).click();
         await t.settle();
-        assert.match(await at(),/또 쉬기/);
+        assert.equal(await at(),"무엇을","the next block is not in use now");
         await page.locator('[data-block="when"] .auto-face').click();
         await page.getByRole("combobox",{name:"주기"}).click();
         await page.getByRole("option",{name:"일정한 간격"}).click();
@@ -178,7 +180,7 @@ export const parts = {
         await page.getByRole("switch",{name:"켜짐"}).press("Space");
         await page.getByText("꺼짐",{exact:true}).waitFor();
         await t.settle();
-        assert.equal(await at(),"켜기");
+        assert.match(await at(),/^자동화 ‘.*’, 꺼짐$/,"Enter again does not turn it on");
         await page.getByRole("button",{name:"고급",exact:true}).press("Enter");
         await t.settle();
         assert.equal(await at(),"화면 편집");
@@ -210,12 +212,14 @@ export const parts = {
     },
     async "another name is saved when the field is left, and nobody is asked about it on the way out"(t) {
         await begin(t);
-        await t.on("automationSave",{held:true});
+        await t.on("automationRename",{held:true});
         await name(t).fill("저녁 정리");
-        await t.page.getByRole("button",{name:"← 자동화 목록"}).click();
-        const {number,params} = await t.open("automationSave");
-        assert.equal(params.name,"저녁 정리");
-        await t.answer(number,rule({revision:4,name:"저녁 정리",draft:definition}));
+        const back = t.page.getByRole("button",{name:"← 자동화 목록"});
+        await back.click();
+        const {number,params} = await t.open("automationRename");
+        assert.deepEqual(params,{rule:"r",revision:3,name:"저녁 정리"});
+        assert.equal(await back.getAttribute("aria-busy"),"true","the button says that it waits");
+        await t.answer(number,rule({revision:4,name:"저녁 정리"}));
         await t.page.getByText("전체 실행 기록").waitFor();
         assert.deepEqual((await t.said()).filter(s => s.startsWith("?")),[]);
     },
@@ -228,7 +232,7 @@ export const parts = {
         await name(t).fill("저녁 정리");
         await name(t).press("Tab");
         await t.settle();
-        assert.equal((await t.calls("automationSave")).length,0);
+        assert.equal((await t.calls("automationRename")).length,0);
         await t.page.getByRole("button",{name:"자동화 목록 보기"}).click();
         await t.page.getByText("아직 자동화가 없습니다.").first().waitFor();
     },
@@ -238,9 +242,103 @@ export const parts = {
         await page.getByRole("button",{name:/아침 정리/}).press("Enter");
         await page.locator("[data-block]").first().waitFor();
         await t.settle();
-        assert.equal(await at(),"← 자동화 목록");
+        assert.match(await at(),/← 자동화 목록/);
+        assert.equal(await page.evaluate(() => document.activeElement.tagName),"HEADER");
+        await page.keyboard.press("Tab");
         await page.keyboard.press("Enter");
         await page.getByText("전체 실행 기록").waitFor();
         assert.match(await at(),/아침 정리/);
+    },
+    async "leaving the name saves the name alone, not what is half done in a block, and nothing of a new automation"(t) {
+        await begin(t);
+        await t.on("automationRename",{answer:rule({revision:4,name:"저녁 정리"})});
+        await t.page.getByRole("button",{name:/^잠깐 쉬기/}).first().click();
+        await t.page.getByRole("spinbutton",{name:"분"}).fill("7");
+        await name(t).fill("저녁 정리");
+        await name(t).press("Tab");
+        await t.settle();
+        assert.deepEqual((await t.calls("automationRename")).map(c => c.params),[{rule:"r",revision:3,name:"저녁 정리"}]);
+        assert.equal((await t.calls("automationSave")).length,0);
+        assert.equal(await t.page.getByRole("spinbutton",{name:"분"}).inputValue(),"7");
+        await t.on("automationSave",{answer:"=>({...asked,id:'r',revision:5,enabled:true,active:1,problems:[],unread:[],definition:asked.draft})"});
+        await t.page.getByRole("button",{name:"확인",exact:true}).click();
+        await t.settle();
+        const [{params}] = await t.calls("automationSave");
+        assert.deepEqual([params.revision,params.name,params.draft.steps[0].input.minutes],[4,"저녁 정리",7]);
+    },
+    async "a new automation is not made by leaving its name"(t) {
+        await begin(t,{scope:{create:true}});
+        await t.page.getByRole("button",{name:"빈 자동화로 직접 만들기"}).click();
+        await name(t).fill("저녁 정리");
+        await name(t).press("Tab");
+        await t.settle();
+        assert.deepEqual([...await t.calls("automationCreate"),...await t.calls("automationSave"),...await t.calls("automationRename")],[]);
+    },
+    async "a press counts also when the answer for the name comes while the button is down"(t) {
+        await begin(t);
+        const {page} = t, press = async (what,revision) => {
+            await t.on("automationRename",{held:true});
+            await name(t).fill("이름 " + revision);
+            const {x,y,width,height} = await what.boundingBox();
+            await page.mouse.move(x + width / 2,y + height / 2);
+            await page.mouse.down();
+            const {number} = await t.open("automationRename");
+            await t.answer(number,rule({revision,name:"이름 " + revision,enabled:revision === 4}));
+            await t.settle();
+            await page.mouse.up();
+            await t.settle();
+        };
+        await t.on("automationEnable",{answer:rule({revision:5,enabled:false})});
+        await press(page.getByRole("switch",{name:"켜짐"}).locator("xpath=.."),4);
+        assert.deepEqual((await t.calls("automationEnable")).map(c => c.params),[{rule:"r",enabled:false}]);
+        await t.on("automationRead",{answer:rule({revision:6,name:"이름 6",enabled:false})});
+        await t.on("automationActivate",{answer:rule({revision:7,name:"이름 6"})});
+        await press(page.getByRole("button",{name:"켜기",exact:true}),6);
+        assert.equal((await t.calls("automationActivate")).length,1);
+        await press(page.getByRole("button",{name:"← 자동화 목록"}),8);
+        await page.getByText("전체 실행 기록").waitFor();
+    },
+    async "a second Enter never does another thing: a question of the next step, the opposite, the next step or value"(t) {
+        const wait = id => ({state:"waiting",attempts:[],input:{},wait:{id,reason:"approval",question:id + "?",fixed:true,choices:[{id:"yes",label:"승인"},{id:"no",label:"거절"}]}});
+        const run = more => ({id:"x",rule:"r",name:"아침 정리",version:1,createdAt:1,event:{type:"manual",data:{}},status:"approval",
+            steps:[{id:"a",type:"approve",title:"첫 질문",activity:wait("a1")},{id:"b",type:"approve",title:"다음 질문",activity:wait("b1")}],...more});
+        const done = {state:"done",attempts:[],input:{}};
+        await begin(t,{scope:{run:"x"},answers:{automationRun:run(),automationAnswer:{result:"ok"},automationPause:{}}});
+        const {page} = t, at = () => page.evaluate(() => document.activeElement.textContent), twice = async button => { await button.press("Enter"); await t.settle(); await page.keyboard.press("Enter"); await t.settle(); };
+        const next = run(); next.steps[0].activity = done;
+        await page.getByRole("button",{name:"승인"}).first().waitFor();
+        await t.on("automationRun",{answer:next});
+        await twice(page.getByRole("button",{name:"승인"}).first());
+        assert.deepEqual((await t.calls("automationAnswer")).map(c => c.params.wait),["a1"]);
+        assert.equal(await at(),"첫 질문");
+        await t.on("automationRun",{answer:{...next,status:"paused"}});
+        await twice(page.getByRole("button",{name:"일시정지"}));
+        assert.equal((await t.calls("automationResume")).length,0);
+        assert.equal(await at(),"아침 정리");
+    },
+    async "a step or a value that is deleted takes no other along when Enter is pressed again"(t) {
+        const one = id => ({id,type:"delay",input:{minutes:5}}), when = ["a","b","c"].map(to => ({value:"{{project}}",is:"equals",to}));
+        await begin(t,{read:rule({definition:{...definition,steps:[one("first"),{...one("second"),when},one("third")]}})});
+        const {page} = t;
+        await page.getByRole("button",{name:"고급",exact:true}).click();
+        const twice = async button => { await button.press("Enter"); await page.keyboard.press("Enter"); };
+        await twice(page.getByRole("button",{name:"조건 1 삭제"}));
+        assert.equal(await page.getByRole("textbox",{name:"기준 값"}).count(),2);
+        await twice(page.getByRole("button",{name:"first 삭제"}));
+        assert.equal(await page.locator("[data-step]").count(),2);
+        assert.match(await page.evaluate(() => document.activeElement.tagName),/^H\d$/);
+    },
+    async "the keyboard stays on its line when the list of automations or of runs changes"(t) {
+        const runOf = id => ({id,rule:"r",name:"아침 정리",status:"done",createdAt:1,event:{type:"manual"}});
+        await begin(t,{scope:{},answers:{automationRuns:{runs:[runOf("one")]}}});
+        const {page} = t, key = () => page.evaluate(() => document.activeElement.dataset.key);
+        await page.locator(".auto-rule button").focus();
+        await t.on("automationList",{answer:{rules:[line({id:"new",name:"새것"}),line({open:1})]}});
+        await changed(t);
+        assert.equal(await key(),"rule r");
+        await page.locator(".auto-runs button").focus();
+        await t.on("automationRuns",{answer:{runs:[runOf("two"),runOf("one")]}});
+        await changed(t);
+        assert.equal(await key(),"run one");
     },
 };

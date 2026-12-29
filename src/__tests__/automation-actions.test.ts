@@ -168,12 +168,12 @@ it("carries out a click that comes while CCC saves by itself, with the rule as i
     onScreen = w;
     w.draft.limit = 9;
     actions.keep(w);
-    const save = await next("automationSave"), clicked = actions.enable(w,w.rule!);
+    const save = await next("automationSave"), clicked = actions.enable(w,w.rule!,false);
     expect(told.wait).not.toHaveBeenCalledWith(true);
     // Changed while the save is on its way: that is saved too before the click gets its turn.
     w.draft.limit = 8;
     actions.keep(w);
-    await actions.enable(w,w.rule!);
+    await actions.enable(w,w.rule!,false);
     expect(told.wait).toHaveBeenLastCalledWith(true);
     expect(calls).toHaveLength(1);
     save.answer(rule("a",{enabled:true,revision:2}));

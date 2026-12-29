@@ -6,6 +6,8 @@ type Agent = NonNullable<Rule["by"]>;
 export type RuleEvent =
     /** The user saved it. Nothing of it runs before it is applied. */
     | {type: "saved"; name: string; project?: string; draft: Definition}
+    /** The user gave it another name. What it does, and what an agent changed in it, stays as it is. */
+    | {type: "renamed"; name: string}
     /** The user has read these. */
     | {type: "reviewed"; hashes: string[]}
     /** Its content is what runs from now on. Without `on` the switch stays as it is. */
@@ -49,6 +51,11 @@ export function nextRule(before: Rule, event: RuleEvent, at: number): Rule {
             Object.assign(rule,{name:event.name,project:event.project,draft:event.draft});
             // The user has taken it over.
             delete rule.by;
+            break;
+        case "renamed":
+            rule.name = event.name;
+            // Taking back what the agent did does not take this back.
+            if (rule.by?.before) rule.by.before.name = event.name;
             break;
         case "applied": {
             const current = activeVersion(rule), {definition} = event;
