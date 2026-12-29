@@ -66,7 +66,7 @@ export function madeBy(steps: readonly (TalkEntry & {kind: "step"})[], threads: 
             return [{thread:same.sort((a,b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0],title:about,how:"started"}];
         }
         if (ownTool(tool) !== "thread_message") return [];
-        const thread = threads.find(t => t.id === about || t.session === about);
+        const thread = threads.find(t => t.id === about || t.session === about || t.began === about);
         return thread ? [{thread,title:thread.title,how:"sent"}] : [];
     });
 }

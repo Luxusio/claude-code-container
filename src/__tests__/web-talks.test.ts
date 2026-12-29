@@ -15,7 +15,7 @@ const numbered = (n: number) => Array.from({length:n},(_,i) => talk("t" + i,"일
 vi.mock("../../web/ui/organisms/toast.js",() => ({toast:() => () => undefined}));
 let answer: unknown, sent: [string,Record<string,unknown>][], selected: object[], failed: unknown[], app: App;
 const newSession = vi.fn();
-let heard: (events: never[], gap: boolean) => void;
+let listened: string[], heard: (events: never[], gap: boolean) => void;
 beforeEach(() => {
     standInPage();
     newSession.mockClear();
@@ -26,7 +26,7 @@ beforeEach(() => {
         if (action === "projectOpen" || action === "checkoutConnect") return {id:"p",name:"b",checkouts:[{id:"c",path:params.path,state:"ready"}]};
         return {id:"s",project:"p"};
     };
-    app = {request:send,onEvents:(_types: string[], handle: typeof heard) => { heard = handle; return () => undefined; },failed:(e: unknown) => failed.push(e),select:(s: object) => selected.push(s),change:async ({run}: {run(s: typeof send): unknown}) => ({value:await run(send),told:false})} as unknown as App;
+    app = {request:send,onEvents:(types: string[], handle: typeof heard) => { heard = handle; listened = types; return () => undefined; },failed:(e: unknown) => failed.push(e),select:(s: object) => selected.push(s),change:async ({run}: {run(s: typeof send): unknown}) => ({value:await run(send),told:false})} as unknown as App;
     setPage({store:{load:async () => undefined,loadSessions:async () => undefined,add() {},put() {},sessions:() => []},connection:{request:send,reachable:async () => true},terminal:{client:"me"}} as never);
 });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -186,6 +186,15 @@ it("reads again when one was archived elsewhere on the page, also while it reads
     answer = {folders:[folder("/w/b",talk("t","일",{archived:true}))],unplaced:0,incomplete:false};
     archiveChanged();
     await running;
+    await vi.waitFor(() => expect(keys(projects())).toEqual([]));
+});
+
+it("reads again when another window archived one", async () => {
+    answer = {folders:[folder("/w/b",talk("t","일"))],unplaced:0,incomplete:false};
+    const {keys,projects} = await shown();
+    expect(listened).toContain("talk.archived");
+    answer = {folders:[folder("/w/b",talk("t","일",{archived:true}))],unplaced:0,incomplete:false};
+    heard([{type:"talk.archived"}] as never,false);
     await vi.waitFor(() => expect(keys(projects())).toEqual([]));
 });
 

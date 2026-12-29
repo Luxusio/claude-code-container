@@ -111,7 +111,7 @@ export const createThreadFeature: FeatureFactory = context => {
     async function again(project: string, {session,talk}: {session?: ListedSession; talk?: PastTalk}, requestId: string, more: Partial<Pick<StartSession,"title" | "prompt">> = {}) {
         const {project:own} = placeOf(project,{session,talk}), at = talk ? {checkout:talk.checkout,environment:talk.environment,profile:talk.profile,conversation:talk.id}
             : {checkout:session!.refs.cwdRef,environment:session!.refs.environment as "local" | "docker",profile:session!.refs.profile,folder:session!.refs.folder,checkouts:session!.refs.checkouts?.filter(c => c !== session!.refs.cwdRef),resumeOf:session!.id};
-        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",...size,requestId,linked:true,...more}));
+        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",...size,requestId,linked:true,...(talk?.name === undefined ? {} : {title:talk.name}),...more}));
         return id;
     }
     /** One turn of Antigravity in its conversation. */
@@ -153,6 +153,8 @@ export const createThreadFeature: FeatureFactory = context => {
         const at = placeOf(project,found.from), text = await handover(project,at,words);
         // Two programs would write to it, and the new one would take no words.
         if (found.open && !found.runs) throw new ServerError("conversation-open","이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요.");
+        // Its program ends in a moment, and the work on this message with it. The page may not know yet that it was closed in another window.
+        if (found.runs && found.from.session?.closed !== undefined) throw new ServerError("exited","닫는 중인 스레드입니다. 되살린 뒤 보내세요.");
         if (found.runs) { await enter(at.project,found.session!,text,requestId); return {session:found.session!,project:at.project}; }
         const session = await again(project,found.from,requestId,given(text));
         if (!fitsCommand(text)) await enter(at.project,session,text,requestId);

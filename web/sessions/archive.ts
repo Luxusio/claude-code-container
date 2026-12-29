@@ -58,7 +58,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
     const tools = h("div",{class:"put-tools"},search,chosen), problem = h("div",{class:"ui-stack"}), list = h("div",{class:"put-list"});
     const own = h("div",{},h("p",{class:"ui-quiet"},"보관한 대화는 스레드 목록에 나오지 않습니다. 보관을 해제하면 원래 자리로 돌아갑니다."),tools,problem,list);
     root.append(own);
-    const reading = createReading(app), talks = reading.reader({of:() => "all",place:problem,waiting:"보관한 대화를 찾는 중",every:60_000,
+    const reading = createReading(app), talks = reading.reader({of:() => "all",place:problem,waiting:"보관한 대화를 찾는 중",events:["talk.archived"],every:60_000,
         read:(_all,signal) => app.request("conversationFolders",{},signal),draw(value) { answer = value; draw(); }});
 
     /** Each thing once at a time. One tool takes seconds, and the others need not wait for it. */

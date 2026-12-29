@@ -17459,6 +17459,260 @@
     "heard"
    ],
    "type": "object"
+  },
+  "6": {
+   "properties": {
+    "decisions": {
+     "items": {
+      "properties": {
+       "at": {
+        "type": "number"
+       },
+       "by": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "id": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "inside": {
+        "const": true,
+        "type": "boolean"
+       },
+       "over": {
+        "const": true,
+        "type": "boolean"
+       },
+       "text": {
+        "maxLength": 500,
+        "type": "string"
+       },
+       "topic": {
+        "maxLength": 60,
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "topic",
+       "text",
+       "by",
+       "at"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "filled": {
+     "type": "number"
+    },
+    "heard": {
+     "additionalProperties": {
+      "maxLength": 200,
+      "type": "string"
+     },
+     "propertyNames": {
+      "maxLength": 200,
+      "type": "string"
+     },
+     "type": "object"
+    },
+    "main": {
+     "properties": {
+      "conversation": {
+       "maxLength": 200,
+       "type": "string"
+      },
+      "session": {
+       "maxLength": 200,
+       "type": "string"
+      },
+      "since": {
+       "type": "number"
+      },
+      "tool": {
+       "maxLength": 40,
+       "type": "string"
+      }
+     },
+     "required": [
+      "session",
+      "tool",
+      "since"
+     ],
+     "type": "object"
+    },
+    "most": {
+     "maximum": 8,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "notes": {
+     "items": {
+      "properties": {
+       "began": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "byMain": {
+        "const": true,
+        "type": "boolean"
+       },
+       "done": {
+        "properties": {
+         "at": {
+          "type": "number"
+         },
+         "is": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "is",
+         "at"
+        ],
+        "type": "object"
+       },
+       "key": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "request": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "title": {
+        "maxLength": 1000,
+        "type": "string"
+       },
+       "work": {
+        "properties": {
+         "at": {
+          "type": "number"
+         },
+         "before": {
+          "maxLength": 2000,
+          "type": "string"
+         },
+         "moved": {
+          "type": "number"
+         },
+         "news": {
+          "properties": {
+           "id": {
+            "maxLength": 200,
+            "type": "string"
+           },
+           "meaning": {
+            "maxLength": 1000,
+            "type": "string"
+           },
+           "to": {
+            "maxLength": 200,
+            "type": "string"
+           }
+          },
+          "required": [
+           "id",
+           "to",
+           "meaning"
+          ],
+          "type": "object"
+         },
+         "old": {
+          "const": true,
+          "type": "boolean"
+         },
+         "order": {
+          "maxLength": 200,
+          "type": "string"
+         },
+         "rested": {
+          "const": true,
+          "type": "boolean"
+         },
+         "session": {
+          "maxLength": 200,
+          "type": "string"
+         },
+         "told": {
+          "maxLength": 1000,
+          "type": "string"
+         }
+        },
+        "required": [
+         "session",
+         "at"
+        ],
+        "type": "object"
+       }
+      },
+      "required": [
+       "key"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "stopped": {
+     "const": true,
+     "type": "boolean"
+    },
+    "turns": {
+     "maximum": 9007199254740991,
+     "minimum": -9007199254740991,
+     "type": "integer"
+    },
+    "wishes": {
+     "items": {
+      "properties": {
+       "by": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "card": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "message": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "text": {
+        "maxLength": 32768,
+        "type": "string"
+       },
+       "thread": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "title": {
+        "maxLength": 1000,
+        "type": "string"
+       }
+      },
+      "required": [
+       "card",
+       "by",
+       "thread",
+       "title",
+       "text",
+       "message"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "turns",
+    "most",
+    "notes",
+    "decisions",
+    "heard"
+   ],
+   "type": "object"
   }
  },
  "tools/chosen.json": {

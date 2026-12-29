@@ -48,7 +48,8 @@ const extraShells = (session: Session) => relations(page().store.sessions(sessio
 /** A session of the user's list is closed: it leaves the list, and its program ends a little later. */
 export const closes = (session: Session) => session.source === "ccc" && session.mode !== "pipe" && session.state !== "unknown" && !archived(session);
 export const reopens = (session: Session) => session.closed !== undefined && session.state === "running";
-export async function reopenSession(app: App, session: Session) {
+/** `stays`: the user looks at it already, at another place than its own page. */
+export async function reopenSession(app: App, session: Session, stays = false) {
     const {project,id} = session;
     try {
         // Its shells were closed at the same moment.
@@ -56,7 +57,7 @@ export async function reopenSession(app: App, session: Session) {
         const along = now.filter(s => s.parent === id && s.closed !== undefined && s.closed === at).map(s => s.id);
         await app.change({about:nameOf(session) + " 되살리기",done:() => "되살렸습니다.",run:send => send("sessionReopen",{project,id,along})});
         await page().store.loadSessions(project);
-        app.select({project,session:id});
+        if (!stays) app.select({project,session:id});
     } catch (error) {
         const why = (error as {code?: string}).code === "exited" ? "그사이 종료되었습니다. 왼쪽에서 이름을 검색하면 지난 세션에 나옵니다." : undefined;
         app.failed(error,{why});

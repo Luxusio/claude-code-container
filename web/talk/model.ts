@@ -8,7 +8,7 @@ import { finder, isUnanswered, saidIn, whyNow, type TalkEntry, type Why } from "
 
 export type { Said, TalkEntry };
 /** `entries` is missing if the page has them already. */
-export interface Answer { state: string; entries?: TalkEntry[]; more?: boolean; missed?: number; asks?: (Ask & {/** CCC itself asks. */ own?: true})[]; shown?: ShownNow[]; listens: boolean; busy: boolean; said: Said[]; entered: string[] }
+export interface Answer { state: string; entries?: TalkEntry[]; more?: boolean; missed?: number; asks?: (Ask & {/** CCC itself asks. */ own?: true})[]; shown?: ShownNow[]; listens: boolean; busy: boolean; said: Said[]; entered: string[]; /** Taken back, perhaps in another window. */ taken?: string[] }
 type Step = TalkEntry & {kind: "step"};
 /** What the user sees as one thing. Steps in a row are one line, because what counts is the answer behind them. */
 export type Part = Exclude<TalkEntry,Step> | {kind: "note"; what: "woken"; id: string; at: number} | {kind: "steps"; id: string; at: number; steps: Step[]};
@@ -76,9 +76,9 @@ export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" 
     // The conversation can have it before its CLI says so.
     const has = finder(now.entries ?? []);
     const begins = (at: number) => { const since = (now.entries ?? []).filter(e => e.at >= at); return since.length > 0 && (!reachesTo(now,at) || !since.some(e => saidIn(e) !== undefined)); };
-    const mine = [...own], known = new Set(mine.map(o => o.id)), out: ReturnType<typeof pending> = [];
-    // The others were written in another window.
-    const all: Own[] = [...mine,...now.said.filter(s => !known.has(s.id)).map(({id,text,at}) => ({id,text,at,sent:true}))].sort((a,b) => a.at - b.at);
+    const mine = new Map([...own].map(o => [o.id,o])), said = new Set(now.said.map(s => s.id)), out: ReturnType<typeof pending> = [];
+    // The others were written in another window. Every window goes by when the server got them, or two would show them in another order than the agent gets them.
+    const all: Own[] = [...now.said.map(({id,text,at}) => ({...mine.get(id) ?? {id,text,sent:true},at})),...[...mine.values()].filter(o => !said.has(o.id))].sort((a,b) => a.at - b.at);
     for (const o of all) {
         const reach = now.said.find(s => s.id === o.id)?.reach;
         // One that waits or was refused is not in the conversation. An equal one is another message.

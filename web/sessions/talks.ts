@@ -101,8 +101,8 @@ export function createTalks(app: App, changed: () => void) {
         if (again) void read();
     }
     onArchive(() => void read());
-    // After the server was away, what was read before or failed then says nothing.
-    app.onEvents([],(_events,gap) => { if (gap) void read(); });
+    // Another window archived one or brought it back, or the server was away: what was read before or failed then says nothing.
+    app.onEvents(["talk.archived"],(events,gap) => { if (gap || events.length) void read(); });
     const busy = new Set<string>();
     /** Each thing once at a time, and then the list as it is now. Something is opened only after what was pressed before. */
     async function doing(work: () => Promise<unknown>, what = "open") {

@@ -132,6 +132,28 @@ it.each([["다시 보내기",2,true],["지우기",1,false]])("lets the user do s
     expect(root.textContent.includes("안녕")).toBe(stays); talk.dispose();
 });
 
+it("does not call words lost while what came since is still being read", async () => {
+    const its = opened({key:"late"}), talk = createTalk(app().app,{terminal() {},changed() {}}), root = inPage(talk.root), lost = "전달됐는지 확인하지 못했습니다";
+    vi.useFakeTimers();
+    try {
+        talk.setVisible(true); talk.show(undefined,true,false,its);
+        type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await vi.advanceTimersByTimeAsync(61_000);
+        talk.show(undefined,true,false,{...its,stale:true} as never); expect(root.textContent).toContain("안녕"); expect(root.textContent).not.toContain(lost); expect(root.textContent).not.toContain("다시 보내기");
+        talk.show(undefined,true,false,its); expect(root.textContent).toContain(lost);
+        talk.show(undefined,true,false,{...its,entries:[{id:"u",at:Date.now(),kind:"user",text:"안녕"}]} as never); expect(root.textContent).not.toContain(lost);
+    } finally { vi.useRealTimers(); talk.dispose(); }
+});
+
+it("shows how a conversation went on after its session has left the list", async () => {
+    const its = opened({key:"left"}), own = app(), entry = (id: string, kind: string, text: string) => ({id,at:Date.now(),kind,text});
+    own.app.request = ((_: string, {wait}: {wait: number}) => wait ? new Promise(() => undefined) : Promise.resolve({state:"1",entries:[entry("u","user","안녕")],listens:true,busy:true,said:[],entered:[]})) as never;
+    const talk = createTalk(own.app,{terminal() {},changed() {}}), root = inPage(talk.root);
+    talk.setVisible(true); talk.show({id:"s",project:"p",state:"running",refs:{runtime:"claude"}} as never,true,false,its); await settle(); expect(root.textContent).toContain("안녕");
+    const later = {...its,entries:[entry("u","user","안녕"),entry("a","answer","다 했습니다")]};
+    talk.show(undefined,true,false,{...its,entries:[],stale:true} as never); expect(root.textContent).toContain("안녕");
+    talk.show(undefined,true,false,{...later,stale:false} as never); expect(root.textContent).toContain("다 했습니다"); talk.dispose();
+});
+
 it("does not say twice what a program had entered before it ended, when the page has not read that yet", async () => {
     let reads = 0; const say = vi.fn(async (_id: string, _text: string) => "first"), its = opened({key:"twice",say}), own = app();
     own.app.change = (async ({run}: {run(send: unknown): Promise<unknown>}) => ({value:await run(async () => ({value:{taken:false}}))})) as never;

@@ -93,6 +93,11 @@ describe("a line of a conversation file", () => {
         expect(line({type:"message",role:"assistant",content:[{type:"output_text",text:"네"}]})).toMatchObject([{kind:"answer",text:"네"}]);
         expect(line({type:"message",role:"developer",content:[{type:"input_text",text:"x"}]})).toEqual([]);
         expect(line({type:"function_call",call_id:"c",name:"shell",arguments:'{"command":["bash","-lc","npm test"]}'})).toMatchObject([{kind:"step",id:"c",about:"npm test"}]);
+        // A tool of CCC is known as one, also where Codex calls it without a script. A thread that it started is shown below it.
+        const [started] = line({type:"function_call",call_id:"t",name:"thread_start",namespace:"mcp__ccc_agent",arguments:'{"title":"장바구니","tool":"codex","task":"고치기"}'});
+        expect(started).toMatchObject({tool:"mcp__ccc_agent__thread_start",about:"장바구니"});
+        expect(madeBy([started as never],[])).toEqual([{thread:undefined,title:"장바구니",how:"started"}]);
+        expect(line({type:"function_call",call_id:"a",name:"spawn_agent",namespace:"agents",arguments:"{}"})).toMatchObject([{tool:"spawn_agent"}]);
         expect(line({type:"function_call",call_id:"q",name:"request_user_input",arguments:'{"questions":[{"id":"w","question":"어디에 올릴까요?"}]}'})).toMatchObject([{about:"어디에 올릴까요?"}]);
         expect(verbOf("request_user_input")).toBe("질문");
         expect(line({type:"custom_tool_call",call_id:"d",name:"apply_patch",input:"*** Begin Patch\n*** Update File: a.ts\n"})).toMatchObject([{about:"a.ts"}]);
@@ -244,6 +249,13 @@ it("shows steps in a row as one line, and what was sent until the conversation h
     expect(pending(own,{entries:[],entered:["a"],said:[{id:"d",text:"d",at:4,reach:"waiting"}]}).map(o => o.id + o.state)).toEqual(["bunsure","csending","dwaiting"]);
 });
 
+it("shows what waits in the order in which the server got it, in the window that wrote it too", () => {
+    const said = [{id:"left",text:"왼쪽",at:20,reach:"waiting" as const},{id:"right",text:"오른쪽",at:30,reach:"waiting" as const}], ids = (own: Parameters<typeof pending>[0]) => pending(own,{entries:[],entered:[],said}).map(o => o.id);
+    // The one on the right was sent first, and its request arrived later.
+    expect(ids([{id:"right",text:"오른쪽",at:5,sent:true}])).toEqual(["left","right"]);
+    expect(ids([{id:"left",text:"왼쪽",at:10,sent:true}])).toEqual(["left","right"]);
+    expect(ids([])).toEqual(["left","right"]);
+});
 it("does not show a message twice when the conversation has it before its CLI says so", () => {
     const own = [{id:"a",text:"같은 말",at:5000,sent:true},{id:"b",text:"같은 말",at:6000,sent:true}], said = own.map(o => ({id:o.id,text:o.text,at:o.at,reach:"handed" as const}));
     expect(pending(own,{entered:[],said,entries:[{id:"0",kind:"user",at:1000,text:"같은 말",files:0},{id:"1",kind:"user",at:5500,text:"같은 말",files:0}]}).map(o => o.id)).toEqual(["b"]);
@@ -370,6 +382,13 @@ describe("what the user said to a session whose CLI is gone", () => {
         said.settle("s",text => text === "text 3");
         expect(said.read("s").said).toHaveLength(2);
         expect(said.unsay("s","3")).toBe(true);
+    });
+    it("tells every window what the user took back, also in the session that goes on", () => {
+        const {said} = cut();
+        said.unsay("s","3");
+        expect(said.read("s")).toMatchObject({said:[{id:"2"}],taken:["3"]});
+        said.asked("next",false); said.carry("s","next");
+        expect(said.read("next").taken).toEqual(["3"]);
     });
     it("goes on with the conversation and is never sent by itself", () => {
         const {said,kept} = cut();

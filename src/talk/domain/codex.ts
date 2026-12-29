@@ -11,6 +11,11 @@ function about(input: string) {
 /** What Codex keeps for itself or says a second time. */
 const quiet = new Set(["reasoning","agent_message","configuration_update","additional_tools","ghost_snapshot","compaction","context_compaction","tool_search_output"]);
 const calls = new Set(["function_call","custom_tool_call","local_shell_call","web_search_call","tool_search_call","image_generation_call"]);
+/** The tool of an MCP server goes by its short name, with the server beside it. Others can have the same short name. */
+function toolOf({name,namespace}: Record<string,unknown>) {
+    const server = /^mcp__(.+?)_*$/.exec(word(namespace))?.[1];
+    return server === undefined ? word(name) : "mcp__" + server + "__" + word(name);
+}
 /** Codex calls its tools from a script, which stands in the file as one call of `exec`. What the script did follows as items with IDs like this. */
 const byScript = /^exec-/;
 function done(item: Record<string,unknown>, at: number): Told[] {
@@ -52,7 +57,7 @@ export function codexLine(value: unknown, number: number): Told[] {
     if (line.type !== "response_item") return [];
     if (item.type === "custom_tool_call" && item.name === "exec") return [{id:word(item.call_id),at,kind:"step",tool:"exec",about:"",state:"running"}];
     if (item.type === "function_call" || item.type === "custom_tool_call")
-        return [{id:word(item.call_id),at,kind:"step",tool:word(item.name),about:about(word(item.arguments) || word(item.input)),state:"running"}];
+        return [{id:word(item.call_id),at,kind:"step",tool:toolOf(item),about:about(word(item.arguments) || word(item.input)),state:"running"}];
     // What the script did stands in the list by itself. A script that failed may have done nothing else.
     const script = item.type === "custom_tool_call_output" ? /^Script (completed|running|failed)/.exec(word(list(item.output)[0]?.text))?.[1] : undefined;
     if (script) return [{ends:word(item.call_id),failed:script === "failed",...(script === "failed" ? {} : {gone:true as const})}];
