@@ -155,6 +155,11 @@ await task("G2","설치된 버전에서 새 버전으로",async t => {
         assert.deepEqual([answer.owner,answer.state],["reachable","readable"]);
         await replace();
     });
+    await t.also("the files of the terminals",() => {
+        const dir = join(t.home,".ccc/server/pty"); console.log("PTY " + readdirSync(dir,{recursive:true}).join(" ")); console.log("OWNER " + kept.owner + " now " + t.owner().identity.pid);
+        const at = join(process.env.LOCALAPPDATA ?? "","x"); void at;
+        console.log("CONSOLES " + spawnSync("powershell.exe",["-NoProfile","-Command","Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'OpenConsole.exe','conhost.exe','node.exe','CCC.exe' } | ForEach-Object { $_.Name + ' ' + $_.ProcessId + ' of ' + $_.ParentProcessId + ' ' + $_.ExecutablePath }"],{encoding:"utf8"}).stdout);
+    });
     await t.also("the open page finds the new server by itself and keeps the words",async () => {
         if (setups) { await go("shop","claude"); await delay(2000); await t.picture(page,"2-app-again"); t.note("words after the update of the app: " + JSON.stringify(await field().inputValue())); return; }
         await delay(6000); await t.picture(page,"2-same-page"); t.note("same address: " + (server.url === kept.url));
