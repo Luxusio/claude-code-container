@@ -60,7 +60,7 @@ it("tells that a text was not written, also after a claim that a read reported f
     const {lease} = sessions.claim("p",id,"tab"); // its answer is still on the way
     (await read())(); // the read that the claim woke is faster
     input.push("one");
-    input.push("two");
+    input.push("two\r");
     input.claimed(lease);
     lose = true;
     release();
@@ -72,8 +72,9 @@ it("tells that a text was not written, also after a claim that a read reported f
     input.settle(doubt,sessions.fence("p",id,"tab",doubt.lease,doubt.sequence));
     expect(problem.mock.calls.map(([kind]) => kind)).toEqual(["unknown","undelivered"]);
     // Now it arrives after all.
-    expect(() => sessions.input("p",id,"tab","two",doubt.lease,doubt.sequence)).toThrow(expect.objectContaining({code:"stale-lease"}));
+    expect(() => sessions.input("p",id,"tab","two\r",doubt.lease,doubt.sequence)).toThrow(expect.objectContaining({code:"stale-lease"}));
     lose = false;
+    vi.spyOn(performance,"now").mockReturnValueOnce(performance.now() + 1000); // the user has looked at the screen
     input.push("three");
     await settled();
     expect(written).toEqual(["one","three"]);
@@ -97,6 +98,34 @@ it("does not call everything arrived if a text was dropped while the last one wa
     const quiet = await doubted();
     expect(quiet.input.settle(quiet.doubt,{lease:2,arrived:true})).toBe(true);
     expect(quiet.problems()).toEqual(["unknown"]);
+});
+it("takes nothing behind a gap until the user has seen it, takes the line back or asks for the input", async () => {
+    const now = vi.spyOn(performance,"now"), sent: string[] = [], problem = vi.fn();
+    let time = 5000, offline = false, lease = 0;
+    now.mockImplementation(() => time);
+    try {
+        const input = createInput({problem,ask() {},settle:async ms => { time += ms ?? 0; },image:async () => "",async send(data) {
+            if (offline) throw Object.assign(new Error(),{code:"offline"});
+            sent.push(data);
+            return {};
+        }});
+        const type = async (text: string) => { for (const key of text) { time += 90; input.push(key); await new Promise(done => setTimeout(done,0)); } };
+        const written = () => sent.splice(0).join("");
+        const gap = async () => { await type("rm "); offline = true; await type("old &"); offline = false; expect(written()).toBe("rm "); };
+        input.claimed(++lease);
+        await gap(); input.claimed(++lease,false);
+        await type("& rm new\rls\r");
+        expect(written()).toBe("");
+        expect(problem).toHaveBeenLastCalledWith("offline");
+        time += 1000; await type("ls\r");
+        expect(written()).toBe("ls\r");
+        await gap(); input.claimed(++lease,false);
+        await type("x\x03ls\r");
+        expect(written()).toBe("\x03ls\r");
+        await gap(); input.claimed(++lease);
+        await type("ls\r");
+        expect(written()).toBe("ls\r");
+    } finally { now.mockRestore(); }
 });
 it("says that nobody can tell what became of the last text if the terminal ends before it answered", async () => {
     const {input,problems} = await doubted();

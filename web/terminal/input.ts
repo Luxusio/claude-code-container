@@ -23,6 +23,8 @@ type Awaited = Promise<Blob[] | undefined>;
 interface Item { data: string | Blob | Awaited; typed: boolean; bytes?: boolean }
 /** A person pastes whole logs, as into any terminal. What waits for a server that is away has an end all the same. */
 const maxPending = 2 * 1024 * 1024, chunk = 4096, apart = 200;
+/** Whoever types on faster than this has not looked at the screen. */
+const look = 1000;
 
 /** Keeps typed text, pasted text and pasted images of one terminal in the order of the user. */
 export function createInput(ports: InputPorts) {
@@ -34,6 +36,8 @@ export function createInput(ports: InputPorts) {
     let together = false, burst = -apart;
     /** The owner of this terminal is of an earlier version and refuses bytes. It stays the owner as long as the terminal lives. */
     let refusesBytes = false;
+    /** Something typed was dropped, and the user types on without having seen it. Behind the gap it would be another command. */
+    let unseen = false, pressed = -look;
     /** The newest claim that this window knows of. */
     let newest = 0;
 
@@ -68,6 +72,7 @@ export function createInput(ports: InputPorts) {
     /** What was typed behind something that cannot be sent would mean something else without it. */
     function dropBehind() {
         const behind = typedWaits();
+        unseen ||= behind;
         items = items.filter(item => !item.typed);
         return behind;
     }
@@ -93,10 +98,14 @@ export function createInput(ports: InputPorts) {
                 return true;
             }
             const dropped = typedWaits(), concerned = typed || dropped;
+            unseen ||= dropped;
             if (uncertain || kindOf(code) === "unsure") {
                 doubt = {...now,typed,dropped};
                 if (concerned) ports.problem("unknown");
-            } else if (concerned) ports.problem(code === "offline" ? "offline" : "undelivered",error);
+            } else if (concerned) {
+                unseen = true;
+                ports.problem(code === "offline" ? "offline" : "undelivered",error);
+            }
         }
         items = [];
         lease = undefined;
@@ -142,7 +151,8 @@ export function createInput(ports: InputPorts) {
         } finally { running = false; }
         if (lease !== undefined && items.length) void flush();
     }
-    function claimed(current: number) {
+    /** `asked`: the user has pressed the button for it, so they know what is on the screen. */
+    function claimed(current: number, asked = true) {
         // A read was faster and input may have been counted since, or a later claim is known.
         if (current <= newest) return;
         newest = current;
@@ -151,12 +161,18 @@ export function createInput(ports: InputPorts) {
         sequence = 0;
         doubt = undefined;
         ready = true;
+        if (asked) unseen = false;
         void flush();
     }
     return {
         /** Input of the user. */
         push(data: string | Blob | Awaited, bytes?: boolean) {
-            if (!ready) {
+            const now = performance.now();
+            // Ctrl+C and Ctrl+U take the line back, whatever is on it.
+            if (now - pressed >= look || data === "\x03" || data === "\x15") unseen = false;
+            pressed = now;
+            if (!ready || unseen) {
+                unseen = true;
                 if (doubt) doubt.dropped = true;
                 return ports.problem("offline");
             }
@@ -184,6 +200,7 @@ export function createInput(ports: InputPorts) {
             if (mark < since) return;
             if (doubt) giveUp(doubt);
             else if (typedWaits()) ports.problem("undelivered");
+            unseen ||= typedWaits();
             lease = undefined;
             items = [];
             doubt = undefined;
@@ -203,7 +220,8 @@ export function createInput(ports: InputPorts) {
             }
             const all = (arrived === true || !about.typed) && !about.dropped;
             if (!all) ports.problem("undelivered");
-            claimed(next);
+            unseen ||= !all;
+            claimed(next,false);
             return all;
         },
         lease: () => lease,
