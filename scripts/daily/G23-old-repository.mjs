@@ -3,7 +3,7 @@
 import { windowsSystemModulesOnly } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gitOf } from "./git-page.mjs";
 import { task, until, windows } from "./kit.mjs";
@@ -44,12 +44,13 @@ await task("G23","크고 오래된 저장소의 하루",async t => {
     /** Seconds that Git alone needs for this. It stores and writes thousands of files, on some computers 10 ms and more for each. */
     const bare = (args, env = {}) => { const from = performance.now(); execFileSync("git",args,{cwd:project,env:{...t.env,...env},windowsHide:true,stdio:"ignore"}); return (performance.now() - from) / 1000; };
     /** One act of the user, how long it takes until they see its result, and how long the page stood still meanwhile.
-     *  `alone`: seconds of Git alone for the same. Where these are many, CCC may add little, and the user has to see all the time that it goes on. */
-    const quick = async (name, act, most = 3, alone = 0) => {
+     *  `itself`: seconds of Git alone for the same, or a question for them that is asked afterwards. Where these are many, CCC may add little, and the user has to see all the time that it goes on. */
+    const quick = async (name, act, most = 3, itself = 0) => {
         await page.evaluate(() => { window.gap = 0; window.same(); window.longest = 0; });
         const from = performance.now();
         await t.step(name,act);
         const seconds = (performance.now() - from) / 1000, [still,same] = await page.evaluate(() => { window.same(); return [window.gap / 1000,window.longest / 1000]; });
+        const alone = typeof itself === "function" ? itself() : itself;
         if (seconds > most) t.note(`${name}: ${seconds.toFixed(1)} s` + (alone ? `, Git alone ${alone.toFixed(1)} s, longest without a change on the screen ${same.toFixed(1)} s` : ""));
         assert.ok(seconds <= Math.max(10,alone * 1.5 + 5),`${name} took ${seconds.toFixed(1)} s, Git alone ${alone.toFixed(1)} s`);
         assert.ok(same <= 10,`${name}: nothing changed on the screen for ${same.toFixed(1)} s`);
@@ -205,20 +206,24 @@ await task("G23","크고 오래된 저장소의 하루",async t => {
     const filter = panel.getByPlaceholder("브랜치 찾기"), target = git("for-each-ref","--format=%(refname:short)","refs/heads").split("\n").find(b => b.endsWith("-150"));
     await quick("a branch is found",async () => { await filter.fill("-150"); await view.row(target).waitFor(); });
     await t.picture(page,"18-branch");
-    // There and back in this very folder. A clone has not the commits of today, and so 6,000 files to write instead of 15,000.
-    const away = bare(["switch","-q",target]), home = bare(["switch","-q","main"]);
-    // The page looks at what it has heard of that.
-    await page.waitForTimeout(3000); await view.rest();
+    // Git tells itself how long it was at work. The same switch in a terminal took 9 to 15 s on one Windows machine, so another one says little about this one.
+    const told = join(t.home,"told"); mkdirSync(told);
+    git("config","--global","trace2.eventTarget",told.replaceAll("\\","/"));
+    const heard = new Set(), worked = () => readdirSync(told).filter(name => !heard.has(name) && heard.add(name)).reduce((sum,name) => {
+        const lines = readFileSync(join(told,name),"utf8").split("\n"), isSwitch = lines.some(line => line.includes('"event":"start"') && line.includes('"switch"'));
+        return sum + (isSwitch ? Number(/"t_abs":([\d.]+)/.exec(lines.find(line => line.includes('"event":"exit"')))?.[1]) : 0);
+    },0), alone = () => { const seconds = worked(); assert.ok(seconds > 0,"Git told of its switch"); console.log(`     Git itself: ${seconds.toFixed(1)} s`); return seconds; };
     /** Read from the file: on Windows and on a Mac a question to Git every 50 ms would be half of the work. */
     const on = branch => readFileSync(join(project,".git/HEAD"),"utf8") === `ref: refs/heads/${branch}\n`;
     looks = 0;
     const began = performance.now();
-    await quick("switch to a branch 3,000 commits back",async () => { await view.goTo(target); await until(() => on(target),"switched",120000); await view.rest(); },6,away);
+    await quick("switch to a branch 3,000 commits back",async () => { await view.goTo(target); await until(() => on(target),"switched",120000); await view.rest(); },6,alone);
     await page.waitForTimeout(500);
     await t.picture(page,"19-switched");
-    await quick("and back",async () => { await filter.fill("main"); await view.goTo("main"); await until(() => on("main"),"switched",120000); await view.rest(); },6,home);
+    await quick("and back",async () => { await filter.fill("main"); await view.goTo("main"); await until(() => on("main"),"switched",120000); await view.rest(); },6,alone);
     const lasted = (performance.now() - began) / 1000;
-    console.log(`     looks during both switches: ${looks} in ${lasted.toFixed(0)} s, Git alone ${away.toFixed(1)} s and ${home.toFixed(1)} s`);
+    console.log(`     looks during both switches: ${looks} in ${lasted.toFixed(0)} s`);
+    git("config","--global","--remove-section","trace2");
     // Every look finds other files while Git is at work. One must not be the reason for the next: there is one every 3 s, and the page asks once more what it has found.
     assert.ok(looks <= Math.max(20,10 + lasted * 2 / 3),"the page looked " + looks + " times");
     await filter.fill("");
