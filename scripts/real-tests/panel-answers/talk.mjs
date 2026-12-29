@@ -1008,4 +1008,147 @@ export const parts = {
         const firstB = (await t.calls("talkRead")).find(c => c.params.session === "b");
         assert.equal(firstB.params.known,undefined,"resumed/switched session must not send predecessor known state");
     },
+    async "talk guards unsure takeBack re-read and local viewer told timing (Step 4 P2A-1, P2A-5)"(t) {
+        // P2A-1(a): Active-session unsure message (talkSay succeeded, 1500ms passed, stale answer) -> 다시 보내기 checks talkRead(wait:0) when talkUnsay returns taken:false and does NOT resend if already entered!
+        const {hear} = await begin(t);
+        await t.on("talkSay",{answer:{}});
+        await t.on("talkUnsay",{answer:{taken:false}});
+        await t.page.getByLabel("세션에 할 말").fill("중요한 한 번짜리 말");
+        await t.page.getByLabel("세션에 할 말").press("Enter");
+        const sent1 = await t.page.waitForFunction(() => globalThis.t.calls.find(c => c.action === "talkSay")).then(h => h.jsonValue());
+        // Wait past 1500ms timer so state becomes "unsure" while mine().answer stays stale.
+        await t.page.waitForTimeout(1650);
+        const retryBtn = row(t,"중요한 한 번짜리 말").getByRole("button",{name:"다시 보내기"});
+        await retryBtn.waitFor();
+        await t.on("talkRead",{answer:answer({entered:[sent1.params.requestId]})});
+        await retryBtn.click();
+        await t.settle();
+        assert.equal((await t.calls("talkSay")).length,1,"must NOT send duplicate talkSay when talkRead confirms delivery");
+        assert.ok((await t.said()).some(s => s.includes("이미 전달된 말입니다.")));
+
+        // P2A-1(b): Unsure-origin failed message -> 지우기 checks talkRead(wait:0) when talkUnsay returns taken:false, updates mine().answer when still in said[], and reports delivery without flashing unsure!
+        await t.on("talkRead",{held:true});
+        await t.on("talkSay",{failure:{code:"unconfirmed",kind:"unsure",text:"확인 불가"}});
+        await t.page.getByLabel("세션에 할 말").fill("확인 안 된 말");
+        await t.page.getByLabel("세션에 할 말").press("Enter");
+        const sent2 = await t.page.waitForFunction(() => globalThis.t.calls.filter(c => c.action === "talkSay")[1]).then(h => h.jsonValue());
+        const dropBtn = row(t,"확인 안 된 말").getByRole("button",{name:"지우기"});
+        await dropBtn.waitFor();
+        await t.on("talkRead",{answer:answer({said:[{id:sent2.params.requestId,text:"확인 안 된 말",at:Date.now(),reach:"entered"}],entered:[sent2.params.requestId]})});
+        await dropBtn.click();
+        await t.settle();
+        assert.equal((await t.said()).filter(s => s.includes("이미 전달된 말입니다.")).length,2,"unsure-origin failed drop must report delivery");
+        assert.equal(await row(t,"확인 안 된 말").getByText("전달됐는지 확인하지 못했습니다.").count(),0,"updating mine().answer on said[] delivery must not flash unsure state");
+
+        // P2A-5: Local picture viewer clears draft immediately on file upload, but marks li.told ONLY when talkSay resolves true (never on offline failure).
+        const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=";
+        await t.on("talkPicture",{answer:{data:png}});
+        await t.on("file",{answer:{path:"/files/1/marked.png"}});
+        await t.on("talkRead",{held:true});
+        await hear({
+            entries:[{kind:"answer",id:"a1",at:1,text:"사진을 봐 주세요"}],
+            shown:[{id:"sh1",at:2,session:"s",files:[{id:"f1",name:"one.png",size:68},{id:"f2",name:"two.png",size:68}]}],
+        });
+        await t.page.locator(".talk-picture").first().click();
+        const dlg = t.page.locator("dialog.talk-viewer[open]");
+        await dlg.waitFor();
+        // Add comment on photo 1, then move to photo 2 and add comment so viewer stays open after photo 1 send.
+        await dlg.locator(".talk-area").click();
+        await dlg.locator(".talk-comments textarea").first().fill("첫 사진 코멘트");
+        await dlg.getByRole("button",{name:"다음 사진"}).click();
+        await dlg.locator(".talk-area").click();
+        await dlg.locator(".talk-comments textarea").first().fill("둘째 사진 코멘트");
+        await dlg.getByRole("button",{name:"앞의 사진"}).click();
+        // Hold talkSay, submit photo 1 -> draft clears, viewer jumps to photo 2; go back to photo 1 -> 0 li.told!
+        await t.on("talkSay",{held:true});
+        await dlg.getByRole("button",{name:"보내기",exact:true}).click();
+        const sayPin1 = await t.open("talkSay");
+        await t.settle();
+        await dlg.getByRole("button",{name:"앞의 사진"}).click();
+        assert.equal(await dlg.locator(".talk-comments li.told").count(),0,"pending talkSay must not yet mark pin as told");
+        await t.fail(sayPin1.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        assert.equal(await dlg.locator(".talk-comments li.told").count(),0,"failed talkSay must never mark pin as told");
+        // Keep a draft on photo 1 so viewer stays open while photo 2's talkSay resolves, then confirm photo 2's 2 pins turn li.told!
+        await dlg.locator(".talk-area").click();
+        await dlg.locator(".talk-comments textarea").first().fill("남은 초안");
+        await dlg.getByRole("button",{name:"다음 사진"}).click();
+        await dlg.locator(".talk-area").click();
+        const secondArea = dlg.locator(".talk-comments textarea").nth(1);
+        await secondArea.fill("보류 코멘트");
+        await dlg.getByRole("button",{name:"보내기",exact:true}).click();
+        const sayPin2 = await t.open("talkSay");
+        await t.answer(sayPin2.number,{});
+        await t.settle();
+        await dlg.getByRole("button",{name:"다음 사진"}).click();
+        assert.equal(await dlg.locator(".talk-comments li.told").count(),2,"confirmed talkSay marks sent pins as told");
+        await t.page.keyboard.press("Escape");
+    },
+    async "talk defers merged room draft during active Korean IME composition until compositionend (Step 4 P2A-4)"(t) {
+        const th = (id,more = {}) => ({id,title:"스레드 " + id,tool:"claude",at:1,state:"resting",runs:false,talk:{runtime:"claude",environment:"docker",profile:"default",checkout:"c"},...more});
+        await t.state({projects:[{id:project,name:"p",checkouts:[{id:"c",path:"/p",name:"p"}]}],sessions:[]});
+        await t.on("environmentList",{answer:{effective:{profile:"default"}}});
+        await t.on("talkRead",{held:true});
+        await t.on("threadTalk",{answer:{entries:[]}});
+        await t.on("threadRead",{answer:{threads:[th("s1",{session:"s1",talk:undefined}),th("own")],turns:1,stopped:false,most:3,decisions:[]}});
+        await t.threads(project);
+        await t.settle();
+        await t.page.locator('.thread-list [data-thread="s1"]').click();
+        const beside = t.page.locator(".thread-open");
+        const field = beside.getByLabel("세션에 할 말");
+        await field.fill("앞의 글");
+        await beside.getByRole("button",{name:"스레드 목록"}).click();
+        await t.page.locator('.thread-list [data-thread="own"]').click();
+        await t.settle();
+        await field.focus();
+        // Start Korean IME composition in "own" while room merge arrives from s1 -> field.value must NOT be overwritten mid-composition!
+        await field.evaluate(el => {
+            el.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true,data:""}));
+            el.value = "안녕";
+            el.dispatchEvent(new Event("input",{bubbles:true}));
+        });
+        await t.on("threadRead",{answer:{threads:[th("own",{session:"s1"})],turns:1,stopped:false,most:3,decisions:[]}});
+        await t.tell("thread.changed",{project});
+        await t.page.waitForTimeout(300);
+        await t.settle();
+        assert.equal(await field.inputValue(),"안녕","must not clobber field.value during active IME composition");
+        // End composition -> merged draft applies cleanly without duplicating prefix!
+        await field.evaluate(el => {
+            el.value = "안녕하세요";
+            el.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true,data:"안녕하세요"}));
+        });
+        await t.settle();
+        assert.equal(await field.inputValue(),"앞의 글\n\n안녕하세요","compositionend flushes deferred merged draft");
+        // Also verify clicking send during active composition preserves pendingDraft prefix instead of dropping it!
+        await t.on("threadRead",{answer:{threads:[th("s2",{session:"s2",talk:undefined}),th("own2")],turns:1,stopped:false,most:3,decisions:[]}});
+        await t.tell("thread.changed",{project});
+        await t.page.waitForTimeout(300);
+        await beside.getByRole("button",{name:"스레드 목록"}).click();
+        await t.page.locator('.thread-list [data-thread="s2"]').click();
+        await field.fill("먼저 쓴 말");
+        await beside.getByRole("button",{name:"스레드 목록"}).click();
+        await t.page.locator('.thread-list [data-thread="own2"]').click();
+        await t.settle();
+        await field.focus();
+        await field.evaluate(el => {
+            el.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true,data:""}));
+            el.value = "";
+            el.dispatchEvent(new Event("input",{bubbles:true}));
+        });
+        await t.on("threadRead",{answer:{threads:[th("own2",{session:"s2"})],turns:1,stopped:false,most:3,decisions:[]}});
+        await t.tell("thread.changed",{project});
+        await t.page.waitForTimeout(300);
+        await t.settle();
+        // Even with empty field.value while composing, pendingDraft.prefix keeps submit enabled (ready() uses draftValue())!
+        assert.equal(await beside.locator(".talk-send").getAttribute("aria-disabled"),null,"submit must stay enabled when pendingDraft.prefix is non-empty");
+        await field.evaluate(el => {
+            el.value = "조합중";
+            el.dispatchEvent(new Event("input",{bubbles:true}));
+        });
+        await t.on("threadSay",{answer:{session:"s2",project}});
+        await beside.locator(".talk-send").click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "threadSay"));
+        const sentComposing = (await t.calls("threadSay")).at(-1);
+        assert.equal(sentComposing.params.text,"먼저 쓴 말\n\n조합중","sending during active composition must include deferred pendingDraft prefix");
+    },
 };

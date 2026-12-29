@@ -446,4 +446,31 @@ export const parts = {
         assert.equal(await picker.isHidden(),true);
         assert.equal(await t.page.locator(".files .file-bar strong").evaluate(e => e === document.activeElement),true,"focus moves to visible folder name");
     },
+    async "stale option in open copies popover ignores removed checkout and keeps surviving checkouts selectable (Step 4 P2A-14)"(t) {
+        const three = [{id:"c1",path:"/home/me/shop"},{id:"c2",path:"/home/me/shop--two"},{id:"c3",path:"/home/me/shop--three"}];
+        await t.state({projects:[{id:"p",name:"가게",checkouts:three}]});
+        await t.on("fileList",{answer:"=> ({entries:[{name:'from-' + asked.checkout + '.txt',kind:'file'}],truncated:false})"});
+        await t.panel("files",{project:"p",checkout:"c1"});
+        await t.page.getByText("from-c1.txt").waitFor();
+        const picker = t.page.locator(".files .ui-select");
+        await picker.click();
+        const openMenu = t.page.locator(".ui-menu:popover-open");
+        await openMenu.waitFor();
+        // Remove c3 while popover stays open (c1 and c2 remain -> picker stays visible).
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[three[0],three[1]]}]});
+        await t.projects();
+        await t.settle();
+        // Clicking stale c3 option in the still-open menu must NOT issue fileList for c3 or desync picker!
+        await openMenu.locator('[data-value="c3"]').click();
+        await t.settle();
+        assert.equal((await t.calls("fileList")).some(c => c.params.checkout === "c3"),false,"removed checkout must never trigger fileList");
+        await t.page.getByText("from-c1.txt").waitFor();
+        assert.equal(await picker.evaluate(e => e.value),"c1","picker stays on c1");
+        // Reopening picker lists only [c1, c2] and switching to c2 works immediately!
+        await picker.click();
+        await openMenu.waitFor();
+        assert.equal(await openMenu.locator('[data-value="c3"]').count(),0,"reopened menu must omit removed checkout");
+        await openMenu.locator('[data-value="c2"]').click();
+        await t.page.getByText("from-c2.txt").waitFor();
+    },
 };

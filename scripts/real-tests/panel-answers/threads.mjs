@@ -961,4 +961,96 @@ export const parts = {
         await t.settle();
         assert.equal(await cancelPrep.evaluate(e => e === document.activeElement),true,"prepare button keeps focus when resizing back above 840px");
     },
+    async "threads restores prepare focus when .thread-from hides, shows decisions loading, and preserves ask button focus on title refresh (Step 4 P2A-7, P2A-8, P2A-9)"(t) {
+        // P2A-8: decisions tab shows loading state while threadRead is pending and stays empty (no noDecision) on error.
+        await t.state({projects:[project("p")],sessions:[]});
+        await t.on("threadRead",{held:true});
+        await t.on("environmentList",{answer:{effective:{profile:"default"}}});
+        await t.on("talkRead",{held:true});
+        await t.threads("p");
+        await t.page.getByRole("tab",{name:"결정 사항"}).click();
+        await t.page.getByText("결정 사항을 불러오는 중").waitFor();
+        assert.equal(await t.page.getByText(/대화에서 정한 것이 여기에 모입니다/).count(),0,"must not show empty copy while loading");
+        const firstRead = await t.open("threadRead");
+        await t.fail(firstRead.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        assert.equal(await t.page.getByText(/대화에서 정한 것이 여기에 모입니다/).count(),0,"must not show empty copy on failure");
+
+        // P2A-9: Bash ask card in .thread-asks preserves focus on 허락 button across background title/wordOf update.
+        const bashAsk = {id:"ask-bash",tool:"Bash",about:{command:"ls -la"}};
+        const waitingThread = thread("w1",{state:"waiting",title:"원래 스레드",session:"sw1",asks:[bashAsk]});
+        await t.on("threadRead",{answer:read([waitingThread],{main:{session:"s1",conversation:"cv1",tool:"claude",runs:true}})});
+        await t.tell("thread.changed",{project:"p"});
+        await t.page.waitForTimeout(300);
+        await t.settle();
+        const allowBtn = t.page.locator(".thread-asks").getByRole("button",{name:"허락"});
+        await allowBtn.waitFor();
+        await allowBtn.focus();
+        await t.page.evaluate(() => { window.__allowBefore = document.activeElement; });
+        await t.on("threadRead",{answer:read([{...waitingThread,title:"바뀐 스레드 제목"}],{main:{session:"s1",conversation:"cv1",tool:"claude",runs:true}})});
+        await t.tell("thread.changed",{project:"p"});
+        await t.page.waitForTimeout(300);
+        await t.settle();
+        await t.page.locator(".thread-asks").getByText("바뀐 스레드 제목").waitFor();
+        assert.equal(await t.page.evaluate(() => window.__allowBefore === document.activeElement),true,"허락 button must keep exact DOM node and focus on header-only update");
+
+        // P2A-7: prepare card moved across 840px hides focused .thread-from and restores focus to prepare box (not BODY).
+        await t.page.getByRole("tab",{name:"스레드"}).click();
+        await t.on("threadTalk",{answer:{entries:[]}});
+        await t.page.locator('.thread-list [data-thread="w1"]').click();
+        await t.on("threadSay",{failure:{code:"environment-not-ready",text:"준비되지 않았습니다."}});
+        const beside = t.page.locator(".thread-open");
+        await beside.getByLabel("세션에 할 말").fill("준비 시작");
+        await beside.getByLabel("세션에 할 말").press("Enter");
+        await t.page.getByRole("button",{name:"보내지 않기"}).first().waitFor();
+        // Resize narrow -> switch to main side -> card moves to main with visible .thread-from; focus .thread-from then widen to 1200px!
+        await t.page.setViewportSize({width:700,height:800});
+        await t.settle();
+        await beside.getByRole("button",{name:"메인 대화 보기"}).click();
+        const fromBtn = t.page.locator(".thread-main .thread-preparing .thread-from");
+        await fromBtn.waitFor();
+        await fromBtn.focus();
+        await t.page.setViewportSize({width:1200,height:800});
+        await t.settle();
+        const afterWiden = await t.page.evaluate(() => ({tag:document.activeElement?.tagName,inPrep:!!document.activeElement?.closest(".thread-open .thread-preparing")}));
+        assert.notEqual(afterWiden.tag,"BODY","hiding focused .thread-from on widen must not drop focus to BODY");
+        assert.equal(afterWiden.inPrep,true,"focus lands inside moved prepare box in .thread-open");
+    },
+    async "prune flushes talkMark when verifying an unconfirmed shown-picture comment merged from an earlier session (Step 4 P2A-2)"(t) {
+        const s1 = {id:"s1",project:"p",title:"s1",source:"ccc",state:"running",activity:{state:"idle"},createdAt:1,refs:{runtime:"claude",environment:"docker",cwdRef:"cp"}};
+        const s2 = {id:"s2",project:"p",title:"s2",source:"ccc",state:"running",activity:{state:"idle"},createdAt:2,refs:{runtime:"codex",environment:"docker",cwdRef:"cp"}};
+        const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=";
+        await t.state({projects:[project("p")],sessions:[s1,s2],options:{defaultTool:"claude",missing:[]}});
+        await t.on("environmentList",{answer:{effective:{profile:"default"}}});
+        await t.on("talkPicture",{answer:{data:png}});
+        await t.on("file",{answer:{path:"/files/1/m.png"}});
+        await t.on("talkMark",{answer:{}});
+        await t.on("talkRead",{held:true});
+        await t.talk();
+        await t.talkOf("p","s1");
+        const s1Read = await t.open("talkRead");
+        await t.answer(s1Read.number,{state:"s1-pic",entries:[entry("1","그림")],shown:[{id:"sh1",at:2,session:"s1",files:[{id:"f-prune",name:"shot.png",size:68}]}],listens:true,busy:false,said:[],entered:[]});
+        await t.settle();
+        await t.page.locator(".talk-picture").first().click();
+        const viewer = t.page.locator("dialog.talk-viewer[open]");
+        await viewer.waitFor();
+        await viewer.locator(".talk-area").click();
+        await viewer.locator(".talk-comments textarea").first().fill("여기 고쳐 주세요");
+        await t.on("talkSay",{failure:{code:"unconfirmed",kind:"unsure",text:"확인 불가"}});
+        await viewer.getByRole("button",{name:"보내기",exact:true}).click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "talkSay"));
+        const sayCall = (await t.calls("talkSay")).at(-1);
+        await t.settle();
+        assert.equal((await t.calls("talkMark")).length,0,"talkMark not sent while talkSay unconfirmed");
+        // Adopt s1 into project main conversation (stamps own.session = "s1"), then switch main to s2 so prune() verifies s1 via talkRead(wait:0) and flushes talkMark!
+        await t.on("threadRead",{answer:read([],{main:{session:"s1",conversation:"cv1",tool:"claude",runs:true}})});
+        await t.project("p");
+        await t.settle();
+        await t.on("threadRead",{answer:read([],{main:{session:"s2",conversation:"cv2",tool:"codex",runs:true}})});
+        await t.tell("thread.changed",{project:"p"});
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "talkRead" && c.open && !c.gone && c.params.session === "s1" && c.params.wait === 0),undefined,{timeout:5000});
+        const verifyCall = (await t.calls("talkRead")).find(c => c.open && !c.gone && c.params.session === "s1" && c.params.wait === 0);
+        await t.answer(verifyCall.number,{state:"s1-done",entries:[],listens:false,busy:false,said:[],entered:[sayCall.params.requestId]});
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "talkMark" && c.params.file === "f-prune"),undefined,{timeout:5000});
+    },
 };

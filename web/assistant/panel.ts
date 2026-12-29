@@ -103,14 +103,18 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         open:({project,session}) => app.select({project,session}),
         again:entry => say(entry.id,entry.text),
         answer:(question,answer) => act("답 보내기",async send => { await send("assistantAnswer",{question,answer}); answered(question,answer); }),
-        decide:(offer,accept,text) => act("답 보내기",async send => { await send("assistantOffer",{offer,accept,...(accept && text ? {text} : {})}); answered(offer,accept ? "yes" : "no"); }),
+        decide:(offer,accept,text) => act("답 보내기",async send => {
+            const edited = accept && text ? text : undefined;
+            await send("assistantOffer",{offer,accept,...(edited ? {text:edited} : {})});
+            answered(offer,accept ? "yes" : "no",edited);
+        }),
         automation:rule => { app.open("automation",{automation:rule}); },
         resume:() => act("계속하기",send => send("assistantResume")),
         terminal() { const session = reader.value()?.status.session; if (session) app.select(session); },
     };
     /** Only the newest page is read again. What was found or loaded before it learns the answer here. */
-    function answered(id: string, answer: string) {
-        const told = (entries: Entry[]) => entries.map(e => e.id === id ? {...e,answer} as Entry : e);
+    function answered(id: string, answer: string, text?: string) {
+        const told = (entries: Entry[]) => entries.map(e => e.id === id ? {...e,answer,...(text !== undefined ? {text} : {})} as Entry : e);
         written.forget(id);
         // What waited while the user was away waits no more.
         if (came) came = {...came,text:""};

@@ -43,6 +43,8 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
     let session: Session | undefined, view: TerminalView | undefined, stop: (() => void) | undefined, visible = false;
 
     let question: Opening | undefined, looking = 0, lastEnd = 0;
+    const liveState = (state: TerminalStatus["state"]) => state === "running" || state === "connecting";
+    const stopLooking = () => { clearTimeout(looking); looking = 0; };
     function place(end = lastEnd) {
         lastEnd = end;
         if (!question || explained.hidden || stage.clientHeight <= 0) return;
@@ -68,9 +70,10 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
     sizes?.observe(stage);
     /** A program that prints all the time does not keep this from happening, nor make it happen all the time. */
     function look(again = false, blank = false) {
+        if (!session || !held() || !liveState(view!.status().state)) return;
         looking ||= window.setTimeout(() => {
             looking = 0;
-            if (!session || !held()) return;
+            if (!session || !held() || !liveState(view!.status().state)) { explain(undefined); return; }
             const {text,end} = view!.screen(), next = openingQuestion(session.refs.runtime,text), reviews = listsHooks(text);
             // Between two screens there can be nothing for a moment.
             if (question && !text.trim() && !blank) { look(again,true); return; }
@@ -97,8 +100,7 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
         look();
     }
     function detach() {
-        clearTimeout(looking);
-        looking = 0;
+        stopLooking();
         explain(undefined);
         stop?.();
         if (held()) { view!.root.hidden = true; view!.setVisible(false); }
@@ -126,7 +128,7 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
             }
         } else note.hidden = !lines.length;
         told = now;
-        if (s.state !== "running" && s.state !== "connecting") explain(undefined);
+        if (!liveState(s.state)) { stopLooking(); explain(undefined); }
         stage.dataset.state = s.state;
         stage.dataset.owner = String(s.owner);
     }

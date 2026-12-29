@@ -4,10 +4,10 @@ import { setPage } from "../../web/app/page.js";
 import type { Session } from "../../web/app/store.js";
 import { standInPage } from "./helpers/page-elements.js";
 
-let text: string, stage: Node, printed: () => void;
+let text: string, stage: Node, printed: () => void, statusState = "running", onStatusListener: (() => void) | undefined;
 vi.mock("../../web/terminal/pool",() => ({terminalFor:() => ({root:Object.assign(document.createElement("div"),{parentNode:stage}),disposed:() => false,screen:() => ({text,end:0}),
-    status:() => ({state:"running",connected:true,answered:true,owner:true}),onStatus:() => () => undefined,onSent:() => () => undefined,
-    onPrinted(listener: () => void) { printed = listener; return () => undefined; },known() {},setVisible() {},focus() {}})}));
+    status:() => ({state:statusState,connected:true,answered:true,owner:true}),onStatus(listener: () => void) { onStatusListener = listener; return () => undefined; },onSent:() => () => undefined,
+    onPrinted(listener: () => void) { printed = listener; return () => undefined; },known(s: string) { statusState = s; },setVisible() {},focus() {}})}));
 import { createSurface } from "../../web/terminal/surface.js";
 
 const question = "Hooks need review\n› 1. Review hooks\n3. Continue without trusting", start = ">_ OpenAI Codex (v0.180.0)", list = start + "\nHooks\nLifecycle hooks from config and enabled plugins.";
@@ -36,4 +36,28 @@ it("goes to the conversation when the start stays", async () => {
 it("still asks while it is not clear what comes", async () => {
     expect(await answers([start,400])).toEqual({told:[],asks:true});
     expect(await answers([start,400],[question,1500])).toEqual({told:[],asks:true});
+});
+
+it("never shows or re-shows Codex opening overlay on exited, lost, or gone sessions (Step 4 P2A-12)", async () => {
+    for (const ended of ["exited","lost","gone"] as const) {
+        statusState = ended;
+        const surface = createSurface({} as App);
+        [text,stage] = [question,surface.nodes[0]];
+        surface.setVisible(true);
+        surface.show({id:"s-" + ended,project:"p",title:"Codex",state:ended,refs:{runtime:"codex"}} as unknown as Session);
+        await vi.advanceTimersByTimeAsync(300);
+        expect(surface.asks("s-" + ended),ended).toBe(false);
+    }
+    // Transitioning from running to exited while the 150ms look() timer is pending cancels it cleanly.
+    statusState = "running";
+    const surface = createSurface({} as App);
+    [text,stage] = [question,surface.nodes[0]];
+    surface.setVisible(true);
+    surface.show({id:"s-stop",project:"p",title:"Codex",state:"running",refs:{runtime:"codex"}} as unknown as Session);
+    printed();
+    statusState = "exited";
+    onStatusListener?.();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(surface.asks("s-stop")).toBe(false);
+    statusState = "running";
 });

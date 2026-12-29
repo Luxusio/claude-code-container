@@ -551,4 +551,21 @@ export const parts = {
         assert.equal(await t.page.locator(".opening").isVisible(),false,".opening must hide after clear-screen-only answer");
         assert.equal(await t.page.locator(".opening").innerText(),"",".opening must be cleared");
     },
+    async "Codex exited session never re-shows opening overlay, and zero-output local exit reports empty without output-visible copy (Step 4 P2A-12 & P2A-13)"(t) {
+        // P2A-12: Replaying Codex trust prompt with exited: true never re-shows .opening after 150ms timer.
+        await t.on("sessionResize",{answer:{}});
+        const prompt = ["Trust this folder?","","1. Trust and continue","2. Back"].join("\r\n");
+        await t.on("sessionRead",{answer:output(prompt,{cursor:prompt.length,end:prompt.length,exited:true,state:"exited",owner:false})});
+        await t.surface(shell("codex-ended",{state:"exited",refs:{runtime:"codex",environment:"local",cwdRef:"c"}}));
+        await t.page.waitForTimeout(300);
+        assert.equal(await t.page.locator(".opening").isVisible(),false,"exited Codex session must never show .opening");
+        assert.equal(await t.page.locator(".opening").innerText(),"",".opening must stay empty");
+    },
+    async "zero-output exited local AI session marks empty so banner does not claim output is visible (Step 4 P2A-13)"(t) {
+        await t.on("sessionRead",{answer:output("",{cursor:0,end:0,gap:false,exited:true,state:"exited",owner:false})});
+        await t.surface(shell("claude-empty-exit",{state:"exited",exitCode:1,refs:{runtime:"claude",environment:"local",cwdRef:"c"}}));
+        await t.page.getByText(/계정 및 설정 > AI 도구/).waitFor();
+        const noteText = await t.page.locator(".note").innerText();
+        assert.doesNotMatch(noteText,/출력은 그대로 볼 수 있습니다|위 출력의 오류 내용/);
+    },
 };

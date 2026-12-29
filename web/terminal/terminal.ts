@@ -81,12 +81,12 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     let visible = false, disposed = false, opened = false, drawing = false, reading = false, drained = false, replaying = true;
     /** What the session list said last. */
     let listed: State | undefined;
-    let asked = 0, asking = false, unsent: Line = false;
+    let asked = 0, asking = false, claiming = 0, claimTurn = 0, unsent: Line = false;
     /** What xterm sends next is the place of the cursor, and no key. */
     let cursorAsked = false;
     /** The end of the output when this page began to follow it or had fallen behind. What is before it was printed earlier, for other sizes. */
     let goal = 0, following = false;
-    let cursor = 0, sentSize = "", resizing = false, resized = false, timer = 0, frame = 0, abort: AbortController | undefined;
+    let cursor = 0, hasOutput = false, sentSize = "", resizing = false, resized = false, timer = 0, frame = 0, abort: AbortController | undefined;
     const {project,id} = target, holder = {project,id,client:ports.client};
 
     /** Stands only until the server has answered or the session is known to be over. */
@@ -301,20 +301,21 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     }
     /** Takes the input if the window that had it is gone. It moves no focus: the user may be typing somewhere else. */
     async function inherit() {
-        if (!interactive || asking || Date.now() - asked < askEvery) return;
+        if (!interactive || asking || claiming > 0 || Date.now() - asked < askEvery) return;
         if (status.owner || status.state !== "running" || !status.connected || !placed() || (!document.hasFocus() && !(awaited(status) && input.busy()))) return;
         asking = true;
         asked = Date.now();
+        const turn = ++claimTurn;
         try {
             const open = await openTabs();
-            if (disposed || drained || !placed()) return;
+            if (disposed || drained || claiming > 0 || turn !== claimTurn || status.owner || status.state !== "running" || !status.connected || !placed()) return;
             const {lease} = await ports.request<{lease: number}>("sessionClaim",{...holder,open});
-            if (disposed || drained) return;
+            if (disposed || drained || claiming > 0 || turn !== claimTurn) return;
             input.claimed(lease);
             tell({owner:true,answered:true,note:claimedNote()});
             void resize();
         } catch (error) {
-            if (disposed || drained) return;
+            if (disposed || drained || turn !== claimTurn) return;
             if (isAway(error)) unread(error);
             // Otherwise somebody has it. The button stays.
         }
@@ -385,6 +386,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                     : cursor ? "이전 출력은 이 화면에만 남아 있습니다" : outputGone;
                 const line = "\x1b[33m── " + range + " ──\x1b[0m\r\n";
                 if (picture) {
+                    hasOutput = true;
                     // Nothing on the screen is missing. The oldest rows are, so the place to say it is above them, out of the way.
                     term.reset();
                     sized(picture);
@@ -394,6 +396,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                     // Styles set by the missing part must not colour what follows.
                     await write("\x1b[!p\x1b[0m\r\n" + line);
                     if (disposed) return;
+                    if (lost > 0) hasOutput = true;
                     const isEmpty = !lost && !cursor && !output.data;
                     tell({note:{kind:"info",text:range + "."},...(isEmpty ? {empty:true} : {})});
                 }
@@ -401,18 +404,20 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             }
             // A window that types has its own size already, and the program follows it.
             if (output.data) {
+                hasOutput = true;
                 if (status.empty) tell({empty:false});
                 await print(output.data,!status.owner || cursor < goal ? sizes : []);
                 if (disposed) return;
                 for (const listener of [...printed]) listener();
             }
             cursor = output.cursor;
+            if (cursor > 0) hasOutput = true;
             if (end === undefined ? output.data.length < 60000 : cursor >= goal) replaying = false;
             if (sizes.length && !status.owner && cursor >= goal) sized(output);
             if (output.exited) {
                 drained = true;
                 input.revoke(input.mark());
-                tell({state:output.state === "running" ? "exited" : output.state});
+                tell({state:output.state === "running" ? "exited" : output.state,...(!hasOutput ? {empty:true} : {})});
                 settle();
                 ports.ended();
                 return;
@@ -420,7 +425,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             void resize();
             if (status.owner) tell({answered:true});
             else void inherit().then(() => {
-                if (disposed || drained || asking || !status.connected) return;
+                if (disposed || drained || asking || claiming > 0 || !status.connected) return;
                 if (!status.owner) input.revoke(input.mark());
                 tell({answered:true});
             });
@@ -493,7 +498,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         begun: () => unsent !== false || !!root.querySelector(".composition-view.active"),
         /** The keyboard follows only a user who is still where they asked for it. */
         async claim() {
-            const from = document.activeElement;
+            const from = document.activeElement, turn = ++claimTurn;
+            claiming++;
             let lease: number;
             try { ({lease} = await ports.request<{lease: number}>("sessionClaim",holder)); }
             catch (error) {
@@ -505,8 +511,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 abort?.abort();
                 schedule(0);
                 return;
-            }
-            if (disposed || drained) return;
+            } finally { claiming--; }
+            if (disposed || drained || turn !== claimTurn) return;
             input.claimed(lease);
             tell({owner:true,answered:true,note:claimedNote()});
             void resize();
@@ -517,8 +523,12 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         /** Claims first, so stopping also works from a window that only watches. */
         async stop() {
             // Another window can have taken the input without this one having heard of it yet.
-            const {lease} = await ports.request<{lease: number}>("sessionClaim",holder);
-            if (!disposed && !drained) {
+            const turn = ++claimTurn;
+            claiming++;
+            let lease: number;
+            try { ({lease} = await ports.request<{lease: number}>("sessionClaim",holder)); }
+            finally { claiming--; }
+            if (!disposed && !drained && turn === claimTurn) {
                 input.claimed(lease);
                 tell({owner:true,answered:true,note:claimedNote()});
             }

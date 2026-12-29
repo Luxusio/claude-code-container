@@ -31,7 +31,7 @@ import { pressing } from "../ui/organisms/late";
 import { answerAsk, askCard } from "./ask";
 import { choose } from "./choice";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
-import { arrivedIn, parts, beganOtherwise, cutOff, doingNow, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
+import { arrivedIn, deliveredIn, parts, beganOtherwise, cutOff, doingNow, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
 import { finder } from "../../src/talk/domain/entry.js";
 import { wrapped } from "./wrapped";
 import "../assistant/panel.css";
@@ -90,8 +90,15 @@ function createRooms() {
     const views = new Set<Moved>(), store = createDrafts<Room>({fresh:() => ({draft:"",files:[],own:new Map<string,Own>()}),
         written:isLeft,
         join(a,b) {
-            for (const [id,own] of a.own) b.own.set(id,own);
-            b.files.unshift(...a.files);
+            for (const [id,own] of a.own) if (!b.own.has(id)) b.own.set(id,own);
+            const seenPaths = new Set(b.files.flatMap(f => f.path ? [f.path] : []));
+            const extraFiles: Given[] = [];
+            for (const f of a.files) {
+                if (f.path && seenPaths.has(f.path)) { release(f); continue; }
+                if (f.path) seenPaths.add(f.path);
+                extraFiles.push(f);
+            }
+            b.files.unshift(...extraFiles);
             return Object.assign(b,{...a,...b,answer:b.answer ?? a.answer,answerSession:b.answer ? b.answerSession : a.answerSession,listened:a.listened || b.listened,since:Math.max(a.since ?? 0,b.since ?? 0) || undefined,draft:joinTexts(a.draft,b.draft)});
         },
         kept:{name:"talk",out:roomOut,in:roomIn,unkept:r => r.files.some(f => !f.path)},
@@ -192,14 +199,34 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         void app.change({about:"그림에 단 의견",of,done:() => undefined,run:send => send("talkMark",{project:of.project,file:mark.file,pins:mark.pins})}).catch(() => undefined);
     }
     /** The conversation that is drawn here. */
-    let here = "", showing = false, mergedWhileShowing = false;
+    let here = "", showing = false, mergedWhileShowing = false, composing = false, pendingDraft: {prefix: string; suffix: string} | undefined;
+    /** Defers a room draft merge while Korean IME composition is active so field.value is never clobbered mid-syllable. */
+    function deferDraft(merged: string) {
+        const cur = field.value, prev = pendingDraft ?? {prefix:"",suffix:""}, full = joinTexts(prev.prefix,cur,prev.suffix);
+        if (cur && merged.endsWith(full)) {
+            const added = merged.slice(0,merged.length - full.length).replace(/\n\n$/,"");
+            pendingDraft = {prefix:joinTexts(added,prev.prefix),suffix:prev.suffix};
+        } else if (cur && merged.startsWith(full)) {
+            const added = merged.slice(full.length).replace(/^\n\n/,"");
+            pendingDraft = {prefix:prev.prefix,suffix:joinTexts(prev.suffix,added)};
+        } else {
+            pendingDraft = {prefix:merged,suffix:""};
+        }
+    }
     // What is on screen has only another name, so nobody is disturbed who is typing.
     const moved: Moved = (from,to) => {
         if (opening?.key === from) opening = {...opening,key:to};
         if (here === from) here = to;
         if (here !== to) return;
         if (showing) { mergedWhileShowing = true; return; }
-        if (field.value !== room().draft) { field.value = room().draft; ready(); }
+        if (field.value !== room().draft) {
+            if (composing) deferDraft(room().draft);
+            else {
+                pendingDraft = undefined;
+                field.value = room().draft;
+                ready();
+            }
+        }
         late(drawFiles);
         late(redraw);
     };
@@ -209,7 +236,20 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"대화"}}), status = h("span",{class:"talk-status",attrs:{role:"status"}});
     const stop = button("멈추기",() => act("멈추기","talkStop",{}),{kind:"quiet"}), look = button("터미널에서 답하기",acts.terminal);
     const files = h("div",{class:"talk-files",hidden:true,attrs:{role:"group","aria-label":"함께 보낼 파일"}});
-    const field = textarea({rows:1,label:"세션에 할 말",placeholder:"무엇을 할까요?",oninput() { room().draft = field.value; rooms.save(); ready(); void suggest(); }});
+    const draftValue = () => pendingDraft ? joinTexts(pendingDraft.prefix,field.value,pendingDraft.suffix) : field.value;
+    const field = textarea({rows:1,label:"세션에 할 말",placeholder:"무엇을 할까요?",oninput() { room().draft = draftValue(); rooms.save(); ready(); void suggest(); }});
+    field.addEventListener("compositionstart",() => { composing = true; });
+    field.addEventListener("compositionend",() => {
+        composing = false;
+        if (!pendingDraft) return;
+        const {prefix,suffix} = pendingDraft;
+        pendingDraft = undefined;
+        const next = joinTexts(prefix,field.value,suffix);
+        room().draft = next;
+        if (field.value !== next) field.value = next;
+        rooms.save();
+        ready();
+    });
     const names = h("div",{class:"talk-names",id:"talk-names-" + ++talks,hidden:true,attrs:{role:"listbox","aria-label":"프로젝트 파일"}});
     field.setAttribute("aria-controls",names.id);
     const chosen = fileInput({multiple:true,onchange:list => { give(list); chosen.value = ""; }}), add = iconButton("attach","파일 첨부",() => chosen.click());
@@ -298,7 +338,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                     if (own && isOtherSession(own,of)) { own.session = of.id; delete own.detached; }
                     clearFailed(s.id);
                     if (isConfirmed(s.reach)) flushMark(own,targetOf);
-                    if (own) { own.sent = true; delete own.failed; }
+                    if (own) { own.sent = true; delete own.failed; delete own.unsure; }
                 }
                 for (const id of answer.entered) {
                     const own = mine.own.get(id);
@@ -345,10 +385,10 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     function shutTo(is: boolean) { if (is !== shut) { shut = is; ready(); } }
     function ready() {
         // The paths of the files go with the words.
-        const {files:given} = room(), long = tooLong(withFiles(spoken(field.value),given.flatMap(f => f.path ? [f.path] : [])),32_000);
+        const {files:given} = room(), draft = draftValue(), long = tooLong(withFiles(spoken(draft),given.flatMap(f => f.path ? [f.path] : [])),32_000);
         setText(over,long);
         over.hidden = !long;
-        setButton(submit,{blocked:shut ? "지금은 이 대화에 보낼 수 없습니다. 쓰던 글은 그대로 둡니다." : given.some(f => f.failed !== undefined) ? "전달하지 못한 파일이 있습니다. 그 파일을 뺀 뒤 보내세요." : given.some(f => !f.path) ? "파일을 전달하는 중입니다." : long || (field.value.trim() || given.length ? "" : "할 말을 입력하세요.")});
+        setButton(submit,{blocked:shut ? "지금은 이 대화에 보낼 수 없습니다. 쓰던 글은 그대로 둡니다." : given.some(f => f.failed !== undefined) ? "전달하지 못한 파일이 있습니다. 그 파일을 뺀 뒤 보내세요." : given.some(f => !f.path) ? "파일을 전달하는 중입니다." : long || (draft.trim() || given.length ? "" : "할 말을 입력하세요.")});
     }
     /** Files of the project for what is typed after an `@`. */
     let asked = 0, pendingSuggest: (() => void) | undefined;
@@ -382,7 +422,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     function take(path: string) {
         const word = mention(field.value,field.selectionStart);
         if (word) field.setRangeText("@" + path + " ",word.from,field.selectionStart,"end");
-        room().draft = field.value;
+        room().draft = draftValue();
         rooms.save();
         drop();
         ready();
@@ -426,10 +466,11 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         field.focus();
     }
     async function write() {
-        const to = target(), mine = to.mine(), text = spoken(field.value), paths = mine.files.flatMap(f => f.path ? [f.path] : []);
+        const to = target(), mine = to.mine(), text = spoken(draftValue()), paths = mine.files.flatMap(f => f.path ? [f.path] : []);
         if (!session && !opening) return;
         // The button says why not. With nothing written that needs no words.
         if (submit.getAttribute("aria-disabled") === "true") { if (isWritten(mine)) submit.click(); return; }
+        pendingDraft = undefined;
         field.value = mine.draft = "";
         drop();
         mine.files = [];
@@ -439,7 +480,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** The same ID is the same message, so sending it again never makes two of it. */
     async function say(id: string, text: string, {mine,of,open}: Target, mark?: Own["mark"]): Promise<boolean> {
         clearFailed(id);
-        const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true} : {}),...(mark ? {mark} : {})};
+        const wasUnsure = mine().own.get(id)?.unsure;
+        const own: Own = {id,text,at:Date.now(),sent:false,...(wasUnsure ? {unsure:true as const} : {}),...(open ? {opens:true} : {}),...(mark ? {mark} : {})};
         mine().own.set(id,own);
         rooms.save();
         draw(room() === mine());
@@ -463,6 +505,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 }});
             ok = true;
             own.arrived = true;
+            delete own.unsure;
             flushMark(own,of);
             if (open) own.session = value as string;
             const currentAnswer = mine().answer;
@@ -475,6 +518,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         } catch (error) {
             const why = failure ? explainLine(failure) : "", next = failure?.next;
             if (error instanceof RequestError && error.code === "is-command") own.isCommand = true;
+            if (failure?.kind === "unsure") own.unsure = true;
             Object.assign(own,{failed:error instanceof RequestError && error.code === "aborted" ? "보내지 않았습니다."
                 // It may have arrived. Then the server knows it by its ID and does not take it a second time.
                 : failure?.kind === "unsure" ? "전달됐는지 확인하지 못했습니다. 다시 보내도 두 번 전달되지 않습니다." : "보내지 못했습니다. " + (why || "연결 상태를 확인한 뒤 다시 보내세요."),next});
@@ -507,7 +551,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                     try { carried = await app.request<Answer>("talkRead",{project:of.project,session:of.session,wait:0}); }
                     catch (error) { if (!(error instanceof RequestError && error.code === "not-found")) throw error; }
                 }
-                if (answer && arrivedIn(own,answer) || carried && arrivedIn(own,carried)) {
+                const prevDelivered = !!answer && deliveredIn(own,answer), carriedDelivered = !!carried && deliveredIn(own,carried);
+                if (prevDelivered || carriedDelivered) {
+                    flushMark(mine().own.get(own.id),carriedDelivered ? of : prevOf);
                     mine().own.delete(own.id);
                     clearFailed(own.id);
                     rooms.save();
@@ -522,12 +568,34 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             } catch (error) { app.failed(error,{about:"‘보낸 말 지우기’:"}); return false; }
         } else if (of.session !== undefined) try {
             const {value:{taken}} = await app.change({about:"보낸 말 지우기",of,done:() => undefined,run:send => send<{taken: boolean}>("talkUnsay",{...of,requestId:own.id})});
+            const needsCheck = ended || own.state === "unsure" || (own.state === "failed" && !!own.unsure);
             // One that nobody knows any more is only here.
-            if (!taken && !ended && own.state !== "failed" && (own.state !== "unsure" || mine().answer?.said.some(s => s.id === own.id))) { app.say("그 사이에 전달되어 지울 수 없습니다."); return false; }
-            // The page may not have read yet what the program entered before it ended.
-            if (ended) {
+            if (!taken && !needsCheck && own.state !== "failed") { app.say("그 사이에 전달되어 지울 수 없습니다."); return false; }
+            // The page may not have read yet what the program entered or accepted.
+            if (!taken && needsCheck) {
                 const {entries = [],...now} = await app.request<Answer>("talkRead",{project:of.project,session:of.session,wait:0});
-                if (!pending([own],{...now,entries}).some(o => o.id === own.id)) { app.say("이미 전달된 말입니다."); return false; }
+                const latest = {...now,entries};
+                if (deliveredIn(own,latest)) {
+                    flushMark(mine().own.get(own.id),of);
+                    if (mine().answer === undefined || mine().answerSession === of.session) {
+                        mine().answer = latest;
+                        mine().answerSession = of.session;
+                    }
+                    if (!latest.said.some(s => s.id === own.id)) mine().own.delete(own.id);
+                    else {
+                        const stored = mine().own.get(own.id);
+                        if (stored) { stored.sent = true; delete stored.failed; delete stored.unsure; }
+                    }
+                    clearFailed(own.id);
+                    rooms.save();
+                    if (!disposed) late(redraw);
+                    app.say("이미 전달된 말입니다.");
+                    return false;
+                }
+                if (!ended && latest.said.some(s => s.id === own.id)) {
+                    app.say("그 사이에 전달되어 지울 수 없습니다.");
+                    return false;
+                }
             }
         } catch (error) { app.failed(error,{about:"‘보낸 말 지우기’:"}); return false; }
         mine().own.delete(own.id);
@@ -565,7 +633,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             const same = earlier?.meaning === meaning ? earlier : undefined;
             const copy = same ? same.copy : marked ? (await page().connection.file(of.project,markedName(picture.name),marked)).path : undefined;
             const id = same?.id ?? crypto.randomUUID(), text = withPins(pins,"/shown/" + key,copy);
-            if (!source) { void say(id,text,to,mark); return; }
+            if (!source) return {confirmed:say(id,text,to,mark)};
             const current = {meaning,id,copy,open:same?.open};
             pinWishes.set(wishKey!,current);
             await settled();
@@ -926,7 +994,13 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Puts what the user wrote for this conversation into the box. */
     function refresh() {
         here = hereId();
-        if (field.value !== room().draft) field.value = room().draft;
+        const merged = room().draft;
+        if (composing) {
+            if (field.value !== merged) deferDraft(merged);
+        } else {
+            pendingDraft = undefined;
+            if (field.value !== merged) field.value = merged;
+        }
         drawFiles();
         ready();
     }
@@ -960,6 +1034,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             if (other || root.hidden) seen = undefined;
             if (root.hidden) { back = undefined; gestured = false; }
             if (other) {
+                composing = false;
+                pendingDraft = undefined;
                 shownIds.clear();
                 cards.clear();
                 log.replaceChildren();
@@ -986,12 +1062,18 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         prune(key: string, keep: (own: Own) => boolean, clearAnswer = false, lookupProject?: (sessionId: string) => string | undefined, sameConversation = false) {
             const mine = rooms.known(key);
             if (!mine) return;
+            const projectOf = (sid: string) => lookupSession(sid)?.project ?? lookupProject?.(sid) ?? mine.project ?? (session || opening ? about().project : undefined);
             let changed = false;
             const verify: Own[] = [];
             for (const [id,own] of [...mine.own]) {
                 if (keep(own) || own.session === undefined) continue;
                 if (mine.answer && (mine.answerSession === own.session || sameConversation && carriedIn(own,mine.answer))) {
                     if (arrivedIn(own,mine.answer)) {
+                        if (deliveredIn(own,mine.answer)) {
+                            const markSession = mine.answerSession ?? own.session;
+                            const p = projectOf(markSession);
+                            if (p) flushMark(own,{project:p,session:markSession});
+                        }
                         mine.own.delete(id);
                         clearFailed(id);
                         changed = true;
@@ -1020,7 +1102,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             for (const own of verify) {
                 const sid = own.session!, checkKey = own.id + " " + sid;
                 if (inFlightChecks.has(checkKey) || checkedExited.has(checkKey)) continue;
-                const s = lookupSession(sid), sProject = s?.project ?? lookupProject?.(sid) ?? (session || opening ? about().project : undefined);
+                const sProject = projectOf(sid);
                 if (!sProject) continue;
                 inFlightChecks.add(checkKey);
                 void app.request<Answer>("talkRead",{project:sProject,session:sid,wait:0}).then(answer => {
@@ -1030,6 +1112,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                     const roomNow = rooms.known(key);
                     if (!roomNow || roomNow.own.get(own.id) !== own) return;
                     if (arrivedIn(own,answer)) {
+                        if (deliveredIn(own,answer)) flushMark(own,{project:sProject,session:sid});
                         roomNow.own.delete(own.id);
                         clearFailed(own.id);
                         rooms.save();
@@ -1046,6 +1129,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                     if (error instanceof RequestError && error.code === "not-found") {
                         const roomNow = rooms.known(key);
                         if (roomNow?.own.get(own.id) === own && sameConversation && roomNow.answer && finder(roomNow.answer.entries ?? [])(own.text,own.at)) {
+                            const markSession = roomNow.answerSession ?? sid;
+                            const p = projectOf(markSession) ?? sProject;
+                            flushMark(own,{project:p,session:markSession});
                             roomNow.own.delete(own.id);
                             clearFailed(own.id);
                             rooms.save();

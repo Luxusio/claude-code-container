@@ -23,7 +23,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const shown = new WeakMap<HTMLElement,Shown>();
     const {store} = page();
     const head = h("div",{class:"file-bar"}), problem = h("div",{class:"file-problem",attrs:{"aria-live":"polite"}}), tree = h("div",{class:"file-list"});
-    const name = h("strong",{class:"ui-clip"}), copies = select([],{label:"작업 사본",onchange(checkout) { scope = {...scope,checkout}; draw(); }});
+    const name = h("strong",{class:"ui-clip"}), copies = select([],{label:"작업 사본",onchange(checkout) {
+        const all = store.project(scope.project)?.checkouts ?? [];
+        if (!all.some(c => c.id === checkout)) { draw(); return; }
+        scope = {...scope,checkout};
+        draw();
+    }});
     const reload = iconButton("refresh","파일 목록 새로고침",() => refresh(true));
     let missed = false, missedProblem = false;
     let pendingProblem: {has: boolean; error?: unknown} | undefined;
@@ -32,7 +37,6 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const nextTurn = (target: HTMLElement) => { const n = (turns.get(target) ?? 0) + 1; turns.set(target,n); return n; };
     const copiesMenu = () => copies.popoverTargetElement as HTMLElement | null;
     const copiesOpen = () => copies.getAttribute("aria-expanded") === "true" || Boolean(copiesMenu()?.matches?.(":popover-open"));
-    head.addEventListener("toggle",event => { if ((event as ToggleEvent).newState === "closed") queueMicrotask(() => { if (!copiesOpen()) draw(); }); },true);
     const flushProblem = () => {
         if (!missedProblem || pressed() || pressedProblem()) return;
         missedProblem = false;
@@ -202,15 +206,15 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             copies.setAttribute("aria-expanded","false");
         }
         const state = JSON.stringify(all);
-        if (state !== drawn && !copiesOpen()) {
+        if (state !== drawn) {
             drawn = state;
-            setOptions(copies,all.map(c => ({value:c.id,label:copyName(all,c)})));
+            setOptions(copies,all.map(c => ({value:c.id,label:copyName(all,c)})),own?.id);
         }
         copies.hidden = hideCopies;
         name.hidden = !copies.hidden;
         if (chosen && copies.hidden) restFocus(name);
         name.textContent = own ? copyName(all,own) : "파일";
-        if (own && !copiesOpen()) copies.value = own.id;
+        copies.value = own?.id ?? "";
         setTip(name,own?.path); setTip(copies,own?.path);
         if (loaded !== scope.project + "/" + scope.checkout) void load();
     }

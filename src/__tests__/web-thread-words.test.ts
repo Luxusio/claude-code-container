@@ -589,3 +589,108 @@ it("guards out-of-order threadRead, migrates thread id in ensureRead, stops thre
     expect(root16.textContent).toContain("기록 파일이 없어 이어갈 수 없습니다");
     view16.dispose();
 });
+
+it("keeps newer own entries and deduplicates files on rooms.join, avoids stale ensureRead return, and shows decisions loading while unread (Step 4 P2A-3, P2A-6, P2A-8)", async () => {
+    standInPage();
+    vi.stubGlobal("window",{setTimeout,clearTimeout,addEventListener:vi.fn(),removeEventListener:vi.fn()});
+    vi.stubGlobal("requestAnimationFrame",(cb: () => void) => { cb(); return 1; });
+    vi.stubGlobal("cancelAnimationFrame",vi.fn());
+    vi.stubGlobal("localStorage",{getItem:() => null,setItem:vi.fn(),removeItem:vi.fn()});
+    vi.stubGlobal("CSS",{escape:(s: string) => s});
+    const project = {id:"p-p2a",name:"shop",checkouts:[{id:"c1",path:"/shop",state:"ready"}]};
+    const store = {
+        projects:() => [project],
+        project:(id: string) => id === project.id ? project : undefined,
+        sessions:() => [],
+        session:() => undefined,
+        options:() => ({defaultTool:"claude",missing:[]}),
+        on:() => () => undefined,
+        load:async () => undefined,
+        loadSessions:async () => undefined,
+    };
+    setPage({store,connection:{online:() => true,onChange:() => () => undefined,file:async () => ({path:"/files/1/dup.txt"})},newSession:vi.fn()} as never);
+
+    // P2A-6 & P2A-8: decisions loading while unread, and say()'s ensureRead() superseded by a newer threadRead returns the newer main (not stale data) for threadSay params.
+    let resolveRead1!: (v: unknown) => void;
+    let resolveEnsure!: (v: unknown) => void;
+    let resolveRead3!: (v: unknown) => void;
+    let readCount = 0;
+    const sentSayParams: Record<string,unknown>[] = [];
+    const app = {
+        select:vi.fn(),failed:vi.fn(),say:vi.fn(),onEvents:() => () => undefined,
+        change:async ({run}: {run: (send: (a: string, p?: unknown) => Promise<unknown>) => Promise<unknown>}) => ({value:await run(async (action: string, params?: unknown) => {
+            if (action === "threadSay") {
+                sentSayParams.push((params ?? {}) as Record<string,unknown>);
+                return {session:"s-new",project:project.id};
+            }
+            return {};
+        }),told:false}),
+        request:(action: string, params?: {project?: string}) => {
+            if (action === "threadRead" && params?.project === project.id) {
+                readCount++;
+                if (readCount === 1) return new Promise(ok => { resolveRead1 = ok; });
+                if (readCount === 2) return new Promise(ok => { resolveEnsure = ok; });
+                if (readCount === 3) return new Promise(ok => { resolveRead3 = ok; });
+                return Promise.resolve({main:{conversation:"m-new",tool:"codex",runs:false,talk:{id:"m-new",at:2}},threads:[],turns:1,stopped:false,most:3,decisions:[]});
+            }
+            if (action === "environmentList") return Promise.resolve({effective:{profile:"default"}});
+            return Promise.resolve({entries:[],more:false,readable:true});
+        },
+    } as unknown as App;
+    const view = createProjectTalk(app,() => document.createElement("div")), root = view.root as unknown as StandInElement;
+    try {
+        view.show(project as never,false);
+        view.setVisible(true);
+        const decTab = root.querySelectorAll("button").find(b => b.textContent === "결정 사항")!;
+        expect(decTab).toBeDefined();
+        decTab.press();
+        expect(root.textContent).toContain("결정 사항을 불러오는 중");
+        expect(root.textContent).not.toContain("대화에서 정한 것이 여기에 모입니다");
+
+        // Abort initial read #1 while still pending (ownRead stays empty) so say() invokes ensureRead(of) directly (read #2) without pinning places.get(of).tool!
+        await vi.waitFor(() => expect(readCount).toBe(1));
+        const field = root.querySelector("textarea") as unknown as StandInElement & {value: string; oninput?: (ev: Event) => void};
+        field.value = "테스트 전송";
+        field.oninput?.({target:field} as unknown as Event);
+        const sendBtn = root.querySelectorAll("button").find(b => b.className.includes("talk-send"))!;
+        view.setVisible(false);
+        resolveRead1({main:{conversation:"m-aborted",tool:"claude",runs:false,talk:{id:"m-aborted",at:0}},threads:[],turns:1,stopped:false,most:3,decisions:[]});
+        await new Promise(r => setTimeout(r,10));
+        sendBtn.press();
+        await vi.waitFor(() => expect(readCount).toBe(2));
+
+        // While ensureRead #2 is in flight, become visible -> threads.read() starts read #3 superseding ensureRead #2!
+        view.setVisible(true);
+        await vi.waitFor(() => expect(readCount).toBe(3));
+        // Resolve newer read #3 FIRST with codex/m-new, then resolve stale ensureRead #2 LAST with claude/m-stale!
+        resolveRead3({main:{conversation:"m-new",tool:"codex",runs:false,talk:{id:"m-new",at:2}},threads:[],turns:1,stopped:false,most:3,decisions:[]});
+        await vi.waitFor(() => expect(root.textContent).toContain("대화에서 정한 것이 여기에 모입니다"));
+        resolveEnsure({main:{conversation:"m-stale",tool:"claude",runs:false,talk:{id:"m-stale",at:1}},threads:[],turns:1,stopped:false,most:3,decisions:[]});
+        await vi.waitFor(() => expect(sentSayParams).toHaveLength(1));
+        // Without P2A-6, stale ensureRead #2 would return m-stale/claude directly to say() and send {main:"m-stale", tool:"claude"}!
+        expect(sentSayParams[0]).toMatchObject({main:"m-new",tool:"codex"});
+        const picker = root.querySelector(".ui-select") as unknown as {value: string};
+        expect(picker.value).toBe("codex");
+    } finally { view.dispose(); }
+
+    // P2A-3: rooms.join(earlier, later) via leaveValue must keep live newer own & deduplicate files with same path.
+    const {leaveValue} = await import("../../web/app/written.js");
+    const {createTalk} = await import("../../web/talk/view.js");
+    const tv2 = createTalk(app,{terminal:vi.fn(),changed:vi.fn()});
+    try {
+        const key = "p2a-join-room";
+        tv2.setVisible(true);
+        tv2.show(undefined,true,false,{key,project:project.id,placeholder:"말",empty:"비어 있음",entries:[],say:async () => "s1"});
+        const area = (tv2.root as unknown as StandInElement).querySelector("textarea") as unknown as StandInElement & {value: string; oninput?: (ev: Event) => void};
+        area.value = "최신 글";
+        area.oninput?.({target:area} as unknown as Event);
+        // Deliver older closed-tab snapshot containing duplicate file path and an older failed entry for an id:
+        leaveValue("talk " + key,{draft:"이전 글",files:[{name:"dup.txt",path:"/files/1/dup.txt"},{name:"dup.txt",path:"/files/1/dup.txt"}],own:[{id:"m-live",text:"살아있는 말",at:1,sent:false}]});
+        // Inject second older snapshot for same id with different text — live entry already in room must win!
+        leaveValue("talk " + key,{draft:"",files:[{name:"dup.txt",path:"/files/1/dup.txt"}],own:[{id:"m-live",text:"덮어쓰면 안됨",at:0,sent:false}]});
+        const filesCount = (tv2.root as unknown as StandInElement).querySelectorAll("div").filter(d => d.className.split(" ").includes("talk-file")).length;
+        expect(filesCount).toBe(1);
+        expect((tv2.root as unknown as StandInElement).textContent).toContain("살아있는 말");
+        expect((tv2.root as unknown as StandInElement).textContent).not.toContain("덮어쓰면 안됨");
+    } finally { tv2.dispose(); }
+});

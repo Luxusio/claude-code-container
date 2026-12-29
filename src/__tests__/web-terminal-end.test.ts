@@ -422,4 +422,63 @@ describe("files given to a terminal",() => {
         expect(view4.status().note?.text).toContain("마지막 입력이 전달되지 않았습니다");
         view4.dispose();
     });
+
+    it("cancels inherit() if claim() or stop() runs while openTabs() is pending, and marks zero-output exited session empty (Step 4 P2A-11 & P2A-13)", async () => {
+        // P2A-11: openTabs() hangs on navigator.locks.query; claim()/stop() runs meanwhile -> inherit() must NOT issue a second sessionClaim!
+        let releaseLocks!: (v: {held: {name: string}[]}) => void;
+        vi.stubGlobal("navigator",{locks:{query:() => new Promise(ok => { releaseLocks = ok; })}});
+        const claims: unknown[] = [], stops: unknown[] = [];
+        let lease = 1;
+        let readN = 0;
+        const view = openTerminal({project:"p",id:"s-race"},{request:(async (name: string, params: unknown) => {
+            if (name === "sessionRead") {
+                if (++readN === 1) return {data:"$ ",cursor:2,end:2,gap:false,owner:false,exited:false,state:"running",cols:80,rows:24};
+                return new Promise(() => undefined);
+            }
+            if (name === "sessionClaim") { claims.push(params); return {lease:++lease}; }
+            if (name === "sessionStop") { stops.push(params); return {}; }
+            return {};
+        }) as never,image:vi.fn(),client:"c",ended:vi.fn()},true);
+        try {
+            Object.assign(view.root,{clientHeight:100,clientWidth:100});
+            view.known("running");
+            view.setVisible(true);
+            await vi.waitFor(() => expect(releaseLocks).toBeTypeOf("function"));
+            // User clicks stop() while inherit() is suspended inside openTabs():
+            const stopDone = view.stop();
+            await vi.waitFor(() => expect(claims).toHaveLength(1));
+            releaseLocks({held:[]});
+            await stopDone;
+            await new Promise(r => setTimeout(r,20));
+            expect(claims).toHaveLength(1);
+            expect(stops).toEqual([expect.objectContaining({lease:2})]);
+        } finally { view.dispose(); }
+
+        // P2A-13: zero-output exited session ({data:"", cursor:0, gap:false, exited:true}) sets status.empty = true.
+        const over = vi.fn();
+        const emptyView = openTerminal({project:"p",id:"s-empty"},{request:(async (name: string) => {
+            if (name === "sessionRead") return {data:"",cursor:0,end:0,gap:false,owner:false,exited:true,state:"exited",cols:80,rows:24};
+            return {};
+        }) as never,image:vi.fn(),client:"c",ended:over},true);
+        try {
+            Object.assign(emptyView.root,{clientHeight:100,clientWidth:100});
+            emptyView.setVisible(true);
+            await vi.waitFor(() => expect(over).toHaveBeenCalledOnce());
+            expect(emptyView.status()).toMatchObject({state:"exited",empty:true});
+        } finally { emptyView.dispose(); }
+
+        // P2A-13 (evicted-only exit): gap with lost > 0 means output existed before eviction, so exited must NOT mark empty: true!
+        const overEvicted = vi.fn();
+        const evictedView = openTerminal({project:"p",id:"s-evicted"},{request:(async (name: string) => {
+            if (name === "sessionRead") return {data:"",cursor:0,end:0,gap:true,missing:{from:0,to:100},owner:false,exited:true,state:"exited",cols:80,rows:24};
+            return {};
+        }) as never,image:vi.fn(),client:"c",ended:overEvicted},true);
+        try {
+            Object.assign(evictedView.root,{clientHeight:100,clientWidth:100});
+            evictedView.setVisible(true);
+            await vi.waitFor(() => expect(overEvicted).toHaveBeenCalledOnce());
+            expect(evictedView.status()).toMatchObject({state:"exited"});
+            expect(evictedView.status().empty).not.toBe(true);
+        } finally { evictedView.dispose(); }
+    });
 });

@@ -16,7 +16,7 @@ import { finder, isUnanswered, talk, withStops } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
 import { filesIn, plainName, spoken, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
-import { arrivedIn, beganOtherwise, cutOff, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
+import { arrivedIn, beganOtherwise, cutOff, deliveredIn, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
 
 const at = "2026-12-24T01:00:00.000Z", folders: string[] = [];
 afterEach(() => { for (const f of folders.splice(0)) rmSync(f,{recursive:true,force:true}); });
@@ -548,4 +548,22 @@ it("arrivedIn confirms only messages accepted by server/CLI or found in entries 
     expect(arrivedIn({...base,opens:true},{...empty,more:true,entries:[{kind:"answer",id:"a1",at:200,text:"답"}]})).toBe(true);
     expect(arrivedIn({...base,opens:true},{...empty,more:false,entries:[{kind:"answer",id:"a1",at:200,text:"답"}]})).toBe(false);
     expect(arrivedIn(base,{...empty,more:true,entries:[{kind:"answer",id:"a1",at:200,text:"답"}]})).toBe(false);
+});
+
+it("deliveredIn distinguishes delivered messages from taken-back-only messages (Step 4 P2A-1 & P2A-2)", () => {
+    const base = {id:"m1",text:"중요한 부탁",at:100,sent:true,session:"s1"};
+    const empty = {entries:[],said:[],entered:[] as string[],taken:[] as string[]};
+    expect(deliveredIn(base,empty)).toBe(false);
+    expect(deliveredIn(base,{...empty,said:[{id:"m1",text:base.text,at:100,reach:"entered"}]})).toBe(true);
+    expect(deliveredIn(base,{...empty,said:[{id:"m1",text:base.text,at:100,reach:"waiting"}]})).toBe(true);
+    expect(deliveredIn(base,{...empty,said:[{id:"m1",text:base.text,at:100,reach:"handed"}]})).toBe(true);
+    expect(deliveredIn(base,{...empty,said:[{id:"m1",text:base.text,at:100,reach:"kept"}]})).toBe(false);
+    expect(deliveredIn(base,{...empty,said:[{id:"m1",text:base.text,at:100,reach:"unsure"}]})).toBe(false);
+    expect(deliveredIn(base,{...empty,said:[{id:"m1",text:base.text,at:100,reach:"refused"}]})).toBe(false);
+    expect(deliveredIn(base,{...empty,entered:["m1"]})).toBe(true);
+    expect(deliveredIn(base,{...empty,entries:[{kind:"user",id:"u1",at:105,text:"중요한 부탁"}]})).toBe(true);
+    // Taken back in another window: arrivedIn clears it, but deliveredIn is false (so talkMark is NOT flushed).
+    const takenOnly = {...empty,taken:["m1"]};
+    expect(arrivedIn(base,takenOnly)).toBe(true);
+    expect(deliveredIn(base,takenOnly)).toBe(false);
 });

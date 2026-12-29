@@ -16,12 +16,12 @@ export interface Picture { key: string; name: string; url: string; /** What was 
 const sendingDrafts = new WeakSet<Pin[]>();
 /** Individual pins currently in flight so they cannot be deleted mid-upload. */
 const sendingPins = new WeakSet<Pin>();
-const sendingListeners = new WeakMap<Pin[],Set<(draft: Pin[], sent?: readonly Pin[]) => void>>();
-function notifySending(draft: Pin[], sent?: readonly Pin[]) {
-    for (const notify of [...sendingListeners.get(draft) ?? []]) notify(draft,sent);
+const sendingListeners = new WeakMap<Pin[],Set<(draft: Pin[], sent?: readonly Pin[], redraw?: boolean) => void>>();
+function notifySending(draft: Pin[], sent?: readonly Pin[], redraw = false) {
+    for (const notify of [...sendingListeners.get(draft) ?? []]) notify(draft,sent,redraw);
 }
 /** Whom comments go to. Missing: nobody can take them now. */
-export interface Receiver { label: string; send(picture: Picture, pins: Pin[], marked: Blob | undefined): Promise<void> }
+export interface Receiver { label: string; send(picture: Picture, pins: Pin[], marked: Blob | undefined): Promise<void | {confirmed: Promise<boolean>}> }
 
 export const pinMark = ({x,y}: Pin, number: number, kind = "") => {
     const mark = h("span",{class:"talk-pin " + kind,attrs:{"aria-hidden":"true"}},String(number));
@@ -81,11 +81,15 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
     const written = (of = picture) => of.draft.filter(p => p.text.trim());
     const ready = () => { const busy = isSending(); setButton(send,{busy,blocked:busy ? "" : written().length ? "" : "사진에서 고칠 곳을 누르고 코멘트를 쓰세요."}); };
     const draftRows = new WeakMap<Pin,{li: HTMLElement; num: HTMLElement; field: HTMLTextAreaElement; remove: HTMLButtonElement}>();
-    const syncSending = (draft: Pin[], sent?: readonly Pin[]) => {
+    const syncSending = (draft: Pin[], sent?: readonly Pin[], redraw = false) => {
         if (!box.open) return;
-        if (sent?.length) for (const p of all) if (p.draft === draft) p.pins = [...p.pins,...sent];
+        if (sent?.length) for (const p of all) if (p.draft === draft) {
+            const seen = new Set(p.pins.map(x => `${x.x}:${x.y}:${x.text}`));
+            const added = sent.filter(x => !seen.has(`${x.x}:${x.y}:${x.text}`));
+            if (added.length) p.pins = [...p.pins,...added];
+        }
         if (picture.draft !== draft) return;
-        if (sent?.length) draw();
+        if (sent?.length || redraw) draw();
         else {
             ready();
             for (const p of picture.draft) {
@@ -148,23 +152,26 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
         sendingDrafts.add(of.draft);
         for (const t of targets) sendingPins.add(t);
         notifySending(of.draft);
-        let sent: Pin[] | undefined;
+        let cleared = false, confirmed: Pin[] | undefined, pendingConfirm: Promise<boolean> | undefined;
         try {
             // Without the marked copy the places are still told in words.
-            await to.send(of,pins,await drawn(of.url,pins).catch(() => undefined));
+            const outcome = await to.send(of,pins,await drawn(of.url,pins).catch(() => undefined));
             for (const [i,target] of targets.entries()) {
                 const index = of.draft.indexOf(target);
                 if (index >= 0 && target.text.trim() === pins[i].text) of.draft.splice(index,1);
             }
             keep();
-            sent = pins;
+            cleared = true;
+            if (outcome && "confirmed" in outcome) pendingConfirm = outcome.confirmed;
+            else confirmed = pins;
         } catch (error) { app.failed(error); }
         finally {
             sendingDrafts.delete(of.draft);
             for (const t of targets) sendingPins.delete(t);
-            notifySending(of.draft,sent);
+            notifySending(of.draft,confirmed,cleared);
         }
-        if (!sent || !box.open) return;
+        if (pendingConfirm) void pendingConfirm.then(ok => { if (ok) notifySending(of.draft,pins,false); });
+        if (!cleared || !box.open) return;
         // The user moved to another photo while this one was sending: stay there without closing or stealing focus.
         if (picture !== of) {
             app.say(of.draft.some(d => d.text.trim()) ? "보냈습니다. 다른 사진에 아직 보내지 않은 코멘트가 남아 있습니다." : "보냈습니다.");

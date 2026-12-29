@@ -48,7 +48,7 @@ interface Place { tab: Tab; thread?: string; done: boolean; tool?: Tool; /** Too
 /** A project: its main conversation, and beside it the threads. `about`: folders and settings of the project. */
 export function createProjectTalk(app: App, about: (project: Project) => HTMLElement) {
     const {store} = page(), places = new Map<string,Place>(), kept = new Map<string,Kept>(), readAt = new Map<string,string>(), failedPast = new Set<string>(), copies = new Map<string,ReturnType<typeof startSession>>(), /** Sessions that are a copy. Their tool writes nothing before the first words. */ copied = new Set<string>();
-    const ownRead = new Map<string,Read>(), readingFor = new Map<string,Promise<Read | undefined>>(), ensureInflight = new Map<string,Promise<Read>>(), readSeq = new Map<string,number>(), readDone = new Map<string,number>();
+    const ownRead = new Map<string,Read>(), readingFor = new Map<string,Promise<Read | undefined>>(), ensureInflight = new Map<string,Promise<Read | undefined>>(), readSeq = new Map<string,number>(), readDone = new Map<string,number>();
     const nextSeq = (of: string) => { const n = (readSeq.get(of) ?? 0) + 1; readSeq.set(of,n); return n; };
     const closed = new AbortController(), activePrepares = new Set<() => void>(), pastMain = new Map<string,string>();
     const lastMain = new Map<string,{session?: string; conversation?: string; tool?: string}>();
@@ -158,23 +158,32 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                     readDone.set(id,(readDone.get(id) ?? 0) + 1);
                     return value;
                 }
-                let seen: Promise<Read> | undefined;
+                let seen: Promise<Read | undefined> | undefined;
                 while (!signal.aborted && readSeq.get(id) !== seq) {
                     const newer = ensureInflight.get(id);
                     if (newer && newer !== seen) {
                         seen = newer;
-                        const awaited = await newer;
-                        if (!ensureInflight.has(id) || ensureInflight.get(id) === newer) return ownRead.get(id) ?? awaited;
+                        const seqBefore = readSeq.get(id);
+                        try { await newer; }
+                        catch (error) {
+                            if (signal.aborted) return value;
+                            if (readSeq.get(id) === seqBefore) throw error;
+                        }
+                        const authoritative = ownRead.get(id);
+                        if (authoritative && (!ensureInflight.has(id) || ensureInflight.get(id) === newer)) return authoritative;
                         continue;
                     }
                     const latest = ownRead.get(id);
                     if (latest) return latest;
                     const freshSeq = nextSeq(id), fresh = await app.request<Read>("threadRead",{project:id},signal);
-                    if (!signal.aborted && readSeq.get(id) === freshSeq) {
+                    if (signal.aborted) return fresh;
+                    if (readSeq.get(id) === freshSeq) {
                         ownRead.set(id,fresh);
                         readDone.set(id,(readDone.get(id) ?? 0) + 1);
+                        return fresh;
                     }
-                    return ownRead.get(id) ?? fresh;
+                    const after = ownRead.get(id);
+                    if (after) return after;
                 }
                 return value;
             });
@@ -200,7 +209,12 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                 const cached = ownRead.get(of);
                 if (cached) return cached;
                 const shared = ensureInflight.get(of);
-                if (shared) return shared;
+                if (shared) {
+                    const awaited = await shared;
+                    if (awaited) return awaited;
+                    if (ensureInflight.get(of) === shared) break;
+                    continue;
+                }
                 const inflight = readingFor.get(of);
                 if (!inflight) break;
                 const awaited = await inflight;
@@ -209,17 +223,25 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             }
         }
         const seq = nextSeq(of), req = app.request<Read>("threadRead",{project:of});
-        const tracked = req.then(value => {
+        const tracked: Promise<Read | undefined> = req.then(value => {
             if (readSeq.get(of) === seq) {
                 readDone.set(of,(readDone.get(of) ?? 0) + 1);
                 applyRead(of,value);
                 if (project?.id === of) { read = value; draw(); }
+                return value;
             }
-            return value;
+            return undefined;
         });
         ensureInflight.set(of,tracked);
-        try { return await tracked; }
+        let result: Read | undefined;
+        try { result = await tracked; }
         finally { if (ensureInflight.get(of) === tracked) ensureInflight.delete(of); }
+        if (result !== undefined) return result;
+        const newerEnsure = ensureInflight.get(of);
+        if (newerEnsure) return newerEnsure;
+        const newerRead = readingFor.get(of);
+        if (newerRead) return newerRead;
+        return ownRead.get(of);
     }
     /** What is known of a conversation that no session shows. It is read again when it has gone on, wherever that was. */
     function past(of: string, thread: string, version: string) {
@@ -279,7 +301,11 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                 if (fromBtn) fromBtn.hidden = false;
             }
             el.hidden = false;
-            if (held && !held.hidden && document.activeElement !== held) held.focus({preventScroll:true});
+            if (held) {
+                const hidden = held.hidden || Boolean(fromBtn?.hidden && fromBtn.contains(held));
+                if (hidden) restFocus(el);
+                else if (document.activeElement !== held) held.focus({preventScroll:true});
+            }
         }
     };
     /** What waits for a container. All that is said in a conversation meanwhile waits for the same answer. `held`: only the user can decide how it goes on. */
@@ -420,7 +446,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             const doneBefore = readDone.get(of) ?? 0;
             refreshed = project?.id === of && visible
                 ? (await threads.refresh()) && (readDone.get(of) ?? 0) > doneBefore
-                : await ensureRead(of,true).then(() => true,() => false);
+                : await ensureRead(of,true).then(r => !!r && (readDone.get(of) ?? 0) > doneBefore,() => false);
         } finally {
             if (refreshed && params.thread === undefined && chosen !== undefined && places.get(of)?.tool === chosen) {
                 delete places.get(of)!.tool;
@@ -530,6 +556,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     };
     const doneThreads = button("",() => { place().done = !place().done; draw(); },{kind:"quiet",data:{action:"done-threads"}});
     const loading = h("div",{class:"ui-loading",attrs:{role:"status"}},h("div",{class:"ui-skeleton",data:{shape:"rows"},attrs:{"aria-hidden":"true"}},...Array.from({length:4},() => h("i"))),h("p",{},"스레드를 불러오는 중"));
+    const decisionsLoading = h("div",{class:"ui-loading",attrs:{role:"status"}},h("div",{class:"ui-skeleton",data:{shape:"rows"},attrs:{"aria-hidden":"true"}},...Array.from({length:4},() => h("i"))),h("p",{},"결정 사항을 불러오는 중"));
     const noThread = empty("아직 스레드가 없습니다. 메인 대화에서 할 일을 말하거나 새 스레드를 시작하세요."), noDecision = empty("대화에서 정한 것이 여기에 모입니다. 다른 스레드도 읽고 따릅니다.");
     const lacksSome = h("p",{class:"ui-quiet thread-missing"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다."), hasOlder = h("p",{class:"ui-quiet thread-missing"},olderWords);
     /** Puts these in the list, which gets the focus if what had it is gone. */
@@ -567,7 +594,8 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         }));
     }
     function drawDecisions() {
-        const all = read?.decisions ?? [], ofId = project!.id;
+        if (!read) return void put(decisions,threads.failure() ? [] : [decisionsLoading]);
+        const all = read.decisions, ofId = project!.id;
         for (const d of all) { const key = JSON.stringify([ofId,d]); if (decisionCards.get(d.id)?.key !== key) decisionCards.set(d.id,{key,element:decisionCard(d,ofId)}); }
         for (const id of decisionCards.keys()) if (!all.some(d => d.id === id)) decisionCards.delete(id);
         put(decisions,all.length ? all.map(d => decisionCards.get(d.id)!.element) : [noDecision]);
@@ -655,6 +683,10 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         setTimeout(() => { if (project && visible && !disposed) drawAsks(); });
     });
     /** What threads ask, so that the user need not look for them. */
+    const bodyKeyOf = (t: ShownThread) => {
+        const [ask] = t.asks ?? [];
+        return JSON.stringify(ask ? ["ask",t.tool,t.session,t.project,ask] : ["words",t.tool]);
+    };
     function drawAsks() {
         if (pressedAsks()) return;
         const waiting = read?.threads.filter(t => t.state === "waiting") ?? [];
@@ -669,16 +701,21 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         let deferred = false;
         // Only what is new about a thread changes its card, so an answer that is being written stays as it is, with the focus.
         const wanted = waiting.map(thread => {
-            const [ask] = thread.asks ?? [], key = keyOf(thread), drawn = askCards.get(thread.id);
+            const [ask] = thread.asks ?? [], key = keyOf(thread), bodyKey = bodyKeyOf(thread), drawn = askCards.get(thread.id);
             if (drawn?.key === key) return drawn.element;
+            if (drawn && drawn.bodyKey === bodyKey) {
+                drawn.update(thread);
+                drawn.key = key;
+                return drawn.element;
+            }
             if (drawn && ask && drawn.askId === ask.id && typingIn(drawn.element,focused)) {
                 deferredAsk = drawn.element;
                 deferred = true;
                 return drawn.element;
             }
-            const element = askOf(thread);
-            askCards.set(thread.id,{key,askId:ask?.id,element});
-            return element;
+            const built = askOf(thread);
+            askCards.set(thread.id,{key,...built});
+            return built.element;
         });
         if (!deferred) { asked.dataset.shown = now; deferredAsk = undefined; }
         else delete asked.dataset.shown;
@@ -688,11 +725,26 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         // Its question is answered. In the field for words the rest of an answer to a question that another window answered would be sent as words.
         if (had && document.activeElement !== focused) restFocus(mainLog());
     }
-    const askCards = new Map<string,{key: string; askId?: string; element: HTMLElement}>();
+    const askCards = new Map<string,{key: string; bodyKey: string; askId?: string; element: HTMLElement; update(next: ShownThread): void}>();
     function askOf(thread: ShownThread) {
-        const of = project!.id, [ask] = thread.asks ?? [], from = bare({class:"thread-from",data:{thread:thread.id},onclick:() => show(thread)},toolIcon(thread.tool),h("span",{class:"clip"},thread.title || toolName(thread.tool)),h("small",{class:"thread-waits"},wordOf(thread)));
-        return h("article",{class:"thread-ask"},from,ask ? askCard(ask,{terminal:() => { inTerminal(thread.session); },decide:(allow,answers) => change("물음에 답하기","talkAnswer",{project:thread.project ?? of,session:thread.session,id:ask.id,allow,...(answers ? {answers} : {})})})
-            : h("div",{class:"thread-words"},h("p",{},lineOf(thread)),button("답하기",() => { show(thread); })));
+        let currentThread = thread;
+        const of = project!.id, [ask] = thread.asks ?? [];
+        const titleEl = h("span",{class:"clip"},thread.title || toolName(thread.tool)), stateEl = h("small",{class:"thread-waits"},wordOf(thread));
+        const from = bare({class:"thread-from",data:{thread:thread.id},onclick:() => show(currentThread)},toolIcon(thread.tool),titleEl,stateEl);
+        const wordsEl = ask ? undefined : h("p",{},lineOf(thread));
+        const element = h("article",{class:"thread-ask"},from,ask ? askCard(ask,{terminal:() => { inTerminal(currentThread.session); },decide:(allow,answers) => change("물음에 답하기","talkAnswer",{project:currentThread.project ?? of,session:currentThread.session,id:ask.id,allow,...(answers ? {answers} : {})})})
+            : h("div",{class:"thread-words"},wordsEl!,button("답하기",() => { show(currentThread); })));
+        return {
+            bodyKey:bodyKeyOf(thread),
+            askId:ask?.id,
+            element,
+            update(next: ShownThread) {
+                currentThread = next;
+                setText(titleEl,next.title || toolName(next.tool));
+                setText(stateEl,wordOf(next));
+                if (wordsEl) setText(wordsEl,lineOf(next));
+            },
+        };
     }
     /** The single tool shown in the picker and sent with the next message: explicit user pick, main conversation's tool (even if empty), or usual available tool. */
     function toolOf(of: string, known: Read | undefined): Tool {
