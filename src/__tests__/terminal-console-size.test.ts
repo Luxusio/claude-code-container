@@ -35,6 +35,13 @@ it("wraps the line with the cursor too, and scrolls only when the cursor would l
     resizeLikeConsole(term,20,3);
     expect(look(term)).toEqual({rows:["row 8","row 9","C:\\a folder> dir"],cursor:[16,2],follows:true});
 });
+it("puts the cursor into the next row when the line just fills its rows", async () => {
+    const term = await terminal(lines(9) + "C:\\a fold>");
+    resizeLikeConsole(term,10,6);
+    expect(look(term)).toEqual({rows:["row 6","row 7","row 8","row 9","C:\\a fold>",""],cursor:[0,5],follows:true});
+    resizeLikeConsole(term,20,6);
+    expect(look(term)).toEqual({rows:["row 6","row 7","row 8","row 9","C:\\a fold>",""],cursor:[10,4],follows:true});
+});
 it("a line that began above the screen is not joined again, because the console has forgotten its beginning", async () => {
     const term = await terminal("b".repeat(30) + "\r\n" + lines(4) + "> ");
     expect(look(term).rows[0]).toBe("b".repeat(10));
