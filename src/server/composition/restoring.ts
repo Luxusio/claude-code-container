@@ -27,6 +27,8 @@ interface Ports {
     booted?(): Promise<number>;
     /** Until the next look whether a full disk has room again. */
     roomMs?: number;
+    /** Whether the disk takes a file. What the agents or the terminals say when they fail for a full disk does not always name it. */
+    hasRoom?(): boolean;
 }
 const reported = ["claude","codex"];
 /** A terminal of the user on this computer whose place is known, or whose CLI told its conversation. Work that an agent gave away
@@ -82,10 +84,11 @@ export function lossesWhileRunning({sessions,restored,report,now = Date.now}: Pi
 
 /** Opens again what ran when the computer, or the process that holds the terminals, stopped: a CLI with its conversation, a shell in its
  *  folder. Called once when a server starts, so a process that dies later repeats nothing. */
-export async function restoreSessions({projects,sessions,restored,names,enabled,closing,report,finished,goesOn,now = Date.now,booted = bootedAt,roomMs = 5000}: Ports) {
+export async function restoreSessions({projects,sessions,restored,names,enabled,closing,report,finished,goesOn,now = Date.now,booted = bootedAt,roomMs = 5000,hasRoom = () => true}: Ports) {
     const started = await booted(), unread = new Set<string>(), over = (first = false) => finished?.({booted:started,unread,first});
     /** Those whose attempt had no room on the disk. */
     const owed = new Set<string>();
+    let isShort = false;
     async function lostOf(project: string) {
         const own = (await sessions.list(project)).sessions, listed = new Set(own.map(s => s.id)), known = restored.settled(started);
         restored.prune(project,listed,now());
@@ -129,7 +132,7 @@ export async function restoreSessions({projects,sessions,restored,names,enabled,
             } catch (error) {
                 // This server ends, which can fail any step. The start has the ID of the session, so the next server finds it if it took place after all.
                 if (closing() || error instanceof TerminalError && error.code === "closing") { restored.untried(s.id); return false; }
-                if (isFull(error)) { owed.add(s.id); throw error; }
+                if (isShort = isFull(error) || !hasRoom()) { owed.add(s.id); throw error; }
                 // The page says so of the project, and the conversation goes on once the folder is connected.
                 if (!(error instanceof ProjectError && (error.code === "folder-missing" || error.code === "folder-replaced"))) report(error);
                 // Its drive may come back, and then the next server opens it.
@@ -146,10 +149,13 @@ export async function restoreSessions({projects,sessions,restored,names,enabled,
         break;
     } catch (error) {
         if (!isTold) report(error);
-        if (!isFull(error)) { unread.add(project); break; }
+        if (!isShort && !isFull(error)) { unread.add(project); break; }
         isTold = true;
-        await pause(roomMs,undefined,{ref:false});
-        if (closing()) return;
+        isShort = false;
+        do {
+            await pause(roomMs,undefined,{ref:false});
+            if (closing()) return;
+        } while (!hasRoom());
     }
     over();
 }

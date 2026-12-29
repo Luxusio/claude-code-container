@@ -222,6 +222,17 @@ describe("opening again what ended with the computer",() => {
         expect(start.mock.calls.map(([r]) => r.requestId)).toEqual([first,first,second]);
         expect(report).toHaveBeenCalledOnce();
     });
+    it("waits for room as well if the failure does not name the disk",async () => {
+        const all = [lost()], restored = restoredSessions(), id = all[0].id;
+        await restoring([],() => ({})).run();
+        const start = vi.fn(async () => { if (start.mock.calls.length === 1) throw new TerminalError("owner-not-started","x"); return {id:randomUUID()}; });
+        const remove = async () => { all.pop(); return {}; }, answers = [false,false,true];
+        await restoreSessions({projects:() => [project],sessions:{list:async () => ({sessions:all}),start,remove} as never,enabled:() => true,closing:() => false,report:vi.fn(),
+            booted:async () => 0,roomMs:1,restored,hasRoom:() => answers.shift() ?? true});
+        expect(start).toHaveBeenCalledTimes(2);
+        expect(start).toHaveBeenLastCalledWith(expect.objectContaining({requestId:id}));
+        expect(answers).toEqual([]);
+    });
     it("counts as here before although it found nothing at its first start",async () => {
         await restoring([],() => ({})).run();
         expect(restoredSessions().fresh()).toBe(false);
