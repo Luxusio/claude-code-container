@@ -457,6 +457,34 @@ it("leads from the old ID of a session to the one under which it was opened agai
     } finally { vi.unstubAllGlobals(); }
 });
 
+it("keeps a project and a session that were just made when an answer comes that is older than them", async () => {
+    vi.stubGlobal("window",{addEventListener() {},setTimeout() {}});
+    vi.stubGlobal("location",{hash:""});
+    try {
+        const waiting: {action: string; done(value: unknown): void}[] = [];
+        const store = createStore({request:(action: string) => new Promise(done => waiting.push({action,done})),online:() => true} as never,{on() {}} as never,() => {});
+        const answer = async (value: unknown) => { waiting.shift()!.done(value); await new Promise(done => setTimeout(done)); };
+        const project = (id: string) => ({id,name:id,archived:false,checkouts:[]}), names = () => store.projects().map(p => p.id);
+        void store.load();
+        store.put(project("two"));
+        void store.load();
+        await answer({projects:[project("one")]});
+        expect(names()).toEqual(["one","two"]);
+        // What is asked for after that knows best.
+        await answer({projects:[project("one")]});
+        expect(names()).toEqual(["one"]);
+        waiting.length = 0;
+        const later = createStore({request:(action: string) => new Promise(done => waiting.push({action,done})),online:() => true} as never,{on() {}} as never,() => {});
+        void later.loadSessions("one");
+        later.add({id:"new",project:"one",refs:{runtime:"claude"}} as never);
+        void later.loadSessions("one");
+        await answer({sessions:[{id:"old",project:"one",refs:{}}]});
+        expect(later.sessions("one").map(one => one.id)).toEqual(["old","new"]);
+        await answer({sessions:[{id:"old",project:"one",refs:{}}]});
+        expect(later.sessions("one").map(one => one.id)).toEqual(["old"]);
+    } finally { vi.unstubAllGlobals(); }
+});
+
 it("explains what Codex asks before its conversation, however narrow the terminal is, and nothing else", () => {
     const trust = "  Trust this\n  folder? Codex can read, edit, and run files here\n› 1. Trust and\n     continue\n  2. Back to Agent Command Center", hooks = "  Hooks need review\n  1 hook is new or changed.\n› 1. Review hooks\n  3. Continue without trusting (hooks won't run)";
     expect([trust,hooks,"Ask Codex to do anything","Trust this folder?"].map(screen => openingQuestion("codex",screen)?.name)).toEqual(["trust","hooks",undefined,undefined]);

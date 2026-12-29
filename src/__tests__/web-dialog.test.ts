@@ -47,12 +47,17 @@ it("cannot be closed while the change is being sent", async () => {
     expect(await result).toBe(true);
 });
 
-it("gives the focus to the safe answer of a question that comes while the user types elsewhere", () => {
+it("begins at the safe answer of a question that destroys something, and at the title of one that comes while the user types", () => {
     const focused = (question: object) => {
         void confirm({title:"?",action:"열기",...question});
         return inPage(document.body).querySelectorAll("dialog").at(-1)!.all.filter(e => (e as unknown as {autofocus?: boolean}).autofocus).map(e => e.textContent);
     };
-    expect([focused({}),focused({sudden:true}),focused({danger:true})]).toEqual([["열기"],["취소"],["취소"]]);
+    expect([focused({}),focused({danger:true})]).toEqual([["열기"],["취소"]]);
+    const focus = vi.spyOn(StandInElement.prototype,"focus");
+    focused({danger:true});
+    expect(focus).not.toHaveBeenCalled();
+    focused({sudden:true});
+    expect((focus.mock.contexts as StandInElement[]).map(e => e.tag)).toEqual(["h2"]);
 });
 
 it("keeps what was typed when an action leads elsewhere, and not after 취소", async () => {

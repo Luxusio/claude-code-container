@@ -1,4 +1,5 @@
 import { iconButton } from "../atoms/button";
+import { focusKeeper } from "../atoms/rest";
 import { h } from "../element";
 import { leave } from "../leave";
 import "./toast.css";
@@ -11,8 +12,8 @@ export interface ToastOptions {
 }
 const shownFor = 6000;
 let region: HTMLElement | undefined;
-/** What had the focus before the user went into the messages. */
-let before: EventTarget | null = null;
+/** Gives the focus to what had it before the user went into the messages. */
+let back: (() => void) | undefined;
 const open = new Map<string,() => void>();
 
 /** While a dialog is open, everything outside of it is dead. So the messages live in the last one, and move on when it closes. */
@@ -53,7 +54,10 @@ export function toast(content: string | Node, {stay = false,key}: ToastOptions =
         region = h("div",{class:"ui-toasts",popover:"manual",attrs:{role:"region","aria-label":"메시지"}});
         // Not for the dialog around it, which may run something with Enter.
         region.addEventListener("keydown",event => event.stopPropagation());
-        region.addEventListener("focusin",event => { if (event.relatedTarget && !region!.contains(event.relatedTarget as Node)) before = event.relatedTarget; });
+        const outside = (other: EventTarget | null) => !region!.contains(other as Node | null);
+        region.addEventListener("focusin",({relatedTarget}) => { if (relatedTarget && outside(relatedTarget)) back = focusKeeper(relatedTarget as Element,true); });
+        // Not when the whole window loses the focus: then it comes back to the same place.
+        region.addEventListener("focusout",({relatedTarget,target}) => { if (outside(relatedTarget) && document.activeElement !== target) back = undefined; });
         // The field comes, goes and grows while a message stays.
         for (const event of ["focusin","input","click"]) document.addEventListener(event,soon,{passive:true});
         addEventListener("resize",keepClear);
@@ -67,7 +71,7 @@ export function toast(content: string | Node, {stay = false,key}: ToastOptions =
         clearTimeout(timer);
         if (key !== undefined && open.get(key) === close) open.delete(key);
         // Whoever closed it with the focus in it, also with the mouse while writing, goes on where they were.
-        if (item.contains(document.activeElement) && before instanceof HTMLElement) before.focus({preventScroll:true});
+        if (item.contains(document.activeElement)) back?.();
         item.classList.add("leaving");
         leave(item,() => {
             item.remove();

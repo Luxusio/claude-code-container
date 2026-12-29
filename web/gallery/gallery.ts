@@ -1,3 +1,4 @@
+import { keepFocus } from "../app/dom";
 import { startTheme } from "../app/theme";
 import "../ui/tokens/tokens.css";
 import "../ui/tokens/work-tokens.css";
@@ -23,7 +24,7 @@ import "../dashboard/icons";
 import "../git/icons";
 import "../graph/icons";
 import "../home/icons";
-import { badge, bare, button, checkbox, choice, clock, code, confirm, details, dialog, dot, effects, empty, field, fileField, form, h, icon, iconButton, input, loading, working, menu, meter, notice, row, section,
+import { badge, bare, button, checkbox, choice, clock, code, confirm, details, dialog, dot, effects, empty, field, fileField, form, h, icon, iconButton, input, lateDrawing, loading, working, menu, meter, notice, row, section,
     select, setButton, setTip, suggest, table, tabs, textarea, time, toast, toggle,
     type Child, type NoticeContent, type Tone } from "../ui";
 
@@ -87,13 +88,27 @@ const opener = iconButton("more","프로젝트 메뉴");
 const askName = () => form({title:"브랜치 만들기",about:"",action:"만들기",body:[nameField.root],
     failed:error => notice({kind:"outside",title:"Git이 작업을 끝내지 못했습니다",text:String((error as {text: string}).text)}),
     opened:main => { name.oninput = () => { nameField.error(""); main({blocked:name.value ? "" : "브랜치 이름을 입력하세요."}); }; },
-    async submit() { await wait(700); if (/\s/.test(name.value)) nameField.error("공백은 쓸 수 없습니다."); throw Object.assign(new Error("example"),
+    async submit() { await wait(2500); if (/\s/.test(name.value)) nameField.error("공백은 쓸 수 없습니다."); throw Object.assign(new Error("example"),
         {text:"예시: 저장소가 잠겨 있습니다."}); }});
 const words = input({label:"비교할 값",placeholder:"눌러서 고르거나 직접 쓰기"});
 suggest(words,() => [{value:"{{event.title}}",label:"이슈 제목"},{value:"{{event.author}}",label:"작성자"},{value:"{{steps.a.answer}}",label:"답변"}]);
 const file = fileField({accept:".json"});
 const unbroken = "feature/" + "a_very_long_branch_name_".repeat(8) + "끝", longOpener = iconButton("more","긴 이름의 메뉴");
+/** Each press takes one away, like a list that is read anew after a change. */
+let left = ["하나","둘","셋"];
+const search = input({type:"search",label:"목록 검색"}), shrinking = h("div",{class:"gallery-line",attrs:{role:"list"}});
+const shrink = () => keepFocus(shrinking,search,() => { shrinking.replaceChildren(...left.map(name => button(name + " 삭제",() => { left = left.filter(n => n !== name); shrink(); },{data:{key:name}}))); });
+shrink();
+/** Answers come in the middle of a press. */
+let presses = 0;
+const answering = h("div",{class:"gallery-line"}), answers = lateDrawing(answering,() => {
+    answering.replaceChildren(button("눌림 " + presses,() => { presses++; answers.now(); },{data:{key:"press"}}));
+});
+answers.now();
+setInterval(() => answers.late(),100);
 const molecules = [
+    part("lateDrawing",answering),
+    part("keepFocus",search,shrinking),
     part("without a space",h("div",{class:"gallery-tight"},checkbox(unbroken),toggle(unbroken),field(unbroken,input({value:unbroken}),{hint:unbroken,error:unbroken}).root,
         section(unbroken,[],{actions:[button("추가")]}),empty(unbroken,{title:unbroken}),choice("이름",[{value:"a",label:unbroken},{value:"b",label:"짧은 이름"}],{name:"gallery-long"}).root,
         line(select([{value:"a",label:unbroken},{value:"b",label:"main"}],{label:"긴 브랜치",value:"a"}),longOpener))),
@@ -124,6 +139,8 @@ const molecules = [
         }); }),
         input({label:"보낼 말",placeholder:"Enter를 누르면 묻습니다"}),
         button("칸 없는 양식",() => { void form({title:"칸 없는 양식",about:"",action:"만들기",body:[button("다른 곳에서 하기")],failed:() => undefined}); }),
+        button("이어지는 양식",() => { void form({title:"첫 양식",about:"",action:"계속",body:[field("이름",input({value:"app"})).root],failed:() => undefined})
+            .then(next => next && form({title:"둘째 양식",about:"",action:"만들기",body:[h("p",{},"이렇게 만듭니다.")],failed:() => undefined})); }),
         button("넓은 대화상자",() => { void dialog("변경 내용",close => [table(["항목","현재","변경"],[["도구","claude","codex"]],"변경"),
             h("div",{class:"ui-actions end"},button("닫기",() => close()))],{wide:true}); }))),
     part("menu",line(opener)),
@@ -140,7 +157,8 @@ const molecules = [
     part("effects",wide(effects([{text:"컨테이너를 새로 만듭니다.",tone:"wait"},{text:"세션 2개가 종료됩니다.",tone:"bad"},{text:"파일은 그대로 남습니다.",tone:"good"}]))),
     part("empty",empty("아직 세션이 없습니다.",{title:"세션",action:{label:"세션 시작",run() { /* example */ }}}),empty("조건에 맞는 항목이 없습니다.")),
     part("loading",...(["rows","tree","folders","text","form","choices","talk","fill"] as const).map(shape => wide(loading(undefined,shape))),working("AI가 만드는 중")),
-    part("section",section("실행 환경",[row({title:"app",detail:"준비됨",tone:"good",state:"준비됨"})],{hint:"프로젝트마다 하나씩 있습니다.",actions:[button("추가")]})),
+    part("section",section("실행 환경",[row({title:"app",detail:"준비됨",tone:"good",state:"준비됨"})],{hint:"프로젝트마다 하나씩 있습니다.",actions:[button("추가")]}),
+        h("div",{class:"gallery-tight"},section("보관한 대화와 프로젝트",[],{actions:[button("모두 다시 읽기"),button("정리")]}))),
     part("details",details("자세히",[h("p",{},"필요한 사람만 보는 내용")])),
     part("table",table(["이름","상태","마지막 사용"],[["app",badge("실행 중","good"),time(Date.UTC(2026,11,22,3,4))],[long,badge("종료됨"),"없음"]],"컨테이너")),
 ];

@@ -60,6 +60,8 @@ export function menu(opener: HTMLButtonElement, items: () => MenuItem[], {choice
         (entries().find(e => (e.getAttribute("aria-checked") ?? e.getAttribute("aria-selected")) === "true") ?? entries()[0])?.focus();
     });
     list.addEventListener("keydown",event => {
+        // The key that opened it is still held down, and chooses nothing.
+        if (event.repeat && event.key === "Enter") event.preventDefault();
         const all = entries(), at = all.indexOf(document.activeElement as HTMLButtonElement);
         const next = ({ArrowDown:at + 1,ArrowUp:at - 1 + all.length,Home:0,End:all.length - 1} as Record<string,number>)[event.key];
         if (event.key === "Tab") list.hidePopover();

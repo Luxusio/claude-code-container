@@ -6,8 +6,7 @@ const working = (box: Element) => {
 /** Whether a press began in the box and goes on. What is drawn anew meanwhile never gets the click. `ended`: called after the click of a press has come. */
 export function pressing(box: HTMLElement, ended: () => void) {
     let pressed = false, over = new AbortController();
-    box.addEventListener("pointerdown",event => {
-        if (event.button > 0) return;
+    function begin() {
         over.abort();
         over = new AbortController();
         pressed = true;
@@ -16,6 +15,19 @@ export function pressing(box: HTMLElement, ended: () => void) {
             pressed = false;
             setTimeout(ended);
         };
+        // A menu or another window can take the end of a press away.
+        for (const taken of ["pointercancel","contextmenu","blur"]) window.addEventListener(taken,end,{signal});
+        return {signal,end};
+    }
+    // The space bar presses a button when it goes up, and Enter at once.
+    box.addEventListener("keydown",event => {
+        if (event.key !== " " || event.repeat || !(event.target as Element).matches("button,summary,[type=checkbox],[type=radio]")) return;
+        const {signal,end} = begin();
+        window.addEventListener("keyup",end,{signal,capture:true});
+    });
+    box.addEventListener("pointerdown",event => {
+        if (event.button > 0) return;
+        const {signal,end} = begin();
         window.addEventListener("pointerup",({pointerType}) => {
             if (pointerType !== "touch") { end(); return; }
             // The click of a finger comes later, if it comes at all.
@@ -23,8 +35,6 @@ export function pressing(box: HTMLElement, ended: () => void) {
             const none = setTimeout(end,500);
             signal.addEventListener("abort",() => { clearTimeout(none); });
         },{signal});
-        // A menu or another window can take the end of a press away.
-        for (const taken of ["pointercancel","contextmenu","blur"]) window.addEventListener(taken,end,{signal});
     });
     return () => pressed;
 }
