@@ -41,7 +41,8 @@ export class Points {
         if (!recorded || told) return;
         this.git.showTab("graph");
         history.show("points");
-        message.say("Git 상태를 기록했습니다.");
+        message.done("recorded");
+        message.say("Git 상태를 기록했습니다.",{about:"recorded"});
     }
     reset() {
         this.points = undefined;
@@ -74,6 +75,8 @@ export class Points {
         const remove = async () => {
             try { await this.git.app.change({about,of:{project},done:() => "삭제했습니다.",run:send => send("gitPointRemove",{project,id:point.id})}); }
             catch (error) { this.git.failed(error); }
+            // It may have been about this one.
+            this.git.message.done("recorded");
             await this.load();
         };
         return h("div",{class:"git-card"},h("div",{class:"git-line"},h("strong",{},when(point.at / 1000)),h("span",{},point.note),h("span",{class:"git-space"}),

@@ -975,9 +975,9 @@ export const parts = {
         await t.on("gitCommitDetail",{answer:"=>({sha:asked.commit,subject:'합침',author:'나',email:'n@x',at:1,committer:'나',committedAt:1,body:'',parents:" + JSON.stringify(parents) + ",files:[{path:asked.parent ? 'zweite' : 'erste',code:'M'}],truncated:false})"});
         await t.page.getByRole("searchbox",{name:"커밋 찾기"}).fill("합침");
         await t.page.keyboard.press("Enter");
-        const parent = t.page.getByLabel("비교할 부모");
-        await parent.focus();
-        await parent.selectOption(parents[1]);
+        const parent = t.page.locator(".git-detail [data-key=parent]");
+        await parent.press("Enter");
+        await t.page.getByRole("option",{name:/^부모 2/}).press("Enter");
         await t.page.getByText("zweite").waitFor();
         assert.ok(await parent.evaluate(e => e === document.activeElement));
     },
