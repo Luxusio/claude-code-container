@@ -76,8 +76,10 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
             const isNew = !sessions.has(session), one = of(session);
             one.heard = now();
             one.busy = busy;
+            const isOver = !busy && one.said.some(s => s.reach === "entered");
             if (!busy) { one.stop = false; one.said = one.said.filter(s => s.reach !== "entered"); for (const s of one.said) if (s.reach === "handed") s.reach = "unsure"; }
-            if (isNew) keep();
+            // Otherwise the next server would take what was answered for something that perhaps never arrived.
+            if (isNew) keep(); else if (isOver) keepSoon();
             if (one.stop) { one.stop = false; return {op:"stop" as const}; }
             const next = busy ? undefined : one.said.find(s => s.reach === "waiting");
             if (!next) return undefined;
