@@ -36,6 +36,11 @@ function turned(rule: Rule, on: boolean, at: number) {
     if (rule.enabled !== on) Object.assign(rule,{enabled:on,since:at,on:at});
     if (on) delete rule.stopped;
 }
+/** For a rule of an earlier CCC that says it was on before it had a version, which no rule is. */
+export function notBeforeFirst(rule: Rule): Rule {
+    const first = rule.versions?.[0]?.at;
+    return rule.enabled && rule.on !== undefined && first !== undefined && rule.on < first ? {...rule,since:Math.max(rule.since,first),on:first} : rule;
+}
 /** The only place that changes the state of a rule. Whether an event is allowed is asked before. Leaves `before` as it is. */
 export function nextRule(before: Rule, event: RuleEvent, at: number): Rule {
     const rule = structuredClone(before);
