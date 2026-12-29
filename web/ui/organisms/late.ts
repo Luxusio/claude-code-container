@@ -1,7 +1,11 @@
+import { isControl, restFocus } from "../atoms/rest";
+
 /** Something is being typed or chosen in the box, or the focus stands on what nobody would find again after a drawing. */
 const working = (box: Element) => {
     const at = document.activeElement;
-    return at instanceof HTMLElement && box.contains(at) && (at.dataset.key === undefined || at.matches("input,textarea") || at.ariaExpanded === "true");
+    if (!(at instanceof HTMLElement) || !box.contains(at)) return false;
+    if (at.matches("input:not([type=checkbox],[type=radio],[type=file]),textarea") || at.isContentEditable || at.ariaExpanded === "true") return true;
+    return at !== box && (isControl(at) || at.tabIndex >= 0) && at.dataset.key === undefined;
 };
 /** Whether a press began in the box and goes on. What is drawn anew meanwhile never gets the click. `ended`: called after the click of a press has come. */
 export function pressing(box: HTMLElement, ended: () => void) {
@@ -21,9 +25,10 @@ export function pressing(box: HTMLElement, ended: () => void) {
     }
     // The space bar presses a button when it goes up, and Enter at once.
     box.addEventListener("keydown",event => {
-        if (event.key !== " " || event.repeat || !(event.target as Element).matches("button,summary,[type=checkbox],[type=radio]")) return;
+        if (event.key !== " " || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || !(event.target as Element).matches("button,summary,[type=checkbox],[type=radio],[role=button],[role=option]")) return;
         const {signal,end} = begin();
-        window.addEventListener("keyup",end,{signal,capture:true});
+        window.addEventListener("keyup",e => { if (e.key === " ") end(); },{signal,capture:true});
+        box.addEventListener("focusout",end,{signal});
     });
     box.addEventListener("pointerdown",event => {
         if (event.button > 0) return;
@@ -49,9 +54,11 @@ export function lateDrawing(box: HTMLElement, draw: () => void) {
     }
     function late() {
         if (!due || pressed() || working(box)) return;
-        const key = box.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
+        const wasInside = box.contains(document.activeElement);
+        const key = wasInside ? (document.activeElement as HTMLElement).dataset.key : undefined;
         now();
         if (key !== undefined) box.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus({preventScroll:true});
+        if (wasInside && document.activeElement === document.body) restFocus(box);
     }
     const pressed = pressing(box,late);
     // The next field has the focus right after this.

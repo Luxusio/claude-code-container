@@ -565,4 +565,32 @@ export const parts = {
         await t.answer((await t.open("dashboardCatalog")).number,catalog([]));
         await t.page.getByRole("button",{name:"완료",exact:true}).waitFor();
     },
+    async "focusing a switch does not stall late updates, and releasing Shift keeps a Space press alive"(t) {
+        const scheduled = name => ({...rule,name});
+        const task = title => ({id:"a",title,project:"p",changed:1,steps:[],shown:{state:"todo"}});
+        await begin(t);
+        const sw = t.page.locator('[data-part="plan"]').getByRole("switch").first();
+        await sw.waitFor();
+        await sw.focus();
+        await t.on("automationList",{answer:{rules:[scheduled("바뀐 자동화")]}});
+        await t.tell("automation.rules",{});
+        await t.page.getByText("바뀐 자동화").waitFor({timeout:1500});
+        assert.equal(await t.page.evaluate(() => document.activeElement?.getAttribute("role")),"switch");
+        await t.on("taskList",{answer:{tasks:[task("하나")]}});
+        await t.tell("task.changed",{});
+        const rowBtn = t.page.getByRole("button",{name:"하나",exact:true});
+        await rowBtn.focus();
+        await t.page.keyboard.down("Space");
+        await t.page.keyboard.down("Shift");
+        await t.page.keyboard.up("Shift");
+        await t.on("taskList",{answer:{tasks:[task("바뀐 이름")]}});
+        await t.tell("task.changed",{});
+        await t.settle();
+        await t.page.waitForTimeout(300);
+        assert.equal(await t.page.getByText("바뀐 이름").count(),0,"still held while Space is down after Shift keyup");
+        await t.page.keyboard.up("Space");
+        await t.settle();
+        assert.deepEqual((await t.opened()).at(-1),["tasks",{task:"a"}]);
+        await t.page.getByText("바뀐 이름").waitFor();
+    },
 };
