@@ -42,7 +42,8 @@ export function openBox(box: HTMLDialogElement, closed: (left: boolean) => void)
         const {left,right,top,bottom} = box.getBoundingClientRect();
         return event.target === box && (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom);
     };
-    box.addEventListener("pointerdown",event => { began = beside(event); });
+    // A press beside an open list only closes the list.
+    box.addEventListener("pointerdown",event => { began = beside(event) && !box.querySelector(".ui-menu:popover-open"); });
     box.addEventListener("mousedown",event => { if (event.detail === 1) keepDoubleClick(box); });
     box.addEventListener("click",event => {
         // The second half of a double click that opened the dialog is not meant for it.

@@ -115,6 +115,13 @@ try {
     assert.deepEqual(await page.evaluate(() => window.behind),[],"nothing behind a closed dialog gets the rest of a double click");
     await opener.click(); await dialog.waitFor(); await page.keyboard.press("Escape"); await closed();
     assert.deepEqual(await page.evaluate(() => window.behind),["mousedown","click"],"the next press counts");
+    await part("dialog").getByRole("button",{name:"목록이 있는 대화상자"}).click(); await dialog.waitFor(); await settle();
+    for (const role of ["button","combobox"]) {
+        await dialog.getByRole(role).first().click(); await page.locator(".ui-menu:popover-open").waitFor();
+        await page.mouse.click(...await beside()); await page.locator(".ui-menu:popover-open").waitFor({state:"hidden"});
+        assert.equal(await page.locator("dialog[open]").count(),1,"a click beside an open list closes the list, not the dialog");
+    }
+    await page.mouse.click(...await beside()); await closed();
     pass("a click beside a dialog closes it, and nothing typed is lost");
 
     // Long names, paths and commands stay inside, whatever the width of the window.
@@ -314,6 +321,12 @@ try {
     assert.ok(await inSight(".ui-toast:last-child",".ui-toasts"),"the newest message is in sight");
     await page.setViewportSize({width:1440,height:900});
     while (await toasts.count()) await toasts.first().getByRole("button",{name:"메시지 닫기"}).click();
+    // The pointer that only passes over it does not end the time of whoever is in it with the keyboard.
+    await part("toast").getByRole("button",{name:"알림",exact:true}).click(); await settle();
+    await toasts.getByRole("button",{name:"메시지 닫기"}).focus(); await toasts.hover(); await page.mouse.move(5,5);
+    await page.waitForTimeout(6500);
+    assert.equal(await toasts.count(),1,"a message stays while the focus is in it");
+    await page.keyboard.press("Enter"); await toasts.waitFor({state:"detached"});
     pass("closing a message gives the focus back, and the newest one is in sight");
 
     // Text at least 12 px, targets at least 28 px.

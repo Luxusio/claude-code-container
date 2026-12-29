@@ -117,6 +117,11 @@ const molecules = [
             effects:effects([{text:"실행 중인 명령이 중단됩니다.",tone:"bad"},{text:"작업 사본의 파일은 그대로 남습니다.",tone:"good"}])}); }),
         button("긴 양식",() => { void form({title:"긴 양식",about:"",action:"저장",body:Array.from({length:16},(_,i) => field("칸 " + (i + 1),input({value:"값"})).root),
             failed:() => notice(failures[2]),submit() { throw new Error("example"); }}); }),
+        button("목록이 있는 대화상자",() => { void dialog("목록이 있는 대화상자",() => {
+            const inside = iconButton("more","안의 메뉴"), box = h("div",{},inside,select([{value:"a",label:"하나"},{value:"b",label:"둘"}],{label:"고르기"}));
+            menu(inside,() => [{label:"이름 바꾸기",run() { /* example */ }}]);
+            return [box];
+        }); }),
         button("칸 없는 양식",() => { void form({title:"칸 없는 양식",about:"",action:"만들기",body:[button("다른 곳에서 하기")],failed:() => undefined}); }),
         button("넓은 대화상자",() => { void dialog("변경 내용",close => [table(["항목","현재","변경"],[["도구","claude","codex"]],"변경"),
             h("div",{class:"ui-actions end"},button("닫기",() => close()))],{wide:true}); }))),
