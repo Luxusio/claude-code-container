@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createLiveViews } from "../live/application/views.js";
+import { liveFeature } from "../live/presentation/feature.js";
 import { screensOf, type LiveScreen, type NoScreens } from "../live/domain/live.js";
 import type { LiveSignals } from "../live/ports/live.js";
 
@@ -27,8 +28,16 @@ describe("the screens that people look at", () => {
     it("says why there is nothing to look at", async () => {
         listed = "older";
         expect(await views().list("p","s1")).toEqual({screens:[],reason:"older"});
-        const local = createLiveViews<object>({place:async () => undefined} as never);
+        const local = createLiveViews<object>({place:async () => "local"} as never);
         expect(await local.list("p","s1")).toEqual({screens:[],reason:"local"});
+    });
+    it("says that a session has ended, and refuses only one that does not exist", async () => {
+        const refs = {environment:"docker",profile:"default"}, list = vi.fn();
+        const {actions} = liveFeature({list,connect:vi.fn()},vi.fn())({sessions:{list:async () => ({sessions:[{id:"s1",source:"ccc",state:"ended",refs}]})}} as never);
+        const ask = (session: string) => (actions!.liveList.run as (params: object) => Promise<unknown>)({project:"p",session});
+        expect(await ask("s1")).toEqual({screens:[],reason:"ended"});
+        await expect(ask("s2")).rejects.toMatchObject({code:"not-found"});
+        expect(list).not.toHaveBeenCalled();
     });
     it("does not open a screen of another session", async () => {
         listed = [screen("a",{session:"s2"})];

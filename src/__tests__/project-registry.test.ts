@@ -147,7 +147,7 @@ it("connects several folders to one project, each to one project only", () => {
     // The other folder belongs to the same project, so nobody is sent to another one.
     expect(() => projects.relink(a.id,checkouts[0].id,join(home,"lib"))).toThrow(expect.objectContaining({code:"folder-connected"}));
     expect(() => projects.resolve(b.id,checkouts[1].id)).toThrow(expect.objectContaining({code:"unknown-checkout"}));
-    expect(() => projects.disconnect(b.id,b.checkouts[0].id)).toThrow(expect.objectContaining({code:"in-use"}));
+    expect(() => projects.disconnect(b.id,b.checkouts[0].id)).toThrow(expect.objectContaining({code:"last-folder"}));
     for (const path of ["relative","/nonexistent-folder-of-ccc"]) expect(() => projects.connect(a.id,path)).toThrow();
     writeFileSync(join(home,"file"),"");
     expect(() => projects.connect(a.id,join(home,"file"))).toThrow(expect.objectContaining({code:"folder-invalid"}));

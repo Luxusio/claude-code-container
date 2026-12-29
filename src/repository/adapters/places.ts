@@ -6,7 +6,7 @@ import { isHeldOpen, renamePatiently } from "../../server/adapters/patient-renam
 import { drives } from "../../project/adapters/drives.js";
 import { nativeFolders, realPath } from "../../project/adapters/folders.js";
 import { enclosingGitWorkingTree, getWorkspacePath, validateBranchName } from "../../worktree.js";
-import { RepositoryError } from "../domain/index.js";
+import { RepositoryError, tooLong } from "../domain/index.js";
 import type { Places } from "../ports/index.js";
 
 /** Survives the deletion of run/ and holds only what CCC cloned. */
@@ -44,12 +44,18 @@ export const nativePlaces: Places = {
         const path = getWorkspacePath(beside ? source : join(resolved(originalsDirectory()),"worktrees-" + digest(common).slice(0,12),basename(source ?? common).replace(/\.git$/,"")),branch);
         return join(dirname(path),composed(basename(path)));
     },
+    isTooLong(path) {
+        try { lstatSync(path); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === "ENAMETOOLONG"; }
+    },
     branchName(name) {
         try {
             if (name === "HEAD" || name.split("/").some(p => p.startsWith(".") || p.endsWith(".lock"))) throw new Error();
             // Git on macOS stores names in composed form. The plan must hold the name that Git will answer with.
             return validateBranchName(name.normalize("NFC"));
-        } catch { throw new RepositoryError("branch-invalid","This branch name is not valid in Git. Use letters, numbers, / and -."); }
+        } catch {
+            if (Buffer.byteLength(name) > 255) throw tooLong();
+            throw new RepositoryError("branch-invalid","This branch name is not valid in Git. Use letters, numbers, / and -.");
+        }
     },
     original:(key, name) => join(originalsDirectory(),digest(key).slice(0,12),name),
     async publish(directory, fill) {

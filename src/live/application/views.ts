@@ -42,13 +42,13 @@ export function createLiveViews<Place extends object>(ports: LivePorts<Place>) {
     }
     return {
         async list(project: string, session: string) {
-            const place = await ports.place(project,session), found: LiveScreen[] | NoScreens = place ? await ports.list(place) : "local";
+            const place = await ports.place(project,session), found: LiveScreen[] | NoScreens = typeof place === "string" ? place : await ports.list(place);
             return typeof found === "string" ? {screens:[],reason:found} : {screens:screensOf(found,session)};
         },
         /** Resolves when the first event is there. Whoever looked at the same screen before is told that it was taken over. */
         async open(project: string, session: string, screen: string) {
-            const place = await ports.place(project,session), listed = place && await ports.list(place);
-            if (!place || !listed || typeof listed === "string" || !screensOf(listed,session).some(s => s.id === screen)) throw ports.refuse("not-found","This screen does not exist any more.");
+            const place = await ports.place(project,session), listed = typeof place === "string" ? place : await ports.list(place);
+            if (typeof place === "string" || typeof listed === "string" || !screensOf(listed,session).some(s => s.id === screen)) throw ports.refuse("not-found","This screen does not exist any more.");
             const name = ports.name(place,screen), id = ports.id();
             for (const other of views.values()) if (other.name === name && !other.ended) close(other,"taken");
             const view: View = {name,link:{send() {},close() {}},items:[],last:0,letters:0,ended:false,wake:new Set()};

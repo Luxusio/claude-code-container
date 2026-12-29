@@ -1,4 +1,4 @@
-import { assign, chooseBase, isSame, leftText, objections, parseRemote, RepositoryError, targetBranch, type Base, type Copy, type GitLink, type LeftContainer, type Repository } from "../domain/index.js";
+import { assign, chooseBase, isSame, leftText, objections, parseRemote, RepositoryError, targetBranch, tooLong, type Base, type Copy, type GitLink, type LeftContainer, type Repository } from "../domain/index.js";
 import type { Git, Ports, ProjectView } from "../ports/index.js";
 import type { Agreed, BranchCheck, BranchEnd, LookOptions, Seen, WorkingCopies } from "./working-copies.js";
 
@@ -119,11 +119,13 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
                 const {head,branch:current} = await git.status(from.folder);
                 if (head) base = {ref:current ? "refs/heads/" + current : head,sha:head};
             }
-            if (!base) throw new RepositoryError("base-missing","This repository has no commit to start from. Commit something first.");
+            if (!base) throw new RepositoryError("repository-empty","This repository has no commit to start from. Commit something first.");
             start = base.sha;
         }
         if (local) await refuseUsedBranch(common,branch);
         const path = folders.place(common,branch);
+        // Git writes a new branch into a file with this name first.
+        if (places.isTooLong(path) || (!local && places.isTooLong(common + "/refs/heads/" + branch + ".lock"))) throw tooLong();
         if (places.exists(path)) throw new RepositoryError("folder-in-way","A folder is already at " + path + ". Move it or choose another branch name.",{path});
         return {id:clock.id(),request,project,repository:repository.id,path,branch,start,base,newBranch:!local,
             ...(!local && remote ? {upstream:"origin/" + branch} : {}),...(from.sharing ? {shared:true} : {}),state:"planned",at:clock.now()};
@@ -200,12 +202,17 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
     /** Copies that this server is working on right now. Between two steps nothing in Git shows that. */
     const making = new Set<string>();
     const stillMaking = () => new RepositoryError("unfinished","This working copy is still being prepared. Wait until that has ended.");
-    async function marked<T>(ids: string[], work: () => Promise<T>) {
-        for (const id of ids) making.add(id);
-        try { return await work(); } finally { for (const id of ids) making.delete(id); }
+    /** Every window shows that they are being made, so each of them hears of the end too, however it went. */
+    async function marked<T>(copies: Copy[], work: () => Promise<T>) {
+        for (const {id} of copies) making.add(id);
+        try { return await work(); }
+        finally {
+            for (const {id} of copies) making.delete(id);
+            for (const project of new Set(copies.map(c => c.project))) ports.changed(project);
+        }
     }
     /** All copies of one request, or none of them. */
-    const make = (work: Work[]) => marked(work.map(w => w.copy.id),() => makeAll(work));
+    const make = (work: Work[]) => marked(work.map(w => w.copy),() => makeAll(work));
     async function makeAll(work: Work[]) {
         const each = async (step: (item: Work) => Promise<void>) => (await Promise.allSettled(work.map(item => guarded(item.repository,() => step(item)))))
             .flatMap(r => r.status === "rejected" ? [r.reason as Error & {code?: string}] : []);
@@ -283,7 +290,6 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         for (const {copy} of plans) await forgetLost(copy);
         const saved = save(plans);
         await make(saved);
-        if (saved.length) ports.changed(project);
         return {checkouts:wanted.map((item): Prepared => {
             const same = shared.get(item.repository);
             if (same) return same;
@@ -371,7 +377,6 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             await forgetLost(copy);
             const [work] = save([{copy,repository}]);
             await make([work]);
-            ports.changed(project);
             return copyOf(work.copy.id)!.checkout!;
         });
     }
@@ -536,8 +541,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             const copy = ownCopy(project,id);
             if (making.has(id)) throw stillMaking();
             const repository = store.read().repositories.find(r => r.id === copy.repository)!;
-            await marked([id],() => guarded(repository,async () => { const work = {copy,repository,did:{maker:folders.maker(repository.common)}}; await build(work); await connect(work); }));
-            ports.changed(project);
+            await marked([copy],() => guarded(repository,async () => { const work = {copy,repository,did:{maker:folders.maker(repository.common)}}; await build(work); await connect(work); }));
             return {checkout:copyOf(id)!.checkout!};
         },
         /** The answer says what became of the branch. */

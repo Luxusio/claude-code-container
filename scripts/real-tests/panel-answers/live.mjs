@@ -67,6 +67,38 @@ export const parts = {
         for (const s of sent) if (s.type === "key") down[s.down ? "add" : "delete"](s.key);
         assert.equal(down.size,0);
     },
+    async "a question of the app is answered once, and with Enter where the answer is typed"(t) {
+        await begin(t);
+        await open(t);
+        const sent = async () => (await t.calls("liveInput")).flatMap(c => c.params.requests);
+        const ask = async (number,question) => t.answer((await t.open("liveRead")).number,{items:[{number,event:{type:"question",question}}]});
+        await t.on("liveInput",{answer:{}});
+        await ask(2,{kind:"confirm",message:"지울까요?",value:""});
+        await t.page.getByRole("button",{name:"확인"}).dblclick();
+        await t.settle();
+        assert.equal((await sent()).length,1);
+        await ask(3,{kind:"prompt",message:"이름은?",value:""});
+        const text = t.page.getByLabel("답");
+        await text.fill("가게");
+        await text.evaluate(e => e.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",isComposing:true,bubbles:true,cancelable:true})));
+        assert.equal((await sent()).length,1);
+        await text.press("Enter");
+        await t.settle();
+        assert.deepEqual((await sent()).slice(1),[{type:"answer",accept:true,text:"가게"}]);
+    },
+    async "a long name of what was picked in the app stays in a narrow panel"(t) {
+        await t.page.setViewportSize({width:380,height:500});
+        await begin(t);
+        await t.answer((await t.open("liveOpen")).number,{view:"v"});
+        await t.on("liveInput",{answer:{}});
+        await t.answer((await t.open("liveRead")).number,{items:[{number:1,event:{type:"ready",kind:"web",width:1280,height:800,resize:true,inspect:true}}]});
+        await t.page.getByRole("button",{name:"화면에서 고칠 곳 고르기"}).click();
+        await t.page.locator(".live-screen canvas").click({position:{x:20,y:20}});
+        await t.answer((await t.open("liveRead")).number,{items:[{number:2,event:{type:"spot",id:1,spot:{role:"button",name:"긴이름".repeat(60),address:"http://x"}}}]});
+        await t.page.getByText("긴이름긴이름").waitFor();
+        const right = await t.page.getByRole("button",{name:"보내기"}).evaluate(e => e.getBoundingClientRect().right);
+        assert.ok(right <= 380,String(right));
+    },
     async "after a question of the app is answered the keyboard goes to the app again"(t) {
         await begin(t);
         await open(t);
@@ -75,5 +107,16 @@ export const parts = {
         await t.answer((await t.open("liveRead")).number,{items:[{number:3,event:{type:"question",question:null}}]});
         await t.settle();
         assert.equal(await t.page.locator(".live-keys").evaluate(e => e === document.activeElement),true);
+    },
+    async "what was said in the app is confirmed once, also when the user has left"(t) {
+        const words = await begin(t);
+        await words.fill("단추를 키워 줘");
+        await words.press("Enter");
+        const sent = await t.open("messageSend");
+        await t.scope(at("b"));
+        await t.settle();
+        await t.answer(sent.number,{});
+        await t.settle();
+        assert.equal((await t.said()).length,1);
     },
 };
