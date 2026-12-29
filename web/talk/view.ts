@@ -4,6 +4,7 @@ import { markedName, pinsIn, withPins, type Pin, type ShownFile } from "../../sr
 import { orderIn } from "../../src/board/domain/handed.js";
 import { saidWords } from "../../src/slash/domain/index.js";
 import { isPicture, nameOf, spoken, withFiles, filesIn } from "../../src/talk/domain/files.js";
+import { atEnd } from "../app/at-end";
 import type { App, Send } from "../app/contract";
 import { keepPut, setText } from "../app/dom";
 import { createDrafts, joinTexts } from "../app/drafts";
@@ -449,17 +450,11 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (handed?.id !== id) { handed = {id,at:Date.now()}; setTimeout(draw,5000); }
         return Date.now() - handed.at >= 5000;
     }
-    /** The user looks at the end, and stays there while pictures get their height or the box below grows. Only scrolling up ends that. */
-    let stuck = true, top = 0;
-    function toLast() {
-        if (stuck) log.scrollTop = log.scrollHeight;
-        // With less in it the page moves up by itself. Its event comes later, perhaps when a picture is there again, and must not look like the user.
-        top = log.scrollTop;
-    }
+    // The user looks at the end, and stays there while pictures get their height or the box below grows. Only scrolling up ends that.
+    const end = atEnd(log,60);
     // A picture that grows leaves the size of the page as it is, so both are watched.
-    const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(toLast);
+    const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(end.keep);
     sizes?.observe(log);
-    const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
     /** The place where the user was reading, until the conversation is drawn that they came back to. */
     let back: number | undefined;
     /** What did not change stays in place, with the focus and with what is folded out. */
@@ -524,11 +519,12 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         });
         for (const ask of now.asks ?? []) put("ask:" + ask.id,"",() => cardOf(ask));
         if (!wanted.length) put("empty","",() => h("div",{class:"talk-mark" + (opening ? " talk-first" : "")},opening?.empty ?? "아직 나눈 대화가 없습니다"));
-        stuck ||= toEnd || !log.childElementCount;
+        end.look();
+        end.stuck ||= toEnd || !log.childElementCount;
         for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
         for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
         for (const [i,element] of wanted.entries()) if (log.children[i] !== element) keepPut(log,element,log.children[i] ?? null);
-        if (back !== undefined) { stuck = false; log.scrollTop = back; back = undefined; } else toLast();
+        if (back !== undefined) { end.stuck = false; log.scrollTop = back; back = undefined; } else end.keep();
         setText(status,!runs ? !session || opening ? "" : sessionState(session).label : waits ? now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다. 로그인, 폴더 확인, 도구 설정일 수 있습니다" : (now.listens ? now.busy : session!.activity?.state === "working")
             && !open.some(isHeld) ? doingNow(now.entries?.at(-1)) : "");
         look.hidden = !waits || !runs || !!now.asks?.length;
@@ -549,10 +545,6 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             : session.refs.runtime === "codex" ? "Codex가 아직 준비 중이거나 이전 버전이라 여기서는 보낼 수 없습니다."
             : `이 ${runtimes[session.refs.runtime] ?? "세션"} 세션에는 여기서 말을 보낼 수 없습니다.`);
     }
-    // A wheel or a trackpad moves the page in many small steps, and the first ones on the way up are still near the end. What is drawn meanwhile must not
-    // take the user back there. Where that movement stops counts.
-    log.addEventListener("scroll",() => { if (log.scrollTop < top && log.scrollHeight - log.scrollTop - log.clientHeight > 1) stuck = false; else if (isAtEnd()) stuck = true; top = log.scrollTop; });
-    log.addEventListener("scrollend",() => { if (isAtEnd()) stuck = true; });
     field.addEventListener("paste",event => {
         const files = [...event.clipboardData?.files ?? []];
         if (!meansFiles(event.clipboardData?.getData("text/plain") ?? "",files)) return;
@@ -606,7 +598,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         show(next: Session | undefined, shown: boolean, focus = false, as?: Opening) {
             if (next && as) conversations.shows(next.id,as.key);
             const key = as?.key ?? (next ? keyOfSession(next.id) : ""), other = key !== here, appears = root.hidden && shown;
-            if (other && here && !root.hidden) rooms.of(here).at = stuck ? undefined : log.scrollTop;
+            if (other && here && !root.hidden) rooms.of(here).at = end.stuck ? undefined : log.scrollTop;
             session = next;
             opening = as;
             here = key;

@@ -1,4 +1,5 @@
 import "./panel.css";
+import { atEnd } from "../app/at-end";
 import type { App, Panel, Send } from "../app/contract";
 import { arrange, setText } from "../app/dom";
 import { createTexts, joinTexts } from "../app/drafts";
@@ -199,7 +200,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             draw();
         } catch (error) { app.failed(error); }
     }
-    const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    const end = atEnd(log,40);
     function around(entry: Entry, isLast: boolean, going = work, on = rules): Around {
         const place = entry.kind === "work" || entry.kind === "report" ? entry : undefined, sent = sending.get(entry.id);
         // Which CLI it is and its number are of no use here.
@@ -227,7 +228,9 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         setText(missed,came?.text ?? "");
         missed.hidden = !came?.text;
         // The page changes above what the user reads when earlier entries come, so the same line stays where it is.
-        const stick = toEnd || !log.childElementCount || isAtEnd(), below = log.scrollHeight - log.scrollTop, grew = !!all.length && !!told && all[0].id !== told;
+        end.look();
+        end.stuck ||= toEnd || !log.childElementCount;
+        const below = log.scrollHeight - log.scrollTop, grew = !!all.length && !!told && all[0].id !== told;
         told = all[0]?.id ?? "";
         const wanted: HTMLElement[] = [], used = new Set<string>();
         const put = (id: string, key: string, make: () => HTMLElement) => {
@@ -259,19 +262,21 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
         arrange(log,wanted);
         if (found) log.scrollTop = 0;
-        else if (stick) log.scrollTop = log.scrollHeight;
-        else if (grew) log.scrollTop = log.scrollHeight - below;
+        else {
+            if (grew && !end.stuck) log.scrollTop = log.scrollHeight - below;
+            end.keep();
+        }
         saw();
     }
     let reported = "";
     /** CCC keeps how far the user has read, for this page and every other one. Nobody has to know if that fails. */
     function saw() {
         const last = known.at(-1)?.id;
-        if (!last || last === reported || found || behind || !visible || document.hidden || !isAtEnd()) return;
+        if (!last || last === reported || found || behind || !visible || document.hidden || !end.isNear()) return;
         reported = last;
         app.change({about:"메인 에이전트",done:() => undefined,run:send => send("assistantSeen",{entry:last})}).catch(() => { reported = ""; });
     }
-    log.addEventListener("scroll",() => { if (log.scrollTop < 60 && !found && !isAtEnd()) void loadOlder(); saw(); },{passive:true});
+    log.addEventListener("scroll",() => { if (log.scrollTop < 60 && !found && !end.isNear()) void loadOlder(); saw(); },{passive:true});
     // While Korean is composed, Enter ends the composition and sends nothing.
     field.addEventListener("keydown",event => {
         if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
