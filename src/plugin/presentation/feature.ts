@@ -143,7 +143,7 @@ export const pluginFeature = (options: PluginOptions = {}): FeatureFactory => co
             pluginExport:reading(z.strictObject(exact),async ({plugin,revision}) => {
                 const found = versionOf(lifecycle.need(plugin),revision);
                 if (!found) throw new PluginError("not-found","이 버전의 사본이 없습니다. 목록을 새로고침하세요.");
-                return {name:plugin + "-" + found.manifest.version + ".cccplugin",content:encodePackage(await copies.verify(plugin,revision))};
+                return {name:[plugin,found.manifest.version].filter(Boolean).join("-") + ".cccplugin",content:encodePackage(await copies.verify(plugin,revision))};
             }),
             /** For menus and pickers: what running plugins and built-in modules offer, without functions. */
             pluginContributed:reading(z.strictObject({kinds:z.array(z.enum(kinds)).min(1).max(kinds.length)}),({kinds}) => ({contributions:

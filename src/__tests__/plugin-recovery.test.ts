@@ -307,6 +307,7 @@ it("a version sees settings by its own definitions from its first start on", asy
     const declare = (limit: string, token: string, fallback?: number) => ({settings:[{key:"limit",title:"Limit",type:limit,...(fallback ? {default:fallback} : {})},{key:"token",title:"Token",type:token}]});
     await s.connect(writePlugin(folder,main("a"),declare("text","secret")));
     await s.call("pluginSettings",{plugin:"test.one",values:{limit:"abc"},secrets:{token:"stored-secret"}});
+    expect(await s.call("pluginSettings",{plugin:"test.one",values:{limit:"x".repeat(8001)},secrets:{}})).toMatchObject({code:"setting-invalid",message:expect.stringContaining("8000자까지")});
     writePlugin(folder,main("b"),{...declare("number","text",7),version:"2.0.0"});
     await until(async () => (await who(s)).version === "b","number");
     expect(await query(s,"starting")).toEqual({limit:7});
@@ -775,5 +776,5 @@ it.skipIf(process.platform === "win32")("does not say that Git is missing when o
     vi.stubEnv("PATH",bin);
     await expect(readRepository("https://git.example/x.git")).rejects.toMatchObject({code:"ENOENT"});
     rmSync(join(bin,"git"));
-    await expect(readRepository("https://git.example/x.git")).rejects.toMatchObject({code:"git-missing"});
+    await expect(readRepository("https://git.example/x.git")).rejects.toMatchObject({code:"git-missing",message:expect.stringContaining("Git을 설치")});
 });

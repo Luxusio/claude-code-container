@@ -2,9 +2,10 @@ import type { Permission, Provided } from "../../src/plugin/domain/index.js";
 import { register } from "../app/errors";
 
 /** Both the settings section and the views load this. The server names every other failure itself, in Korean. */
-register("plugin",{
-    "plugin-stopped":{text:"이 플러그인은 꺼져 있습니다. 설정에서 켜세요.",next:{label:"플러그인 설정 열기",panel:"plugins"}},
-});
+const next = {label:"플러그인 설정 열기",panel:"plugins"};
+const all = {"plugin-stopped":{text:"이 플러그인은 꺼져 있습니다. 설정에서 켜세요.",next}};
+register("plugin",all);
+register("pluginOpen",{...all,"manifest-invalid":{next},"activation-failed":{next},crashed:{next}});
 
 const permissions: Record<Permission,string> = {
     "project.read":"프로젝트 이름과 연결된 폴더 목록 보기", "session.read":"세션 목록과 상태 보기", "session.events":"세션이 시작되고 끝날 때 알림 받기",
