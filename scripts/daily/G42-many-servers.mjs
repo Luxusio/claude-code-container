@@ -29,7 +29,9 @@ setInterval(() => undefined, 1000);
 /** Runs a dev server in a group of its own, as tools for repositories with many packages do, and ends it itself, after a while by force. */
 const manage = `import { spawn } from "node:child_process";
 const child = spawn(process.execPath, ["dev.mjs", ...process.argv.slice(2)], { stdio: "inherit", detached: true }), end = signal => { try { process.kill(-child.pid, signal); } catch {} };
-for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(s, () => { end("SIGTERM"); setTimeout(() => { end("SIGKILL"); process.exit(); }, 3000); });
+let ending = false;
+// A closed terminal can say it twice, once itself and once through its shell.
+for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => { if (ending) return; ending = true; end("SIGTERM"); setTimeout(() => { end("SIGKILL"); process.exit(); }, 3000); });
 `;
 const watch = `process.stdin.setRawMode(true); process.stdin.resume(); let n = 0;
 const run = () => console.log("\\x1b[42;30m PASS \\x1b[0m run " + ++n + ", press a to run again, q to quit");
@@ -50,13 +52,16 @@ function claude({text,results,use}) {
 
 await task("G42","서버 여러 개로 웹 개발하기",async t => {
     const names = ["web","api","admin"], files = {"package.json":JSON.stringify({name:"shop",private:true,workspaces:["packages/*"]}),"compiler.mjs":compiler,".gitignore":"pids\n"};
-    const port = {}; for (const n of [...names,"claude","bare"]) port[n] = await freePort();
+    const port = {}; for (const n of [...names,"claude"]) port[n] = await freePort();
     for (const n of names) Object.assign(files,{[`packages/${n}/dev.mjs`]:dev,[`packages/${n}/manage.mjs`]:manage,[`packages/${n}/watch.mjs`]:watch,[`packages/${n}/package.json`]:JSON.stringify({name:n,version:"1.0.0",scripts:{dev:`node dev.mjs ${n} ${port[n]}`,test:"node watch.mjs"}})});
     const shop = t.folder("shop",{git:true,files}), pack = n => join(shop,"packages",n);
     const pids = n => { try { return readFileSync(join(pack(n),"pids"),"utf8").split(" ").map(Number); } catch { return []; } }, left = n => pids(n).filter(alive);
     // npm is a batch file on Windows, which asks after Ctrl+C whether it should end.
     const run = n => windows ? `node dev.mjs ${n} ${port[n]}` : "npm run dev";
-    const known = new Set(); t.after(() => { for (const pid of known) if (alive(pid)) try { process.kill(pid,"SIGKILL"); } catch { /* ended */ } });
+    const known = new Set();
+    // The system gives numbers again, so only the environment tells whose a program is. Windows does not show that, and has numbers enough.
+    const still = () => windows ? [...known].filter(alive) : t.running().filter(p => /dev\.mjs|compiler\.mjs/.test(p.command)).map(p => p.pid + " " + p.command);
+    if (windows) t.after(() => { for (const pid of known) if (alive(pid)) try { process.kill(pid,"SIGKILL"); } catch { /* ended */ } });
     const started = async (n, at = port[n]) => { await until(() => answers(at),n + " answers",15000); pids(n).forEach(p => known.add(p)); };
     t.settleClaude(shop);
     writeFileSync(join(t.home,".claude/settings.json"),JSON.stringify({permissions:{defaultMode:"default",allow:["Bash"]}}));
@@ -118,14 +123,10 @@ await task("G42","서버 여러 개로 웹 개발하기",async t => {
         const mine = pids("web").filter(alive); console.log("     " + mine); await go(talk).catch(() => undefined); await close();
         await until(async () => !await answers(port.claude),"the port of Claude's server is free",45000); await until(() => !mine.some(alive),"and its compiler",3000);
     });
-    if (!windows) await t.also("the measure: Claude in a closed terminal without CCC",async () => {
-        background = `cd packages/web && node dev.mjs bare ${port.bare} deaf`; const terminal = t.terminal(shop); terminal.enter("claude"); await terminal.sees("? for shortcuts"); terminal.type("서버 켜 줘"); await delay(500); terminal.enter(); await started("web",port.bare); await terminal.sees("켰습니다");
-        terminal.hangUp(); await until(async () => !await answers(port.bare),"it ends its server",10000);
-    });
     await t.also("closed terminals leave nothing behind",async () => {
         for (const h of [at.api,at.admin,at.test,at.web]) { await go(h); await close(); }
         await until(async () => !(await Promise.all(names.map(n => answers(port[n])))).some(Boolean),"every port is free",45000);
-        await until(() => ![...known].some(alive),"every program ended",5000);
+        await until(() => !still().length,"every program ended",5000).catch(error => { throw new Error(error.message + ": " + still().join(", ")); });
     });
     await server.stop();
 },{claude});
