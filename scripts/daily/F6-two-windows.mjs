@@ -55,7 +55,9 @@ await task("F6","CCC 창 두 개",async t => {
         rmSync(made,{force:true});
         await say(b,"명령 다시 실행해 줘");
         await Promise.all([card(a).waitFor(),card(b).waitFor()]);
-        await Promise.all([card(a).click(),card(b).click()]);
+        // Both pointers wait over their button. A click that first looks for it can come after the other window has answered.
+        await Promise.all([card(a).hover(),card(b).hover()]);
+        await Promise.all([a,b].map(async page => { await page.mouse.down(); await page.mouse.up(); }));
         await until(() => existsSync(made),"the file of the command",10000);
         await delay(1500);
         await t.picture(a,"yes-first");

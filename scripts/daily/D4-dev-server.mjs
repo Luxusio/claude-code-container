@@ -1,7 +1,7 @@
 // D4: a web app under development: its server runs in a session, the person opens it, clicks in it, changes a file, stops it.
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { delay, task, until } from "./kit.mjs";
@@ -28,7 +28,20 @@ const image = () => { try { return !!execFileSync("docker",["image","ls","-q","c
 await task("D4","개발 서버 보기",async t => {
     const shop = t.folder("가게 앱",{files:{"dev.mjs":dev,"index.html":html("초록상점")}}), cafe = t.folder("cafe",{files:{"dev.mjs":dev,"index.html":html("카페")}});
     t.settleClaude(shop,cafe);
-    const server = await t.serve(shop), {open,context} = await t.browser(), page = await open(server.url);
+    // The app hands links to the browser of the user, on Linux through xdg-open.
+    const opened = join(t.home,"opened-links"), helpers = join(t.home,"helpers");
+    if (process.env.DAILY_APP === "1") {
+        mkdirSync(helpers); writeFileSync(join(helpers,"xdg-open"),`#!/bin/sh\nprintf '%s\\n' "$1" >> '${opened}'\n`,{mode:0o755});
+        t.env.PATH = helpers + ":" + t.env.PATH;
+    }
+    const server = await t.serve(shop), {open} = await t.browser(), page = await open(server.url), {context} = t.app ? await t.browser({other:true}) : {context:page.context()};
+    /** The page that a press on a link opens. */
+    const follow = async press => {
+        if (!t.app) return (await Promise.all([context.waitForEvent("page",{timeout:5000}),press()]))[0];
+        rmSync(opened,{force:true}); await press();
+        const address = await until(() => existsSync(opened) && readFileSync(opened,"utf8").trim(),"the link goes to the browser",5000), next = await context.newPage();
+        await next.goto(address); return next;
+    };
     const at = port => `http://localhost:${port}/`, shown = ".term-screen:not([hidden])";
     const type = async line => { await page.locator(shown + " .xterm-helper-textarea").focus(); await page.keyboard.type(line); await page.keyboard.press("Enter"); };
     /** A shell of a project in which commands arrive. */
@@ -131,7 +144,7 @@ await task("D4","개발 서버 보기",async t => {
         const link = page.getByRole("log",{name:"대화"}).getByRole("link",{name:at(here.first)}).last();
         await link.waitFor();
         await t.picture(page,"local-4-answer");
-        const [next] = await Promise.all([context.waitForEvent("page",{timeout:5000}),link.click()]);
+        const next = await follow(() => link.click());
         await next.getByRole("heading",{name:"새 초록상점"}).waitFor();
         await next.close();
     });

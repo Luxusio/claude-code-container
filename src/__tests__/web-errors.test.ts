@@ -155,7 +155,7 @@ it("explains a code that a finished operation left like the same failure of a re
 
 /** They show the general sentence of their kind and the code, until their feature registers a text. The list may only become shorter. */
 const withoutText = `
-    cancelled code confirm conflicts container contribution-refused delivery-missing diverged duplicate ended exists fetch-first
+    cancelled code confirm conflicts contribution-refused delivery-missing diverged duplicate ended exists fetch-first
     gone held here hidden id-changed inbox-full incompatible input integrity invalid-name lost-commits main manifest-invalid merge-commit
     missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote not-a-repository not-allowed not-configured
     not-connected not-linked nothing nothing-staged options others-staged output outside overlap overwrites package-invalid
@@ -167,5 +167,5 @@ const withoutText = `
 const onlyInLog = ["links-not-saved","messages-unreadable"];
 it("lists the codes without a text of their own", () => {
     expect(Object.values(codes).flat().filter(code => !onlyInLog.includes(code) && code !== "aborted" && kindOf(code) !== "defect" && !hasText(code)).sort()).toEqual(withoutText);
-    expect(withoutText.length).toBeLessThanOrEqual(77);
+    expect(withoutText.length).toBeLessThanOrEqual(76);
 });

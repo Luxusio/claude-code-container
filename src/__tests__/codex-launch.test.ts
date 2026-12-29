@@ -35,7 +35,7 @@ function execFixture() {
         async familyLock<T>(_id: string, operation: () => Promise<T> | T) { return operation(); },
         acquireOwnership: async () => ({ lockFile: "/fixture/session.lock", existingId: "final-id" }),
         inspectSessionContainer: () => ({ known: true, containerId: "final-id" }),
-        verifyStoppedSessionContainerForReplacement: vi.fn(() => false),
+        verifySessionContainerForReplacement: vi.fn(() => false),
         ensureClipboard: async () => null,
         validateClipboard: vi.fn<ContainerExecPorts<symbol>["validateClipboard"]>(async (selection, guard) => {
             expect(stateHeld).toBe(true); expect(guard).toBe(bindGuard); return selection;
@@ -53,7 +53,7 @@ function execFixture() {
             expect(stateHeld).toBe(false); stateHeld = true;
             try { return await operation(bindGuard); } finally { stateHeld = false; }
         },
-        prepareContainer: () => ({ start: ports.startContainer, initialize: id => {
+        prepareContainer: () => ({ tryNewOne: vi.fn(), start: ports.startContainer, initialize: id => {
             expect(stateHeld).toBe(false); expect(lifecycleHeld).toBe(false);
             expect(id).toBe(readyId); expect(cleanupEnabled).toBe(false);
         } }),

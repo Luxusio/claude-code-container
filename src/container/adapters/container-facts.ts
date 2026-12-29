@@ -1,4 +1,4 @@
-import { posix } from "node:path";
+import { posix, sep } from "node:path";
 import { getRuntimeInfo } from "../../container-runtime.js";
 import type { ContainerFacts, FolderFact } from "../domain/container-fitness.js";
 import { getIdentityLabels, type ContainerIdentity } from "../domain/identity-image.js";
@@ -57,7 +57,8 @@ function foreignDevices(host: Record<string, unknown> | null | undefined, kvm: N
     return [
         ...paths.filter(path => path !== kvm?.device),
         ...requests.length ? ["requested by name, such as a graphics card"] : [],
-        ...groups.map(String).filter(group => group !== String(kvm?.group)).map(group => `of the group ${group}`),
+        // The one that CCC gave with /dev/kvm. An update of this computer can give the device another number.
+        ...(groups.length === 1 && kvm && paths.includes(kvm.device) ? [] : groups).map(String).filter(group => group !== String(kvm?.group)).map(group => `of the group ${group}`),
     ];
 }
 
@@ -88,7 +89,7 @@ function folderFacts(mounts: readonly InspectedContainerMount[], running: boolea
         const required = context.mounts.find(known => known.containerPath === place && (known.type ?? "bind") === "bind");
         const known = required ?? context.earlier.find(one => one.containerPath === place);
         const same = known && hasSource(mount, known, context);
-        const own = context.ownRoots.some(root => normalizedHostPath(hostPathOfBindSource(mount.Source)).startsWith(normalizedHostPath(root) + (process.platform === "win32" ? "\\" : "/")));
+        const own = context.ownRoots.some(root => normalizedHostPath(hostPathOfBindSource(mount.Source)).startsWith(normalizedHostPath(root) + sep));
         fact.source = same === true || same === false && own || !known && own ? "ours" : same === undefined && known ? "unknown" : "foreign";
         fact.readOnlyExpected = known?.readonly === true;
         // Work that is written into a folder which nobody sees any more would be lost.

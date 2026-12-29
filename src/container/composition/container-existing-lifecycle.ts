@@ -1,5 +1,5 @@
 import { createContainerExistingLifecycle } from "../application/container-existing-lifecycle.js";
-import { containerEngineFailureHint, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
+import { containerEngineFailureHint, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation, type BoundNativeRuntimeRunner } from "../../container-runtime.js";
 import { ContainerRestartRequiredError } from "../../container-restart-guidance.js";
 import { restoreIsolatedNetwork } from "../adapters/isolated-network.js";
 import { rescueWork } from "../../credentials/adapters/kept-work.js";
@@ -15,10 +15,29 @@ export interface NativeContainerExistingLifecycleContext {
     afterStart?(id: string): string | undefined;
     beforeStop?(): void;
     beforeRemove?(): void;
-    /** What a new container would be made from. */
-    imageId: string;
+    /** Tries with `run` whether the engine can start what a new container would be, with the arguments of a real one. */
+    tryNewOne(run: (args: readonly string[], answered: () => void) => void): void;
     projectPath: string;
     profile?: string;
+}
+
+/** The first container of a new image is unpacked during this call, which takes minutes on a slow disk. */
+const TRY_TIMEOUT_MS = 10 * 60_000;
+
+/** Runs a container that ends at once. `answered`: the engine is done with it, which nobody knows after a timeout. `needed`: why the old one cannot go on. Nothing of the old container has changed when this throws. */
+export function tryContainer(runner: Pick<BoundNativeRuntimeRunner, "spawnSync" | "invocation">, args: readonly string[], answered: () => void, needed?: string): void {
+    const { runtime } = runner.invocation;
+    const tried = runner.spawnSync(args, { stdio: ["ignore", "ignore", "pipe"], timeout: TRY_TIMEOUT_MS, killSignal: "SIGKILL" });
+    if (!tried.error && tried.status !== null) answered();
+    if (!tried.error && tried.status === 0) return;
+    // Docker adds a pointer to its help.
+    const said = String(tried.stderr ?? "").replace(/^(?:Run|See) 'docker run --help'.*$/m, "").trim(), engine = containerEngineFailureHint(said);
+    if (engine) throw new ContainerEngineUnavailableError(engine);
+    const wayOn = /docker-init|tini|catatonit/.test(said) ? `Install ${runtime === "podman" ? "catatonit" : "docker-init (tini)"}`
+        : `${said ? "Put right what is named above. If that is nothing you can change, restart" : "Restart"} ${runtime}`;
+    throw new CccError("container", (needed ? `The container of this project cannot go on (${needed}), and ${runtime} cannot start a new one either` : `${runtime} cannot start a new container for this project now`)
+        + `${said ? `:\n${said}\n` : ". "}`
+        + `The old one and its files were left as they are. ${wayOn}, then try again.`, { cause: tried.error });
 }
 
 export function createNativeContainerExistingLifecycle(
@@ -50,16 +69,7 @@ export function createNativeContainerExistingLifecycle(
             if (engine) throw new ContainerEngineUnavailableError(engine);
             return started.status !== 0 ? said || `it ended with ${started.status}` : context.afterStart?.(id);
         },
-        assertNewOneCanStart: () => {
-            const tried = runner.spawnSync(["run", "--rm", "--pull", "never", "--network", "none", "--entrypoint", "/bin/true", context.imageId],
-                { stdio: ["ignore", "ignore", "pipe"], timeout: 120_000, killSignal: "SIGKILL" });
-            if (!tried.error && tried.status === 0) return;
-            // Docker adds a pointer to its help.
-            const said = String(tried.stderr ?? "").replace(/^(?:Run|See) 'docker run --help'.*$/m, "").trim(), engine = containerEngineFailureHint(said);
-            if (engine) throw new ContainerEngineUnavailableError(engine);
-            throw new CccError("container", `The container of this project cannot go on, and ${invocation.runtime} cannot start a new one either${said ? `:\n${said}\n` : ". "}`
-                + `The old one and its files were left as they are. Restart ${invocation.runtime}, then run the same command again.`, { cause: tried.error });
-        },
+        assertNewOneCanStart: (reason) => { context.tryNewOne((args, answered) => { tryContainer(runner, args, answered, reason); }); },
         stop: (id) => {
             context.beforeStop?.();
             const stopped = runner.spawnSync(["stop", id], {
@@ -90,8 +100,8 @@ export function createNativeContainerExistingLifecycle(
                 : event.kind === "restarting" ? `Restarting the container, because ${event.reason}. No files are lost.`
                 : `Recreating container (${event.reason})...`);
         },
-        refuseRunning: (reason) => {
-            throw new ContainerRestartRequiredError(reason, context.projectPath, invocation.runtime, context.profile);
+        refuseRunning: (reason, remedy) => {
+            throw new ContainerRestartRequiredError(reason, context.projectPath, invocation.runtime, context.profile, remedy);
         },
         refuseStopped: (reason) => {
             throw new CccError("container", `The container of this project cannot be used (${reason}), and another CCC session may still need it. It was left as it is. `

@@ -4,10 +4,10 @@ import { temporaryHome } from "./helpers/terminal-owner.js";
 import { rmSync } from "node:fs";
 
 // Stopping and replacing, with stand-ins for Docker and for the lifecycle behind them.
-const native = vi.hoisted(() => ({state:"running",change:vi.fn()}));
+const native = vi.hoisted(() => ({state:"running",change:vi.fn(),tried:vi.fn()}));
 vi.mock("../environment/adapters/container.js",async original => ({...await original<object>(),
     observeContainer:() => ({state:native.state,claims:[]})}));
-vi.mock("../docker.js",async original => ({...await original<object>(),prepareProjectContainerStartup() {}}));
+vi.mock("../container/application/container-exec.js",async original => ({...await original<object>(),assertNewContainerCanStart:native.tried}));
 vi.mock("../device-lab-cleanup.js",() => ({cleanupOwnerDevices:() => ({results:[]})}));
 vi.mock("../container/composition/container-destructive-lifecycle.js",() => ({
     createNativeContainerDestructiveLifecycle:(ports: {cleanupDevices(path: string, timeout: number): object}) => {
@@ -27,6 +27,13 @@ it.each(["stop","replace"] as const)("tells at once why a %s was refused before 
     const result = action === "stop" ? stop(job(action),() => {}) : replace(job(action),() => {},() => {});
     await expect(result).rejects.toBe(reason);
     expect(vi.getTimerCount()).toBe(0);
+});
+
+it("removes nothing when a new container could not start",async () => {
+    native.tried.mockRejectedValueOnce(reason);
+    await expect(replace(job("replace"),() => {},() => {})).rejects.toBe(reason);
+    expect(native.tried).toHaveBeenCalledWith("/app","work",expect.anything());
+    expect(native.change).not.toHaveBeenCalled();
 });
 
 it("lets the container decide when Docker was asked and its answer is missing",async () => {

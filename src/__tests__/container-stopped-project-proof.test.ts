@@ -239,7 +239,7 @@ describe("native stopped replacement qualification", () => {
                 : { status: 0, stdout: fault === "wrong nonce" ? "e".repeat(64) : nonce };
         });
         const ports = createNativeContainerExecPorts({ ensureDirectories() {}, ensureProjectTools: async () => {}, assetDirectory: root, trustedCliPath: join(root, "unused-cli") });
-        expect(ports.verifyStoppedSessionContainerForReplacement(project, undefined, exactId, guard)).toBe(fault === "verified");
+        expect(ports.verifySessionContainerForReplacement(project, exactId, guard, false)).toBe(fault === "verified");
         expect(calls.some(args => args[0] === "start" || args[0] === "exec" || args.includes("--force"))).toBe(false);
         if (fault === "executable shadow") {
             expect(calls.some(args => args[0] === "run")).toBe(false); expect(native.begin).not.toHaveBeenCalled();

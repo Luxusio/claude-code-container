@@ -11,7 +11,7 @@ export class ContainerReplacementUnapprovedError extends Error {
 
 /** The user said no, or nobody could be asked. The message is for the user. */
 export class ContainerReplacementDeclinedError extends Error {
-    constructor(message: string) {
+    constructor(message: string, readonly reason: string) {
         super(message);
         this.name = "ContainerReplacementDeclinedError";
     }

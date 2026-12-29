@@ -21,7 +21,7 @@ export function start(t, ...args) {
     // The app asks the shell of the user for the tools.
     if (!windows) for (const file of [".zshrc",".bashrc",".bash_profile"]) writeFileSync(join(t.home,file),`export PATH=${JSON.stringify(t.env.PATH)}\n`);
     const child = spawn(program(),[...args,"--user-data-dir=" + join(t.home,"app"),...process.platform === "linux" ? ["--no-sandbox","--disable-gpu"] : []],
-        {env:{...t.env,...mac ? {ZDOTDIR:t.home} : {}},cwd:t.home,detached:true,stdio:"ignore"});
+        {env:{...t.env,...mac ? {ZDOTDIR:t.home} : !windows ? {DISPLAY:process.env.DISPLAY} : {}},cwd:t.home,detached:true,stdio:"ignore"});
     child.unref();
     return child;
 }
@@ -40,13 +40,13 @@ export async function openApp(t, project) {
     return t.app = {pid,page,context,url:page.url(),
         gone:() => until(() => !alive(pid),"the app ends",30000),
         /** The user closes the window. What works goes on without it. */
-        async stop() {
+        async stop({all = false} = {}) {
             const from = Date.now();
             leave();
             // Only a window with running sessions asks something, and the app needs a moment to know of them.
             for (const end = from + 45000; alive(pid); await delay(300)) {
                 if (Date.now() > end) { look("the app stays"); throw new Error("The app does not end."); }
-                await answer("실행 중인 세션이","계속 실행하고 종료",["Return"],1).then(() => console.log("     asked about running sessions"),() => undefined);
+                await answer("실행 중인 세션이",all ? "세션도 끝내고 종료" : "계속 실행하고 종료",all ? ["Tab","Tab","Return"] : ["Return"],1).then(() => console.log("     asked about running sessions"),() => undefined);
             }
             console.log("     the app ended in " + (Date.now() - from) / 1000 + " s");
         }};

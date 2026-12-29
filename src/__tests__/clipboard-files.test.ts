@@ -34,7 +34,8 @@ describe("what is sent for copy and paste", () => {
         expect(args.slice(0, 7)).toEqual(["exec", "-i", "-u", "root", "container", "/bin/sh", "-c"]);
         expect(files.map(({ place, mode }) => [place, mode])).toEqual([...names.map(name => [`/usr/local/bin/${name}`, "755"]),
             ["/usr/local/lib/ccc/clipboard-x11-sync.sh", "644"], ["/usr/local/bin/ccc-x11-bridge", "755"]]);
-        expect(files[0].text).toBe("#!/bin/sh\n# clipboard-shims/xclip\n");
+        // scripts/test-scripts.cjs adds this to each script that a test writes on Windows.
+        expect(files[0].text.replace("unset MSYS; ", "")).toBe("#!/bin/sh\n# clipboard-shims/xclip\n");
     });
 
     it.each(["lib/clipboard-x11-sync.sh", "ccc-x11-bridge"])("holds no half of the bridge (only %s is there)", half => {

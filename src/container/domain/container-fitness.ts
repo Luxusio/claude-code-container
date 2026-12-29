@@ -71,12 +71,13 @@ export function containerFitness(facts: ContainerFacts | RefusedStart, lowestSha
 }
 
 /** What an older container that is used does without, and how to get a new one. Undefined: nothing. */
-export function olderContainerNote(older: { madeBy?: string; version: string; sharedTools: boolean; cutOff: boolean; withoutDocker: boolean; without: readonly string[] }): string | undefined {
+export function olderContainerNote(older: { madeBy?: string; version: string; sharedTools: boolean; cutOff: boolean; withoutDocker: boolean; otherKvmGroup: boolean; without: readonly string[] }): string | undefined {
     const lacks = [
         ...older.madeBy !== older.version ? [`has the system and browser of ${older.madeBy ? `CCC ${older.madeBy}` : "an earlier CCC"}`] : [],
         ...older.sharedTools ? ["shares the sign-ins and conversations of Gemini, Antigravity and OpenCode with this computer, while you sign in to them once in a new one, and the conversations of OpenCode from this one can then only be read (opencode export <id>), not continued"] : [],
         ...older.cutOff ? ["has a network of its own, from which sessions cannot reach CCC on this computer"] : [],
         ...older.withoutDocker ? ["was made without Docker access"] : [],
+        ...older.otherKvmGroup ? ["may not start virtual machines, because it does not have the group that /dev/kvm of this computer has now"] : [],
         ...older.without.length ? [`was made without ${older.without.join(", ")}`] : [],
     ];
     return lacks.length ? `The container of this project goes on as it is. It ${lacks.join("; it ")}. `

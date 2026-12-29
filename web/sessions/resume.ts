@@ -5,6 +5,7 @@ import { continued } from "../app/drafts";
 import { ownText, register } from "../app/errors";
 import type { Session } from "../app/store";
 import { scopeOf } from "../app/where";
+import { openPrepared } from "./prepared";
 import { startSession, type StartChoice } from "./start";
 
 const reasons = register("resume",{
@@ -51,9 +52,10 @@ export async function resumeSession(app: App, session: Session) {
     if (busy) return;
     busy = true;
     try {
-        const {value:opened,told} = await app.change({about:"‘" + session.title + "’ 세션의 대화 이어가기",
-            of:{...scopeOf(session),session:session.id},done:value => value && "새 세션에서 열었습니다. 프로젝트의 스레드 목록에서 고르세요.",
-            why:error => whyNot(session,error),run:startSession({...samePlace(session),resumeOf:session.id})});
+        const place = samePlace(session);
+        const {value:opened,told} = await openPrepared(app,place,{title:"대화 이어가기",action:"이어가기"},startSession({...place,resumeOf:session.id}),{about:"‘" + session.title + "’ 세션의 대화 이어가기",
+            of:{...scopeOf(session),session:session.id},done:() => "새 세션에서 열었습니다. 프로젝트의 스레드 목록에서 고르세요.",
+            why:error => whyNot(session,error)});
         if (opened) continued(session.id,opened.id);
         // Who went on to something else stays there.
         if (opened && !told) app.select({project:opened.project,session:opened.id});

@@ -3,16 +3,16 @@ import { CccError } from "../../failure/domain/index.js";
 import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { createContainerExec } from "../../container/application/container-exec.js";
+import { assertNewContainerCanStart, createContainerExec } from "../../container/application/container-exec.js";
 import { createNativeContainerDestructiveLifecycle } from "../../container/composition/container-destructive-lifecycle.js";
-import { assertProjectFolder, createNativeContainerExecPorts } from "../../container/composition/container-exec.js";
+import { createNativeContainerExecPorts } from "../../container/composition/container-exec.js";
 import { ensureDirs } from "../../container/composition/host-directories.js";
-import { tooDeep } from "../../container/domain/folder-depth.js";
 import { ContainerReplacementDeclinedError } from "../../container/domain/container-replacement.js";
 import type { ContainerExecPorts } from "../../container/ports/container-exec.js";
 import { bindNativeRuntimeInvocation, getRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
+import { ContainerRestartRequiredError } from "../../container-restart-guidance.js";
 import { cleanupOwnerDevices } from "../../device-lab-cleanup.js";
-import { ensureDockerRunning, getContainerName, inspectSessionContainerOwnership, prepareProjectContainerStartup } from "../../docker.js";
+import { ensureDockerRunning, getContainerName, inspectSessionContainerOwnership } from "../../docker.js";
 import { normalizeProfile } from "../../home-layout.js";
 import { getSessionLockClaimsForContainer, observeActiveSessionsForContainer, withContainerLifecycleLock, withProjectFamilyLifecycleLock } from "../../session.js";
 import { getProjectId } from "../../utils.js";
@@ -28,6 +28,8 @@ export class JobError extends CccError {}
 type Progress = (phase: Phase) => void;
 /** Only its path is used here: the installed command, beside which the assets lie. */
 const entry = fileURLToPath(new URL("../../index.js",import.meta.url));
+
+const nativePorts = () => createNativeContainerExecPorts({ensureDirectories:ensureDirs,ensureProjectTools:async () => undefined,assetDirectory:dirname(entry),trustedCliPath:entry});
 
 /** The claim of this process keeps the container while no session is open. */
 function whileRunning(id: string) {
@@ -51,7 +53,7 @@ export async function prepare(job: Job, progress: Progress, ready: () => void) {
     if (before.state === "unavailable") throw new JobError(before.reason ?? "engine-unavailable","Docker is not available. Start it, then try again.");
     if (before.state === "unverified") throw new JobError("container-unverified","The container with this name could not be verified as this project's own. It was left unchanged.");
     if (before.state === "running" && before.kept && !before.empty) return ready();
-    const native = createNativeContainerExecPorts({ensureDirectories:ensureDirs,ensureProjectTools:async () => undefined,assetDirectory:dirname(entry),trustedCliPath:entry});
+    const native = nativePorts();
     const ports: ContainerExecPorts<string> = {...native,
         acquireOwnership:(request,inspect) => native.acquireOwnership({...request,toolName:keeper},inspect),
         prepareContainer(existing) {
@@ -75,8 +77,9 @@ export async function prepare(job: Job, progress: Progress, ready: () => void) {
     try { await runWithNativeRuntimeInvocation(getRuntimeInvocation(),() => createContainerExec(ports).exec(root,[keeper],{interactive:false},profile)); }
     catch (failure) {
         const error = firstFailure(failure);
+        if (error instanceof ContainerRestartRequiredError && error.remedy === "restart") throw new JobError("container-restart",error.reason);
         // Replacing loses files. That is a request of its own, so nobody is asked here.
-        if (error instanceof ContainerReplacementDeclinedError || native.isRestartRequired(error)) throw new JobError("replace-needed",(error as Error).message);
+        if (error instanceof ContainerReplacementDeclinedError || error instanceof ContainerRestartRequiredError) throw new JobError("replace-needed",error.reason);
         throw failure;
     }
 }
@@ -148,12 +151,9 @@ export async function stop(job: Job, progress: Progress) {
 }
 
 export async function replace(job: Job, progress: Progress, ready: () => void) {
-    // What would keep the new container from starting must be found before the old one is gone.
-    const deep = tooDeep(job.root);
-    if (deep) throw deep;
-    assertProjectFolder(job.root);
     progress("image");
-    prepareProjectContainerStartup();
+    // What would keep the new container from starting must be found before the old one is gone.
+    await runWithNativeRuntimeInvocation(getRuntimeInvocation(),() => assertNewContainerCanStart(job.root,normalizeProfile(job.profile),nativePorts()));
     progress("removing");
     // Stops and removes under one lock. A refusal therefore always means that nothing was ended.
     await confirmed(asked => guarded(job,"remove",asked),() => observeContainer(job.root,job.profile).state === "none",90000);

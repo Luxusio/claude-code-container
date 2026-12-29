@@ -1,12 +1,14 @@
 import { createIntents } from "../app/change";
 import { RequestError, type App, type Scope } from "../app/contract";
 import { failure } from "../app/failure";
+import { page } from "../app/page";
 import { repairable, repairLabel, repairs } from "../environments/repair";
 import type { Review } from "../environments/end";
 import { phases, problems, whyFailed } from "../environments/words";
-import { checking, containerOf, unusable, type Container, type Ready } from "./place";
+import { checking, containerOf, startButton, unusable, type Container, type Place, type Ready } from "./place";
 import { button, details, h, leaveDialog } from "../ui";
 import { undecided } from "./start";
+import "./create.css";
 
 interface Preparation { id: string; action: string; state: string; phase: string; code?: string; message?: string }
 const working: Record<string,string> = {prepare:"컨테이너를 준비하는 중입니다.",stop:"컨테이너를 중지하는 중입니다.",replace:"컨테이너를 교체하는 중입니다."};
@@ -135,7 +137,7 @@ export function createContainer(app: App, name: string, target: () => {project: 
                 const text = (working[operation.action] ?? working.prepare) + " " + phase + ". " + (tell.after ?? "이 창을 닫으면 준비만 계속하고 세션은 시작하지 않습니다.");
                 show({state:"working",label:"준비 중",text},...instead());
                 timer = setTimeout(follow,1000);
-            } else if (operation?.code === "replace-needed") outdated(unusable(problems["replace-needed"]));
+            } else if (operation?.code === "replace-needed") outdated(unusable([problems["replace-needed"],whyFailed(operation)].filter(Boolean).join(" ")));
             else if (operation?.action === "prepare" && operation.state !== "done") {
                 const why = whyFailed(operation);
                 refuse({...unusable([problems[operation.code ?? ""] ?? problems["prepare-failed"],why].filter(Boolean).join(" ")),label:"준비 필요",
@@ -173,4 +175,13 @@ export function createContainer(app: App, name: string, target: () => {project: 
         },
         end:leave,
     };
+}
+
+/** The container of a start whose place is settled already, for a dialog that asks for nothing else about it. */
+export function containerFor(app: App, {project,checkout = "",profile = "default"}: Place, changed: (main: {blocked: string}) => void) {
+    const at = {project,checkout,profile};
+    const container = createContainer(app,page().store.project(project)?.name ?? "",() => at,() => at,
+        {changed:state => { changed({blocked:startButton("docker",state,true).blocked}); }});
+    container.show(true);
+    return container;
 }

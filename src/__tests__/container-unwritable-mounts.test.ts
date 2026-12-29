@@ -48,7 +48,8 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a mou
         expect(prove(readonly)).toMatchObject({ kind: "verified" });
         expect(asked()).toEqual([["exec", "--user", "root", "a".repeat(64), "stat"]]);
         answers.stat = "1:2";
-        expect(prove(readonly)).toMatchObject({ kind: "mismatch" });
+        // On a Mac every engine runs in a virtual machine, whatever it says, so other numbers prove nothing.
+        expect(prove(readonly)).toMatchObject({ kind: process.platform === "linux" ? "mismatch" : "retryable" });
         expect(readdirSync(folder)).toEqual(["config", "id key"]);
     });
 
