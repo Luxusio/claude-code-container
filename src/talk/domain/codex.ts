@@ -1,4 +1,4 @@
-import { cut, list, longest, record, word, unknown, type Told } from "./entry.js";
+import { cut, list, longest, record, word, unknown, type TalkEntry, type Told } from "./entry.js";
 import { piecesOf } from "./wrapped.js";
 
 function about(input: string) {
@@ -6,7 +6,7 @@ function about(input: string) {
     try { given = record(JSON.parse(input)); } catch { /* a free text */ }
     const command = given.command ?? given.cmd, first = Array.isArray(command) ? command.at(-1) : command;
     const patch = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/m.exec(input)?.[1];
-    return cut((patch ?? (word(first) || word(given.path) || word(given.query) || word(given.title) || word(given.thread) || (Object.keys(given).length ? "" : input))).trim().split("\n")[0],longest.about);
+    return cut((patch ?? (word(first) || word(given.path) || word(given.query) || word(given.title) || word(given.thread) || word(record(list(given.questions)[0]).question) || (Object.keys(given).length ? "" : input))).trim().split("\n")[0],longest.about);
 }
 /** What Codex keeps for itself or says a second time. */
 const quiet = new Set(["reasoning","agent_message","configuration_update","additional_tools","ghost_snapshot","compaction","context_compaction","tool_search_output"]);
@@ -14,13 +14,22 @@ const calls = new Set(["function_call","custom_tool_call","local_shell_call","we
 /** Codex calls its tools from a script, which stands in the file as one call of `exec`. What the script did follows as items with IDs like this. */
 const byScript = /^exec-/;
 function done(item: Record<string,unknown>, at: number): Told[] {
-    const id = word(item.id), state = /^(failed|declined)$/.test(word(item.status)) ? "failed" : "done", step = (tool: string, on: unknown): Told[] => [{id,at,kind:"step",tool,about:about(JSON.stringify(on)),state}];
-    if (!byScript.test(id)) return [];
-    if (item.type === "CommandExecution") return step("exec_command",{command:item.command});
+    const id = word(item.id), state: "failed" | "done" = /^(failed|declined)$/.test(word(item.status)) ? "failed" : "done", step = (tool: string, on: unknown): Told[] => [{id,at,kind:"step",tool,about:about(JSON.stringify(on)),state}];
+    // A patch can come as a command, and only this names all of its files.
     if (item.type === "FileChange") return step("apply_patch",{path:Object.keys(record(item.changes)).map(path => path.split(/[\\/]/).at(-1)).join(", ")});
+    // Outside of a script the call stands there by itself, but its result does not say whether it failed.
+    if (!byScript.test(id)) return [{ends:id,failed:state === "failed"}];
+    if (item.type === "CommandExecution") return step("exec_command",{command:item.command});
     if (item.type === "ImageView") return step("view_image",{path:item.path});
     if (item.type === "McpToolCall") return step("mcp__" + word(item.server) + "__" + word(item.tool),item.arguments ?? {});
     return word(item.tool) ? step(word(item.tool),item.arguments ?? {}) : [];
+}
+/** Why a turn ended without an answer. Codex names the cause of most, but not of a connection that broke. */
+function whyFailed({message,codex_error_info:info}: Record<string,unknown>): Extract<TalkEntry,{kind: "failed"}>["why"] {
+    const [name,{http_status_code:status}] = typeof info === "string" ? [info,{} as Record<string,unknown>] : Object.entries(record(info)).map(([key,value]) => [key,record(value)] as const)[0] ?? ["",{}];
+    if (name === "unauthorized" || status === 401) return "login";
+    if (/limit_exceeded$/.test(name) || status === 429) return "limit";
+    return /connection_failed$|stream_disconnected$/.test(name) && !status || /^stream disconnected/.test(word(message)) ? "connection" : "other";
 }
 /** Codex puts its own instructions into messages of the user, in tags of its own or below a heading. Any other tag is a word of the user. */
 const own = [
@@ -35,7 +44,9 @@ const own = [
 export function codexLine(value: unknown, number: number): Told[] {
     const line = record(value), item = record(line.payload), at = Date.parse(word(line.timestamp)), id = "line:" + number;
     if (!Number.isFinite(at)) return line.type === "response_item" ? [unknown] : [];
-    if (line.type === "compacted") return [{id,at,kind:"note",what:"summary"}];
+    // The model may have written the summary as an answer before. Codex shows that to nobody.
+    if (line.type === "compacted") return [{unsaid:word(item.message)},{id,at,kind:"note",what:"summary"}];
+    if (line.type === "event_msg" && item.type === "task_complete" && Object.keys(record(item.error)).length) return [{id,at,kind:"failed",why:whyFailed(record(item.error))}];
     if (line.type === "event_msg") return item.type === "turn_aborted" ? [{id,at,kind:"note",what:"stopped"}] : item.type === "item_completed" ? done(record(item.item),at) : [];
     if (line.type !== "response_item") return [];
     if (item.type === "custom_tool_call" && item.name === "exec") return [{id:word(item.call_id),at,kind:"step",tool:"exec",about:"",state:"running"}];
@@ -49,7 +60,11 @@ export function codexLine(value: unknown, number: number): Told[] {
     if (item.type !== "message") return quiet.has(word(item.type)) ? [] : [unknown];
     if (!Array.isArray(item.content)) return [unknown];
     const parts = list(item.content), texts = parts.map(p => word(p.text)), files = parts.filter(p => p.type === "input_image").length;
-    if (item.role === "assistant") return texts.join("").trim() ? [{id,at,kind:"answer",text:cut(texts.join("\n"),longest.text)}] : [];
+    if (item.role === "assistant") {
+        // Around a plan, for the screen of Codex.
+        const said = texts.join("\n").replace(/^<\/?proposed_plan>[ \t]*\n?/gm,"");
+        return said.trim() ? [{id,at,kind:"answer",text:cut(said,longest.text)}] : [];
+    }
     const text = texts.filter(t => !own.some(o => o.test(t))).join("\n").trim(), given = files ? {files} : {}, pieces = piecesOf(text);
     if (item.role !== "user" || !text && !files || pieces?.every(p => p.by === "machine" && p.what === "fixed")) return [];
     // Codex takes conversations over from Claude, with the summaries that Claude wrote for itself.

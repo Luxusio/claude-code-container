@@ -149,7 +149,11 @@ async function connect(address, linked) {
             wake();
         },
         "turn/started":({threadId,turn:t}) => { if (threadId === thread) { turns++; starting = false; busy = true; turn = t.id; } },
-        "turn/completed":({threadId,turn:t}) => { if (threadId === thread && !starting && (turn === undefined || turn === t.id)) { turns++; busy = false; turn = undefined; wake(); } },
+        "turn/completed":({threadId,turn:t}) => {
+            // Codex runs no hook at the end of a turn that failed, and the session would seem to work for ever.
+            if (threadId === thread && t.status === "failed") void ask("/activity",{event:"StopFailure",type:""}).catch(() => undefined);
+            if (threadId === thread && !starting && (turn === undefined || turn === t.id)) { turns++; busy = false; turn = undefined; wake(); }
+        },
         "serverRequest/resolved":({requestId}) => { open.get(requestId)?.abort(); },
     };
     /** These say nothing about what the user allows: which step asks, how a screen may draw it, and what else could be answered. */
