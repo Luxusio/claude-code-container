@@ -25,7 +25,7 @@ import { createProjectTalk } from "./web/threads/view";
 import { h } from "./web/ui/element";
 import { toast } from "./web/ui";
 
-const calls = [], said = [], failures = [], listeners = new Set(), rules = new Map(), opened = [], connected = new Set(), drawn = new Set();
+const calls = [], said = [], failures = [], listeners = new Set(), rules = new Map(), opened = [], connected = new Set();
 let number = 0;
 const problem = ({code = "refused",text = "안 됩니다.",kind = "state",uncertain = false,details},action,params) => new RequestError(code,text,details,{kind,uncertain,action,about:aboutOf(params)});
 function send(action,params = {},signal) {
