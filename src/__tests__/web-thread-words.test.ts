@@ -20,6 +20,8 @@ it("shows a thread whose AI gave no answer as failed, with the reason and what h
     expect(groups([thread({runs:true}),one]).map(g => g.state)).toEqual(["failed","running"]);
     expect([wordOf(one),lineOf(one)]).toEqual(["오류 발생",expect.stringMatching(/사용량 한도.*다시 보내세요/)]);
     expect(wordOf({...one,state:"working"})).toBe("작업 중");
+    // Claude waits for the end of the limit only as long as its program runs.
+    expect([true,false].map(runs => lineOf(thread({runs,words:{failed:"resumes"}})))).toEqual([expect.stringMatching(/스스로 이어서/),lineOf(one)]);
 });
 
 it("does not list a session that runs among the conversations that have ended", () => {

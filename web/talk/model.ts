@@ -4,7 +4,7 @@ import type { Next } from "../app/errors";
 import type { Ask } from "../../src/agent/application/asks.js";
 import { wakingWords } from "../../src/agent/domain/message.js";
 import type { ShownNow } from "../../src/talk/application/shown.js";
-import { finder, isUnanswered, saidIn, type TalkEntry, type Why } from "../../src/talk/domain/entry.js";
+import { finder, isUnanswered, saidIn, whyNow, type TalkEntry, type Why } from "../../src/talk/domain/entry.js";
 
 export type { Said, TalkEntry };
 /** `entries` is missing if the page has them already. */
@@ -16,7 +16,10 @@ export function parts(entries: readonly TalkEntry[]): Part[] {
     const out: Part[] = [];
     for (const e of entries) {
         const last = out.at(-1);
+        // Of failures in a row the last one tells how it stands. Claude says in words of its own that it failed, and beside them whether it goes on.
+        if (last?.kind === "failed" && (e.kind === "failed" || e.kind === "answer" && e.failed)) out.pop();
         if (e.kind === "user" && e.text === wakingWords) out.push({id:e.id,at:e.at,kind:"note",what:"woken"});
+        else if (e.kind === "answer" && e.failed) out.push(e,{id:"why:" + e.id,at:e.at,kind:"failed",why:e.failed});
         else if (e.kind !== "step") out.push(e);
         else if (last?.kind === "steps") last.steps.push(e);
         else out.push({kind:"steps",id:"steps:" + e.id,at:e.at,steps:[e]});
@@ -45,11 +48,13 @@ export function summary(steps: readonly Step[]) {
 }
 
 /** Why the AI gave no answer, and what helps. */
-export const failureOf = (why: Why, tool: string) => ({
+export const failureOf = (why: Why, tool: string, runs: boolean) => ({
+    resumes:tool + "의 사용량 한도에 도달해 멈췄습니다. 한도가 풀리면 스스로 이어서 하니 같은 말을 다시 보내지 않아도 됩니다.",
+    model:tool + "에서 고른 모델을 쓸 수 없어 답하지 못했습니다. 터미널에서 /model로 다른 모델을 고른 뒤 다시 보내세요.",
     limit:tool + "의 사용량 한도에 도달해 답하지 못했습니다. 한도가 풀린 뒤 다시 보내세요.",
     login:tool + "의 로그인이 풀려 답하지 못했습니다. 계정 및 설정에서 로그인한 뒤 다시 보내세요.",
     connection:"AI 서버와 연결이 끊겨 답하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 보내세요.",
-    other:tool + "가 답하지 못했습니다. 다시 보내고, 계속되면 까닭을 확인하세요."})[why];
+    other:tool + "가 답하지 못했습니다. 다시 보내고, 계속되면 까닭을 확인하세요."})[whyNow(why,runs)];
 
 /** A message that the user wrote here. `lost`: neither the server nor the conversation knows it any more. */
 export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** Where the user can do something about the failure. */ next?: Next; /** A session was opened for it, so its CLI begins with it, unless the user says something else there first. */ opens?: true;

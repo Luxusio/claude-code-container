@@ -28,6 +28,7 @@ function done(item: Record<string,unknown>, at: number): Told[] {
 function whyFailed({message,codex_error_info:info}: Record<string,unknown>): Extract<TalkEntry,{kind: "failed"}>["why"] {
     const [name,{http_status_code:status}] = typeof info === "string" ? [info,{} as Record<string,unknown>] : Object.entries(record(info)).map(([key,value]) => [key,record(value)] as const)[0] ?? ["",{}];
     if (name === "unauthorized" || status === 401) return "login";
+    if (name === "model_not_found") return "model";
     if (/limit_exceeded$/.test(name) || status === 429) return "limit";
     return /connection_failed$|stream_disconnected$/.test(name) && !status || /^stream disconnected/.test(word(message)) ? "connection" : "other";
 }

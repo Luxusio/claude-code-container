@@ -63,7 +63,7 @@ function answerTo(request, script) {
 /** `script`: answers for one test. It gets the last words, the results of tools and `use(name,input)`, and returns a text, uses of tools or nothing.
  *  A text with `slow` comes line by line, two in a second. */
 export async function model(script) {
-    let last = "", isOffline = false;
+    let last = "", isOffline = false, always = {};
     const server = createServer((req,res) => {
         if (isOffline) return void req.socket.destroy();
         let body = "";
@@ -73,6 +73,7 @@ export async function model(script) {
             if (req.url.includes("count_tokens")) return json(200,{input_tokens:10});
             if (!req.url.startsWith("/v1/messages")) return json(404,{});
             const request = JSON.parse(body), {text,out} = answerTo(request,script);
+            for (const [name,value] of Object.entries(always)) res.setHeader(name,value);
             if (request.tools?.length) last = body;
             if (request.tools?.length) asked.push({key:req.headers["x-api-key"] ?? req.headers.authorization?.replace("Bearer ",""),text,tools:request.tools.map(t => t.name)});
             if (out.status) { for (const [name,value] of Object.entries(out.headers ?? {})) res.setHeader(name,value); return json(out.status,{type:"error",error:{type:out.type ?? "api_error",message:out.message}}); }
@@ -93,5 +94,6 @@ export async function model(script) {
     await new Promise(done => server.listen(0,"127.0.0.1",done));
     return {port:server.address().port,/** Whether the last turn told the model of this skill or tool. */ knows:name => last.includes(name),
         /** Without a network nothing answers, and what was under way breaks off. */ offline(is) { isOffline = is; if (is) server.closeAllConnections(); },
+        /** Headers of every answer: the real service tells a subscriber what is used of the limits. */ tells(headers) { always = headers; },
         close() { server.closeAllConnections(); server.close(); }};
 }

@@ -1,7 +1,9 @@
 import { sameWords } from "./files.js";
 import { wordsIn, type Proof } from "./wrapped.js";
-/** Why a CLI could not get an answer. */
-export type Why = "limit" | "login" | "connection" | "other";
+/** Why a CLI could not get an answer. `resumes`: the limit too, but the CLI goes on by itself when it resets, as long as its program runs. `model`: the chosen one is not there. */
+export type Why = "limit" | "resumes" | "login" | "model" | "connection" | "other";
+/** Nobody goes on with the work of a program that has ended. */
+export const whyNow = (why: Why, runs: boolean): Why => why === "resumes" && !runs ? "limit" : why;
 /** One thing in the conversation of a session, as its CLI wrote it down. `id` stays the same while the entry changes. */
 export type TalkEntry = {id: string; at: number} & (
     | {kind: "user"; text: string; files?: number}
@@ -55,7 +57,7 @@ export function talk(kept = 400) {
     interface Placed { place: number; entry: TalkEntry }
     const words = new Map<string,Placed>(), steps = new Map<string,Placed>();
     /** `left`: the place of the newest step that was forgotten. */
-    let next = 0, left = -1, dropped = false, missed = 0;
+    let next = 0, left = -1, dropped = false, missed = 0, resumes = false;
     return {
         take(told: Told) {
             if ("unknown" in told) { missed++; return; }
@@ -71,6 +73,10 @@ export function talk(kept = 400) {
                 if (id !== undefined && entry?.kind === "answer" && told.unsaid.endsWith(entry.text)) words.delete(id);
                 return;
             }
+            // Claude says once that it goes on by itself, and still does so if the user says more before the limit resets.
+            if (told.kind === "failed") resumes = told.why === "resumes";
+            else if (told.kind === "answer" && !told.failed) resumes = false;
+            else if (told.kind === "answer" && told.failed === "limit" && resumes) told = {...told,failed:"resumes"};
             const same = told.kind === "step" ? steps : words;
             same.set(told.id,{place:same.get(told.id)?.place ?? next++,entry:told});
             if (same.size <= kept) return;
