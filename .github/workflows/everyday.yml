@@ -35,10 +35,12 @@ jobs:
           - G30 G31 G32 G33 G34
           - G37 G38 G39 G43
           - G40 G41 G42 G44 G45
+          - G51 G52
         include:
           - {os: windows-latest, ids: A3 A9 G35}
           - {os: macos-15-intel, ids: G36}
           - {os: ubuntu-latest, ids: D1 D2 D3 D7 B10 G25 G46, engine: docker}
+          - {os: ubuntu-latest, ids: G48 G49 G50, engine: docker}
           - {os: ubuntu-latest, ids: D1 D2 D3 B10 B13 G25, engine: podman}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75

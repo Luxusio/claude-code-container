@@ -7,6 +7,7 @@ import { createReading } from "../app/reading";
 import { button, empty, h, iconButton, input, loading, select, setButton, setOptions, textarea, setTip } from "../ui";
 import { unsendable } from "../ui/atoms/input";
 import { addIcons } from "../ui/atoms/icon";
+import { isComposed } from "../ui/composing";
 import { takeInput } from "./input";
 import { openView, type Question, type Spot } from "./view";
 
@@ -211,7 +212,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         finally { sending = false; drawWrite(); }
     }
     words.addEventListener("keydown",event => {
-        if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+        if (event.key !== "Enter" || event.shiftKey || isComposed(event)) return;
         event.preventDefault();
         send.click();
     });

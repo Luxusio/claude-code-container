@@ -11,6 +11,7 @@ import { unsendable } from "../ui/atoms/input";
 import { dot } from "../ui/atoms/badge";
 import { addIcons } from "../ui/atoms/icon";
 import { atOnce } from "../ui/atoms/toggle";
+import { isComposed } from "../ui/composing";
 import { taskActions } from "./actions";
 import { drawPieces } from "./pieces";
 import { entryText, mayGive, states, whyText, type TaskRow } from "./words";
@@ -167,7 +168,7 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         finally { sending = false; drawWrite(); }
     }
     field.addEventListener("keydown",event => {
-        if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+        if (event.key !== "Enter" || event.shiftKey || isComposed(event)) return;
         event.preventDefault();
         send.click();
     });
