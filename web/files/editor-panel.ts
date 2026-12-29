@@ -50,6 +50,11 @@ const nothingToSave = "저장할 변경이 없습니다.", decideFirst = "아래
 const unknown = {kind:"unsure",title:"저장됐는지 확인하지 못했습니다",text:"파일을 열어 내용을 확인하세요."} satisfies NoticeContent;
 const stillMissing: Why = {kind:"state",text:"이 위치에 만들지 못했습니다. 상위 폴더 자리에 다른 파일이나 링크가 있는지 확인하세요."};
 
+/** The registry only knows that the folder is none of the project. Here it was one when the file was opened. */
+function reasonOf(error: unknown): Explained | undefined {
+    const why = explain(error);
+    return why && (error as RequestError).code === "unknown-checkout" ? {...why,kind:"state",title:"폴더 연결이 해제되었습니다"} : why;
+}
 /** The folder gives way first, so the name of the file stays readable. */
 function pathLine(path: string): Child[] {
     const cut = path.lastIndexOf("/") + 1;
@@ -302,7 +307,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         } catch (error) {
             const {code} = error as RequestError;
             const seen = ["changed","file-missing","file-unreadable"].includes(code);
-            d.refused = seen ? undefined : explain(error);
+            d.refused = seen ? undefined : reasonOf(error);
             d.reason = code;
             if (seen) await check(d,decided,send);
         }
@@ -342,7 +347,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             }
             // It is there. What was known about its content is not certain any more.
             if (code === "file-unreadable") d.outside = d.refused = undefined;
-            d.unread = explain(error);
+            d.unread = reasonOf(error);
             // The same keeps the disk from being read. It is over as soon as that works again, and no longer.
             if (d.reason === code) d.refused = undefined;
             draw();

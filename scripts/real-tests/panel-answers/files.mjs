@@ -121,4 +121,27 @@ export const parts = {
         await without("a.txt");
         assert.equal(await focused(t),"a.txt");
     },
+    async "a copy that is no longer in the project leaves the list for another one, and unsaved text says what became of it"(t) {
+        const copies = [{id:"c",path:"/home/me/shop"},{id:"d",path:"/home/me/shop--two"}];
+        await begin(t);
+        await t.state({projects:[{id:"p",name:"가게",checkouts:copies}]});
+        await t.projects();
+        await t.page.locator(".files .ui-select").click();
+        await t.page.getByRole("option",{name:"shop--two"}).click();
+        await open(t,"a.txt");
+        await text(t).click();
+        await t.page.keyboard.type("x");
+        const gone = {failure:{code:"unknown-checkout",text:"Select a folder connected to this project.",kind:"input"}};
+        await t.on("fileRead",gone);
+        await t.on("fileList",{answer:list(["left.txt"])});
+        await t.state({projects:[{id:"p",name:"가게",checkouts:copies.slice(0,1)}]});
+        await t.projects();
+        await row(t,"left.txt").waitFor();
+        assert.equal((await t.page.evaluate(() => globalThis.t.calls.filter(c => c.action === "fileList").at(-1).params.checkout)),"c");
+        assert.equal(await t.page.locator(".files .file-bar strong").innerText(),"shop");
+        await looks(t);
+        await status(t).getByText("폴더 연결이 해제되었습니다").waitFor();
+        await status(t).getByRole("button",{name:"저장소 열기"}).waitFor();
+        assert.match(await text(t).innerText(),/x/);
+    },
 };

@@ -24,7 +24,8 @@ function nextRow(from: ChildNode, way: "nextSibling" | "previousSibling", stay: 
 
 /** Files of one checkout. The server decides what belongs to it. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
-    let scope: Scope = first, visible = false, loaded = "", drawn = "", timer = 0;
+    /** `asked`: what the page shows. The user can look at another copy of the project here. `known`: the copy that was in the project at the last look. */
+    let scope: Scope = first, asked = first, known: string | undefined, visible = false, loaded = "", drawn = "", timer = 0;
     let abort = new AbortController();
     const shown = new WeakMap<HTMLElement,Shown>();
     const {store} = page();
@@ -143,7 +144,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     function draw() {
         if (!visible) return;
-        const all = store.project(scope.project)?.checkouts ?? [], own = all.find(c => c.id === scope.checkout);
+        const project = store.project(scope.project), all = project?.checkouts ?? [];
+        // It belongs to the project no more, and nobody can choose it here. One that is new is not in the store yet.
+        if (project && scope.checkout && scope.checkout === known && !all.some(c => c.id === known))
+            scope = {...scope,checkout:(all.find(c => c.id === asked.checkout) ?? all[0])?.id};
+        const own = all.find(c => c.id === scope.checkout);
+        known = own?.id;
         const state = JSON.stringify(all);
         if (state !== drawn) {
             drawn = state;
@@ -161,12 +167,13 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     return {
         setVisible(next) {
             visible = next;
-            const known = loaded;
+            const before = loaded;
             draw();
-            if (visible && known && known === loaded) void refresh();
+            if (visible && before && before === loaded) void refresh();
             watch();
         },
         setScope(next) {
+            asked = next;
             if (next.project === scope.project && next.checkout === scope.checkout) { scope = next; return; }
             abort.abort();
             clear();

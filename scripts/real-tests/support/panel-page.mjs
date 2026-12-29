@@ -24,7 +24,7 @@ import { createProjectTalk } from "./web/threads/view";
 import { h } from "./web/ui/element";
 import { toast } from "./web/ui";
 
-const calls = [], said = [], failures = [], listeners = new Set(), rules = new Map(), opened = [], connected = new Set();
+const calls = [], said = [], failures = [], listeners = new Set(), rules = new Map(), opened = [], connected = new Set(), drawn = new Set();
 let number = 0;
 const problem = ({code = "refused",text = "안 됩니다.",kind = "state",uncertain = false,details},action,params) => new RequestError(code,text,details,{kind,uncertain,action,about:aboutOf(params)});
 function send(action,params = {},signal) {
@@ -51,13 +51,15 @@ let state = {projects:[],sessions:[],options:{defaultTool:"claude",missing:[]}};
 let shownHome = {elsewhere:[]};
 const store = {home:() => shownHome,setHome(next) { shownHome = next; },rows:() => ({active:[],archived:[]}),projects:() => state.projects,project:id => state.projects.find(p => p.id === id),sessions:id => state.sessions.filter(s => s.project === id),
     session:(project,id) => state.sessions.find(s => s.project === project && s.id === id),scope:() => state.scope ?? {},listed:() => "read",
-    load:async () => undefined,loadSessions:async () => undefined,loadOptions:async () => state.options,put() {},on:() => () => undefined,options:() => state.options};
+    load:async () => undefined,loadSessions:async () => undefined,loadOptions:async () => state.options,put() {},on(listener) { drawn.add(listener); return () => drawn.delete(listener); },options:() => state.options};
 const shared = {app,connection,terminal:{client:"c"},newSession() {},open:panel => opened.push([panel]),failed:fail};
 setPage({...shared,store});
 let host, talk, real, dock;
 const root = document.getElementById("panel");
 globalThis.t = {calls,said,failures,opened,agrees:true,
     state(next) { state = {...state,...next}; },
+    /** The page has read its list of projects. */
+    projects() { for (const listener of [...drawn]) listener(); },
     /** What it answers from now on. A text that begins with "=>" is a function of the question. */
     on(action,rule) { rules.set(action,typeof rule.answer === "string" && rule.answer.startsWith("=>") ? {answer:new Function("asked","return " + rule.answer.slice(2))} : rule); },
     answer(number,value) { const call = calls.find(c => c.number === number); call.open = false; call.done(value); },
@@ -138,7 +140,7 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","beside","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","toast","pluginView","terminal","newSession","relink","row","dock","dockOpen"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","beside","projects","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","toast","pluginView","terminal","newSession","relink","row","dock","dockOpen"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
             agrees:yes => page.evaluate(value => { globalThis.t.agrees = value; },yes),
             /** The next one that waits for its answer. */
