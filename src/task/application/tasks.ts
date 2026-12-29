@@ -118,7 +118,11 @@ export function createTasks({store,look,now,id,changed,images,begin,end}: Ports)
         /** Gives a task to a session of its own. Pressing twice finds the same one. */
         async give(project: string, task: string, revision: number, tool?: "claude" | "codex") {
             const seen = await look(project), before = find(store(project).read(),task);
-            if (before.session && seen?.runs(seen.now(before.session)) !== false && before.state !== "todo") return shown(before,seen);
+            if (before.state === "done") throw new TaskError("invalid","This task is done. Reopen it first.");
+            const runs = before.session ? seen?.runs(seen.now(before.session)) : false;
+            if (before.session && runs === true && before.state === "doing") return shown(before,seen);
+            if (before.session && runs === undefined) throw new TaskError("owner-unresponsive","Cannot tell whether the session of this task is still running. Try again shortly.");
+            if (before.session && runs === true) throw new TaskError("changed","The session of this task is still running.");
             if (before.revision !== revision) throw new TaskError("changed","The task was changed meanwhile.");
             const session = await begin(project,before,tool,task + "|" + revision);
             const given = () => store(project).update(tasks => {

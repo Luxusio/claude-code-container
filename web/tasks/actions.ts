@@ -1,6 +1,7 @@
 import { limits } from "../../src/task/domain/index.js";
 import { RequestError, type App, type Send } from "../app/contract";
 import { failure } from "../app/failure";
+import { withParticle } from "../app/particle";
 import { field, form, input, textarea } from "../ui";
 import type { TaskRow } from "./words";
 
@@ -8,6 +9,18 @@ import type { TaskRow } from "./words";
 export const lines = (text: string) => text.split("\n").map(line => line.trim()).filter(Boolean);
 /** The field itself says what is wrong. */
 const said = new Error("The field says it.");
+/** Title field shared by task creation and edit dialogs, rejecting whitespace-only titles. */
+export function titleField(control: HTMLInputElement) {
+    const shown = field("제목",control);
+    control.required = true;
+    control.addEventListener("input",() => shown.error());
+    return {root:shown.root,
+        read() {
+            const text = control.value.trim();
+            if (!text) { shown.error("제목을 입력하세요."); control.focus(); throw said; }
+            return text;
+        }};
+}
 /** The steps of a task, for the dialogs that write them. */
 export function stepsField(control: HTMLTextAreaElement, hint: string) {
     const shown = field("단계",control,{hint});
@@ -40,14 +53,13 @@ export function taskActions(app: App, {during,refresh}: {during<R>(run: () => Pr
         change:async (t: TaskRow, wanted: object, done: string) => (await run(t,done,send => send("taskChange",{...at(t),...wanted}))).ok,
         give:async (t: TaskRow) => (await run(t,"세션에 맡겼습니다.",send => send("taskGive",at(t)))).ok,
         async remove(t: TaskRow): Promise<"shown" | "left" | false> {
-            if (!await app.confirm({title:"작업을 삭제할까요?",text:"‘" + t.title + "’과 그 기록을 삭제합니다. 세션과 파일은 그대로 있습니다. 되돌릴 수 없습니다.",action:"삭제",danger:true})) return false;
+            if (!await app.confirm({title:"작업을 삭제할까요?",text:withParticle(t.title,"과","와","‘" + t.title + "’") + " 그 기록을 삭제합니다. 세션과 파일은 그대로 있습니다. 되돌릴 수 없습니다.",action:"삭제",danger:true})) return false;
             const result = await run(t,"삭제했습니다.",send => send("taskRemove",at(t)));
             return result.ok ? (result.shown ? "shown" : "left") : false;
         },
         async edit(first: TaskRow) {
             let t = first, merged: string | undefined;
-            const title = input({value:t.title,max:limits.title}), steps = textarea({value:t.steps.map(s => s.title).join("\n"),rows:6}), shown = stepsField(steps,"한 줄에 하나씩 적습니다.");
-            title.required = true;
+            const title = input({value:t.title,max:limits.title}), shownTitle = titleField(title), steps = textarea({value:t.steps.map(s => s.title).join("\n"),rows:6}), shown = stepsField(steps,"한 줄에 하나씩 적습니다.");
             /** The agent reports while the user writes. What they wrote stays, and what is new since then comes to it. */
             async function takeOver() {
                 const {task} = await app.request<{task?: TaskRow}>("taskRead",{project:t.project,id:t.id});
@@ -57,15 +69,16 @@ export function taskActions(app: App, {during,refresh}: {during<R>(run: () => Pr
                 if (added.length) steps.value = [...there,...added].join("\n");
                 t = task;
             }
-            await form({title:"작업 수정",about:t.id,action:"저장",body:[field("제목",title).root,shown.root],failed:error => shown.failed(app,error,merged),async submit() {
+            await form({title:"작업 수정",about:t.id,action:"저장",body:[shownTitle.root,shown.root],failed:error => shown.failed(app,error,merged),async submit() {
                 merged = undefined;
+                const nextTitle = shownTitle.read();
                 const left = [...t.steps], wanted = shown.read().map(line => {
                     const at = left.findIndex(s => s.title === line), same = at < 0 ? undefined : left.splice(at,1)[0];
                     return same ? {id:same.id,title:line,done:same.done} : {title:line};
                 });
                 try {
                     // The dialog is in front, so it says what went wrong.
-                    await app.change({about:about(t),of:{project:t.project},shown:() => true,done:() => "저장했습니다.",run:send => during(() => send("taskChange",{...at(t),title:title.value,steps:wanted}))});
+                    await app.change({about:about(t),of:{project:t.project},shown:() => true,done:() => "저장했습니다.",run:send => during(() => send("taskChange",{...at(t),title:nextTitle,steps:wanted}))});
                 }
                 catch (error) {
                     if (!(error instanceof RequestError) || error.code !== "changed") throw error;

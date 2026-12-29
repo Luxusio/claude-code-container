@@ -278,4 +278,154 @@ export const parts = {
         await t.settle();
         assert.equal((await t.opened()).length,countBefore,"must not yank user back to tasks after leaving");
     },
+    async "failed task image does not loop and transient failure offers manual 다시 시도 (Batch 5)"(t) {
+        const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=","base64").toString("base64");
+        const pieces = [{type:"images",images:[{image:"bad.png"}]},{type:"table",columns:["가"],rows:[["1"]]}];
+        await begin(t,[task(1,{pieces})]);
+        await t.on("taskImage",{failure:{code:"not-found",kind:"state",text:"없음"}});
+        await t.panel("tasks",{task:id(1)});
+        await t.page.getByText("그림을 읽지 못했습니다.").waitFor();
+        assert.equal(await t.page.getByRole("button",{name:"다시 시도"}).count(),0,"not-found image offers no retry");
+        const tbl = t.page.getByRole("region",{name:"표"});
+        await tbl.evaluate(e => { e.dataset.old = "1"; });
+        await t.tell("task.changed",{project:"p"});
+        await t.page.waitForTimeout(300);
+        await t.settle();
+        assert.equal((await t.calls("taskImage")).length,1,"not-found image does not loop taskImage");
+        assert.equal(await tbl.evaluate(e => e.dataset.old),"1","body was not rebuilt");
+
+        // Transient failure offers manual 다시 시도 which keeps focus while failing and restores focus safely on success.
+        await t.close();
+        await begin(t,[task(2,{pieces:[{type:"images",images:[{image:"retry.png"}]}]})]);
+        await t.on("taskImage",{failure:{code:"unreachable",kind:"outside",text:"잠시 불가"}});
+        await t.panel("tasks",{task:id(2)});
+        const retry = t.page.getByRole("button",{name:"다시 시도"});
+        await retry.waitFor();
+        await retry.focus();
+        await t.page.keyboard.press("Enter");
+        await t.settle();
+        assert.equal(await retry.evaluate(e => e === document.activeElement),true,"transient retry failure keeps focus on retry button");
+        await t.on("taskImage",{answer:{type:"image/png",data:png}});
+        await t.page.keyboard.press("Enter");
+        await t.page.locator(".piece-frame img[src^='blob:']").waitFor();
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","successful retry moves focus safely off removed button");
+        assert.equal((await t.calls("taskImage")).filter(c => c.params.image === "retry.png").length,3);
+    },
+    async "task item shows whole-folder git wording, sessionless text, issue vs PR link labels, scroll reset, delete josa, and live focus recovery (Batch 5)"(t) {
+        const longPieces = Array.from({length:25},(_,i) => ({type:"text",text:`문단 ${i + 1}: ` + "내용 ".repeat(20)}));
+        await t.page.setViewportSize({width:380,height:400});
+        await begin(t,[
+            task(1,{title:"배포",session:"s",pieces:longPieces}),
+            task(2,{title:"로그인 개선",session:undefined,state:"done",shown:{state:"done"},pieces:[]}),
+        ]);
+        await t.on("sessionList",{answer:{sessions:[{id:"s",project:"p",title:"s",state:"running",source:"ccc",refs:{runtime:"claude",cwdRef:"c1"}}]}});
+        await t.on("gitStatus",{answer:{changes:[{path:"other.ts"}]}});
+        await t.on("boardOf",{answer:{link:{key:"org/repo#12",url:"https://github.com/org/repo/issues/12"}}});
+        await t.on("liveList",{answer:{screens:[{title:"앱",address:"http://127.0.0.1:3000"}]}});
+        await t.panel("tasks",{task:id(1)});
+        await t.page.getByRole("heading",{name:"이 폴더에서 바뀐 파일"}).waitFor();
+        await t.page.getByText(/같은 폴더의 다른 세션이나 직접 바꾼 파일도 함께 보입니다/).waitFor();
+        await t.page.getByRole("button",{name:/폴더 변경/}).waitFor();
+        await t.page.getByRole("link",{name:/이슈 페이지/}).waitFor();
+
+        // Focus "직접 눌러 보기", then hide live via session.* -> focus rests on H2 heading (not BODY)!
+        const liveBtn = t.page.getByRole("button",{name:"직접 눌러 보기"});
+        await liveBtn.waitFor();
+        await liveBtn.focus();
+        await t.on("liveList",{answer:{screens:[]}});
+        await t.tell("session.changed",{project:"p"});
+        await t.page.waitForTimeout(300);
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.tagName),"H2","hiding live moves focus to heading, not body");
+
+        // Scroll item pane down, verify scrollTop actually moved > 0, then switch to task 2 -> scroll resets to 0 & sessionless done copy appears!
+        const scrolled = await t.page.evaluate(() => {
+            const box = document.querySelector(".item").parentElement;
+            box.scrollTop = 300;
+            return box.scrollTop;
+        });
+        assert.ok(scrolled > 0,"item scroll container actually scrolled before switching tasks: " + scrolled);
+        await t.scope({task:id(2)});
+        await t.page.getByText("남긴 결과가 없습니다.").waitFor();
+        assert.equal(await t.page.locator(".item").evaluate(e => e.parentElement.scrollTop),0,"item scroll resets on task switch");
+        assert.equal(await t.page.getByText(/에이전트가 아직 정리한/).count(),0);
+
+        // Delete confirm uses proper Korean josa for consonant-final vs vowel-final titles!
+        await t.agrees(false);
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"삭제"}).click();
+        await t.settle();
+        assert.match((await t.page.evaluate(() => globalThis.t.questions.at(-1))),/‘로그인 개선’과 그 기록을 삭제합니다/);
+        await t.scope({task:id(1)});
+        await t.page.getByRole("heading",{name:"배포"}).waitFor();
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"삭제"}).click();
+        await t.settle();
+        assert.match((await t.page.evaluate(() => globalThis.t.questions.at(-1))),/‘배포’와 그 기록을 삭제합니다/);
+
+        // PR/MR link label check.
+        await t.on("boardOf",{answer:{link:{key:"repo #12",url:"https://github.com/org/repo/pull/12"}}});
+        await t.tell("board.changed",{project:"p"});
+        await t.page.waitForTimeout(300);
+        await t.settle();
+        await t.page.getByRole("link",{name:/변경 요청 페이지/}).waitFor();
+    },
+    async "task item isolates sending, message intents, drafts, and tick queues per task (Batch 5)"(t) {
+        await begin(t,[task(1,{session:"s"}),task(2,{session:"s"})]);
+        await t.panel("tasks",{task:id(1)});
+        await t.settle();
+        const field = t.page.getByLabel("이 작업에 대해 말하기"), send = t.page.getByRole("button",{name:"보내기"});
+        // 1) Draft edited after returning clears cleanly on send (dirty() becomes false).
+        await field.fill("hello");
+        await t.scope({task:id(2)});
+        await t.settle();
+        await t.scope({task:id(1)});
+        await t.settle();
+        await field.fill("hello world");
+        await t.on("messageSend",{answer:{}});
+        await field.press("Enter");
+        await t.settle();
+        assert.equal(await field.inputValue(),"");
+        assert.equal(await t.dirty(),false,"edited draft is forgotten after send");
+
+        // 2) Unconfirmed send on task 1 keeps its requestId even after sending on task 2!
+        await t.on("messageSend",{failure:{code:"unconfirmed",kind:"unsure",text:"확인 필요"}});
+        await field.fill("task1 msg");
+        await field.press("Enter");
+        await t.settle();
+        await t.scope({task:id(2)});
+        await t.settle();
+        await t.on("messageSend",{answer:{}});
+        await field.fill("task2 msg");
+        await field.press("Enter");
+        await t.settle();
+        await t.scope({task:id(1)});
+        await t.settle();
+        await t.on("messageSend",{answer:{}});
+        await field.press("Enter");
+        await t.settle();
+        const msgs = (await t.calls("messageSend")).filter(c => c.params.text === "task1 msg");
+        assert.equal(msgs.length,2);
+        assert.equal(msgs[1].params.requestId,msgs[0].params.requestId,"per-task createIntents preserves task 1 requestId");
+
+        // 3) Per-task sending & per-task tick queue: holding task 1 does not block task 2!
+        await t.on("messageSend",{held:true});
+        await field.fill("slow1");
+        await field.press("Enter");
+        await t.open("messageSend");
+        await t.scope({task:id(2)});
+        await t.settle();
+        await field.fill("fast2");
+        assert.notEqual(await send.getAttribute("aria-busy"),"true","task 1 sending does not lock task 2");
+        await t.on("taskChange",{held:true});
+        await t.scope({task:id(1)});
+        await t.settle();
+        await t.page.getByLabel("하나").click();
+        const firstTick = await t.open("taskChange");
+        await t.scope({task:id(2)});
+        await t.settle();
+        await t.page.getByLabel("하나").click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "taskChange" && c.params.id.endsWith("2")));
+        await t.answer(firstTick.number,{});
+    },
 };

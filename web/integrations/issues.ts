@@ -36,7 +36,7 @@ export function issuesView(host: Host): View {
     /** How an issue stood when its last action was chosen. */
     const pressed = new Map<string,string>();
     let state: State | undefined, draft: Draft | undefined, saved = "";
-    let found: Found | undefined, searched: {connection: string; query: string} | undefined, turn = 0;
+    let found: Found | undefined, searched: {connection: string; query: string} | undefined, turn = 0, searchFailed = false, limitText: string | undefined;
     const trackers = () => state!.connections.filter(c => c.tracks);
     const dirty = () => draft !== undefined && JSON.stringify(draft) !== saved;
 
@@ -46,6 +46,7 @@ export function issuesView(host: Host): View {
         drafts++;
         const first = trackers()[0];
         found = undefined;
+        searchFailed = false;
         if (!first) { draft = undefined; return; }
         const {status:_status,...rest} = watch
             ?? {connection:first.id,query:queryHelp(first.kind).initial,everySeconds:usualSeconds,enabled:false,autoStart:false,status:undefined};
@@ -55,9 +56,11 @@ export function issuesView(host: Host): View {
     async function search() {
         if (!draft) return;
         const {connection,query} = draft, mine = ++turn;
+        searchFailed = false;
         const answer = await host.act(() => host.request<Found>("integrationIssues",{connection,query}),{place:problem,again:search,about:() => turn});
         // A later search, or another condition, owns the list now.
-        if (!answer || mine !== turn || !host.alive()) return;
+        if (mine !== turn || !host.alive()) return;
+        if (!answer) { searchFailed = true; return; }
         found = answer;
         searched = {connection,query};
         drawList();
@@ -71,7 +74,7 @@ export function issuesView(host: Host): View {
     }
     /** `d` is what was there when the user pressed. They may go on with `own` meanwhile, or turn to another condition. */
     async function save(d: Draft, own: Draft) {
-        if (d.enabled && d.autoStart && !await agreed(d)) return;
+        if (d.enabled && d.autoStart && (!await agreed(d) || !host.alive())) return;
         const next = await host.carryOut("이슈 조건","조건을 저장했습니다.",send => send<Watch>("integrationWatchSave",d));
         const isShown = draft === own;
         if (isShown) {
@@ -83,7 +86,7 @@ export function issuesView(host: Host): View {
     }
     async function removeWatch(id: string) {
         const text = "이 조건으로 더 이상 이슈를 찾지 않습니다. 시작한 세션은 유지합니다.";
-        if (!await host.confirm({title:"조건 삭제",text,action:"삭제",danger:true})) return;
+        if (!await host.confirm({title:"조건 삭제",text,action:"삭제",danger:true}) || !host.alive()) return;
         await host.carryOut("이슈 조건","조건을 지웠습니다.",send => send("integrationWatchRemove",{id}));
         if (draft?.id === id) draft = undefined;
         await host.reload();
@@ -101,7 +104,7 @@ export function issuesView(host: Host): View {
         const nameOf = (w: Watch) => (connections.find(c => c.id === w.connection)?.name ?? "") + " · " + w.query.slice(0,60);
         const conditions = [...watches.map(w => ({value:w.id,label:nameOf(w)})),{value:"",label:"새 조건"}];
         const condition = select(withValue(conditions,d.id ?? ""),{value:d.id ?? "",async onchange(id) {
-            if (dirty() && !await host.confirm({title:"저장하지 않은 변경",text:"고친 조건을 저장하지 않았습니다. 변경을 버리고 다른 조건을 볼까요?",action:"버리기",danger:true})) return drawForm();
+            if (dirty() && (!await host.confirm({title:"저장하지 않은 변경",text:"고친 조건을 저장하지 않았습니다. 변경을 버리고 다른 조건을 볼까요?",action:"버리기",danger:true}) || !host.alive())) return host.alive() ? drawForm() : undefined;
             turn++;
             problem.replaceChildren();
             choose(state!.watches.find(w => w.id === id));
@@ -146,14 +149,16 @@ export function issuesView(host: Host): View {
     function makeTop() {
         const count = (is: (r: IssueRecord) => boolean) => state!.records.filter(is).length;
         const running = count(r => r.state === "starting" || r.main === "running"), waiting = count(r => r.state === "waiting");
-        let limit = state!.limit;
-        const number = input({type:"number",value:String(limit),oninput(value) { limit = Number(value); most.error(); }}), most = field("동시에 개발할 이슈 수",number);
-        async function save() {
+        const initial = limitText ?? String(state!.limit);
+        const number = input({type:"number",value:initial,oninput(value) { limitText = value === String(state!.limit) ? undefined : value; most.error(); }}), most = field("동시에 개발할 이슈 수",number);
+        async function save(sent: string, limit: number) {
             await host.carryOut("동시에 개발할 이슈 수","적용했습니다.",send => send("integrationLimitSave",{limit}));
+            if (limitText === sent) limitText = undefined;
             await host.reload();
         }
         function apply() {
-            if (Number.isInteger(limit) && limit >= 1 && limit <= 50) return host.act(save,{place:topProblem});
+            const sent = limitText ?? String(state!.limit), limit = Number(sent);
+            if (Number.isInteger(limit) && limit >= 1 && limit <= 50) return host.act(() => save(sent,limit),{place:topProblem});
             most.error("1에서 50 사이로 입력하세요.");
             number.focus();
         }
@@ -168,7 +173,7 @@ export function issuesView(host: Host): View {
         if (told) return;
         if (record.elsewhere) {
             host.say(key + ": " + already);
-            const {session} = record.elsewhere, shown = found?.issues.find(i => i.key === key);
+            const {session} = record.elsewhere, shown = searched?.connection === connection ? found?.issues.find(i => i.key === key) : undefined;
             if (shown) shown.elsewhere = record.elsewhere;
             return session && host.select(session.project,session.session);
         }
@@ -272,7 +277,7 @@ export function issuesView(host: Host): View {
         const targetField = field("대상 브랜치",input({value:target,max:200,code:true,oninput(v) { target = v; targetField.error(); }}));
         async function create(to: string) {
             const {checkout,connection,repository,source} = l;
-            box.append(show(await host.carryOut(r.key + " 병합 요청","만들었습니다.",send => asking(to).run("",requestId => send<MergeRequest>("integrationMergeCreate",
+            box.append(show(await host.carryOut(r.key + " 병합 요청","만들었습니다.",send => asking(to).run({title,body},requestId => send<MergeRequest>("integrationMergeCreate",
                 {id:r.id,checkout,connection,repository,source,target:to,title,body,requestId})))));
             fresh.remove();
         }
@@ -343,7 +348,7 @@ export function issuesView(host: Host): View {
             }
             return line(r?.id ?? connection + " " + issue.key,connection,issue.key,r,issue);
         }
-        const first = found ? [h("h3",{},"이슈 " + found.issues.length + (found.complete ? "" : "개 이상")),
+        const first = found ? [h("h3",{},"이슈 " + found.issues.length + "개" + (found.complete ? "" : " 이상")),
             ...found.issues.map(i => own(i,searched!.connection)),
             !found.issues.length && h("p",{class:"ui-quiet"},"조건에 맞는 이슈가 없습니다.")].filter(e => e !== false) : [];
         const rest = state.records.filter(r => !shown.has(r.id) && r.state !== "dismissed" && r.state !== "left").sort((a,b) => b.at - a.at).slice(0,100);
@@ -359,7 +364,7 @@ export function issuesView(host: Host): View {
     }
     return {
         element,dirty,
-        update(next) {
+        update(next,reconnected = false) {
             const before = state;
             state = next;
             forgetProblems();
@@ -371,11 +376,11 @@ export function issuesView(host: Host): View {
             if (fresh) choose((isOutdated ? now : undefined) ?? next.watches[0]);
             // Do not take a half-typed query or number away.
             if (fresh) drawForm(); else if (!dirty()) drawLater();
-            if (!before || before.limit !== next.limit) drawTop(); else drawTopLater();
+            if (!before || before.limit !== next.limit && limitText === undefined) drawTop(); else drawTopLater();
             drawList();
             // A new connection is there a moment before its token.
             const usable = (of: State | undefined) => !!of?.connections.find(c => c.id === draft?.connection)?.token;
-            if (usable(next) && (fresh || !usable(before))) void search();
+            if (usable(next) && (fresh || !dirty() && (!usable(before) || reconnected && searchFailed))) void search();
         },
     };
 }

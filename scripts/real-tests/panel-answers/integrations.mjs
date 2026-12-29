@@ -308,4 +308,151 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.locator('.ig-card [aria-busy="true"]').count(),0);
     },
+    async "integrations guards dirty auto-search, reconnect search retry, limit on Tab, elsewhere connection scope, connections edge cases, and mapping preview race (Batch 5)"(t) {
+        // 1) No auto-search on dirty query when token arrives!
+        const {news,tab,press} = await begin(t,state({connections:[connection({token:false})],watches:[]}));
+        await tab("이슈");
+        const initialQuery = await query(t).inputValue();
+        await query(t).fill("project = DIRTY");
+        const beforeCalls = (await t.calls("integrationIssues")).length;
+        await news(state({connections:[connection({token:true})],watches:[]}));
+        assert.equal((await t.calls("integrationIssues")).length,beforeCalls,"dirty query skips auto-search when token arrives");
+
+        // 2) Limit input preserved across drawTopLater when Tab moves focus to 적용, AND edits typed while saving survive reload!
+        const limitInput = t.page.getByRole("spinbutton",{name:"동시에 개발할 이슈 수"});
+        await limitInput.fill("5");
+        await news(state({connections:[connection({token:true})],watches:[],limit:3}));
+        await t.on("integrationLimitSave",{held:true});
+        await limitInput.press("Tab");
+        await t.page.keyboard.press("Enter");
+        const limReq = await t.open("integrationLimitSave");
+        assert.equal(limReq.params.limit,5);
+        await limitInput.fill("7");
+        await t.on("integrationState",{answer:state({connections:[connection({token:true})],watches:[],limit:5})});
+        await t.answer(limReq.number,{});
+        await t.settle();
+        assert.equal(await limitInput.inputValue(),"7","limit edit typed while saving must not be wiped by reload");
+
+        // 2b) Reconnect (gap) retries failed search even after a transient integrationState error, but skips retry when query is dirty!
+        await query(t).fill(initialQuery);
+        await query(t).evaluate(e => e.blur());
+        await news(state({connections:[connection({token:true})],watches:[watch("one")]}));
+        await t.on("integrationIssues",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.page.getByRole("combobox",{name:"조건"}).click();
+        await t.page.getByRole("option",{name:/project = one/}).click();
+        await t.settle();
+        const afterFailCalls = (await t.calls("integrationIssues")).length;
+        // First gap fails integrationState transiently -> reconnected flag must survive!
+        await t.on("integrationState",{failure:{code:"offline",kind:"outside",text:"일시 오류"}});
+        await t.tell("integration.changed",{},true);
+        await t.settle();
+        // Next load succeeds -> auto-retries integrationIssues!
+        await t.on("integrationState",{answer:state({connections:[connection({token:true})],watches:[watch("one")]})});
+        await t.on("integrationIssues",{answer:{issues:[{key:"R-1",title:"복구됨",status:"open",fields:{},decision:{state:"ready",explanation:[]}}],complete:true}});
+        await t.tell("integration.changed",{});
+        await t.page.getByText("복구됨").waitFor();
+        assert.equal((await t.calls("integrationIssues")).length,afterFailCalls + 1,"reconnect retries failed search after transient state error");
+        // Dirty query must NOT auto-retry on gap reconnect even after a failed search!
+        await t.on("integrationIssues",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await press("조회");
+        await query(t).fill("project = DIRTY_GAP");
+        const beforeDirtyGap = (await t.calls("integrationIssues")).length;
+        await t.on("integrationIssues",{answer:{issues:[],complete:true}});
+        await t.tell("integration.changed",{},true);
+        await t.settle();
+        assert.equal((await t.calls("integrationIssues")).length,beforeDirtyGap,"dirty query must not auto-retry search on reconnect");
+        await news(state({connections:[connection({token:true})],watches:[]}));
+
+        // 3) start() elsewhere does not mutate another connection's matching issue key!
+        await t.on("integrationIssues",{answer:{issues:[{key:"#1",title:"A #1",status:"open",fields:{},decision:{state:"ready",explanation:[]}}],complete:true}});
+        await press("조회");
+        await t.page.getByText("이슈 1개").waitFor();
+        await news(state({
+            connections:[connection({id:"j",name:"Conn A"}),connection({id:"k",name:"Conn B"})],
+            records:[record({id:"rB",connection:"k",key:"#1",title:"B #1",state:"failed",main:undefined,session:undefined,checkouts:[]})],
+            watches:[watch("one")],
+        }));
+        await t.on("integrationIssueStart",{answer:record({id:"rB",connection:"k",key:"#1",elsewhere:{session:{project:"p",session:"sb"}}})});
+        await t.page.locator(".ig-item",{hasText:"B #1"}).getByRole("button",{name:"다시 시작"}).click();
+        await t.settle();
+        assert.equal(await t.page.locator(".ig-item",{hasText:"A #1"}).getByText("홈에서 시작한 작업이 진행 중입니다.").count(),0,"Conn B elsewhere must not mutate Conn A #1");
+
+        // 4) Connections: missing plugin kind/saved renders 플러그인 꺼짐 without crash; edit disables service selector; partial save reloads orphan; non-finite number rejected!
+        await news(state({
+            kinds:[{kind:"kit/num",title:"NumPlugin",tracker:true,provider:false,settings:[{key:"port",title:"포트",type:"number"}]}],
+            connections:[connection({id:"j"}),connection({id:"off",kind:"kit/gone",name:"꺼진 플러그인",token:true,saved:undefined})],
+            watches:[],
+        }));
+        await tab("연결");
+        await t.page.locator(".ig-item",{hasText:"꺼진 플러그인"}).getByText("플러그인 꺼짐").waitFor();
+        await t.page.locator(".ig-item",{hasText:"회사 Jira"}).getByRole("button",{name:"수정"}).click();
+        assert.equal(await t.page.getByRole("combobox",{name:"서비스"}).isDisabled(),true,"service selector disabled while editing");
+        await press("취소");
+        await press("연결 추가");
+        await t.page.getByRole("combobox",{name:"서비스"}).click();
+        await t.page.getByRole("option",{name:/NumPlugin/}).click();
+        await t.page.getByLabel("포트").fill("1e999");
+        await press("저장");
+        await t.page.getByText("유효한 숫자를 입력하세요.").waitFor();
+        assert.equal((await t.calls("integrationConnectionSave")).length,0);
+        // Partial save (connection created, tokenSet fails) still reloads state so orphan appears!
+        await press("취소");
+        await press("연결 추가");
+        await t.page.getByLabel("주소").fill("https://new.example");
+        await t.page.getByLabel("계정 이메일").fill("a@b.c");
+        await t.page.getByLabel("토큰").fill("tok");
+        await t.on("integrationConnectionSave",{answer:{id:"new-1",baseUrl:"https://new.example"}});
+        await t.on("integrationTokenSet",{failure:{code:"invalid",kind:"input",message:"틀림",details:{field:"baseUrl"}}});
+        await t.on("integrationState",{answer:state({connections:[connection({id:"j"}),connection({id:"new-1",name:"Jira",baseUrl:"https://new.example",token:false})],watches:[]})});
+        await press("저장");
+        await t.page.locator(".ig-item",{hasText:"https://new.example"}).waitFor();
+
+        // Deferred pendingCheck: when list is held during save+reload, integrationConnectionTest runs once list redraws after release!
+        await t.on("integrationConnectionSave",{answer:{id:"def-1",baseUrl:"https://def.example"}});
+        await t.on("integrationTokenSet",{answer:{}});
+        await t.on("integrationConnectionTest",{answer:{account:"tester"}});
+        await t.on("integrationState",{answer:state({connections:[connection({id:"j"}),connection({id:"def-1",name:"Deferred",baseUrl:"https://def.example",token:true})],watches:[]})});
+        await press("취소");
+        await press("연결 추가");
+        await t.page.getByLabel("이름").fill("Deferred");
+        await t.page.getByLabel("주소").fill("https://def.example");
+        await t.page.getByLabel("계정 이메일").fill("d@b.c");
+        await t.page.getByLabel("토큰").fill("tok2");
+        await t.on("integrationTokenSet",{held:true});
+        await press("저장");
+        const tokCall = await t.open("integrationTokenSet");
+        const heldBtn = t.page.locator(".ig-item",{hasText:"회사 Jira"}).getByRole("button",{name:"수정"});
+        const box = await heldBtn.boundingBox();
+        await t.page.mouse.move(box.x + box.width / 2,box.y + box.height / 2);
+        await t.page.mouse.down();
+        await t.answer(tokCall.number,{});
+        await t.settle();
+        assert.equal((await t.calls("integrationConnectionTest")).filter(c => c.params.id === "def-1").length,0,"test waits while list redraw is deferred");
+        await t.page.mouse.up();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "integrationConnectionTest" && c.params.id === "def-1"));
+
+        // 5) Mapping: out-of-order preview (slow real-issue preview vs fast sample preview) drops stale response, and stale "실제 이슈로 확인" when watches become [] while dirty shows inline notice without crash!
+        await news(state({watches:[watch("one")]}));
+        await tab("솔루션 매핑");
+        await t.on("integrationPreview",{held:true});
+        await t.page.getByLabel("솔루션 필드 값").fill("2.0");
+        await press("실제 이슈로 확인");
+        const firstPrev = await t.open("integrationPreview");
+        await press("미리보기");
+        const secondPrev = await t.open("integrationPreview",1);
+        await t.answer(secondPrev.number,{samples:[{solution:["2.0"],cycle:[],decision:{state:"waiting",explanation:["최신 결과"]}}],issues:[]});
+        await t.page.getByText("최신 결과").waitFor();
+        await t.answer(firstPrev.number,{samples:[],issues:[{key:"A-1",title:"오래된 결과",decision:{state:"waiting",explanation:["오래된 결과"]}}]});
+        await t.settle();
+        assert.equal(await t.page.getByText("최신 결과").count(),1);
+        assert.equal(await t.page.getByText("오래된 결과").count(),0,"stale out-of-order preview must not overwrite newer result");
+
+        const solField = t.page.getByRole("textbox",{name:"솔루션을 정하는 필드"});
+        await solField.fill("labels");
+        await news(state({watches:[]}));
+        const beforeStale = (await t.calls("integrationPreview")).length;
+        await press("실제 이슈로 확인");
+        await t.page.getByText("이슈 탭에서 조건을 먼저 저장하세요.").waitFor();
+        assert.equal((await t.calls("integrationPreview")).length,beforeStale,"empty watches blocks stale 실제 이슈로 확인 without crashing");
+    },
 };

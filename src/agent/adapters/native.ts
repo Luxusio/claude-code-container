@@ -59,7 +59,7 @@ const asking: HookGroup = {hook: {name:"asking", timeout: stoppingLimit}};
 /** `reports`: the session has a task and reports its result. Its tools only tell CCC something, so nobody is asked before. */
 const withTask = (hooks: Record<string, HookGroup[]>, reports: boolean) => reports ? {...hooks, Stop: [...hooks.Stop, stopping]} : hooks;
 /** They only write into the user's own list of tasks, and set up an automation only in a turn that the user began. A question for every finished step would end the reports. All other tools of CCC ask as usual. */
-export const unasked = ["task_list","task_add","task_update","automation_guide","automation_show","automation_try","automation_save",
+export const unasked = ["task_list","task_add","task_update","task_show","automation_guide","automation_show","automation_try","automation_save",
     // They hand out work and write down decisions, inside CCC only. Each thread asks for its own permissions.
     "thread_list","thread_read","thread_start","thread_message","thread_done","decision_list","decision_add",
     // It gives the user a copy of a file of the session's own folders. Nothing leaves this computer.

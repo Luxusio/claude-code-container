@@ -896,4 +896,40 @@ export const parts = {
         assert.equal(await sw2.getAttribute("aria-busy"),null);
         assert.equal(await sw2.isChecked(),false);
     },
+    async "home brief keeps 다르게 reply box open across redraws and restores focus cleanly when confirming notices (Batch 5)"(t) {
+        const q = (id,more = {}) => ({id,revision:1,kind:"question",state:"open",title:"질문 " + id,text:"내용 " + id,at:1,feature:"session",attention:true,answerable:true,reply:true,choices:[{id:"yes",label:"예"}],read:false,...more});
+        const f = (id,more = {}) => ({id,revision:1,kind:"failed",state:"open",title:"알림 " + id,at:1,feature:"session",attention:true,answerable:false,read:false,...more});
+        await t.page.evaluate(() => { document.documentElement.dataset.automation = "off"; });
+        await begin(t);
+        await t.on("inboxList",{answer:{notices:[q("q1")]}});
+        await t.tell("inbox.changed",{});
+        await t.page.waitForTimeout(300);
+        await t.settle();
+        await t.page.getByRole("button",{name:"다르게"}).click();
+        const reply = t.page.getByLabel("질문 q1 답변");
+        await reply.waitFor();
+        // Add another notice above q1 (changes `first` so q1 rebuilds) while reply is empty -> 다르게 reply box MUST stay open!
+        await reply.blur();
+        await t.on("inboxList",{answer:{notices:[f("f1"),q("q1")]}});
+        await t.tell("inbox.changed",{});
+        await t.page.waitForTimeout(300);
+        await t.settle();
+        assert.equal(await reply.isVisible(),true,"expanded 다르게 reply box survives redraw before typing");
+
+        // Confirming 1 of 2 notices keeps focus in inbox-list; confirming last moves focus out of body to home-side!
+        await t.on("inboxList",{answer:{notices:[f("n1"),f("n2")]}});
+        await t.tell("inbox.changed",{});
+        await t.page.waitForTimeout(300);
+        await t.settle();
+        await t.on("inboxRead",{answer:null});
+        await t.on("inboxList",{answer:{notices:[f("n2")]}});
+        await t.page.locator('[data-id="n1"]').getByRole("button",{name:"확인",exact:true}).press("Enter");
+        await t.page.locator('[data-id="n1"]').waitFor({state:"detached"});
+        assert.equal(await t.page.evaluate(() => document.activeElement?.classList.contains("inbox-list")),true,"focus stays in inbox-list when notices remain");
+        await t.on("inboxList",{answer:{notices:[]}});
+        await t.page.locator('[data-id="n2"]').getByRole("button",{name:"확인",exact:true}).press("Enter");
+        await t.page.locator('[data-id="n2"]').waitFor({state:"detached"});
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.className),"home-side","focus moves to home-side when last notice leaves");
+    },
 };

@@ -57,7 +57,11 @@ export const createTaskFeature: FeatureFactory = context => {
             /** Of one project, or of all that are not archived. */
             taskList:reading(z.strictObject({project:project.optional()}),async ({project}) => {
                 const wanted = project ? [project] : projects.list().map(p => p.id);
-                return {tasks:(await Promise.all(wanted.map(async p => (await tasks.list(p)).map(t => listed(t,p))))).flat()};
+                const settled = await Promise.allSettled(wanted.map(async p => (await tasks.list(p)).map(t => listed(t,p))));
+                const failed = settled.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+                if (failed.length && failed.length === settled.length) throw failed[0].reason;
+                for (const {reason} of failed) report(reason);
+                return {tasks:settled.flatMap(r => r.status === "fulfilled" ? r.value : [])};
             }),
             taskRead:reading(z.strictObject({project,id:z.uuid()}),async ({project,id}) => {
                 const found = (await tasks.list(project)).find(t => t.id === id);

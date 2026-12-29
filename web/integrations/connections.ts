@@ -73,7 +73,11 @@ export function connectionsView(host: Host): View {
             return field(title,entry,{hint:[hint,"이 컴퓨터에만 저장합니다. 비워 두면 플러그인 설정에 저장한 값을 씁니다."].filter(Boolean).join(" ")}).root;
         }
         const number = type === "number", entry = input({type:number ? "number" : "text",value:String(value ?? ""),max:8000,placeholder:usual,
-            oninput:entered => put(!number ? entered : entered.trim() ? Number(entered) : undefined)});
+            oninput(entered) {
+                if (!number) return put(entered);
+                const trimmed = entered.trim(), parsed = trimmed ? Number(trimmed) : undefined;
+                put(parsed !== undefined && Number.isFinite(parsed) ? parsed : undefined);
+            }});
         if (number) entry.step = "any";
         return known("settings." + key,field(title,entry,{hint}));
     }
@@ -89,24 +93,40 @@ export function connectionsView(host: Host): View {
         wrong.root.querySelector<HTMLElement>("input,.ui-select")?.focus();
     }
     async function save(d: Draft) {
-        const builtin = !isAdded(d.kind), {kind,name} = d;
+        const builtin = !isAdded(d.kind), {kind,name} = d, added = builtin ? undefined : kinds.find(k => k.kind === kind);
         const place = builtin ? {baseUrl:d.baseUrl,...(kind === "jira-cloud" ? {email:d.email} : {})} : {settings:d.settings};
         for (const f of fields.values()) f.error();
+        if (added) for (const s of added.settings) if (s.type === "number") {
+            const shown = fields.get("settings." + s.key), entry = shown?.root.querySelector<HTMLInputElement>("input");
+            if (entry && (entry.validity.badInput || entry.value.trim() && !Number.isFinite(Number(entry.value)))) {
+                shown!.error("유효한 숫자를 입력하세요.");
+                entry.focus();
+                return;
+            }
+        }
         const entered = builtin ? {token:d.secret} : {secrets:d.secrets}, secret = builtin ? d.secret !== "" : Object.keys(d.secrets).length > 0;
         const written = () => JSON.stringify({...d,id:undefined}), sent = written();
+        let created = false;
         const done = await host.carryOut(named(d),"연결을 저장했습니다.",async send => {
             const {id,baseUrl,place:lead} = await send<Connection>("integrationConnectionSave",{...(d.id ? {id:d.id} : {}),kind,name,...place});
             // Trying again changes this connection and adds no second one.
+            if (!d.id) created = true;
             d.id = id;
             if (secret) await send("integrationTokenSet",{id,baseUrl,place:lead,...entered});
             return true;
-        }).catch(error => refused(d,error));
+        }).catch(error => {
+            if (created && host.alive()) void host.reload().catch(() => undefined);
+            return refused(d,error);
+        });
         if (!done) return;
         // What was typed meanwhile is not saved yet.
         if (draft === d && written() === sent) edit(undefined);
         await host.reload();
         // Whether the service takes the token is what the user wants to know now, not at the first list that stays empty.
-        if (secret && d.id) await checks.get(d.id)?.();
+        if (secret && d.id && host.alive()) {
+            if (drawnAt === drawn) await checks.get(d.id)?.();
+            else pendingCheck = d.id;
+        }
     }
     function builtinFields(d: Draft, kind: BuiltinKind) {
         const set = (key: "baseUrl" | "email" | "secret") => (value: string) => { d[key] = value; touched = true; };
@@ -128,10 +148,11 @@ export function connectionsView(host: Host): View {
             ...kinds.map(k => ({value:k.kind as string,label:k.title + " (플러그인)"}))];
         const service = select(withValue(services,d.kind),{value:d.kind,onchange(value) {
             if (!d.name || d.name === suggested(d.kind)) d.name = suggested(value as Kind);
-            Object.assign(d,{kind:value as Kind,settings:{},secrets:{}});
+            Object.assign(d,{kind:value as Kind,settings:{},secrets:{},secret:"",saved:[]});
             touched = true;
             drawForm();
         }});
+        service.disabled = !!d.id;
         const name = input({value:d.name,max:200,oninput(value) { d.name = value; touched = true; }});
         form.replaceChildren(h("div",{class:"ig-card"},
             h("div",{class:"ig-grid"},field("서비스",keyed("service",service)).root,known("name",field("이름",keyed("name",name))),
@@ -145,8 +166,9 @@ export function connectionsView(host: Host): View {
     drawForm();
     function status(c: Connection): [tone: Tone, text: string] {
         if (!isAdded(c.kind)) return c.token ? ["good","토큰 저장됨"] : ["wait","토큰 필요"];
-        if (!c.token) return ["wait","플러그인 꺼짐"];
-        const secrets = kinds.find(k => k.kind === c.kind)!.settings.filter(s => s.type === "secret" && !c.saved!.includes(s.key));
+        const added = kinds.find(k => k.kind === c.kind);
+        if (!c.token || !added) return ["wait","플러그인 꺼짐"];
+        const saved = c.saved ?? [], secrets = added.settings.filter(s => s.type === "secret" && !saved.includes(s.key));
         const missing = secrets.filter(s => s.required !== false && !c.common?.includes(s.key));
         return missing.length ? ["wait",missing.map(s => s.title).join(", ") + " 없음"] : ["good",secrets.some(s => c.common?.includes(s.key)) ? "플러그인 값 사용" : "준비됨"];
     }
@@ -161,13 +183,13 @@ export function connectionsView(host: Host): View {
         host.say(c.name + ": " + (account ? account + " 계정으로 연결했습니다." : "연결했습니다."));
     }
     async function removeToken(c: Connection, what: string) {
-        if (!await host.confirm({title:what + " 삭제",text:c.name + "에 저장한 값을 지웁니다. 다시 입력할 때까지 이슈를 확인하지 못합니다.",action:"삭제",danger:true})) return;
+        if (!await host.confirm({title:what + " 삭제",text:c.name + "에 저장한 값을 지웁니다. 다시 입력할 때까지 이슈를 확인하지 못합니다.",action:"삭제",danger:true}) || !host.alive()) return;
         await host.carryOut(named(c),what + "을 지웠습니다.",send => send("integrationTokenSet",{id:c.id}));
         await host.reload();
     }
     async function remove(c: Connection) {
         const text = c.name + "의 토큰, 조건, 대기 중인 이슈를 지웁니다. 실행 중인 세션은 유지합니다.";
-        if (!await host.confirm({title:"연결 삭제",text,action:"삭제",danger:true})) return;
+        if (!await host.confirm({title:"연결 삭제",text,action:"삭제",danger:true}) || !host.alive()) return;
         await host.carryOut(named(c),"연결을 지웠습니다.",send => send("integrationConnectionRemove",{id:c.id}));
         if (draft?.id === c.id) edit(undefined);
         await host.reload();
@@ -175,10 +197,10 @@ export function connectionsView(host: Host): View {
     const sure = () => host.confirm({title:"저장하지 않은 변경",text:"쓰던 연결을 저장하지 않았습니다. 버리고 다른 연결을 고칠까요?",action:"버리기",danger:true});
     function item(c: Connection) {
         const place = h("div",{class:"ig-wide ig-problem"}), added = isAdded(c.kind), what = added ? "비밀값" : "토큰";
-        const mark = h("span",{},stands(c)), stored = added ? c.saved!.length > 0 : c.token;
+        const mark = h("span",{},stands(c)), stored = added ? (c.saved?.length ?? 0) > 0 : c.token;
         const check = () => host.act(() => test(c,mark),{place,again:check,login:() => correct("secret")});
         const {id,kind,name,baseUrl} = c;
-        const correct = async (to = "name") => { if (touched && !await sure()) return; place.replaceChildren(); edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []},to); };
+        const correct = async (to = "name") => { if (touched && (!await sure() || !host.alive())) return; place.replaceChildren(); edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []},to); };
         checks.set(id,check);
         return resting("connection:" + id,h("div",{class:"ig-item"},
             h("div",{class:"ig-title"},h("b",{},name),h("span",{class:"ui-quiet"},[kindName(kind,kinds),baseUrl].filter(Boolean).join(" · ")),mark),
@@ -188,8 +210,15 @@ export function connectionsView(host: Host): View {
                 button("연결 삭제",() => host.act(() => remove(c),{place}),{kind:"quiet",data:{key:"remove:" + c.id}})),
             place));
     }
-    let drawn = "", connected: Connection[] = [];
-    const {late:drawList} = lateDrawing(list,() => drawAround(list,() => { list.replaceChildren(...connected.map(item)); }));
+    let drawn = "", drawnAt = "", pendingCheck: string | undefined, connected: Connection[] = [];
+    const {late:drawList} = lateDrawing(list,() => drawAround(list,() => {
+        checks.clear();
+        list.replaceChildren(...connected.map(item));
+        drawnAt = drawn;
+        const checkId = pendingCheck;
+        pendingCheck = undefined;
+        if (checkId && host.alive()) void checks.get(checkId)?.();
+    }));
     return {
         element:h("section",{},h("p",{class:"ui-quiet"},"이슈 서비스와 원격 저장소는 선택 사항입니다. 연결하지 않아도 프로젝트와 세션을 그대로 쓸 수 있습니다."),list,form),
         dirty:() => touched,

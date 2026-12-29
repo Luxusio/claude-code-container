@@ -3,7 +3,7 @@ import { createIntent } from "../app/change";
 import type { App, Panel, PanelModule } from "../app/contract";
 import { createReading } from "../app/reading";
 import { button, field, form, h, input, lateDrawing, restFocus, row, select, textarea, timeText } from "../ui";
-import { stepsField } from "./actions";
+import { stepsField, titleField } from "./actions";
 import { mountItem } from "./item";
 import { progress, states, whyText, type TaskRow } from "./words";
 
@@ -30,12 +30,11 @@ function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string
     async function create() {
         const projects = (found.value()?.projects ?? []).filter(p => !p.loose), adding = createIntent();
         if (!projects.length) return app.say("먼저 프로젝트를 추가하세요.");
-        const title = input({max:200}), steps = stepsField(textarea({rows:4}),"한 줄에 하나씩 적습니다. 비워 두어도 됩니다."), project = select(projects.map(p => ({value:p.id,label:p.name})),{label:"프로젝트"});
-        title.required = true;
+        const title = input({max:200}), shownTitle = titleField(title), steps = stepsField(textarea({rows:4}),"한 줄에 하나씩 적습니다. 비워 두어도 됩니다."), project = select(projects.map(p => ({value:p.id,label:p.name})),{label:"프로젝트"});
         await form({title:"작업 추가",about:"",action:"추가",failed:error => steps.failed(app,error),
-            body:[field("제목",title).root,field("프로젝트",project).root,steps.root],async submit() {
-                const task = {project:project.value,title:title.value,steps:steps.read().map(title => ({title}))};
-                await app.change({about:"작업 ‘" + title.value + "’",done:() => "추가했습니다.",
+            body:[shownTitle.root,field("프로젝트",project).root,steps.root],async submit() {
+                const text = shownTitle.read(), task = {project:project.value,title:text,steps:steps.read().map(title => ({title}))};
+                await app.change({about:"작업 ‘" + text + "’",done:() => "추가했습니다.",
                     run:send => found.during(() => adding.run(task,requestId => send("taskAdd",{...task,requestId})))});
             }});
     }
@@ -88,6 +87,7 @@ export const mount: PanelModule["mount"] = (root,app,scope) => {
         task = next.task;
         draw();
         // The list is as the user left it, and whoever uses the keyboard goes on where they are.
+        if (task) places[1].scrollTop = 0;
         root.scrollTop = task ? 0 : top;
         if (isInside && before && !task) list.focusOn(before); else if (isInside) item.focus();
     },

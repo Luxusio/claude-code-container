@@ -1,6 +1,6 @@
 import "./item.css";
 import type { Entry, Piece } from "../../src/task/domain/index.js";
-import { createIntent } from "../app/change";
+import { createIntents } from "../app/change";
 import type { App, Panel } from "../app/contract";
 import { runtimes, sessionState, type ShownSession } from "../app/labels";
 import { createTexts } from "../app/drafts";
@@ -31,8 +31,9 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
     focus(): void} {
     const reading = createReading(app), problem = h("div"), asks = h("div"), live = h("div",{class:"item-live",hidden:true}), title = h("h2"), meta = h("p",{class:"ui-quiet"}), needs = h("div",{class:"item-needs",hidden:true}), body = h("div",{class:"item-body"});
     const steps = h("section",{hidden:true}), ways = h("section"), log = h("section",{class:"item-log"}), options = iconButton("more","작업 메뉴"), pictures = new Map<string,string>();
-    let id: string | undefined, life = new AbortController(), notices = 0, sending = false;
-    const field = textarea({rows:1,label:"이 작업에 대해 말하기",placeholder:"이 작업에 대해 말하기",oninput:() => drawWrite()}), send = iconButton("up","보내기",() => say());
+    let id: string | undefined, life = new AbortController(), notices = 0, disposed = false;
+    const ending = new AbortController(), sending = new Set<string>();
+    const field = textarea({rows:1,label:"이 작업에 대해 말하기",placeholder:"이 작업에 대해 말하기",oninput:() => { keep(); drawWrite(); }}), send = iconButton("up","보내기",() => say());
     send.classList.add("item-send");
     const toList = button("작업 목록",() => back(),{kind:"quiet",icon:"back"}), write = h("div",{class:"item-write"},h("div",{},field,send));
     root.replaceChildren(h("div",{class:"item"},h("div",{class:"item-main"},h("div",{class:"item-top"},toList,options),title,meta,problem,
@@ -41,24 +42,41 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
     const isPressed = pressing(root,() => { if (isDue) draw(found.value()); });
 
     /** The list of everything leaves out projects that were put away. Their tasks are still there. */
-    async function rowOf(id: string, signal: AbortSignal) {
-        const listed = async (of: {project?: string}) => (await app.request("taskList",of,signal)).tasks.find(t => t.id === id), row = await listed({});
-        if (row) return row;
+    async function rowOf(id: string, signal: AbortSignal, skip?: string) {
+        const listed = async (of: {project?: string}) => (await app.request("taskList",of,signal)).tasks.find(t => t.id === id);
+        let error: unknown;
+        try {
+            const row = await listed({});
+            if (row) return row;
+        } catch (e) { if (signal.aborted) throw e; error = e; }
         const {projects} = await app.request("projectList",{archived:true},signal);
-        return (await Promise.all(projects.filter(p => p.archived).map(p => listed({project:p.id})))).find(Boolean);
+        const archived = await Promise.allSettled(projects.filter(p => p.archived && p.id !== skip).map(p => listed({project:p.id})));
+        const found = archived.map(r => r.status === "fulfilled" ? r.value : undefined).find(Boolean);
+        if (found) return found;
+        const failed = archived.find((r): r is PromiseRejectedResult => r.status === "rejected");
+        if (error !== undefined) throw error;
+        if (failed) throw failed.reason;
+        return undefined;
     }
     const found = reading.reader<string,Known>({of:() => id,place:problem,events:["task.changed","session.*","agent.*","inbox.changed","git.*","board.changed"],every:30000,
         async read(id,signal) {
-            const row = await rowOf(id!,signal);
-            if (!row) return {};
-            const {project,session:at} = row, own = {project,...(at ? {session:at} : {})};
-            const [{task},{projects},origin,sessions] = await Promise.all([app.request<{task?: Opened}>("taskRead",{project,id},signal),
-                app.request("projectList",{archived:true},signal),
-                at ? app.request<Origin>("boardOf",own,signal) : {},at ? app.request<{sessions: Listed[]}>("sessionList",{project},signal) : {sessions:[]}]);
+            const known = homes.get(id!);
+            let project = known, task: Opened | undefined;
+            if (project) ({task} = await app.request<{task?: Opened}>("taskRead",{project,id},signal));
+            if (!task) {
+                const row = await rowOf(id!,signal,known);
+                if (!row) return {};
+                project = row.project;
+                ({task} = await app.request<{task?: Opened}>("taskRead",{project,id},signal));
+            }
+            if (!task) return {};
+            const at = task.session, own = {project:project!,...(at ? {session:at} : {})};
+            const [{projects},origin,sessions] = await Promise.all([app.request("projectList",{archived:true},signal),
+                at ? app.request<Origin>("boardOf",own,signal) : {},at ? app.request<{sessions: Listed[]}>("sessionList",{project:project!},signal) : {sessions:[]}]);
             const session = sessions.sessions.find(s => s.id === at), checkout = session?.refs.cwdRef, home = projects.find(p => p.id === project);
             // Without Git, or without the folder, there is nothing to list.
-            const status = checkout ? await app.request<{changes?: {path: string}[]}>("gitStatus",{project,checkout},signal).catch(() => undefined) : undefined;
-            return {task,origin,session,...(home && !home.loose ? {project:home.name} : {}),...(status?.changes ? {files:{project,checkout:checkout!,paths:status.changes.map(c => c.path)}} : {})};
+            const status = checkout ? await app.request<{changes?: {path: string}[]}>("gitStatus",{project:project!,checkout},signal).catch(() => undefined) : undefined;
+            return {task,origin,session,...(home && !home.loose ? {project:home.name} : {}),...(status?.changes ? {files:{project:project!,checkout:checkout!,paths:status.changes.map(c => c.path)}} : {})};
         },
         draw});
     // Asking means a program in the container, so not with every event of a session.
@@ -69,10 +87,12 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
     function drawLive() {
         if ((isDue ||= isPressed())) return;
         const now = screens.value(), first = now?.screens[0], t = found.value()?.task;
-        live.hidden = !first || !t?.session;
-        around(() => live.replaceChildren(...(first && t?.session ? [h("div",{},h("strong",{class:"ui-clip"},first.title ? "‘" + first.title + "’ 화면이 켜져 있습니다" : "앱 화면이 켜져 있습니다"),
-            h("p",{class:"ui-quiet"},"AI가 쓰는 것과 같은 화면입니다" + (now.screens.length > 1 ? `. 그 밖에 ${now.screens.length - 1}개` : ""))),
-            button("직접 눌러 보기",() => app.open("live",{project:t.project,session:t.session}),{kind:"main",data:{key:"live"}})] : [])));
+        around(() => {
+            live.hidden = !first || !t?.session;
+            live.replaceChildren(...(first && t?.session ? [h("div",{},h("strong",{class:"ui-clip"},first.title ? "‘" + first.title + "’ 화면이 켜져 있습니다" : "앱 화면이 켜져 있습니다"),
+                h("p",{class:"ui-quiet"},"AI가 쓰는 것과 같은 화면입니다" + (now.screens.length > 1 ? `. 그 밖에 ${now.screens.length - 1}개` : ""))),
+                button("직접 눌러 보기",() => app.open("live",{project:t.project,session:t.session}),{kind:"main",data:{key:"live"}})] : []));
+        });
     }
     const actions = taskActions(app,found,t => t.id === id);
     const waiting = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!n.session && n.session === found.value()?.task?.session,key:() => found.value()?.task?.session ?? "",
@@ -89,7 +109,12 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
     function around(part: () => void) {
         const at = document.activeElement, isInside = at instanceof HTMLElement && root.contains(at), key = isInside ? at.dataset.key : undefined;
         part();
-        if (isInside && document.activeElement === document.body) restFocus((key && root.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)) || title);
+        const now = document.activeElement;
+        const lost = !now || now === document.body || (now === at && (!now.isConnected || !!now.closest("[hidden]") || !!(now as {disabled?: boolean}).disabled));
+        if (isInside && lost) {
+            const back = key && root.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
+            restFocus((back && !back.closest("[hidden]") && !(back as {disabled?: boolean}).disabled && back) || title);
+        }
     }
     function drawNeeds() { if (!(isDue ||= isPressed())) around(makeNeeds); }
     function makeNeeds() {
@@ -100,11 +125,11 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         needs.replaceChildren(dot("wait"),h("span",{},whyText[why] + (t.reason ? ": " + t.reason : ".")),...(open ? [open] : []));
     }
     function drawWrite() {
-        const {task:t,session} = found.value() ?? {}, runs = !!session && sessionState(session).life === "running";
+        const {task:t,session} = found.value() ?? {}, life = session ? sessionState(session).life : undefined, runs = life === "running", unknown = life === "unknown";
         write.hidden = !t?.session;
         field.disabled = !runs;
-        field.placeholder = runs ? "이 작업에 대해 말하기" : "세션이 끝나서 말할 수 없습니다";
-        setButton(send,{busy:sending,blocked:!runs ? "세션이 끝났습니다." : unsendable(field.value,8192,"할 말을 입력하세요.")});
+        field.placeholder = runs ? "이 작업에 대해 말하기" : unknown ? "세션 상태를 확인할 수 없어 말할 수 없습니다" : "세션이 끝나서 말할 수 없습니다";
+        setButton(send,{busy:!!id && sending.has(id),blocked:!runs ? (unknown ? "세션 상태를 확인할 수 없습니다." : "세션이 끝났습니다.") : unsendable(field.value,8192,"할 말을 입력하세요.")});
     }
     const by = (e: Entry, t: TaskRow) => e.by.kind === "user" ? "사용자" : app.sessionName?.(t.project,e.by.session) ?? "에이전트";
     /** What was drawn for another task goes at once. Anything else waits for the end of a press. */
@@ -127,19 +152,20 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         meta.textContent = [link?.key,project ?? "프로젝트 없음",runtime,origin.auto ? "자동화로 시작" + (origin.rule ? ": " + origin.rule : "") : link ? "버튼으로 시작" : "",states[t.shown.state].label].filter(Boolean).join(" · ");
         const isFree = mayGive(t,!!session && sessionState(session).life !== "ended");
         // What did not change stays: the user may read in the middle of a table, or have chosen some of the text.
-        const wanted = JSON.stringify([t.id,t.result,t.pieces,t.evidence,files?.paths,isFree,t.shown.state,!!t.session]);
-        if (wanted !== told || body.querySelector("[data-failed]")) drawBody(t,isFree,files?.paths);
+        const wanted = JSON.stringify([t.id,t.result,t.pieces,t.evidence,files?.paths,isFree,t.shown.state,t.session]);
+        if (wanted !== told) drawBody(t,isFree,files?.paths);
         told = wanted;
         steps.hidden = !t.steps.length;
-        steps.replaceChildren(h("h3",{},"단계",h("span",{},t.steps.filter(s => s.done).length + "/" + t.steps.length)),...t.steps.map(s => {
-            const box = checkbox(s.title,{checked:ticks.get(t.id + s.id) ?? s.done});
+        const doneOf = (s: Opened["steps"][number]) => ticks.get(tickKey(t.id,s.id)) ?? s.done;
+        steps.replaceChildren(h("h3",{},"단계",h("span",{},t.steps.filter(doneOf).length + "/" + t.steps.length)),...t.steps.map(s => {
+            const box = checkbox(s.title,{checked:doneOf(s)});
             atOnce(box.querySelector("input")!,done => tick(t,s.id,done)).dataset.key = "step-" + s.id;
             return box;
         }));
         const at = t.session ? {project:t.project,session:t.session} : undefined;
         const links = [...(at ? [row({title:"세션",stacked:true,tone:session ? sessionState(session).tone : "off",detail:[runtime,session ? sessionState(session).label : "목록에 없음"].filter(Boolean).join(" · "),open:() => app.select(at),data:{key:"session"}})] : []),
-            ...(files ? [row({title:"변경",stacked:true,tone:"off",detail:files.paths.length ? `파일 ${files.paths.length}개` : "변경 없음",open:() => app.open("git",{project:files.project,checkout:files.checkout,...(at ? {session:at.session} : {})}),data:{key:"git"}})] : []),
-            ...(link ? [row({title:/[!#]\d+$/.test(link.key) ? "변경 요청 페이지" : "이슈 페이지",stacked:true,tone:"off",detail:link.key,href:link.url,data:{key:"link"}})] : [])];
+            ...(files ? [row({title:"폴더 변경",stacked:true,tone:"off",detail:files.paths.length ? `파일 ${files.paths.length}개` : "변경 없음",open:() => app.open("git",{project:files.project,checkout:files.checkout,...(at ? {session:at.session} : {})}),data:{key:"git"}})] : []),
+            ...(link ? [row({title:/\/(?:pull|merge_requests)\/\d+(?:[/?#]|$)/.test(link.url) || /!\d+$/.test(link.key) ? "변경 요청 페이지" : "이슈 페이지",stacked:true,tone:"off",detail:link.key,href:link.url,data:{key:"link"}})] : [])];
         ways.replaceChildren(...(links.length ? [h("h3",{},"바로 가기"),...links] : []));
         const opened = log.querySelector("details")?.open;
         const history = details("기록",[h("ul",{},...[...t.log].reverse().map(e => h("li",{class:"ui-quiet"},[timeText(e.at),by(e,t),entryText[e.what] + (e.text ? ": " + e.text : "")].join(" · "))))],opened);
@@ -154,46 +180,60 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         const pieces = drawPieces(app,t.project,t.pieces,pictures,life.signal), more = paths.length - mostFiles;
         body.replaceChildren(...(t.result ? [h("section",{},h("h3",{},"결과"),h("p",{},t.result))] : []),...(pieces.length ? [h("p",{class:"ui-quiet"},"에이전트가 정리한 내용"),...pieces] : []),
             ...(t.evidence?.length ? [h("section",{},h("h3",{},"확인한 방법"),...drawPieces(app,t.project,[{type:"checks",items:t.evidence.map(text => ({text,ok:true}))}],pictures,life.signal))] : []),
-            ...(paths.length ? [h("section",{},h("h3",{},"지금 바뀐 파일",h("span",{},String(paths.length))),h("ul",{class:"item-files"},...paths.slice(0,mostFiles).map(p => h("li",{class:"ui-clip",tip:p},p))),more > 0 && h("p",{class:"ui-quiet"},`그 밖에 ${more}개`))] : []),
+            ...(paths.length ? [h("section",{},h("h3",{},"이 폴더에서 바뀐 파일",h("span",{},String(paths.length))),h("p",{class:"ui-quiet"},"같은 폴더의 다른 세션이나 직접 바꾼 파일도 함께 보입니다."),h("ul",{class:"item-files"},...paths.slice(0,mostFiles).map(p => h("li",{class:"ui-clip",tip:p},p))),more > 0 && h("p",{class:"ui-quiet"},`그 밖에 ${more}개`))] : []),
             ...(isFree ? [h("section",{},h("p",{class:"ui-quiet"},t.shown.state === "attention" ? "맡기면 새 세션에서 이어서 합니다." : t.session ? "다시 할 일이 되었습니다. 맡기면 새 세션에서 시작합니다." : "아직 아무도 시작하지 않았습니다."),h("div",{class:"ui-actions"},button("맡기기",() => actions.give(found.value()?.task ?? t),{kind:"main",data:{key:"give"}})))]
-                : !pieces.length && !t.result ? [h("p",{class:"ui-quiet"},"에이전트가 아직 정리한 내용이 없습니다. 자세한 과정은 세션에서 볼 수 있습니다.")] : []));
+                : !pieces.length && !t.result ? [h("p",{class:"ui-quiet"},!t.session
+                    ? (t.shown.state === "done" ? "남긴 결과가 없습니다." : "아직 정리한 내용이 없습니다.")
+                    : t.shown.state === "done"
+                        ? "정리한 내용이 없습니다. 자세한 과정은 세션에서 볼 수 있습니다."
+                        : "에이전트가 아직 정리한 내용이 없습니다. 자세한 과정은 세션에서 볼 수 있습니다.")] : []));
     }
     /** What was pressed and is not saved yet. One is saved after the other, each on top of what the one before left. */
-    const ticks = new Map<string,boolean>();
-    let turn: Promise<unknown> = Promise.resolve();
+    const ticks = new Map<string,boolean>(), turns = new Map<string,Promise<unknown>>();
+    const tickKey = (taskId: string, stepId: string) => taskId + ":" + stepId;
     function tick(first: Opened, step: string, done: boolean) {
-        const key = first.id + step;
+        const key = tickKey(first.id,step), previous = turns.get(first.id) ?? Promise.resolve();
         ticks.set(key,done);
-        const mine = turn.then(async () => {
-            const known = found.value()?.task, t = known?.id === first.id ? known : first;
+        const mine = previous.then(async () => {
+            if (disposed) return false;
+            const known = found.value()?.task;
+            const t = known?.id === first.id ? known : await app.request<{task?: Opened}>("taskRead",{project:first.project,id:first.id},ending.signal).then(r => r.task,() => undefined) ?? first;
+            if (disposed) return false;
             const saved = await actions.change(t,{steps:t.steps.map(({id,title,done:was}) => ({id,title,done:id === step ? done : was}))},"바꿨습니다.");
             if (ticks.get(key) === done) ticks.delete(key);
-            // The list was drawn anew with the tick meanwhile, and may never have got it.
-            draw(found.value());
+            if (!disposed && id === first.id) draw(found.value());
             return saved;
         });
-        turn = mine;
+        turns.set(first.id,mine);
+        const clean = () => { if (turns.get(first.id) === mine) turns.delete(first.id); };
+        mine.then(clean,clean);
         return mine;
     }
-    const saying = createIntent(undefined,"task");
+    const saying = createIntents("task");
     /** What was written about each task and not sent. */
-    const drafts = createTexts("task",(_,to) => { if (to === id) { field.value = drafts.known(to) ?? ""; drawWrite(); } });
+    const drafts = createTexts("task",(_,to) => {
+        if (to !== id) return;
+        const next = drafts.known(to);
+        if (next !== undefined && field.value.trim()) return;
+        field.value = next ?? "";
+        drawWrite();
+    });
     /** Deleted tasks, whose text can go nowhere any more, and the project of each task that was shown. */
     const gone = new Set<string>(), homes = new Map<string,string>();
     const keep = () => { if (id) if (field.value.trim()) drafts.set(id,field.value); else drafts.forget(id); };
     async function say() {
         const t = found.value()?.task, text = field.value.trim();
-        if (!t?.session || !text || sending) return;
+        if (!t?.session || !text || !id || sending.has(id)) return;
         const said = {project:t.project,session:t.session,text}, asked = id;
-        sending = true;
+        sending.add(asked);
         drawWrite();
         try {
-            const {told} = await app.change({about:"작업 ‘" + t.title + "’",of:{project:t.project},shown:() => id === asked,done:() => "전달했습니다.",run:send => saying.run(said,requestId => send("messageSend",{...said,requestId}))});
+            const {told} = await app.change({about:"작업 ‘" + t.title + "’",of:{project:t.project},shown:() => id === asked,done:() => "전달했습니다.",run:send => saying(asked).run(said,requestId => send("messageSend",{...said,requestId}))});
             if (id === asked && field.value.trim() === text) field.value = "";
-            if (asked && drafts.known(asked)?.trim() === text) drafts.forget(asked);
+            drafts.forget(asked,d => d.trim() === text);
             if (!told) app.say("세션에 전달했습니다.");
         } catch (error) { app.failed(error); }
-        finally { sending = false; drawWrite(); }
+        finally { sending.delete(asked); if (!disposed) drawWrite(); }
     }
     field.addEventListener("keydown",event => {
         if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
@@ -217,11 +257,10 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
             keep();
             id = next;
             field.value = (id && drafts.known(id)) ?? "";
-            ticks.clear();
             reading.moved();
             waiting.setScope?.({});
         },
         focus() { restFocus(title); },
         setVisible(next) { panel.setVisible(next); waiting.setVisible(next); },
-        dispose() { forget(); drafts.end(); panel.dispose(); waiting.dispose(); root.replaceChildren(); }};
+        dispose() { disposed = true; ending.abort(); keep(); forget(); drafts.end(); panel.dispose(); waiting.dispose(); root.replaceChildren(); }};
 }

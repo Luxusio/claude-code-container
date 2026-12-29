@@ -39,7 +39,7 @@ export const limits = {title:200,steps:50,text:1000,evidence:10,open:300,ofSessi
 
 /** The message tells an agent what to do. */
 export class TaskError extends CccError {
-    constructor(code: "not-found" | "changed" | "invalid" | "not-owner" | "limit", message: string) {
+    constructor(code: "not-found" | "changed" | "invalid" | "not-owner" | "limit" | "owner-unresponsive", message: string) {
         super(code,message);
         this.name = "TaskError";
     }

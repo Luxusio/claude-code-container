@@ -127,7 +127,7 @@ globalThis.t = {calls,said,failures,named,opened,questions:[],agrees:true,
     on(action,rule) { rules.set(action,typeof rule.answer === "string" && rule.answer.startsWith("=>") ? {answer:new Function("asked","return " + rule.answer.slice(2))} : rule); },
     answer(number,value) { const call = calls.find(c => c.number === number); call.open = false; call.done(value); },
     fail(number,how) { const call = calls.find(c => c.number === number); call.open = false; call.failed(how); },
-    tell(type,event = {}) { for (const {types,handle} of [...listeners]) if (types.some(t => t === type || t.endsWith("*") && type.startsWith(t.slice(0,-1)))) handle([{sequence:1,at:Date.now(),type,...event}],false); },
+    tell(type,event = {},gap = false) { for (const {types,handle} of [...listeners]) if (types.some(t => t === type || t.endsWith("*") && type.startsWith(t.slice(0,-1)))) handle([{sequence:1,at:Date.now(),type,...event}],gap); },
     async panel(id,scope) { host = createHost([...panels,...workspacePanels].find(p => p.id === id),root,app,scope); host.setVisible(true); await host.ready; },
     /** Another panel below the first, for two that work together. */
     async beside(id,scope) {

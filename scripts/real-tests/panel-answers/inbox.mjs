@@ -73,4 +73,67 @@ export const parts = {
         await t.page.getByRole("option",{name:"가게"}).click();
         await t.page.locator(".inbox-bar").getByText("확인할 알림 2개").waitFor();
     },
+    async "모두 확인 excludes unconfirmed notices, answer keeps text edited mid-send, and lateDrawing protects typing (Batch 5)"(t) {
+        // 1) Only an unconfirmed notice -> 모두 확인 is hidden.
+        await begin(t,[notice("u1",{state:"unconfirmed"})]);
+        assert.equal(await t.page.getByRole("button",{name:"모두 확인"}).isVisible(),false,"unconfirmed notice must not show 모두 확인");
+
+        // 2) Open + unconfirmed -> 모두 확인 sends inboxRead only for the open notice.
+        await t.on("inboxList",{answer:{notices:[notice("o1"),notice("u1",{state:"unconfirmed"})]}});
+        await t.tell("inbox.changed",{});
+        await t.page.waitForTimeout(300);
+        await t.settle();
+        await t.on("inboxRead",{answer:null});
+        await t.page.getByRole("button",{name:"모두 확인"}).click();
+        await t.settle();
+        assert.deepEqual((await t.calls("inboxRead")).at(-1).params.ids,["o1"]);
+
+        // 3) Answer keeps text edited while sending AND keeps busy through follow-up inboxList refresh; typing defers background redraw!
+        await t.on("inboxList",{answer:{notices:[notice("q1",{kind:"question",answerable:true,reply:true,title:"질문",text:"원래 내용"})]}});
+        await t.tell("inbox.changed",{});
+        await t.page.waitForTimeout(300);
+        await t.settle();
+        const box = t.page.getByLabel("질문 답변");
+        await box.fill("초안");
+        // Background update while typing in textarea defers redraw until blur!
+        await box.evaluate(e => { e.dataset.same = "1"; });
+        await t.on("inboxList",{answer:{notices:[notice("q1",{kind:"question",answerable:true,reply:true,title:"질문",text:"새 내용",revision:2})]}});
+        await t.tell("inbox.changed",{});
+        await t.page.waitForTimeout(300);
+        await t.settle();
+        assert.equal(await box.evaluate(e => e.dataset.same),"1","lateDrawing keeps textarea alive while typing");
+        assert.equal(await box.inputValue(),"초안");
+        await box.blur();
+        await t.page.getByText("새 내용").waitFor();
+
+        // Send answer, edit text while in flight, hold refresh inboxList -> button stays busy through refresh and edited text survives!
+        await t.on("inboxAnswer",{held:true});
+        await t.on("inboxList",{held:true});
+        await t.page.getByLabel("질문 답변").fill("foo");
+        await t.page.getByRole("button",{name:"답변 보내기"}).click();
+        const ans = await t.open("inboxAnswer");
+        await t.page.getByLabel("질문 답변").fill("foo bar");
+        await t.answer(ans.number,{});
+        const refreshCall = await t.open("inboxList");
+        await t.settle();
+        assert.equal(await t.page.getByRole("button",{name:"답변 보내기"}).getAttribute("aria-busy"),"true","busy stays true until refresh completes");
+        await t.answer(refreshCall.number,{notices:[notice("q1",{kind:"question",answerable:true,reply:true,title:"질문",text:"새 내용",revision:3})]});
+        await t.settle();
+        assert.equal(await t.page.getByLabel("질문 답변").inputValue(),"foo bar","text edited while sending must survive answer()");
+
+        // 4) Unedited answer when notice remains answerable rebuilds card, clears textarea, and disables 답변 보내기!
+        await t.on("inboxAnswer",{answer:{}});
+        await t.on("inboxList",{answer:{notices:[notice("q1",{kind:"question",answerable:true,reply:true,title:"질문",text:"새 내용",revision:3})]}});
+        await t.page.getByRole("button",{name:"답변 보내기"}).click();
+        await t.settle();
+        assert.equal(await t.page.getByLabel("질문 답변").inputValue(),"","unedited submitted draft must be cleared in card DOM");
+        assert.equal(await t.page.getByRole("button",{name:"답변 보내기"}).getAttribute("aria-disabled"),"true","send button disabled once draft is forgotten");
+
+        // 5) Dismissing a notice with draft when notice stays in list clears textarea immediately!
+        await t.page.getByLabel("질문 답변").fill("버릴 초안");
+        await t.on("inboxDismiss",{answer:{}});
+        await t.page.getByRole("button",{name:"답변하지 않고 닫기"}).click();
+        await t.settle();
+        assert.equal(await t.page.getByLabel("질문 답변").inputValue(),"","dismiss must invalidate card cache and clear textarea");
+    },
 };

@@ -18,7 +18,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     const problem = h("div",{class:"ig-problem"}), previewProblem = h("div",{class:"ig-problem"});
     const connected = new Map<string,Repositories>(), asked = new Set<string>();
     const samples: Sample[] = [{solution:"",cycle:""}];
-    let draft: Mapping | undefined, saved = "", revision = 0, state: State | undefined, projectNames = "", behind = false;
+    let draft: Mapping | undefined, saved = "", revision = 0, state: State | undefined, projectNames = "", behind = false, previewTurn = 0;
     const {now,late:drawLater} = lateDrawing(element,() => drawAround(element,make));
     /** `to`: the control that takes the focus, in what was added. */
     function draw(to?: string) {
@@ -129,11 +129,14 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     async function preview(real: boolean) {
         const wrong = unfinished(draft!);
         if (wrong) return host.wrong(previewProblem,wrong);
-        const [watch] = state!.watches, given = samples.filter(s => s.solution || s.cycle).map(s => ({solution:split(s.solution),cycle:split(s.cycle)}));
+        const [watch] = state!.watches;
+        if (real && !watch) return host.wrong(previewProblem,"이슈 탭에서 조건을 먼저 저장하세요.");
+        const mine = ++previewTurn;
+        const given = samples.filter(s => s.solution || s.cycle).map(s => ({solution:split(s.solution),cycle:split(s.cycle)}));
         type Answer = Found & {samples: {solution: string[]; cycle: string[]; decision: Decision}[]};
         const answer = await host.act(() => host.request<Answer>("integrationPreview",{mapping:draft,
-            ...(real ? {issues:{connection:watch.connection,query:watch.query}} : {samples:given})}),{place:previewProblem,again:() => preview(real)});
-        if (!answer || !host.alive()) return;
+            ...(real ? {issues:{connection:watch.connection,query:watch.query}} : {samples:given})}),{place:previewProblem,again:() => preview(real),about:() => previewTurn});
+        if (!answer || mine !== previewTurn || !host.alive()) return;
         const rows = [...answer.samples.map(s => ({title:s.solution.join(", ") + " · " + (s.cycle.join(", ") || "주기 없음"),decision:s.decision})),
             ...answer.issues.map(i => ({title:i.key + " " + i.title,decision:i.decision}))];
         const none = h("p",{class:"ui-quiet"},real ? "조건에 맞는 이슈가 없습니다." : "확인할 값을 입력하세요.");
@@ -168,6 +171,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     }
     /** What the server has now, also if somebody else changed it meanwhile. */
     function takeOver() {
+        previewTurn++;
         saved = JSON.stringify(state!.mapping);
         draft = JSON.parse(saved) as Mapping;
         ({revision} = state!);

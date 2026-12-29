@@ -17,4 +17,5 @@
 .ig-item>.ui-actions{margin:0;justify-content:flex-end}
 .ig-wide{grid-column:1/-1;min-width:0;overflow-wrap:anywhere}.ig-wide:empty{display:none}
 .ig-problem:not(:empty){margin:8px 0}
-@container (max-width:480px){.ig-item{grid-template-columns:minmax(0,1fr)}.ig-item>.ui-actions{justify-content:flex-start}}
+@container (max-width:480px){.ig-item,.ig-base{grid-template-columns:minmax(0,1fr)}.ig-item>.ui-actions{justify-content:flex-start}.ig-base>.ui-button{justify-self:start}}
+@container (max-width:300px){.ig-limit>.ui-button{margin-top:0}}

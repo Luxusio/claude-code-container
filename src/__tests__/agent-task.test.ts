@@ -245,12 +245,13 @@ it("waits longer for an agent that has work in the background", () => {
 it("adds the report to the commands of a task only, without a question to the user for it", () => {
     const url = "http://127.0.0.1:1", prompt = {text:"x",mode:"terminal" as const};
     const claude = (reports?: boolean) => { const args = nativeArguments("claude",url,undefined,{...prompt,reports}); return JSON.parse(args[args.indexOf("--settings") + 1]) as {hooks: {Stop: unknown[]}; permissions?: unknown}; };
-    const list = ["task_list","task_add","task_update","automation_guide","automation_show","automation_try","automation_save",
+    const list = ["task_list","task_add","task_update","task_show","automation_guide","automation_show","automation_try","automation_save",
         "thread_list","thread_read","thread_start","thread_message","thread_done","decision_list","decision_add","file_show","folder_request","read_agent_inbox","report_agent_message","notify_operator","ask_user"].map(t => "mcp__ccc_agent__" + t);
     expect([claude().hooks.Stop.length,claude().permissions]).toEqual([1,{allow:list}]);
     expect([claude(true).hooks.Stop.length,claude(true).permissions]).toEqual([2,{allow:[...list,"mcp__ccc_agent__finish_task","mcp__ccc_agent__task_input"]}]);
     const codex = (reports?: boolean) => nativeArguments("codex",url,undefined,{...prompt,reports}).join("\n");
     expect(codex()).not.toContain("finish_task");
+    expect(codex()).toContain('mcp_servers.ccc_agent.tools.task_show.approval_mode="approve"');
     expect(codex(true)).toContain('mcp_servers.ccc_agent.tools.finish_task.approval_mode="approve"');
     // Every hook that is not trusted would make Codex ask.
     expect([codex(),codex(true)].map(text => text.match(/config\.toml:stop:\d:0/g)!.length)).toEqual([2,3]);

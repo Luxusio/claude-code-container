@@ -285,3 +285,65 @@ it("keeps a picture that is being copied while other pictures are cleaned up", a
     const removed = tasks.remove(project,one.id,shown.revision); await new Promise(done => setTimeout(done,10)); arrive();
     await Promise.all([slow,removed]); expect([count,[...files]]).toEqual([3,["slow"]]);
 });
+
+it("isolates corrupt project task files in taskList({}) while still rejecting single-project or all-corrupt reads (Batch 5)", async () => {
+    const broken = randomUUID();
+    const s = await server();
+    await s.call("taskAdd",{project,title:"정상 작업",requestId:randomUUID()});
+    const dir = join(home,".ccc","server","tasks");
+    mkdirSync(dir,{recursive:true});
+    writeFileSync(join(dir,broken + ".json"),"{corrupt json");
+    const report = vi.fn();
+    const makeFeat = (projectIds: string[]) => createTaskFeature({
+        events:createEvents(Date.now,e => { throw e; }),
+        services:{},
+        report,
+        projects:{list:() => projectIds.map(id => ({id,checkouts:[{id:"c1",path:"/nowhere"}]}))},
+        agents:() => [],
+        owner:{call:async () => ({})},
+        sessions:{list:async () => ({sessions:[]}),start:async () => ({id:"s"})},
+    } as unknown as FeatureContext);
+    const mixed = makeFeat([project,broken]);
+    const listAll = mixed.actions!.taskList;
+    const {tasks} = await listAll.run(listAll.input.parse({}) as never) as {tasks: Row[]};
+    expect(tasks.map(t => t.title)).toEqual(["정상 작업"]);
+    expect(report).toHaveBeenCalledOnce();
+    await expect(listAll.run(listAll.input.parse({project:broken}) as never)).rejects.toMatchObject({code:"state-unreadable"});
+    const onlyBroken = makeFeat([broken]).actions!.taskList;
+    await expect(onlyBroken.run(onlyBroken.input.parse({}) as never)).rejects.toMatchObject({code:"state-unreadable"});
+});
+
+it("refuses taskGive when look fails, blocked task has running session, or task is done (Batch 5)", async () => {
+    const s = await server(), a = await s.agent();
+    const {id} = await a.use("task_add",{title:"확인",steps:["하나"]});
+    const blocked = await a.use("task_update",{id,revision:1,state:"blocked",reason:"도움 필요"});
+    // Blocked task whose session is still running -> rejects with changed, starts no new session!
+    await expect(s.call("taskGive",{project,id,revision:blocked.revision})).rejects.toMatchObject({code:"changed"});
+    expect(s.starts).toHaveLength(0);
+    // Session ended, but look() fails -> rejects with owner-unresponsive, starts no new session!
+    s.sessions.length = 0;
+    s.unreadable();
+    await expect(s.call("taskGive",{project,id,revision:blocked.revision})).rejects.toMatchObject({code:"owner-unresponsive"});
+    expect(s.starts).toHaveLength(0);
+    // Done task -> rejects with invalid even while its session is still running or look() fails!
+    const s2 = await server(), a2 = await s2.agent();
+    const added = await a2.use("task_add",{title:"끝난 일"});
+    const done = await a2.use("task_update",{id:added.id,revision:added.revision,state:"done",result:"완료"});
+    await expect(s2.call("taskGive",{project,id:added.id,revision:done.revision})).rejects.toMatchObject({code:"invalid"});
+    s2.unreadable();
+    await expect(s2.call("taskGive",{project,id:added.id,revision:done.revision})).rejects.toMatchObject({code:"invalid"});
+    expect(s2.starts).toHaveLength(0);
+});
+
+it("rejects unknown fields in task_update and task_show instead of silently stripping them (Batch 5)", async () => {
+    const s = await server(), a = await s.agent();
+    const {id,revision} = await a.use("task_add",{title:"엄격 검사",steps:["하나"]});
+    await expect(a.use("task_update",{id,revision,finished:["s1"]})).rejects.toThrow();
+    await expect(a.use("task_update",{id,revision,steps:[{id:"s1",title:"하나",done:true}]})).rejects.toThrow();
+    await expect(a.use("task_show",{id,revision,pieces:[{type:"text",text:"hi",extra:1}]})).rejects.toThrow();
+    await expect(a.use("task_show",{id,revision,pieces:[{type:"checks",items:[{text:"ok",ok:true,extra:1}]}]})).rejects.toThrow();
+    await expect(a.use("task_show",{id,revision,pieces:[],extra:1})).rejects.toThrow();
+    const now = (await s.list())[0];
+    expect(now.revision).toBe(revision);
+    expect(now.steps[0].done).toBe(false);
+});

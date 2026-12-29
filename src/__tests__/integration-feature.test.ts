@@ -467,3 +467,17 @@ it.each([400,403,404,500])("opens no second session for a moved GitLab issue who
     else expect(await second).toMatchObject({state:"started",key:"group/other#5",session:first.session,earlier:["group/app#1"]});
     expect(w.starts).toHaveLength(1);
 });
+
+it("marks plugin secret validation issues in integrationTokenSet as typed input (Batch 5)", () => {
+    const w = world();
+    const schema = w.feature.actions!.integrationTokenSet.input;
+    const empty = schema.safeParse({id:randomUUID(),secrets:{apiKey:""}});
+    expect(empty.success).toBe(false);
+    if (!empty.success) expect(empty.error.issues[0]).toMatchObject({message:expect.stringContaining("비밀값"),params:{typed:true}});
+    const long = schema.safeParse({id:randomUUID(),secrets:{apiKey:"x".repeat(8001)}});
+    expect(long.success).toBe(false);
+    if (!long.success) expect(long.error.issues[0]).toMatchObject({message:expect.stringContaining("비밀값"),params:{typed:true}});
+    const nonString = schema.safeParse({id:randomUUID(),secrets:{apiKey:123}});
+    expect(nonString.success).toBe(false);
+    if (!nonString.success) expect((nonString.error.issues[0] as {params?: unknown}).params).toBeUndefined();
+});

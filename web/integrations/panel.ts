@@ -8,7 +8,7 @@ import { mappingView } from "./mapping";
 import type { Project, State } from "./model";
 
 /** One tab. `update` must leave unsaved input alone. */
-export interface View { element: HTMLElement; update(state: State): void; dirty?(): boolean }
+export interface View { element: HTMLElement; update(state: State, reconnected?: boolean): void; dirty?(): boolean }
 export interface Attempt {
     /** Where a failure is shown. Without it, or when it is gone, the page shows it. */
     place?: HTMLElement;
@@ -21,6 +21,8 @@ export interface Attempt {
     login?(): unknown;
     /** What tells whether it took effect. By default the state is read again. */
     check?(): unknown;
+    /** Receives a closer for a stay-open toast so it can be dismissed on recovery. */
+    onTold?(close: () => void): void;
 }
 /** What only looks. It ends with the panel, so nothing that changes something belongs here. */
 type Reading = "integrationState" | "integrationIssues" | "integrationMergeRequests" | "integrationConnectionTest" | "integrationPreview"
@@ -48,11 +50,11 @@ export type Tab = "issues" | "mapping" | "connections";
 
 export const mount: PanelModule["mount"] = (root, app) => {
     const ending = new AbortController();
-    let visible = false, stale = true, state: State | undefined, projects: Project[] = [], reading: Promise<void> | undefined;
+    let visible = false, stale = true, reconnected = false, state: State | undefined, projects: Project[] = [], reading: Promise<void> | undefined, closeLoadError: (() => void) | undefined;
     const alive = () => !ending.signal.aborted;
-    function failed(error: unknown, {place,again,check = reload,login}: Attempt = {}) {
+    function failed(error: unknown, {place,again,check = reload,login,onTold}: Attempt = {}) {
         if (!alive()) return;
-        if (!place?.isConnected) return app.failed(error,{again,check});
+        if (!place?.isConnected) return app.failed(error,{again,check,...(onTold ? {onTold} : {})});
         const shown = explain(error), next = shown?.next, renew = error instanceof RequestError && error.code === "login" && (login ?? (() => show("connections")));
         if (shown) place.replaceChildren(notice(shown,{again,check,next:renew ? {label:"토큰 다시 입력",run:renew} : next && {label:next.label,run:() => app.open(next.panel,next.scope)}}));
     }
@@ -73,7 +75,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         },
         wrong:(place,text) => place.replaceChildren(notice({kind:"input",text})),
         reload,show,explain(solution,cycle) { show("mapping"); mapping.sample(solution,cycle); },
-        projects:() => projects,say:text => app.say(text),confirm:q => app.confirm(q),
+        projects:() => projects,say:text => app.say(text),confirm:q => app.confirm({signal:ending.signal,...q}),
         select:(project,session) => app.select({project,session}),alive,
     };
     const issues = issuesView(host), mapping = mappingView(host), connections = connectionsView(host);
@@ -90,31 +92,39 @@ export const mount: PanelModule["mount"] = (root, app) => {
     }
     function load(): Promise<void> {
         if (reading) return reading;
+        let hadReconnect = false;
         reading = (async () => {
             while (stale && alive()) {
+                const wasReconnected = reconnected;
+                hadReconnect ||= wasReconnected;
                 stale = false;
+                reconnected = false;
                 const [next,list] = await Promise.all([host.request<State>("integrationState"),app.request("projectList",{},ending.signal)]);
                 if (!alive()) return;
                 const first = !state;
                 state = next;
                 projects = list.projects.filter(p => !p.loose);
+                closeLoadError?.();
+                closeLoadError = undefined;
                 status.replaceChildren();
                 content.hidden = false;
-                for (const view of Object.values(views)) view.update(state);
+                for (const view of Object.values(views)) view.update(state,wasReconnected);
+                hadReconnect = false;
                 if (first && !state.connections.length) show("connections");
             }
         })().catch(error => {
             stale = true;
-            failed(error,{again:reload,...(state ? {} : {place:status})});
+            if (hadReconnect) reconnected = true;
+            failed(error,{again:reload,...(state ? {onTold:close => { closeLoadError?.(); closeLoadError = close; }} : {place:status})});
         }).finally(() => { reading = undefined; });
         return reading;
     }
     show("issues");
     root.replaceChildren(h("div",{class:"ccc-integrations"},bar.root,status,content));
-    const stop = app.onEvents(["integration.changed","session.started","session.ended","project.changed"],() => { stale = true; if (visible) void load(); });
+    const stop = app.onEvents(["integration.changed","session.started","session.ended","project.changed"],(_events,gap) => { stale = true; if (gap) reconnected = true; if (visible) void load(); });
     return {
         setVisible(next) { visible = next; if (visible && stale) void load(); },
         dirty:() => Object.values(views).some(view => view.dirty?.()),
-        dispose() { ending.abort(); stop(); root.replaceChildren(); },
+        dispose() { closeLoadError?.(); closeLoadError = undefined; ending.abort(); stop(); root.replaceChildren(); },
     };
 };
