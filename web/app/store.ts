@@ -67,6 +67,8 @@ const format = (view: View) => "page" in view && view.computer ? "#c/" + view.co
 
 /** An answer that never comes must not keep the page from asking again. */
 const readLimitMs = 60_000;
+/** One project can keep the answer about all of them waiting. Then each is read for itself, so that the others are shown and that one says why. */
+const lookLimitMs = 3000;
 
 /** Projects, sessions and what the user looks at. Panels keep everything else themselves. */
 export function createStore(connection: Connection, events: Events, failed: (error: unknown) => void) {
@@ -149,6 +151,18 @@ export function createStore(connection: Connection, events: Events, failed: (err
         loaded = true;
         changed();
     }
+    /** One request about all projects, and those that have changed or could not be read are read as ever. */
+    async function look() {
+        if (!loaded) return load();
+        await loadProjects();
+        if (reads.get("") === "failed") return;
+        const wanted = projects.filter(p => polled(p.id)).map(p => p.id);
+        try {
+            const {lists} = await connection.request<{lists: {project: string; sessions: Session[]}[]}>("sessionLists",{projects:wanted},AbortSignal.timeout(lookLimitMs));
+            const now = new Map(lists.map(l => [l.project,JSON.stringify(l.sessions)]));
+            await Promise.all(wanted.filter(id => reads.get(id) !== "read" || now.get(id) !== JSON.stringify(sessions.get(id))).map(id => loadSessions(id)));
+        } catch { await load(); }
+    }
     events.on(["session.*","project.*","message.*","delegate.*","agent.*"],(list,gap) => {
         if (gap || list.some(e => e.type.startsWith("project."))) return void load();
         for (const id of new Set(list.map(e => e.project))) if (id) void loadSessions(id);
@@ -166,7 +180,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
     function poll() {
         clearTimeout(timer);
         // Sessions opened in another terminal report no event to this server.
-        timer = window.setTimeout(() => { if (!document.hidden && connection.online()) void load(); poll(); },options.refreshSeconds * 1000);
+        timer = window.setTimeout(() => { if (!document.hidden && connection.online()) void look(); poll(); },options.refreshSeconds * 1000);
     }
     poll();
     return {
