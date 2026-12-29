@@ -25,7 +25,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-15-intel]
         ids:
-          - A1 A2 A5 A6 A7 A8 A9
+          - A1 A2 A5 A6 A7 A8
           - B1 B2 B3 B4 B7 B8 B9 B14
           - B5 B6 B11 B12 F5
           - B15 F4
@@ -35,8 +35,10 @@ jobs:
           - G1 G3 G4 G7 G8
           - G20 G21 G22 G23 G24
           - G26 G27 G28 G29
+          - G30 G31 G32 G33 G34
         include:
-          - {os: windows-latest, ids: A3}
+          - {os: windows-latest, ids: A3 A9 G35}
+          - {os: macos-15-intel, ids: G36}
           - {os: ubuntu-latest, ids: D1 D2 D3 D7 B10 G25, engine: docker}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
@@ -66,9 +68,11 @@ jobs:
         run: rm -fv /c/Windows/System32/docker.exe
       - name: The image of CCC
         if: matrix.engine == 'docker'
-        run: docker build -t ccc .
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/build-distribution-image.mjs --runtime docker
       - name: The app and its installer
-        if: matrix.ids == 'A3'
+        if: startsWith(matrix.ids, 'A3')
         run: npm ci --prefix desktop && node desktop/node_modules/electron/install.js && node desktop/build/build.mjs --built --test-installer
       - name: The tasks
         timeout-minutes: 60

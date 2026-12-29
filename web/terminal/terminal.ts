@@ -5,11 +5,11 @@ import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
 import { openTabs } from "../app/client";
 import type { App, RequestError } from "../app/contract";
-import { isLetter, windows } from "../app/keys";
+import { isLetter, mac, windows } from "../app/keys";
 import { ask } from "../app/questions";
 import { onTheme } from "../app/theme";
 import { h, type NoticeContent } from "../ui";
-import { automaticAnswer, createInput, droppedPath, isImage, lineAfter, movedMouse, pastedContent, pastedText, type Line } from "./input";
+import { automaticAnswer, byWord, createInput, droppedPath, isImage, lineAfter, movedMouse, pastedContent, pastedText, type Line } from "./input";
 import { inputProblem, readProblem, withDropped } from "./texts";
 import { terminalTheme } from "./theme";
 
@@ -128,7 +128,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         },
         ask:() => { abort?.abort(); schedule(0); },
     });
-    term.onData(data => {
+    term.onData(key => {
+        const data = mac ? byWord(key) : key;
         // A composition without a text ends with an empty input. The server refuses that, and the keys behind it would be lost with it.
         if (!data) return;
         const tellsCursor = cursorAsked;
