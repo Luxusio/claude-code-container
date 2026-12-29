@@ -54,6 +54,8 @@ export interface Git {
     /** Shows what a request will do and runs it after the user agreed. With `quick` it asks only if there is something to read.
      *  Answers when it ran, or when the user is asked. */
     ask(options: SheetOptions): Promise<void>;
+    /** Tells that something the user asked for was not done, because they left the folder before it began. */
+    undone(what: string): void;
     /** Runs at once. True if it went well. */
     run(request: Request, seen: Record<string,string>, done?: string): Promise<boolean>;
     /** The same for several requests that belong together. They all run in the folder that is shown now, one after the other,
