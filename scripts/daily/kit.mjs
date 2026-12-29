@@ -52,8 +52,8 @@ export function kill(pid) {
     for (const id of all) try { process.kill(id,"SIGKILL"); } catch { /* ended meanwhile */ }
 }
 
-/** Command lines of this computer that name one of the folders. */
-function running(...folders) {
+/** Programs of this computer whose command line names one of these: a folder, or a port that only this run uses. */
+export function running(...folders) {
     const lines = windows
         ? execFileSync("powershell.exe",["-NoProfile","-Command",windowsSystemModulesOnly + "; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"],{encoding:"utf8",windowsHide:true,maxBuffer:32 * 1024 * 1024})
         : execFileSync("ps",["-axwwo","pid=,args="],{encoding:"utf8",maxBuffer:32 * 1024 * 1024});
@@ -198,7 +198,9 @@ export async function task(id, title, run, options = {}) {
                     }
                 },
                 /** The user closes the window: the system tells the programs in it, and nobody kills them. */
-                hangUp() { terminals.delete(own); if (!ended) { if (windows) child.kill(); else child.destroy(); } },
+                hangUp() { terminals.delete(own); if (ended) return; if (!windows) return child.destroy();
+                    // node-pty would kill every program that uses this console.
+                    child._agent._getConsoleProcessList = () => Promise.resolve([]); child.kill(); },
                 resize(cols, rows) { child.resize(cols,rows); screen.resize(cols,rows); },
                 sees: (text, timeout) => until(() => { const s = own.screen(); return text instanceof RegExp ? text.exec(s) : s.includes(text); },"terminal shows " + text,timeout),
                 /** Runs a command and gives what it printed and its exit code. */

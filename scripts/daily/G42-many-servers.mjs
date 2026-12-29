@@ -4,14 +4,14 @@ import { strict as assert } from "node:assert";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { alive, delay, task, until, windows } from "./kit.mjs";
+import { alive, delay, running, task, until, windows } from "./kit.mjs";
 
 /** Dev server of a package: a compiler as its child, the next words after the port say how it misbehaves. */
 const dev = `import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 const [name, port, ...how] = process.argv.slice(2), is = what => how.includes(what);
-const child = spawn(process.execPath, ["../../compiler.mjs", name, ...how], { stdio: "inherit" });
+const child = spawn(process.execPath, ["../../compiler.mjs", name, port, ...how], { stdio: "inherit" });
 writeFileSync("pids", process.pid + " " + child.pid);
 if (is("deaf")) for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => console.log(name + " hears " + s + " and goes on"));
 const server = createServer((q, r) => {
@@ -22,7 +22,7 @@ server.on("error", e => { console.error("Error: " + e.code + ": port " + port + 
 server.listen(Number(port), "127.0.0.1", () => console.log("\\n  VITE ready\\n\\n  Local:   http://localhost:" + port + "/\\n"));
 if (is("loud")) { let n = 0; setInterval(() => { let s = ""; for (let i = 0; i < 400; i++) s += "[" + name + "] GET /assets/" + ++n + ".js 200 " + "x".repeat(60) + "\\n"; process.stdout.write(s); }, 5); }
 `;
-const compiler = `const [name, ...how] = process.argv.slice(2);
+const compiler = `const [name, port, ...how] = process.argv.slice(2);
 if (how.includes("deaf")) for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => undefined);
 setInterval(() => undefined, 1000);
 `;
@@ -58,11 +58,11 @@ await task("G42","서버 여러 개로 웹 개발하기",async t => {
     const pids = n => { try { return readFileSync(join(pack(n),"pids"),"utf8").split(" ").map(Number); } catch { return []; } }, left = n => pids(n).filter(alive);
     // npm is a batch file on Windows, which asks after Ctrl+C whether it should end.
     const run = n => windows ? `node dev.mjs ${n} ${port[n]}` : "npm run dev";
-    const known = new Set();
-    // The system gives numbers again, so only the environment tells whose a program is. Windows does not show that, and has numbers enough.
-    const still = () => windows ? [...known].filter(alive) : t.running().filter(p => /dev\.mjs|compiler\.mjs/.test(p.command)).map(p => p.pid + " " + p.command);
-    if (windows) t.after(() => { for (const pid of known) if (alive(pid)) try { process.kill(pid,"SIGKILL"); } catch { /* ended */ } });
-    const started = async (n, at = port[n]) => { await until(() => answers(at),n + " answers",15000); pids(n).forEach(p => known.add(p)); };
+    // The system gives numbers again, so a number alone does not tell whose a program is: the environment does, and on Windows, which does not show that, the port.
+    const ports = Object.values(port), mine = p => /(dev|compiler)\.mjs/.test(p.command);
+    const still = () => (windows ? running(...ports.map(p => " " + p)) : t.running()).filter(mine);
+    if (windows) t.after(() => { for (const {pid} of still()) try { process.kill(pid,"SIGKILL"); } catch { /* ended */ } });
+    const started = async (n, at = port[n]) => { if (!ports.includes(at)) ports.push(at); await until(() => answers(at),n + " answers",15000); };
     t.settleClaude(shop);
     writeFileSync(join(t.home,".claude/settings.json"),JSON.stringify({permissions:{defaultMode:"default",allow:["Bash"]}}));
     let server = await t.serve(shop); const {open} = await t.browser(); let page = await open(server.url), shots = 0;
@@ -88,7 +88,7 @@ await task("G42","서버 여러 개로 웹 개발하기",async t => {
         const h = await shell(); await type("cd packages/web && node dev.mjs web " + port.web); await t.sees(page,"is already in use"); await prompt(); assert.ok(await answers(port.web)); await shot("taken"); await close();
     });
     await t.also("a crash is seen in its terminal, and the server starts again in the same place",async () => {
-        await go(at.admin); pids("admin").forEach(p => known.add(p)); const [,child] = pids("admin");
+        await go(at.admin); const [,child] = pids("admin");
         await fetch(`http://127.0.0.1:${port.admin}/crash`).catch(() => undefined); await t.sees(page,"reading 'cart'"); await prompt(); await shot("crash");
         // Its shell does not know it any more, so it stays in every terminal. The person ends it.
         if (alive(child)) process.kill(child); await type(run("admin")); await started("admin");
@@ -126,7 +126,7 @@ await task("G42","서버 여러 개로 웹 개발하기",async t => {
     await t.also("closed terminals leave nothing behind",async () => {
         for (const h of [at.api,at.admin,at.test,at.web]) { await go(h); await close(); }
         await until(async () => !(await Promise.all(names.map(n => answers(port[n])))).some(Boolean),"every port is free",45000);
-        await until(() => !still().length,"every program ended",5000).catch(error => { throw new Error(error.message + ": " + still().join(", ")); });
+        await until(() => !still().length,"every program ended",5000).catch(error => { throw new Error(error.message + ": " + still().map(p => p.pid + " " + p.command).join(", ")); });
     });
     await server.stop();
 },{claude});

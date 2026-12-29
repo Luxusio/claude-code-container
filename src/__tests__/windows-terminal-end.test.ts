@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { nativeTerminalHost } from "../terminal/adapters/node-pty.js";
+import { endLikeOtherTerminals } from "../terminal/adapters/windows-console.js";
 import type { Command, Shell } from "../terminal/ports/host.js";
 import { alive, gone, temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -41,3 +42,22 @@ it.runIf(process.platform === "win32")("tells an end by Ctrl+C like other system
     open(["/d","/c","exit","-1073741510"],ended);
     await vi.waitFor(() => expect(ended).toHaveBeenCalledWith(130),{timeout:20000});
 },30000);
+
+it.runIf(process.platform === "win32")("gives a program the time to end what it started", async () => {
+    const script = join(home,"child.cjs"), note = join(home,"note");
+    writeFileSync(script,`const say = text => require("fs").writeFileSync(${JSON.stringify(note)},text);
+        process.on("SIGHUP",() => setTimeout(() => { say("ended"); process.exit(); },1000)); say("runs"); setInterval(() => {},1000);`);
+    const shell = open(["/d","/c",process.execPath,script]);
+    await vi.waitFor(() => expect(readFileSync(note,"utf8")).toBe("runs"),{timeout:20000});
+    expect(await shell.kill()).toBe(true);
+    await vi.waitFor(() => expect(readFileSync(note,"utf8")).toBe("ended"),{timeout:5000});
+},60000);
+
+it("closes the newer console without killing its program in the same moment", () => {
+    endLikeOtherTerminals();
+    const {WindowsPtyAgent:{prototype}} = load("node-pty/lib/windowsPtyAgent.js") as {WindowsPtyAgent: {prototype: {kill(this: unknown): void}}};
+    const agent = {_useConpty:true,_useConptyDll:true,_inSocket:{destroy:vi.fn()},_outSocket:{on:vi.fn()},_ptyNative:{kill:vi.fn()}};
+    prototype.kill.call(agent);
+    expect(agent._inSocket.destroy).toHaveBeenCalledOnce();
+    expect(agent._ptyNative.kill).not.toHaveBeenCalled();
+});
