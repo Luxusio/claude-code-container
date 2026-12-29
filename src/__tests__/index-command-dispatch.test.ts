@@ -655,7 +655,7 @@ describe("actual CLI workspace removal composition", () => {
         } else {
             await expect(run(["@feature", "rm"])).rejects.toMatchObject({ status: 1 });
             expect(outwardTrace()).toEqual([
-                "stderr:Error: Workspace has 1 session ownership claim(s); stop sessions first or use -f to force removal.", "exit:1",
+                "stderr:Error: A session of this workspace is still open in another terminal or on the CCC page, so nothing was removed. Exit it and try again. With -f the workspace goes now, with everything that runs or is not committed in it.", "exit:1",
             ]);
             expect(fixture.removalOwnership).not.toHaveBeenCalled();
             expect(fixture.removalReady).not.toHaveBeenCalled();

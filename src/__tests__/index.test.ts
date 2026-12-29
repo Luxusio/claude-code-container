@@ -183,7 +183,7 @@ describe('workspace removal lifecycle lock', () => {
     const activeSessions = () => ['new-session.lock']
 
     expect(() => withWorkspaceRemovalLifecycleLock('project-id', false, removal, lifecycleLock, activeSessions))
-      .toThrow('Workspace has 1 session ownership claim(s)')
+      .toThrow('A session of this workspace is still open in another terminal or on the CCC page, so nothing was removed. Exit it and try again.')
     expect(removal).not.toHaveBeenCalled()
   })
 
@@ -201,7 +201,7 @@ describe('workspace removal lifecycle lock', () => {
       removal,
       lifecycleLock,
       activeSessions,
-    )).toThrow('Workspace has 2 session ownership claim(s)')
+    )).toThrow('2 sessions of this workspace are still open in another terminal or on the CCC page, so nothing was removed. Exit them and try again.')
     expect(activeSessions).toHaveBeenCalledWith('project-id')
     expect(removal).not.toHaveBeenCalled()
   })
