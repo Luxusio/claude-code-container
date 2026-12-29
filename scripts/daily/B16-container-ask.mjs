@@ -31,7 +31,7 @@ await task("B16","다른 AI의 의견을 컨테이너에서 부탁하기",async 
             await log.getByText("세 곳에 물었습니다.").waitFor({timeout:90000}); await t.picture(page,"c1-asked");
             await log.getByText("정리: Codex:").waitFor({timeout:90000}); await t.picture(page,"c2-together");
             const said = await log.getByText("정리: Codex:").innerText();
-            assert.match(said,/Codex: 서버에 저장하세요\. .*Claude: 브라우저에 저장하는 편이 간단합니다\./); assert.deepEqual([[...asked].sort(),woken],[["claude","codex"],["claude"]]);
+            assert.match(said,/Codex: 서버에 저장하세요\. .*Claude: 브라우저에 저장하는 편이 간단합니다\./s); assert.deepEqual([[...asked].sort(),woken],[["claude","codex"],["claude"]]);
             console.log("     " + said); assert.equal(t.git(project,"status","--porcelain"),"","nothing was written");
         });
         await server.stop();

@@ -9,7 +9,7 @@ import { runHook, type HookCommand } from "./helpers/hook-command.js";
 let host: ReturnType<typeof coordinator>;
 let url: string;
 const cancel = vi.fn();
-const jobs: { key: string; finish: (ok:boolean,result:string) => void }[] = [];
+const jobs: { key: string; finish: (ok:boolean | undefined,result:string) => void }[] = [];
 beforeEach(async () => {
     jobs.length = 0;
     cancel.mockClear();

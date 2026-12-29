@@ -2,7 +2,7 @@ import { cut, list, longest, record, word, unknown, type Told, type Why } from "
 import { piecesOf, type Proof } from "./wrapped.js";
 
 /** The one argument that tells a person what a tool was used for. */
-const telling = ["file_path","notebook_path","path","command","pattern","query","url","description","skill","prompt","title","thread"];
+const telling = ["question","file_path","notebook_path","path","command","pattern","query","url","description","skill","prompt","title","thread"];
 const about = (input: Record<string,unknown>) => cut((telling.map(key => word(input[key])).find(Boolean) ?? word(record(list(input.questions)[0]).question)).trim().split("\n")[0],longest.about);
 /** Who sent a message, by the notes of Claude beside it. Undefined: an earlier version, which had none. */
 function proofOf(line: Record<string,unknown>, origin: string, raw: string): Proof | undefined {
