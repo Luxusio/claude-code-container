@@ -460,6 +460,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(toLast);
     sizes?.observe(log);
     const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+    /** Whether the user has moved up since the page was here last. */
+    const hasLeft = () => log.scrollTop < top && log.scrollHeight - log.scrollTop - log.clientHeight > 1;
     /** The place where the user was reading, until the conversation is drawn that they came back to. */
     let back: number | undefined;
     /** What did not change stays in place, with the focus and with what is folded out. */
@@ -524,6 +526,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         });
         for (const ask of now.asks ?? []) put("ask:" + ask.id,"",() => cardOf(ask));
         if (!wanted.length) put("empty","",() => h("div",{class:"talk-mark" + (opening ? " talk-first" : "")},opening?.empty ?? "아직 나눈 대화가 없습니다"));
+        // The event that tells it comes a moment after the page has moved.
+        if (hasLeft()) stuck = false;
         stuck ||= toEnd || !log.childElementCount;
         for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
         for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
@@ -551,7 +555,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     // A wheel or a trackpad moves the page in many small steps, and the first ones on the way up are still near the end. What is drawn meanwhile must not
     // take the user back there. Where that movement stops counts.
-    log.addEventListener("scroll",() => { if (log.scrollTop < top && log.scrollHeight - log.scrollTop - log.clientHeight > 1) stuck = false; else if (isAtEnd()) stuck = true; top = log.scrollTop; });
+    log.addEventListener("scroll",() => { if (hasLeft()) stuck = false; else if (isAtEnd()) stuck = true; top = log.scrollTop; });
     log.addEventListener("scrollend",() => { if (isAtEnd()) stuck = true; });
     field.addEventListener("paste",event => {
         const files = [...event.clipboardData?.files ?? []];
