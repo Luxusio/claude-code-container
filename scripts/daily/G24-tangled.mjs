@@ -228,6 +228,8 @@ await task("G24","꼬인 Git 풀기",async t => {
         await press("되돌리기");
         await says("커밋을 취소했습니다");
         assert.deepEqual([await message.inputValue(),git("show",":귀한 것.md"),read("귀한 것.md")],["첫 이름","귀한 새 파일","그 뒤에 고침\n"]);
+        // It is said before the page has read the new state, and until then the page asks to wait.
+        await view.rest();
         await press("파일 1개 커밋");
         await until(() => git("log","-1","--format=%s") === "첫 이름","the commit again");
         await view.rest();
