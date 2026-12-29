@@ -58,7 +58,7 @@ async function launch(id: string, headless: boolean) {
 /** Many sites want to be forgotten with the window. Chrome does that when its last window is closed, unless it is set to go on where it was left.
  *  Only Chrome itself can write this setting, so its own page for settings does it, once per folder. */
 async function prepare(id: string) {
-    const done = join(folder(id),"ccc-prepared");
+    const done = join(folder(id),"ccc-prepared-2");
     if (existsSync(done)) return;
     const context = await launch(id,true);
     try {
@@ -67,11 +67,16 @@ async function prepare(id: string) {
         await page.evaluate(async () => {
             const settings = (globalThis as unknown as {chrome: {settingsPrivate: {setPref(key: string, value: unknown): Promise<unknown>}}}).chrome.settingsPrivate;
             await settings.setPref("session.restore_on_startup",1);
+            // Its warning about a password lies over the page and takes every press.
+            await settings.setPref("profile.password_manager_leak_detection",false);
         });
         writeFileSync(done,"");
     } catch {
         // The sign-in works without it too, only not for sites that want to be forgotten. The next sign-in tries again.
     } finally { await context.close(); }
+    // Only that page was open. The window for signing in would show it again.
+    // Newer ones keep it twice.
+    for (const name of ["Sessions","Sessions_Encrypted"]) rmSync(join(folder(id),"Default",name),{recursive:true,force:true});
 }
 const signingIn = new Map<string,ChildProcess>();
 /** The browsers that the user has signed in to, each with a folder of its own. */

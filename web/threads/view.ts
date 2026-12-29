@@ -22,6 +22,7 @@ import { borrowedPicture } from "../borrow/picture";
 import { answerAsk, askCard } from "../talk/ask";
 import { choose } from "../talk/choice";
 import { createTalk, type Opening } from "../talk/view";
+import { createLent } from "../borrow/lent";
 import { bare, button, empty, h, iconButton, menu, select, time, type MenuItem } from "../ui";
 import { contextMenu } from "../ui/context";
 import { toggle } from "../ui/atoms/toggle";
@@ -78,7 +79,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     // Its menu stays open while the words before it change.
     const headMore = iconButton("more","스레드 더보기",undefined,{data:{action:"thread-more"}}), head = h("header",{class:"thread-head"},headMore,h("span",{class:"thread-narrow"},back()));
     menu(headMore,() => { const latest = current(); return latest ? actions(latest) : []; });
-    const open = h("div",{class:"thread-open",hidden:true},head,beside.root);
+    const lent = createLent(app), open = h("div",{class:"thread-open",hidden:true},head,lent.root,beside.root);
     const side = h("aside",{class:"thread-side",ariaLabel:"스레드"},overview,open);
     const root = h("div",{class:"threads"},main,side);
 
@@ -317,6 +318,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         overview.hidden = isOpen;
         open.hidden = !isOpen;
         if (!isOpen) delete place().thread;
+        lent.show(thread?.session);
         if (!thread) return void beside.show(undefined,false);
         const own = isAsked(thread) || !talksHere(thread) || isGone ? undefined : sessionOf(thread.session), leave = () => { delete place().thread; draw(); };
         const state = isGone ? "" : wordOf(thread), words = JSON.stringify([thread.id,thread.title,state,thread.session]);
@@ -375,6 +377,6 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             if (next) draw();
         },
         dirty:() => talk.dirty() || beside.dirty(),
-        dispose() { offArchive(); talk.dispose(); beside.dispose(); life.dispose(); },
+        dispose() { offArchive(); talk.dispose(); beside.dispose(); lent.dispose(); life.dispose(); },
     };
 }

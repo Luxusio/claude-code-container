@@ -28,6 +28,7 @@ beforeEach(async () => {
         visits.push(req.url ?? "");
         if (req.url === "/order") { let body = ""; req.on("data",d => { body += d; }).on("end",() => { orders.push(decodeURIComponent(body)); res.setHeader("Content-Type","text/html; charset=utf-8"); res.end("<title>주문됨</title><p>주문했습니다</p>"); }); return; }
         if (req.url?.startsWith("/missing")) return void res.writeHead(404).end();
+        if (req.url === "/bare") { res.setHeader("Content-Type","text/html; charset=utf-8"); return void res.end(`<title>가게</title><select><option>일반</option><option>새벽</option></select><button onclick="if(confirm('?'))document.title='지움'">지우기</button><button>조용히</button>`); }
         // A cookie that Chrome forgets with its window.
         const later = req.url === "/later" ? "<script>setTimeout(() => { sum.textContent = '합계 9,000원'; },800)</script>" : "";
         if (req.url === "/in") res.setHeader("Set-Cookie","who=kim; HttpOnly");
@@ -97,7 +98,19 @@ it.skipIf(!installed)("asks for places in several pictures, answers questions of
     expect(after.title).toBe("지움");
     await (await browser.plan([{do:"tap",ref:refOf(after,"새 창")}])).run();
     await vi.waitFor(async () => { expect((await browser.see()).address).toBe(site + "/two"); });
-    expect((await browser.see(1)).address).toBe(site + "/");
+    expect((await browser.see()).tabs).toEqual(["0: " + site + "/","1: " + site + "/two (this one)"]);
+    expect((await browser.see(0)).address).toBe(site + "/");
+});
+it.skipIf(!installed)("answers what a step makes the page ask, and names a list by what it shows now", async () => {
+    const browser = await start();
+    await browser.open(site + "/bare");
+    const view = await browser.see(), list = /combobox[^\n]*\[ref=(\w+)\]/.exec(view.text)![1];
+    const plan = await browser.plan([{do:"choose",ref:list,text:"새벽"},{do:"tap",ref:refOf(view,"지우기")},{do:"answer",text:"yes"}]);
+    expect(plan.steps.map(s => s.name)).toEqual(["일반","지우기",undefined]);
+    expect(await plan.run()).toEqual({done:3});
+    expect((await browser.see()).title).toBe("지움");
+    const quiet = await browser.plan([{do:"tap",ref:refOf(await browser.see(),"조용히")},{do:"answer",text:"yes"}]);
+    expect(await quiet.run()).toMatchObject({done:1,stopped:expect.stringContaining("asked nothing")});
 });
 it.skipIf(!installed)("keeps the sign-in for the next time, opens no port, and nobody else gets the folder meanwhile", async () => {
     const gone = vi.fn(), browser = await start(gone);

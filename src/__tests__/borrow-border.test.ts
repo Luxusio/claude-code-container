@@ -9,7 +9,7 @@ import { chrome, program } from "../borrow/adapters/chrome.js";
 import { browserKind } from "../borrow/application/kinds.js";
 import { createLoans } from "../borrow/application/loans.js";
 import type { Step } from "../borrow/domain/index.js";
-import type { LoanPorts, Running, View } from "../borrow/ports/index.js";
+import type { Keep, LoanPorts, Running, View } from "../borrow/ports/index.js";
 import { startsManyProcesses } from "./helpers/limits.js";
 import { homeForChrome } from "./helpers/chrome-home.js";
 
@@ -34,10 +34,10 @@ const start = async () => { const own = await chrome.start("one",() => true,() =
 const refOf = ({text}: View, name: string) => new RegExp('"' + name + '"[^\\n]*\\[ref=(\\w+)\\]').exec(text)![1];
 const holder = {project:"p",session:"s",local:false}, signal = new AbortController().signal;
 function lending(address: string, patience = 60_000) {
-    const cards: {tool: string; about: Record<string,string>; decide(allow: boolean, keep?: boolean): void}[] = [], told: string[] = [];
+    const cards: {tool: string; about: Record<string,string>; decide(allow: boolean, keep?: Keep): void}[] = [], told: string[] = [];
     let n = 0;
     const ports: LoanPorts = {browsers:() => [{id:"one",name:"shop",address,at:0,agreed:[]}],agree:() => undefined,inUse:async () => false,start:async (id,may,gone) => { const r = await chrome.start(id,may,gone); open.push(r); return r; },
-        ask:(_of,_id,tool,about,decided) => { cards.push({tool,about,decide:(a,k = false) => { decided(a,k); }}); return true; },withdraw:() => undefined,tell:(_of,text) => { told.push(text); },note:() => undefined,forget:() => undefined,changed:() => undefined,
+        ask:(_of,_id,tool,about,decided) => { cards.push({tool,about,decide:(a,k) => { decided(a,k); }}); return true; },withdraw:() => undefined,tell:(_of,text) => { told.push(text); },note:() => undefined,forget:() => undefined,changed:() => undefined,
         id:() => String(++n),patience:s => new Promise(done => { const t = setTimeout(done,patience); s.addEventListener("abort",() => { clearTimeout(t); done(); }); }),report:() => undefined};
     const loans = createLoans(ports,browserKind);
     return {loans,cards,told,async lend(where: string) { const a = loans.borrow(holder,{address:where,reason:"r"},signal); await vi.waitFor(() => { expect(cards.length).toBe(1); }); cards[0].decide(true); return a; }};
@@ -167,7 +167,7 @@ it.skipIf(!installed)("a further site is shown after a yes, on the page as it is
     expect(JSON.stringify(first)).not.toContain("TOK4");
     const more = l.loans.borrow(holder,{address:other,reason:"r"},signal);
     await vi.waitFor(() => { expect(l.cards.length).toBe(2); });
-    expect(l.cards[1].about).toMatchObject({place:other,more:"place"});
+    expect(l.cards[1].about).toMatchObject({place:other,more:"front"});
     l.cards[1].decide(true);
     expect((await more).text).toContain("MAIL /step2");
     expect(hits.filter(h => h.startsWith("MAIL") && !h.includes("favicon"))).toHaveLength(1);
@@ -213,6 +213,21 @@ it.skipIf(!installed)("the log has the lines of the agreed site only", async () 
     expect(log.match(/SEC\w/g) ?? []).toEqual([]);
     for (const own of ["own line","own fault","left out"]) expect(log).toContain(own);
 });
+it.skipIf(!installed)("says of a step that it is in the part of another site", async () => {
+    const other = await serve("MAIL"), a = await serve("A"), l = lending(a);
+    pages["MAIL/box"] = "<button>결제하기</button>";
+    pages["A/"] = `<h1>app</h1><iframe src="${other}/box"></iframe>`;
+    await l.lend(a + "/");
+    const more = l.loans.borrow(holder,{address:other,reason:"r"},signal);
+    await vi.waitFor(() => { expect(l.cards.length).toBe(2); });
+    expect(l.cards[1].about).toMatchObject({more:"part"});
+    l.cards[1].decide(true);
+    const acting = l.loans.act("s",[{do:"tap",ref:refOf(await more as unknown as View,"결제하기")}],"r",signal);
+    await vi.waitFor(() => { expect(l.cards.length).toBe(3); });
+    expect(JSON.parse(l.cards[2].about.steps)).toMatchObject([{name:"결제하기",site:other}]);
+    l.cards[2].decide(false);
+    await acting;
+});
 it.skipIf(!installed)("a question of another tab stays with that tab", async () => {
     const other = await serve("MAIL"), a = await serve("A"), l = lending(a);
     pages["MAIL/box"] = "<script>setTimeout(()=>confirm('MAILWORD 7'),2500)</script>";
@@ -221,7 +236,7 @@ it.skipIf(!installed)("a question of another tab stays with that tab", async () 
     await vi.waitFor(() => { expect(l.cards.length).toBe(2); });
     l.cards[1].decide(true);
     await acting;
-    await l.loans.see("s",1);
+    await l.loans.see("s",0);
     await wait(3000);
     const seen = await l.loans.see("s");
     expect(seen).toMatchObject({state:"refused",why:expect.stringContaining("another tab asks something and waits. See that tab first: 1: " + other)});

@@ -15,7 +15,7 @@ import { follow, type } from "../borrow/adapters/android/typing.js";
 import { askWindows, lookOf, onlyAt, readWindows, sumOf } from "../borrow/adapters/android/windows.js";
 import { phoneKind } from "../borrow/application/kinds.js";
 import { createLoans } from "../borrow/application/loans.js";
-import { Elsewhere, type LoanPorts, type Running } from "../borrow/ports/index.js";
+import { Elsewhere, type Keep, type LoanPorts, type Running } from "../borrow/ports/index.js";
 
 interface Stand { id: string; app: string; kind?: string; box?: string; isHidden?: true; /** Where a keyboard begins. */ keys?: number; title?: string }
 const whole = "[0,0][4,8]";
@@ -89,7 +89,7 @@ function phone() {
     };
     const link: Link = {shell:async command => answer(command),bytes:async command => { if (command !== "screencap") throw new Error(command); state.onCapture(); return capture(state.letter); },
         put:async file => { put.push(file); },keep:async () => ({ended:Promise.resolve(),end() { asked.push("may sleep"); }}),open:() => Promise.reject(new Error("no")),close:async () => { asked.push("closed"); }};
-    const cards: {about: Record<string,string>; decided(allow: boolean, keep: boolean): void}[] = [], agreed: {project: string; address: string}[] = [];
+    const cards: {about: Record<string,string>; decided(allow: boolean, keep?: Keep): void}[] = [], agreed: {project: string; address: string}[] = [];
     let running: Running | undefined, count = 0;
     const ports: LoanPorts = {browsers:() => [{id:"p",name:"Pixel",agreed}],agree:(_id,project,address) => { agreed.push({project,address}); },inUse:() => Promise.resolve(false),
         start:async (_id,may) => running = await leadPhone(link,may,{all:() => own,add:o => { own.push(o); }}),
@@ -101,7 +101,7 @@ function phone() {
     async function borrow(address: string, allow = true) {
         const before = cards.length, answer = loans.borrow({project:"p1",session:"s",local:false},{address,reason:"r"},never);
         await Promise.race([answer,new Promise<void>(done => { const look = () => { if (cards.length > before) done(); else setTimeout(look,5); }; look(); })]);
-        if (cards.length > before) cards.at(-1)!.decided(allow,false);
+        if (cards.length > before) cards.at(-1)!.decided(allow);
         return answer;
     }
     return {device:link,state,asked,own,put,cards,loans,borrow,never,running:() => running!};
@@ -144,7 +144,7 @@ it("in an app of the user every tap is asked, and one yes counts for what was on
         const count = p.cards.length, answer = p.loans.act("s",[{do:"tap",ref}],"r",p.never);
         await expect.poll(() => p.cards.length).toBe(count + 1);
         meanwhile?.();
-        p.cards.at(-1)!.decided(true,false);
+        p.cards.at(-1)!.decided(true);
         return answer;
     };
     expect(await tap("a2")).toMatchObject({state:"done"});
@@ -197,7 +197,7 @@ it("beside a small window of the agent the app of the user is not free, and noth
     for (const ref of ["2,6","a1"]) {
         const answer = p.loans.act("s",[{do:"tap",ref}],"r",p.never);
         await expect.poll(() => p.cards.length).toBe(1);
-        p.cards.pop()!.decided(true,false);
+        p.cards.pop()!.decided(true);
         expect(await answer).toMatchObject(ref === "a1" ? {state:"done"} : {state:"stopped",why:expect.stringContaining("not in the app in front")});
     }
     expect(p.asked).toEqual(["input tap 2 2"]);
@@ -215,7 +215,7 @@ it("a yes for what has no name counts only as long as it looks the same", async 
         const answer = p.loans.act("s",[step],"r",p.never);
         await expect.poll(() => p.cards.length).toBe(1);
         p.state.letter = letter;
-        p.cards.pop()!.decided(true,false);
+        p.cards.pop()!.decided(true);
         return answer;
     };
     // A map has a name, and the user looks at its picture all the same.
@@ -247,7 +247,7 @@ it("puts the keyboard away only after a yes, once, and waits until it has gone",
     const answer = p.loans.act("s",[{do:"tap",ref:"a1"}],"r",p.never);
     await expect.poll(() => p.cards.length).toBe(1);
     expect(p.asked).toEqual([]);
-    p.cards[0].decided(true,false);
+    p.cards[0].decided(true);
     await expect.poll(() => p.asked).toEqual([away]);
     // It takes longer to go than one look.
     await new Promise(done => { setTimeout(done,700); });
@@ -263,7 +263,7 @@ it("a keyboard that comes after the card has to go before the look counts", asyn
     await expect.poll(() => p.cards.length).toBe(1);
     // It lies over the edge of the place only, and that is enough to change how it looks.
     p.state.all = [bar,keyboard,shop];
-    p.cards[0].decided(true,false);
+    p.cards[0].decided(true);
     await expect.poll(() => p.asked).toEqual([away]);
     p.state.all = [bar,shop];
     expect(await answer).toMatchObject({state:"done"});
@@ -279,7 +279,7 @@ it("a screen that cannot be read says nothing about where the focus is", async (
     p.device.keep = box.link.keep; p.device.open = box.link.open;
     const answer = p.loans.act("s",[{do:"type",ref:"a1",text:"hello"}],"r",p.never);
     await expect.poll(() => p.cards.length).toBe(1);
-    p.cards[0].decided(true,false);
+    p.cards[0].decided(true);
     await expect.poll(() => box.state.copied).toBe("hello");
     p.state.isMoving = true;
     await expect.poll(() => box.state.holds,{timeout:5000}).not.toBe("");

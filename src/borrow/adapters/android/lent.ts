@@ -206,7 +206,7 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
             if (!await launch(link,app)) throw new Unfit("This app has nothing to open.");
             for (const until = Date.now() + settleMs; Date.now() < until && (await windows()).front?.app !== app;) await pause(pauseMs);
         },
-        shows:app => app === front || app === testPlace && mine.size > 0,
+        shows:app => app === front || app === testPlace && mine.size > 0 ? "front" : undefined,
         async see() {
             if (may(testPlace) && !mine.size && !mayApp((await windows()).front?.app ?? "")) return nothingYet;
             const now = await read(), picture = await (await capture()).picture();

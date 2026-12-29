@@ -25,7 +25,7 @@ export function registerBorrowTools(server: McpServer, {loans,phones,clean:andro
             + "android: a new Android on the user's computer that is thrown away afterwards. Do with it what you want, nobody is asked.\n"
             + "windows: the same with a new Windows, on a computer with Windows 11.\n"
             + "browser: the user's own signed-in browser, only for what needs their account. Needs address and reason. The user decides on a card about every site, every further address that you open, and every tap. "
-            + "For other pages use your own browser. Call it again to open another page.\n"
+            + "For other pages use your own browser. Call it again to open another page. If a page wants a sign-in although the user signed in before, give the browser back and tell them to press 다시 로그인 beside it in the settings of CCC, under 빌려줄 기기. Never ask for their password.\n"
             + "phone: the user's own phone, only for what a new Android cannot show. Needs address and reason. With address \"test\" you install your app there with borrowed_install, and nobody is asked inside of it. "
             + "With the name of an app, such as com.example.shop, you see that one, and the user decides on every tap.\n"
             + "Give it back with borrowed_return as soon as you are done.",
@@ -46,7 +46,7 @@ export function registerBorrowTools(server: McpServer, {loans,phones,clean:andro
         description:"Do something on the borrowed device. In the user's browser and in other apps of their phone they see every step on a card and decide, except when you only scroll, and what they agreed to cannot be undone. Put steps that belong together into one call. "
             + "All refs are those of the last look, so stop where the screen changes, look, and go on.",
         inputSchema:{reason,steps:z.array(z.strictObject({do:z.enum(actions),ref:line(40).optional().describe("For tap, type and choose. All but the browser also take \"x,y\" in the picture."),
-            text:z.string().max(10_000).optional().describe("type: replaces what is in the field. key: such as Enter or Control+A, on Android enter, home or delete, on Windows such as Control+S or Alt+F4. choose: the option. scroll: up or down. answer: yes or no, to a question of the page.")})).min(1).max(20)},
+            text:z.string().max(10_000).optional().describe("type: replaces what is in the field. key: such as Enter or Control+A, on Android enter, home or delete, on Windows such as Control+S or Alt+F4. choose: the option. scroll: up or down. answer: yes or no, to a question of the page. It may come right after the step that makes the page ask.")})).min(1).max(20)},
     },async ({steps,reason},{signal}) => {
         if (!fresh().has(session)) return said(await theirs().act(session,steps,reason,signal));
         const wrong = wrongIn(steps);

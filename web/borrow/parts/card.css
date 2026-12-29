@@ -1,4 +1,6 @@
-.borrow-card{justify-items:stretch}.borrow-card>.ui-row{justify-self:start;flex-wrap:wrap}
+.borrow-card{justify-items:stretch}.borrow-card>.ui-row{justify-self:stretch;flex-wrap:wrap}
+/* A long card must not hide that there is something to decide. */
+.borrow-card>.ui-row{position:sticky;bottom:0;margin:0 -16px -14px;padding:10px 16px 14px;border-radius:0 0 var(--radius-group) var(--radius-group);backdrop-filter:blur(24px)}.talk-above .borrow-card>.ui-row{bottom:-16px}
 .borrow-open,.borrow-open:hover{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in}.borrow-open:has([data-large]){cursor:zoom-out}
 /* The part of the page around the marked places, so that they can be read and the buttons below are seen too. */
 .borrow-shot{position:relative;aspect-ratio:calc(var(--shape)/var(--part));width:min(100%,280px*var(--shape)/var(--part));overflow:hidden;border-radius:var(--radius);background:var(--chip)}

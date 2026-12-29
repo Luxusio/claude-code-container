@@ -19,6 +19,9 @@ import { registerBorrowTools } from "./tools.js";
 const patienceMs = 40_000;
 const address = typed(z.string().trim().min(1).max(4000).transform(complete).refine(a => siteOf(a) !== undefined),"웹사이트 주소를 쓰세요. 예: example.com");
 const browser = z.uuid();
+/** One yes that counts for good. */
+const kept = {project:z.uuid(),address:z.string().max(4000)};
+const forgetting = ({project,address}: Browser["agreed"][number]) => (own: Pick<Browser,"agreed">) => { own.agreed = own.agreed.filter(a => a.project !== project || a.address !== address); };
 
 /** An Android that nobody touched for so long is thrown away. */
 const restMs = 30 * 60_000;
@@ -58,7 +61,7 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
     const common: Omit<LoanPorts,"browsers" | "agree" | "inUse" | "start"> = {
         ask({project,session},id,tool,about,decided) {
             const open = asks(project);
-            open?.ask(session,{id,tool,about},({allow,answers}) => { decided(allow,answers?.keep === "project"); });
+            open?.ask(session,{id,tool,about},({allow,answers}) => { const keep = answers?.keep; decided(allow,keep === "project" || keep === "site" ? keep : undefined); });
             return open !== undefined;
         },
         withdraw:({project,session},id) => { asks(project)?.withdraw(session,id); },
@@ -115,6 +118,12 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
                 catch (error) { store.update(all => { drop(all,made.id); }); throw error; }
                 return {id:made.id};
             }),
+            borrowRename:action(z.strictObject({browser,name:typed(z.string().trim().min(1).max(60),"이름을 쓰세요. 60자까지 됩니다.")}),({browser,name}) => {
+                find(browser);
+                store.update(all => { if (all.some(b => b.id !== browser && b.name === name)) throw new ServerError("browser-name-taken","Another browser has this name."); const own = all.find(b => b.id === browser); if (own) own.name = name; });
+                changed();
+                return {};
+            }),
             borrowSignIn:action(z.strictObject({browser}),async ({browser}) => { await signIn(find(browser)); return {}; }),
             borrowFinish:action(z.strictObject({browser}),async ({browser}) => { await device.finish(find(browser).id); changed(); return {}; }),
             borrowTakeBack:action(z.strictObject({browser}),async ({browser}) => { await loans.takeBack(browser); changed(); return {}; }),
@@ -128,7 +137,7 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
                 return {id:made.id};
             }),
             borrowTakeBackPhone:action(z.strictObject({phone:z.uuid()}),async ({phone}) => { await phoneLoans.takeBack(phone); changed(); return {}; }),
-            borrowForgetPhone:action(z.strictObject({phone:z.uuid(),project:z.uuid()}),({phone,project}) => { changePhone(phone,p => { p.agreed = p.agreed.filter(a => a.project !== project); }); return {}; }),
+            borrowForgetPhone:action(z.strictObject({phone:z.uuid(),...kept}),({phone,...one}) => { changePhone(phone,forgetting(one)); return {}; }),
             borrowRemovePhone:action(z.strictObject({phone:z.uuid()}),async ({phone}) => {
                 const {id} = findPhone(phone);
                 await phoneLoans.takeBack(id);
@@ -137,8 +146,8 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
                 return {};
             }),
             borrowTurnOff:action(z.strictObject({session:z.uuid()}),async ({session}) => { await Promise.all([clean.takeBack(session),cleanWindows.takeBack(session)]); return {}; }),
-            /** The next time this project is asked about again. */
-            borrowForget:action(z.strictObject({browser,project:z.uuid()}),({browser,project}) => { change(browser,b => { b.agreed = b.agreed.filter(a => a.project !== project); }); return {}; }),
+            /** The next time this address is asked about again in this project. */
+            borrowForget:action(z.strictObject({browser,...kept}),({browser,...one}) => { change(browser,forgetting(one)); return {}; }),
             borrowRemove:action(z.strictObject({browser}),async ({browser}) => {
                 const {id} = find(browser);
                 await loans.takeBack(id);
