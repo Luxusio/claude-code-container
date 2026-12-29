@@ -102,8 +102,8 @@ async function become(entry: string, folder: string | undefined, findable: (end:
     const losses = lossesWhileRunning({sessions:{list:project => sessions.list(project)},restored,report});
     const ends = sessionClosing({owner,closed,client,report,changed:(project,session) => { events.publish({type:"session.closed",project,session}); }});
     /** The process of a session or a job exists. Rules recognise by these facts what they caused themselves. */
-    function started({project,id,requestId,refs:{runtime,checkouts,parent}}: OwnerReplies["start"]) {
-        events.publish({type:"session.started",project,session:id,data:{runtime,checkouts,...(requestId ? {requestId} : {}),...(parent ? {parent} : {})}});
+    function started({project,id,requestId,refs:{runtime,checkouts,parent}}: OwnerReplies["start"], resumeOf?: string) {
+        events.publish({type:"session.started",project,session:id,data:{runtime,checkouts,...(requestId ? {requestId} : {}),...(parent ? {parent} : {}),...(resumeOf ? {resumeOf} : {})}});
         observe(project,id,runtime);
     }
     const accounts = () => services.accounts, plugins = () => services.plugins, tasks = () => services.tasks, assistant = () => services.assistant, threads = () => services.threads, talk = () => services.talk, environments = () => services.environments, borrow = () => services.borrow, automations = () => services.automations, applets = () => services.applets;

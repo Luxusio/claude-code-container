@@ -100,8 +100,8 @@ export interface SessionPorts {
     foldersBeingRemoved?(): string[];
     /** Its own CLI archived the conversation of an ended session, or brought it back, and the list says so now. */
     archived?(project: string, session: string): void;
-    /** A terminal was started here. Reports its end later. */
-    started?(session: OwnerReplies["start"]): void;
+    /** A terminal was started here. Reports its end later. `resumeOf`: the session whose conversation goes on in it. */
+    started?(session: OwnerReplies["start"], resumeOf?: string): void;
     report?(error: unknown): void;
 }
 
@@ -276,7 +276,7 @@ export function createSessions(ports: SessionPorts) {
         const place = resolveFolders(projects,request.project,request), {project,others} = place;
         return Hold.during(async hold => {
             folders.reserve(hold,project.id,place);
-            hold.take({opened:session => ports.started?.(session)});
+            hold.take({opened:session => ports.started?.(session,request.resumeOf)});
             refuseArchived(project);
             const profile = sessionProfile(request);
             await check(request,project.id,others.length);
