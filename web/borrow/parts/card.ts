@@ -26,7 +26,7 @@ const hostOf = (address = "") => URL.canParse(address) ? new URL(address).host :
 /** Whose words these are, because an agent can write anything. */
 const said = (reason: string) => h("p",{},h("span",{class:"ui-quiet"},"AI의 설명: "),reason);
 /** Nothing holds such an agent back, so the user has to know that before they agree. */
-const local = (about: Ask["about"]) => !!about.local && h("p",{class:"borrow-local"},"이 AI는 이 컴퓨터에서 제한 없이 실행 중이라, 허락을 받지 않고도 이 " + (about.device === "phone" ? "휴대폰을" : "브라우저를") + " 쓸 수 있습니다. 믿고 맡기는 일에만 빌려주세요.");
+const local = (about: Ask["about"]) => !!about.local && h("p",{class:"borrow-local"},"CCC는 매번 묻지만, 이 AI는 이 컴퓨터에서 제한 없이 실행 중이라 묻지 않고 " + (about.device === "phone" ? "휴대폰을" : "브라우저를") + " 쓰는 것까지 막지는 못합니다. 믿고 맡기는 일에만 빌려주세요.");
 const card = (ask: Ask, ...parts: Child[]) => h("div",{class:"ui-group talk-ask borrow-card",data:{ask:ask.id}},...parts);
 
 const answers = (decide: Acts["decide"], once: string, always: string) => h("div",{class:"ui-row"},button(once,() => decide(true),{kind:"main"}),button(always,() => decide(true,{keep:"project"})),button("거절",() => decide(false)));
@@ -42,9 +42,9 @@ export function lendCard(ask: Ask, {decide}: Acts) {
     if (ask.about.device === "phone") return phoneCard(ask,decide);
     const {browser,address,reason,more} = ask.about, host = hostOf(address), once = more === "page" ? "열기" : more ? "이번만 보여주기" : "이번만 빌려주기";
     // A page of a site that is open already: more of the same site is what comes next.
-    const further = more === "page" ? button("이 사이트는 묻지 않고 열기",() => decide(true,{keep:"site"})) : button(more ? "이 프로젝트에는 항상 보여주기" : "이 프로젝트에는 항상 빌려주기",() => decide(true,{keep:"project"}));
+    const further = more === "page" ? button("이번에는 이 사이트의 다른 페이지도 열기",() => decide(true,{keep:"site"})) : button(more ? "이 프로젝트에는 항상 보여주기" : "이 프로젝트에는 항상 빌려주기",() => decide(true,{keep:"project"}));
     return card(ask,h("div",{class:"talk-why"},h("strong",{},more === "page" ? "AI가 이 페이지를 열어도 될까요?" : more === "part" ? "이 페이지 안에 있는 " + host + " 화면도 AI에게 보여줄까요?" : more ? host + "도 AI에게 보여줄까요?" : "로그인해 둔 브라우저를 AI에게 빌려줄까요?"),said(reason)),
-        h("div",{class:"talk-why ui-quiet"},h("code",{},address),h("p",{},(browser === host ? "" : "‘" + browser + "’ 브라우저에서 ") + (more === "page" ? "내 계정으로 열립니다. 버튼을 누르거나 글을 쓰기 전에는 매번 묻습니다." : "AI가 내 계정으로 이 사이트를 봅니다. 다른 페이지를 열거나 버튼을 누르거나 글을 쓰기 전에는 매번 묻습니다.")),!more && local(ask.about)),
+        h("div",{class:"talk-why ui-quiet"},h("code",{},address),h("p",{},(browser === host && !ask.about.several ? "" : "‘" + browser + "’ 브라우저에서 ") + (more === "page" ? "내 계정으로 열립니다. 버튼을 누르거나 글을 쓰기 전에는 매번 묻습니다." : "AI가 내 계정으로 이 사이트를 봅니다. 다른 페이지를 열거나 버튼을 누르거나 글을 쓰기 전에는 매번 묻습니다.")),!more && local(ask.about)),
         h("div",{class:"ui-row"},button(once,() => decide(true),{kind:"main"}),further,button("거절",() => decide(false))));
 }
 /** How wide the seen part of a picture is for its height. */
@@ -61,7 +61,7 @@ function shot(ask: Ask, index: number, steps: Planned[], numbered: boolean, {pic
     const places = steps.flatMap(({at},i) => at?.picture === index ? [{...at,i}] : []), [width,height] = ask.about.size.split("/").map(Number), {part,from} = seenPart(width / height,places);
     for (const [name,value] of Object.entries({"--shape":width / height,"--part":part,"--from":from})) root.style.setProperty(name,String(value));
     for (const at of places) {
-        const mark = h("span",{class:"borrow-mark"},numbered && h("b",{},String(at.i + 1)));
+        const mark = h("span",{class:"borrow-mark",data:at.x + at.width > 94 ? {wide:""} : {}},numbered && h("b",{},String(at.i + 1)));
         Object.assign(mark.style,{left:at.x + "%",top:at.y + "%",width:at.width + "%",height:at.height + "%"});
         page.append(mark);
     }
@@ -74,11 +74,12 @@ function shot(ask: Ask, index: number, steps: Planned[], numbered: boolean, {pic
 }
 /** What an agent wants to do in the signed-in browser. The user agrees to exactly this. */
 export function actCard(ask: Ask, acts: Acts) {
-    const {address,reason,steps:given,pictures} = ask.about, steps = JSON.parse(given) as Planned[], isOne = steps.length === 1, all = steps.map(s => ({...wordsOf(s,ask.about.device === "phone"),site:s.site}));
-    const line = ({line,typed,site}: typeof all[number]) => [h("span",{},line,!!site && h("span",{class:"ui-quiet"}," (페이지 안의 " + hostOf(site) + ")")),typed !== undefined && h("pre",{},...marked(typed))];
+    const {address,reason,steps:given,pictures} = ask.about, steps = JSON.parse(given) as Planned[], isOne = steps.length === 1, all = steps.map(s => ({...wordsOf(s,ask.about.device === "phone"),site:s.site,row:s.row}));
+    const line = ({line,typed,site,row}: typeof all[number]) => [h("span",{},line,!!row && h("span",{class:"ui-quiet"}," (" + row + ")"),!!site && h("span",{class:"ui-quiet"}," (페이지 안의 " + hostOf(site) + ")")),typed !== undefined && h("pre",{},...marked(typed))];
     return card(ask,h("div",{class:"talk-why"},h("strong",{},"AI가 " + hostOf(address) + "에서 내 계정으로 아래 일을 해도 될까요?"),said(reason)),
-        ...Array.from({length:Number(pictures)},(_,i) => shot(ask,i,steps,!isOne,acts)),
         isOne ? h("div",{class:"borrow-steps"},...line(all[0])) : h("ol",{class:"borrow-steps"},...all.map(one => h("li",{},...line(one)))),
+        // The words first: a picture can be long, and the buttons are always in sight.
         h("p",{class:"ui-quiet"},"허락하면 내 계정에서 실제로 실행됩니다. 결제하거나 보내거나 지운 것은 되돌리지 못할 수 있습니다."),
+        ...Array.from({length:Number(pictures)},(_,i) => shot(ask,i,steps,!isOne,acts)),
         h("div",{class:"ui-row"},button("허락",() => acts.decide(true),{kind:"main"}),button("거절",() => acts.decide(false))));
 }

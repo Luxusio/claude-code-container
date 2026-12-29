@@ -32,6 +32,11 @@ function describe(element: Element): Place {
     const around = Math.max(row,parents.findIndex(e => e.matches("form,dialog,[role=dialog],[role=alertdialog]")),parents.findIndex(says));
     return {name:name.replace(/\s+/g," ").slice(0,200),...(isList ? {now:element.selectedOptions[0]?.label ?? ""} : {}),kind:[element.tagName,element.getAttribute("role"),element.getAttribute("type"),element.getAttribute("href"),element.getAttribute("formaction")].join(" "),row:row < 0 ? "" : text(parents[row]),around:around < 0 ? "" : text(parents[around])};
 }
+/** What is written beside the place, as far as the user can read it at a glance. */
+function rowOf(place?: Place) {
+    const row = place?.row.replace(/\s+/g," ").trim() ?? "", rest = place?.name && row.endsWith(place.name) ? row.slice(0,-place.name.length).trim() : row;
+    return rest && rest.length <= 80 && rest !== place?.name ? {row:rest} : {};
+}
 /** Runs in the page. What a tap in the middle of the element really meets: a button in it, or the innermost thing that has a name. */
 function met(element: Element): Element {
     const {x,y,width,height} = element.getBoundingClientRect(), above = (e: Element) => e.parentElement ?? (e.getRootNode() as ShadowRoot).host as Element | undefined;
@@ -229,7 +234,7 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
         const {pictures,at,size} = await picture(fixed);
         // A key after other steps goes to where the last of them was.
         for (const one of fixed) if (one.after) { one.element = one.after.element; one.place = one.after.place; one.site = one.after.site; const spot = at.get(one.after); if (spot) at.set(one,spot); }
-        const planned = fixed.map((one): Planned => ({do:one.step.do,...(one.place ? {name:one.place.name || one.place.now} : one.step.do === "answer" && one === fixed[0] ? {name:asks} : {}),...(one.site === undefined ? {} : {site:one.site}),...(one.step.text === undefined ? {} : {text:one.step.text}),...(at.get(one) ? {at:at.get(one)} : {})}));
+        const planned = fixed.map((one): Planned => ({do:one.step.do,...(one.place ? {name:one.place.name || one.place.now} : one.step.do === "answer" && one === fixed[0] ? {name:asks} : {}),...rowOf(one.place),...(one.site === undefined ? {} : {site:one.site}),...(one.step.text === undefined ? {} : {text:one.step.text}),...(at.get(one) ? {at:at.get(one)} : {})}));
         return {steps:planned,pictures,size,address,async run() {
             const changed = "The page is not the same any more as when you asked. Look again with borrowed_see.";
             const still = async ({element,place}: Fixed, around: boolean) => !element || await element.evaluate(e => e.isConnected).catch(() => false) && isSame(await element.evaluate(describe),place!,around);

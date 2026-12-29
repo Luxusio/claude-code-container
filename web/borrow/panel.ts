@@ -10,7 +10,7 @@ import "./parts/card.css";
 
 /** `missing`: what the user has to do before there is one. */
 interface Fresh { missing?: "android-missing" | "android-image-missing" | "windows-missing"; running: {project: string; session: string; waits?: true}[] }
-interface Holder { project: string; session: string; waits?: true }
+interface Holder { project: string; session: string; has?: true; waits?: true }
 interface Shown extends Browser { holder?: Holder; signingIn?: true }
 type Handy = Omit<Phone,"serial"> & {holder?: Holder}
 
@@ -75,7 +75,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
     }
     function entry(shown: Shown) {
         const {id,name,holder,signingIn} = shown, run = (about: string, action: string, params = {}) => change(about,action,{browser:id,...params}).then(() => undefined,app.failed);
-        const state = holder ? lent(holder) : signingIn ? {tone:"wait" as const,state:"로그인 중",detail:"열린 창에서 로그인하세요"} : {detail:"빌려줄 수 있음"};
+        const state = holder ? lent(holder) : signingIn ? {tone:"wait" as const,state:"로그인 중",detail:"열린 창에서 로그인하세요"} : {detail:(name === new URL(shown.address).host ? "" : new URL(shown.address).host + " · ") + "빌려줄 수 있음"};
         return h("div",{class:"ui-stack"},row({title:name,...state,data:{browser:id},stacked:true,actions:[
             holder && visit(holder),
             holder && button("돌려받기",() => run("돌려받기","borrowTakeBack"),{data:{key:"borrow-back-" + id}}),

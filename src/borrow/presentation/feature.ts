@@ -137,7 +137,7 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
                 return {id:made.id};
             }),
             borrowTakeBackPhone:action(z.strictObject({phone:z.uuid()}),async ({phone}) => { await phoneLoans.takeBack(phone); changed(); return {}; }),
-            borrowForgetPhone:action(z.strictObject({phone:z.uuid(),...kept}),({phone,...one}) => { changePhone(phone,forgetting(one)); return {}; }),
+            borrowForgetPhone:action(z.strictObject({phone:z.uuid(),...kept}),async ({phone,...one}) => { changePhone(phone,forgetting(one)); if (phoneLoans.holder(phone)?.project === one.project) await phoneLoans.takeBack(phone); return {}; }),
             borrowRemovePhone:action(z.strictObject({phone:z.uuid()}),async ({phone}) => {
                 const {id} = findPhone(phone);
                 await phoneLoans.takeBack(id);
@@ -146,8 +146,8 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
                 return {};
             }),
             borrowTurnOff:action(z.strictObject({session:z.uuid()}),async ({session}) => { await Promise.all([clean.takeBack(session),cleanWindows.takeBack(session)]); return {}; }),
-            /** The next time this address is asked about again in this project. */
-            borrowForget:action(z.strictObject({browser,...kept}),({browser,...one}) => { change(browser,forgetting(one)); return {}; }),
+            /** The next time this address is asked about again in this project. What was lent there with it ends now. */
+            borrowForget:action(z.strictObject({browser,...kept}),async ({browser,...one}) => { change(browser,forgetting(one)); if (loans.holder(browser)?.project === one.project) await loans.takeBack(browser); return {}; }),
             borrowRemove:action(z.strictObject({browser}),async ({browser}) => {
                 const {id} = find(browser);
                 await loans.takeBack(id);

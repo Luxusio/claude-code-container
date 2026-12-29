@@ -19,7 +19,7 @@ export function registerBorrowTools(server: McpServer, {loans,phones,clean:andro
     /** Of the user, with their accounts. */
     /** New ones that are thrown away. */
     const fresh = () => windows.has(session) ? windows : android;
-    const theirs = () => phones.has(session) ? phones : loans;
+    const theirs = () => phones.has(session) || !loans.has(session) && phones.knows(session) ? phones : loans;
     server.registerTool("device_borrow",{
         description:"Get a device to test on. One at a time.\n"
             + "android: a new Android on the user's computer that is thrown away afterwards. Do with it what you want, nobody is asked.\n"

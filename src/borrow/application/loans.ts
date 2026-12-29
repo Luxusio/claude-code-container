@@ -17,7 +17,7 @@ export function createLoans(ports: LoanPorts, kind: Kind) {
     const {placeOf} = kind, lost = "The user took the " + kind.name + " back. Do not ask for it again unless they want it.";
     /** Who had one that the user took back. A yes that was kept from before counts for them only after a new one. */
     const taken = new Set<string>();
-    const nothing = (session: string) => taken.has(session) ? refused(lost) : refused("You have no " + kind.name + ". Get one with device_borrow.");
+    const nothing = (session: string) => taken.has(session) ? refused(lost) : refused("You have no borrowed device. Get one with device_borrow.");
     /** Of a place without an agreement the agent learns only where it is. */
     const elsewhere = ({message,place,tabs}: Elsewhere): Answer => ({state:"elsewhere",place,why:message,next:"To look at it, call device_borrow with \"" + kind.addressOf(place) + "\" and the user decides. It stays as it is meanwhile. To go back, open an earlier one with device_borrow" + (tabs ? " or see another tab" : "") + ".",...(tabs ? {tabs} : {})});
     /** By browser. */
@@ -56,7 +56,7 @@ export function createLoans(ports: LoanPorts, kind: Kind) {
         };
         loan.card = id;
         loan.drop = answer => { left.abort(); give?.(answer); return give !== undefined; };
-        const canAsk = ports.ask(loan,id,tool,{device:kind.name,browser:loan.name,reason,...about,...(loan.local ? {local:"yes"} : {})},(allow,keep) => {
+        const canAsk = ports.ask(loan,id,tool,{device:kind.name,browser:loan.name,...(ports.browsers().length > 1 ? {several:"yes"} : {}),reason,...about,...(loan.local ? {local:"yes"} : {})},(allow,keep) => {
             loan.card = undefined;
             loan.drop = undefined;
             loan.pictures = [];
@@ -198,7 +198,7 @@ export function createLoans(ports: LoanPorts, kind: Kind) {
         }
     }
     return {
-        borrow,see,act,install,has:(session: string) => of(session) !== undefined,
+        borrow,see,act,install,has:(session: string) => of(session) !== undefined,/** Also of one that the user took back. */ knows:(session: string) => of(session) !== undefined || taken.has(session),
         async log(session: string): Promise<Answer> { const loan = of(session); return loan ? {state:"open",log:await loan.running?.log() ?? []} : nothing(session); },
         async giveBack(session: string): Promise<Answer> {
             const loan = of(session);
@@ -209,8 +209,8 @@ export function createLoans(ports: LoanPorts, kind: Kind) {
         /** The user wants it back. */
         async takeBack(browser: string) { const loan = loans.get(browser); if (loan) { taken.add(loan.session); await end(loan,lost); } },
         async sessionEnded(session: string) { taken.delete(session); const loan = of(session); if (loan) await end(loan); },
-        /** Who has it. `waits`: for a yes of the user. */
-        holder(browser: string) { const loan = loans.get(browser); return loan && {project:loan.project,session:loan.session,...(loan.running && !loan.card ? {} : {waits:true as const})}; },
+        /** Who has it or asks for it. `has`: it is lent. `waits`: for a yes of the user. */
+        holder(browser: string) { const loan = loans.get(browser); return loan && {project:loan.project,session:loan.session,...(loan.running ? {has:true as const} : {}),...(loan.running && !loan.card ? {} : {waits:true as const})}; },
         /** What a card shows. */
         picture(session: string, card: string, index: number) { const loan = of(session); return loan?.card === card ? loan.pictures.at(index) : undefined; },
         async stop() { await Promise.all([...loans.values()].map(async l => { l.over = true; await l.running?.close().catch(ports.report); })); loans.clear(); },

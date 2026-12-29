@@ -112,7 +112,7 @@ it("gives a browser to one session at a time, also while the first still waits f
     const second = loans.borrow(holder("s2"),wish,never);
     (await card()).decided(true);
     await second;
-    expect(loans.holder("b1")).toEqual({project:"p1",session:"s2"});
+    expect(loans.holder("b1")).toEqual({project:"p1",session:"s2",has:true});
     expect(notes).toEqual([{session:"s2",project:"p1",browser:"b1"}]);
     await loans.sessionEnded("s2");
     expect(closed()).toBe(1);

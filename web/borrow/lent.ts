@@ -3,14 +3,14 @@ import { button } from "../ui/atoms/button";
 import { h } from "../ui/element";
 import "./parts/lent.css";
 
-interface Held { id: string; name: string; holder?: { session: string; waits?: true } }
+interface Held { id: string; name: string; holder?: { session: string; has?: true } }
 
 /** Says in a session that it has something of the user now, and takes it back. The settings show the same, but nobody looks there meanwhile. */
 export function createLent(app: App) {
     const root = h("div",{class:"borrow-lent",hidden:true});
     let session: string | undefined, all: (Held & {isPhone: boolean})[] = [], asked = 0;
     function draw() {
-        const own = session === undefined ? undefined : all.find(d => d.holder?.session === session && !d.holder?.waits);
+        const own = session === undefined ? undefined : all.find(d => d.holder?.session === session && d.holder?.has);
         root.hidden = !own;
         if (own) root.replaceChildren(h("span",{class:"clip"},"‘" + own.name + "’ " + (own.isPhone ? "휴대폰을" : "브라우저를") + " AI에게 빌려준 상태입니다."),
             button("돌려받기",() => app.change({about:"돌려받기",done:() => undefined,run:send => own.isPhone ? send("borrowTakeBackPhone",{phone:own.id}) : send("borrowTakeBack",{browser:own.id})}).then(() => undefined,app.failed),{data:{key:"borrow-take-back"}}));
