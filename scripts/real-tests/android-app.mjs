@@ -13,10 +13,10 @@ export function buildApp(folder) {
     mkdirSync(join(folder,"out"),{recursive:true});
     writeFileSync(join(folder,"Main.java"),`package t.app; import android.app.*; import android.os.*; import android.widget.*; import android.util.Log;
 public class Main extends Activity { public void onCreate(Bundle b) { super.onCreate(b); final android.content.SharedPreferences p = getSharedPreferences("s",0);
-LinearLayout l = new LinearLayout(this); l.setOrientation(1); l.setFitsSystemWindows(true); final TextView t = new TextView(this); t.setText(p.getString("u","Signed out")); final EditText e = new EditText(this); e.setSingleLine(true);
+LinearLayout l = new LinearLayout(this); l.setOrientation(1); l.setFitsSystemWindows(true); final TextView t = new TextView(this); t.setText(p.getString("u","Signed out")); final EditText e = new EditText(this); e.setSingleLine(true); final AutoCompleteTextView w = new AutoCompleteTextView(this); w.setSingleLine(true); w.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_dropdown_item_1line,new String[] {"apple","apricot"}));
 Button k = new Button(this); k.setText("Sign in"); k.setAllCaps(false); k.setOnClickListener(new android.view.View.OnClickListener() { public void onClick(android.view.View v) { String u = "Hello " + e.getText(); p.edit().putString("u",u).commit(); t.setText(u); Log.i("Shop","signed in " + u); } });
 Button c = new Button(this); c.setText("Crash"); c.setAllCaps(false); c.setOnClickListener(new android.view.View.OnClickListener() { public void onClick(android.view.View v) { throw new RuntimeException("boom"); } });
-l.addView(t); l.addView(e); l.addView(k); l.addView(c); setContentView(l); } }`);
+l.addView(t); l.addView(e); l.addView(w); l.addView(k); l.addView(c); setContentView(l); } }`);
     writeFileSync(join(folder,"AndroidManifest.xml"),`<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="t.app" android:versionCode="1" android:versionName="1"><uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
 <application android:label="Shop" android:debuggable="true"><activity android:name=".Main" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>`);
     run("javac","-source","8","-target","8","-nowarn","-classpath",jar,"-d","out","Main.java");

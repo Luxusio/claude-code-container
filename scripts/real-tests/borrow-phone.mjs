@@ -29,6 +29,9 @@ try {
     const after = await phone.see();
     save("p2-typed",after);
     assert.match(after.text,/Hello 홍길동 & 'q'/);
+    // A field that offers words is one as well.
+    assert.deepEqual((await act(phone,{do:"type",ref:ref(after,"AutoCompleteTextView"),text:"사과"})).stopped,undefined);
+    assert.match((await phone.see()).text,/AutoCompleteTextView "사과"/);
     pass("an app of the agent is installed, typed into and tapped without a question");
 
     await shell("am start -W -a android.settings.SETTINGS");

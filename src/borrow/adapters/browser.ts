@@ -180,23 +180,23 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
         return {pictures,at,size:{width,height}};
     }
     /** The browser can lay a window of its own over the page, such as a warning. That takes the presses, and nobody else says so. */
-    async function reaching(element: Spot | undefined, event: "pointerdown" | "keydown", press: () => Promise<void>) {
-        const came = await element?.evaluateHandle((e,event) => {
+    async function reaching(element: Spot | undefined, events: string[], press: () => Promise<void>) {
+        const came = await element?.evaluateHandle((e,events) => {
             const seen = {yes:false,page:e.ownerDocument};
-            e.ownerDocument.defaultView?.addEventListener(event,() => { seen.yes = true; },{capture:true,once:true});
+            for (const event of events) e.ownerDocument.defaultView?.addEventListener(event,() => { seen.yes = true; },{capture:true,once:true});
             return seen;
-        },event);
+        },events);
         await press();
         // One in a frame of its own has the focus then. A page that is gone was reached.
-        if (await came?.evaluate(s => !s.yes && !s.page.activeElement?.matches("iframe,object,embed")).catch(() => false)) throw new Unfit("The page did not get it. The browser probably shows a window of its own over the page. Ask the user to look at the browser window and close that.");
+        if (await came?.evaluate(s => !s.yes && !s.page.activeElement?.matches("iframe,object,embed")).catch(() => false)) throw new Unfit("CCC cannot tell whether the page got it. Look with borrowed_see before you do it again. If nothing changed, the browser probably shows a window of its own over the page. Then ask the user to look at the browser window and close that.");
     }
     async function carryOut({step,element}: Fixed) {
         const {text = ""} = step;
         switch (step.do) {
-            case "tap": return reaching(element,"pointerdown",() => element!.click({timeout:stepMs}));
+            case "tap": return reaching(element,["pointerdown","mousedown","pointerup","mouseup","click","focus"],() => element!.click({timeout:stepMs}));
             case "type": return element!.fill(text,{timeout:stepMs});
             case "choose": { await element!.selectOption({label:text},{timeout:stepMs}); return; }
-            case "key": return reaching(element,"keydown",() => current.keyboard.press(text));
+            case "key": return reaching(element,["keydown","keypress","input","keyup"],() => current.keyboard.press(text));
             case "scroll": return current.evaluate(by => { scrollBy({top:by * innerHeight * 0.8,behavior:"instant"}); },text === "up" ? -1 : 1);
             case "back": { await current.goBack({timeout:navigationMs,waitUntil:"domcontentloaded"}); return; }
             case "answer": { const open = question()!; questions.delete(current); return text === "yes" ? open.accept() : open.dismiss(); }
@@ -209,6 +209,8 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
         if (asks !== undefined && steps[0].do !== "answer") throw new Unfit(askedBy(page,asks) + " Answer it first, with an answer step.");
         if (asks === undefined && steps[0].do === "answer") throw new Unfit("The page asks nothing.");
         const fixed: Fixed[] = [];
+        /** Named to the user if it is another one than that of the page. */
+        const siteOf = (frame: Frame | null) => { const site = frame ? placeOf(frame) : undefined; return site === undefined || site === placeOf(page.mainFrame()) ? {} : {site}; };
         for (const [i,given] of steps.entries()) {
             const key = given.do === "key" ? keyOf(given.text!) : undefined, step = key === undefined ? given : {...given,text:key};
             if (step.do === "key") {
@@ -218,7 +220,7 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
                 if (after && !after.element) throw new Unfit("Step " + (i + 1) + ": look first, then press the key, because nobody knows where it goes after a step like that.");
                 if (after) { fixed.push({step,after}); continue; }
                 const element = await focused();
-                fixed.push({step,...(element ? {element,place:await element.evaluate(describe)} : {})});
+                fixed.push({step,...(element ? {element,place:await element.evaluate(describe),...siteOf(await element.ownerFrame())} : {})});
                 continue;
             }
             if (!step.ref) { fixed.push({step}); continue; }
@@ -228,8 +230,7 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
             if (!element || !frame || !border.isOpen(frame)) throw new Unfit("Step " + (i + 1) + ": the page has no place " + step.ref + " any more. Look again with borrowed_see.");
             const stranger = await strangerIn(element);
             if (stranger) throw new Unfit("Step " + (i + 1) + ": this place has a part of " + stranger + " in it, which the user has not agreed to. Take a smaller place" + (stranger.includes("//") ? ", or ask for it with device_borrow." : "."));
-            const site = placeOf(frame);
-            fixed.push({step,element,place:await element.evaluate(describe),...(site !== placeOf(page.mainFrame()) ? {site} : {})});
+            fixed.push({step,element,place:await element.evaluate(describe),...siteOf(frame)});
         }
         const {pictures,at,size} = await picture(fixed);
         // A key after other steps goes to where the last of them was.

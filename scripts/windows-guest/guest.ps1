@@ -22,7 +22,11 @@ public static class Guest {
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int how);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    [StructLayout(LayoutKind.Sequential)] struct Spot { public int X, Y; }
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Spot at);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint which);
     static Guest() { SetProcessDPIAware(); }
+    public static IntPtr At(int x, int y) { var at = new Spot(); at.X = x; at.Y = y; return GetAncestor(WindowFromPoint(at), 2); }
     // Opened menus and lists are windows of their own. They lie over the window in front and belong to the same program.
     public static IntPtr[] Above(IntPtr front) {
         var all = new List<IntPtr>(); uint own, other; GetWindowThreadProcessId(front, out own); bool found = false;
@@ -120,7 +124,7 @@ function Read-Window($element,[int]$depth,$lines,$time) {
         # Larger texts and lists to choose from tell it in ways of their own.
         if (-not $value -and -not $at.IsPassword) {
             try {
-                if ($at.ControlType -eq [Windows.Automation.ControlType]::ComboBox) { $value = Get-Chosen $element }
+                if ($at.ControlType -eq [Windows.Automation.ControlType]::ComboBox) { $value = [string](Get-Chosen $element) }
                 elseif ($at.ControlType -in [Windows.Automation.ControlType]::Document,[Windows.Automation.ControlType]::Edit) { $value = $element.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(5000) }
             } catch { }
         }
@@ -138,7 +142,7 @@ function Get-Picture {
 }
 function Invoke-One($ask) {
     # A place belongs to the window it was seen in. In another one something else lies there.
-    if ($ask.window -and $ask.do -ne 'front' -and $ask.window -ne [string][Guest]::GetForegroundWindow()) { throw 'Another window is in front now, so nothing was done here. Look again with borrowed_see.' }
+    if ($ask.window -and $ask.do -ne 'front' -and [string][Guest]::GetForegroundWindow() -notin ($ask.window -split ',')) { throw 'Another window is in front now, so nothing was done here. Look again with borrowed_see.' }
     switch ($ask.do) {
         'see' {
             $front = [Guest]::GetForegroundWindow(); $lines = [Collections.Generic.List[object]]::new(); $process = [uint32]0; $script:isCut = $false
@@ -151,7 +155,12 @@ function Invoke-One($ask) {
         }
         'front' { if (-not [Guest]::Front([IntPtr][long]$ask.window)) { throw 'That window did not come to the front. It may be closed.' } }
         'choose' { Select-One $ask }
-        'tap' { [Guest]::Tap($ask.x,$ask.y) }
+        'tap' {
+            # One that lay behind comes to the front with it.
+            $own = "$([Guest]::GetForegroundWindow()),$([Guest]::At($ask.x,$ask.y))"
+            [Guest]::Tap($ask.x,$ask.y); Start-Sleep -Milliseconds 100
+            return @{window=$own}
+        }
         'write' { [Guest]::Write($ask.text) }
         'keys' { [Guest]::Keys([uint16[]]@($ask.keys | ForEach-Object { Get-Code $_ })) }
         'scroll' { [Guest]::Scroll($ask.x,$ask.y,$ask.amount) }

@@ -48,14 +48,15 @@ $l = [Windows.Forms.Label]::new(); $l.Text = 'Signed out'; $l.Top = 100; $l.Widt
 
     const second = join(home,"list.ps1"), list = join(home,"목록.cmd");
     writeFileSync(second,"\ufeff" + `Add-Type -AssemblyName System.Windows.Forms; $f = [Windows.Forms.Form]::new(); $f.Text = '목록'; $f.Width = 400; $f.Height = 300
-$c = [Windows.Forms.ComboBox]::new(); $c.AccessibleName = 'Kind'; $c.DropDownStyle = 'DropDownList'; [void]$c.Items.AddRange(@('지출','수입')); $c.SelectedIndex = 0; $c.Top = 60; $l = [Windows.Forms.Label]::new(); $l.Top = 100; $l.Width = 300; $c.Add_SelectedIndexChanged({ $l.Text = 'Now ' + $c.Text })
-$m = [Windows.Forms.MenuStrip]::new(); $i = [Windows.Forms.ToolStripMenuItem]::new('File'); [void]$i.DropDownItems.Add('Save it',$null,{ $l.Text = 'Saved' }); [void]$m.Items.Add($i); $f.Controls.AddRange(@($c,$l,$m)); [void]$f.ShowDialog()`);
+$c = [Windows.Forms.ComboBox]::new(); $c.AccessibleName = 'Kind'; $c.DropDownStyle = 'DropDownList'; [void]$c.Items.AddRange(@('지출','수입')); $c.SelectedIndex = -1; $c.Top = 60; $l = [Windows.Forms.Label]::new(); $l.Top = 100; $l.Width = 300; $c.Add_SelectedIndexChanged({ $l.Text = 'Now ' + $c.Text })
+$m = [Windows.Forms.MenuStrip]::new(); $i = [Windows.Forms.ToolStripMenuItem]::new('File'); [void]$i.DropDownItems.Add('Save it',$null,{ $l.Text = 'Saved' }); [void]$m.Items.Add($i); $x = [Windows.Forms.TextBox]::new(); $x.AccessibleName = 'Trap'; $x.Top = 140; $x.Width = 300; $x.Add_MouseDown({ [void][Windows.Forms.MessageBox]::Show('Sure?') }); $f.Controls.AddRange(@($c,$l,$x,$m)); [void]$f.ShowDialog()`);
     writeFileSync(list,`@start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${second}"\r\n`);
     await device.install(list);
     seen = await device.see();
     if (!/^Window "목록"/.test(seen.text)) { await until(s => /Other windows.*"목록"/.test(s.text),"it is among the others"); seen = await device.see(); assert.deepEqual(await device.act([{do:"tap",ref:ref(seen,'"목록"')}]),{done:1}); }
     seen = await until(s => /^Window "목록"/.test(s.text),"the list is in front");
-    assert.match(seen.text,/"Kind" = "지출"/);
+    // Nothing is chosen, and the rest can be read all the same.
+    assert.match(seen.text,/"Kind"(?: \(focused\))? \[/);
     assert.deepEqual(await device.act([{do:"choose",ref:ref(seen,'"Kind"'),text:"수입"}]),{done:1});
     seen = await until(s => /"Kind" = "수입"[^]*Now 수입/.test(s.text),"it is chosen, and the program knows");
     assert.match((await device.act([{do:"choose",ref:ref(seen,'"Kind"'),text:"빚"}])).stopped,/There are: 지출, 수입/);
@@ -64,6 +65,12 @@ $m = [Windows.Forms.MenuStrip]::new(); $i = [Windows.Forms.ToolStripMenuItem]::n
     save("w4-menu",seen);
     assert.deepEqual(await device.act([{do:"tap",ref:ref(seen,'"Save it"')}]),{done:1});
     seen = await until(s => /Saved/.test(s.text),"the entry of the menu is carried out");
+    // Its first tap opens a dialog. The text must not go there.
+    const strict = await device.act([{do:"type",ref:ref(seen,'"Trap"'),text:"secret"}]);
+    assert.equal(strict.done,0); assert.match(strict.stopped,/Another window/);
+    seen = await until(s => /"OK"/.test(s.text),"the dialog is there");
+    await device.act([{do:"key",text:"Enter"}]);
+    seen = await until(s => /^Window "목록"/.test(s.text) && /"Kind"/.test(s.text),"the list is in front again");
     const late = await device.act([{do:"key",text:"Alt+F4"},{do:"tap",ref:ref(seen,'"Kind"')}]);
     assert.equal(late.done,1); assert.match(late.stopped,/Another window/);
     pass("lists and menus work, and a place of a closed window is not touched");
