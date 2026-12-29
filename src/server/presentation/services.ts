@@ -273,7 +273,7 @@ export interface GitService {
 export interface NewNotice {
     /** The same key while a notice is open updates it instead of adding another. */
     key: string;
-    kind: "question" | "approval" | "conflict" | "limit" | "completed" | "failed";
+    kind: "question" | "approval" | "conflict" | "limit" | "completed" | "failed" | "unknown";
     project?: string;
     session?: string;
     title: string;

@@ -55,7 +55,7 @@ it("does not abort openPrepared when the user re-clicks the same session (visits
             throw new RequestError("environment-not-ready","not ready",undefined,{kind:"state"});
         },
     } as unknown as App;
-    await expect(openPrepared(app,{project:"p",checkout:"c",environment:"docker"},{title:"이어가기",action:"이어가기"},async () => ({}) as Session,{about:"test"}))
+    await expect(openPrepared(app,{project:"p",checkout:"c",environment:"docker"},{title:"이어가기",action:"이어가기"},async () => ({}) as Session,{about:"test",done:() => undefined}))
         .rejects.toThrow("reached-container");
     expect(reachedContainer).toBe(true);
 
@@ -67,7 +67,7 @@ it("does not abort openPrepared when the user re-clicks the same session (visits
             throw new RequestError("environment-not-ready","not ready",undefined,{kind:"state"});
         },
     } as unknown as App;
-    await expect(openPrepared(appNav,{project:"p",checkout:"c",environment:"docker"},{title:"이어가기",action:"이어가기"},async () => ({}) as Session,{about:"test"}))
+    await expect(openPrepared(appNav,{project:"p",checkout:"c",environment:"docker"},{title:"이어가기",action:"이어가기"},async () => ({}) as Session,{about:"test",done:() => undefined}))
         .rejects.toMatchObject({code:"environment-not-ready"});
     expect(reachedContainer).toBe(false);
 });

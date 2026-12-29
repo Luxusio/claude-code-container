@@ -58,7 +58,7 @@ describe("automation UI regressions (Batch 6)",() => {
         // Third request started, then invalid JSON bumps turn so 3rd rejection is ignored even while result stays connected.
         btn.press();
         expect(app.request).toHaveBeenCalledTimes(3);
-        sample.value = "{bad json";
+        (sample as unknown as {value: string}).value = "{bad json";
         btn.press();
         expect(app.request).toHaveBeenCalledTimes(3);
         expect(fieldBox.textContent).toContain("올바른 JSON이 아닙니다.");
@@ -170,7 +170,7 @@ describe("automation UI regressions (Batch 6)",() => {
         const abortEarly = new AbortController();
         const connItem: PreparedAutomation = {
             id:"a-conn",plugin:"p",from:"P",version:"1.0.0",title:"연결 자동화",
-            blanks:[{id:"conn",title:"연결",type:"connection",at:["trigger","settings","connection"]}],
+            blanks:[{id:"conn",title:"연결",type:"connection"}],
             definition:{trigger:{type:"manual",settings:{connection:"{{blank.conn}}"}},steps:[],limit:1},
             missing:[],
         };
@@ -185,10 +185,10 @@ describe("automation UI regressions (Batch 6)",() => {
         const transItem: PreparedAutomation = {
             id:"a-trans",plugin:"p",from:"P",version:"1.0.0",title:"연쇄 자동화",
             blanks:[
-                {id:"repo",title:"저장소",type:"repository",at:["steps",0,"input","repository"]},
-                {id:"c",title:"채널",type:"chat/channel",at:["steps",0,"input","channel"]},
-                {id:"b",title:"그룹",type:"chat/group",at:["steps",0,"input","group"]},
-                {id:"a",title:"팀",type:"chat/team",at:["steps",0,"input","team"]},
+                {id:"repo",title:"저장소",type:"repository"},
+                {id:"c",title:"채널",type:"chat/channel"},
+                {id:"b",title:"그룹",type:"chat/group"},
+                {id:"a",title:"팀",type:"chat/team"},
             ],
             definition:{trigger:{type:"manual",settings:{}},steps:[{id:"s1",type:"chat.send",input:{repository:"{{blank.repo}}",team:"{{blank.a}}",group:"{{blank.b}}",channel:"{{blank.c}}"}}],limit:1},
             missing:[],
@@ -291,7 +291,7 @@ describe("automation UI regressions (Batch 6)",() => {
     it("askCondition preserves numeric enum types and keeps unknown enum values via offered()", async () => {
         const done = askCondition("언제 할까요?",{
             from:[{path:"event.data.level",label:"레벨",schema:{type:"integer",enum:[1,2,3]}}],
-            words:{name:p => p,shown:v => v,stored:v => v},
+            words:{told:v => v,name:p => p,shown:v => v,stored:v => v},
             now:{when:[{value:"{{event.data.level}}",is:"equals",to:99}]},
             about:{},
             advanced:() => undefined,

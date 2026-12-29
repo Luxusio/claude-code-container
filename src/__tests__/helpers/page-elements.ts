@@ -47,7 +47,7 @@ export class StandInElement extends EventTarget {
     }
     hasChildNodes() { return this.children.length > 0; }
     contains(other: unknown) { return other === this || this.all.includes(other as StandInElement); }
-    matches() { return false; }
+    matches(_selector?: string) { return false; }
     checkValidity() { return true; }
     closest(tag: string): StandInElement | null { return this.tag === tag ? this : this.parent?.closest(tag) ?? null; }
     open = false; returnValue = "";

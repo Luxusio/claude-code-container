@@ -24,7 +24,7 @@ export function gitSandbox(name = "app") {
     const root = join(home,name);
     mkdirSync(root);
     const git = (...args: string[]) => {
-        const env = {...process.env,GIT_EDITOR:"true"};
+        const env: NodeJS.ProcessEnv = {...process.env,GIT_EDITOR:"true"};
         delete env.GIT_SEQUENCE_EDITOR;
         return execFileSync("git",args,{cwd:root,env,timeout:commandLimit,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
     };

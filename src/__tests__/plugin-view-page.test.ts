@@ -170,7 +170,7 @@ it("localizes English server error messages in JSON-RPC responses and aborts lin
         const id = origSetTimeout(fn as (...a: unknown[]) => void,ms,...args);
         if (ms === 1500) farewellTimers.push(id);
         return id;
-    }) as typeof setTimeout);
+    }) as unknown as typeof setTimeout);
     onEvent?.([{type:"plugin.changed",data:{plugin:"p"}}]);
     await settle();
     setSpy.mockRestore();

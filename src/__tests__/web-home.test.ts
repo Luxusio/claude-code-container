@@ -212,8 +212,8 @@ it("homes.kept immediately applies the saved home and prevents stale in-flight d
     vi.resetModules();
     const {setPage:setFreshPage} = await import("../../web/app/page.js");
     const {homes:freshHomes} = await import("../../web/home/homes.js");
-    const oldDoc = {schemaVersion:1,id:"h1",title:"예전",columns:12,widgets:[]};
-    const newDoc = {schemaVersion:1,id:"h1",title:"바뀜",columns:12,widgets:[]};
+    const oldDoc = {schemaVersion:1 as const,id:"h1",title:"예전",columns:12,widgets:[]};
+    const newDoc = {schemaVersion:1 as const,id:"h1",title:"바뀜",columns:12,widgets:[]};
     let releaseOld!: (v: unknown) => void;
     const req = vi.fn(() => new Promise(resolve => { releaseOld = resolve; }));
     setFreshPage({app:{request:req,onEvents() {}},store:{home:() => ({id:"h1",elsewhere:[]}),setHome() {}}} as unknown as Page);

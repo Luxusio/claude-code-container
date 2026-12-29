@@ -158,8 +158,8 @@ it("keeps a clean open file in documents when leave() cannot check disk offline 
     await rest();
     expect(root.querySelector("strong")!.textContent).toBe("a.txt");
     // Non-Element target on Ctrl+S at document level must not throw TypeError.
-    const fakeEvent = {defaultPrevented:false,ctrlKey:true,metaKey:false,altKey:false,shiftKey:false,key:"s",code:"KeyS",target:document,preventDefault() { this.defaultPrevented = true; }} as unknown as KeyboardEvent;
-    expect(() => { for (const fn of docKeys) fn(fakeEvent); }).not.toThrow();
+    const fakeEvent = {defaultPrevented:false,ctrlKey:true,metaKey:false,altKey:false,shiftKey:false,key:"s",code:"KeyS",target:document,preventDefault() { fakeEvent.defaultPrevented = true; }};
+    expect(() => { for (const fn of docKeys) fn(fakeEvent as unknown as KeyboardEvent); }).not.toThrow();
     expect(fakeEvent.defaultPrevented).toBe(false);
     // Leave while offline: document must NOT be discarded.
     mode = "offline";

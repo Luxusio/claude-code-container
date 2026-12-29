@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createChange } from "../../web/app/change.js";
-import { RequestError, type App, type Change } from "../../web/app/contract.js";
+import { RequestError, type App, type Change, type Send } from "../../web/app/contract.js";
 import { setPage } from "../../web/app/page.js";
 import { groups, isAsked, lineOf, madeBy, talksHere, wordOf, type ShownThread } from "../../web/threads/model.js";
 import { createProjectTalk } from "../../web/threads/view.js";
@@ -173,11 +173,11 @@ it("keeps unarrived main words across session switch and reload, while dropping 
     let changed: (events: object[]) => void = () => undefined;
     setPage({store:{on:() => () => undefined,load:async () => undefined,loadSessions:async () => undefined,projects:() => [project],project:() => project,session:(_p: string, id?: string) => id ? sessions.get(id) : undefined,sessions:() => [...sessions.values()],rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]})},connection:{onChange:() => () => undefined}} as never);
     let sayCount = 0;
-    const change = createChange({allow:async () => false,isRead:a => a === "threadRead" || a === "talkRead" || a === "threadTalk",failed:vi.fn(),say:vi.fn(),send:async (action: string) => {
+    const change = createChange({allow:async () => false,isRead:a => a === "threadRead" || a === "talkRead" || a === "threadTalk",failed:vi.fn(),say:vi.fn(),send:(async (action: string) => {
         if (action === "talkUnsay") return {taken:false};
         sayCount++;
         return {session:sayCount === 1 ? "s1" : "s2",project:"p"};
-    },tell() {},projectName:() => undefined});
+    }) as Send,tell() {},projectName:() => undefined});
     const makeView = () => {
         const app = {select:vi.fn(),failed:vi.fn(),say:vi.fn(),change:(wanted: Change<unknown>) => change({...wanted,shown:() => true}),onEvents:(_types: string[],react: typeof changed) => { changed = react; return () => undefined; },
             request:async (action: string, params?: {session?: string; wait?: number}, signal?: AbortSignal) => {
@@ -252,10 +252,10 @@ it("redraws the main AI picker when late options arrive and always sends the dra
         rows:() => ({active:[],archived:[]}),options:() => opts,
     },connection:{onChange:() => () => undefined}} as never);
     const sent: {action: string; params?: Record<string,unknown>}[] = [];
-    const change = createChange({allow:async () => false,isRead:a => a === "threadRead" || a === "talkRead" || a === "threadTalk",failed:vi.fn(),say:vi.fn(),send:async (action: string, params?: Record<string,unknown>) => {
+    const change = createChange({allow:async () => false,isRead:a => a === "threadRead" || a === "talkRead" || a === "threadTalk",failed:vi.fn(),say:vi.fn(),send:(async (action: string, params?: Record<string,unknown>) => {
         sent.push({action,params});
         return {session:"s1",project:"p"};
-    },tell() {},projectName:() => undefined});
+    }) as Send,tell() {},projectName:() => undefined});
     const app = {select:vi.fn(),failed:vi.fn(),say:vi.fn(),change:(wanted: Change<unknown>) => change({...wanted,shown:() => true}),onEvents:() => () => undefined,
         request:async (action: string, _p?: object, signal?: AbortSignal) => {
             if (action === "talkRead") return new Promise((_,reject) => { signal?.addEventListener("abort",() => reject(new RequestError("aborted","aborted"))); });
@@ -375,10 +375,10 @@ it("keeps explicit AI choice if threadRead fails after switching AI, and clears 
     let readFails = false, holdPRead = false;
     let mainState: object = {session:"s1",conversation:"c1",tool:"codex",runs:false};
     const sent: Record<string,unknown>[] = [];
-    const change = createChange({allow:async () => false,isRead:a => a === "threadRead" || a === "talkRead" || a === "threadTalk",failed:vi.fn(),say:vi.fn(),send:async (_a: string, params?: Record<string,unknown>) => {
+    const change = createChange({allow:async () => false,isRead:a => a === "threadRead" || a === "talkRead" || a === "threadTalk",failed:vi.fn(),say:vi.fn(),send:(async (_a: string, params?: Record<string,unknown>) => {
         sent.push(params ?? {});
         return {session:"s2",project:"p"};
-    },tell() {},projectName:() => undefined});
+    }) as Send,tell() {},projectName:() => undefined});
     const app = {select:vi.fn(),failed:vi.fn(),say:vi.fn(),change:(wanted: Change<unknown>) => change({...wanted,shown:() => true}),onEvents:() => () => undefined,
         request:async (action: string, params?: {project?: string}, signal?: AbortSignal) => {
             if (action === "talkRead") return new Promise((_,reject) => { signal?.addEventListener("abort",() => reject(new RequestError("aborted","aborted"))); });

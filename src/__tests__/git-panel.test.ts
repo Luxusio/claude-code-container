@@ -595,7 +595,7 @@ it("uses before status fallback for undo (L11), skips duplicate wasTold errors (
     vi.stubGlobal("window",{setTimeout:() => 0});
     Object.assign(document,{removeEventListener:() => undefined});
     const proto = StandInElement.prototype as unknown as {removeEventListener?: () => void};
-    if (!proto.removeEventListener) vi.spyOn(StandInElement.prototype as unknown as Record<string,unknown>,"addEventListener");
+    if (!proto.removeEventListener) vi.spyOn(StandInElement.prototype,"addEventListener");
     Object.defineProperty(StandInElement.prototype,"removeEventListener",{value:() => undefined,configurable:true,writable:true});
     const sent: string[] = [];
     let changeShouldFail: unknown;
@@ -787,7 +787,7 @@ it("keeps recovery notice in message.returned across offline poll errors and rec
     const target = {project:"p",checkout:"c"};
     panel.folder.checkout = "c";
     panel.folder.status = state("s",{head:"1".repeat(40)});
-    Object.assign(panel.message.returned,{prepend:(...nodes: Node[]) => panel.message.returned.append(...nodes)});
+    Object.assign(panel.message.returned,{prepend:(...nodes: (string | StandInElement)[]) => panel.message.returned.append(...nodes)});
     Object.defineProperty(panel.message.returned,"childElementCount",{get:() => panel.message.returned.children.length,configurable:true});
     panel.setVisible(true);
     let online = false;
@@ -907,6 +907,8 @@ it("marks the commit area with data-clear and relocates shifted uncommitted revi
 
     const diff = {
         binary:false,
+        truncated:false,
+        partial:false,
         patch:"",
         lines:[
             "@@ -1,4 +1,7 @@",
@@ -1053,7 +1055,7 @@ it("covers Batch 7 git UI fixes: plain facts, partial stage protection, IME 229,
             onEvents:() => () => undefined,failed:vi.fn(),say:vi.fn(),open:vi.fn(),
         } as unknown as App;
         const root = document.createElement("div");
-        Object.assign(root,{prepend:(...nodes: StandInElement[]) => root.append(...nodes)});
+        Object.assign(root,{prepend:(...nodes: Node[]) => root.append(...nodes)});
         const panel = mountGitPanel(root,app,{project:"p",checkout:"c"}) as unknown as {
             folder: Folder;
             message: {say(t: string): void};

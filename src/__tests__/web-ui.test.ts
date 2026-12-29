@@ -150,7 +150,7 @@ it("scopes focusKeeper inside its page boundary and handles null safely", () => 
     const btnA = new StandInElement("button"); btnA.dataset.key = "save";
     const btnB = new StandInElement("button"); btnB.dataset.key = "save";
     const focusB = vi.spyOn(btnB,"focus");
-    pageA.append(btnA); pageB.append(btnB); pages.append(pageA,pageB); document.body.append(pages);
+    pageA.append(btnA); pageB.append(btnB); pages.append(pageA,pageB); document.body.append(pages as unknown as Node);
     for (const el of [pages,pageA,pageB,btnA,btnB]) {
         el.matches = (sel: string) => sel.split(",").some(s => s.trim().startsWith(".") ? el.className.split(" ").includes(s.trim().slice(1)) : el.tag === s.trim());
     }

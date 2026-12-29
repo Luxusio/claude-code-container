@@ -721,7 +721,7 @@ it("preserves a recorded Codex main conversation when its reopened session exits
 
     // Case (e, R4 M1 edge cases): kept.read fallback avoids false-positive gone when file exists outside past.talks or throws transient I/O error; resetMain also clears isMain/earlier.
     const pidE = randomUUID();
-    let keptResult: Promise<{entries: never[]; more: boolean} | undefined> = Promise.resolve({entries:[],more:false});
+    let keptResult: Promise<{entries: never[]; more: boolean; unanswered: boolean} | undefined> = Promise.resolve({entries:[],more:false,unanswered:false});
     const threadsE = createThreads({
         ...ports(),
         list:async () => [s2],
@@ -729,11 +729,12 @@ it("preserves a recorded Codex main conversation when its reopened session exits
         kept:{read:async () => keptResult},
     });
     threadStore(pidE).update(state => { state.main = {session:"s2",tool:"codex",conversation:"conv-older",since:200}; });
-    expect((await threadsE.read(pidE)).main?.gone).toBeUndefined();
+    const goneOf = (r: Awaited<ReturnType<typeof threadsE.read>>) => r.main && "gone" in r.main ? r.main.gone : undefined;
+    expect(goneOf(await threadsE.read(pidE))).toBeUndefined();
     keptResult = Promise.reject(Object.assign(new Error("EACCES"),{code:"EACCES"}));
-    expect((await threadsE.read(pidE)).main?.gone).toBeUndefined();
+    expect(goneOf(await threadsE.read(pidE))).toBeUndefined();
     keptResult = Promise.resolve(undefined);
-    expect((await threadsE.read(pidE)).main?.gone).toBe(true);
+    expect(goneOf(await threadsE.read(pidE))).toBe(true);
     expect(threadsE.isMain(pidE,"s2")).toBe(true);
     threadsE.resetMain(pidE);
     expect(threadsE.isMain(pidE,"s2")).toBe(false);
@@ -783,8 +784,8 @@ it("refuses stale two-window threadSay with main-changed while allowing matching
     expect(saidIn).toHaveLength(2);
     // Explicit tool switch matching current main C3 (or running s2) from winA -> opens Claude s3, and quick 2nd message from SAME winA enters s3 while winB is rejected!
     let liveSessions: ListedSession[] = [s2];
-    ctx.sessions.list = async () => ({sessions:liveSessions});
-    ctx.sessions.start = async (req: unknown) => {
+    (ctx.sessions as unknown as {list: () => Promise<{sessions: ListedSession[]}>}).list = async () => ({sessions:liveSessions});
+    (ctx.sessions as unknown as {start: (req: unknown) => Promise<{id: string}>}).start = async (req: unknown) => {
         started.push(req);
         const s3 = {id:"s3",title:"메인 대화",state:"running",source:"ccc",createdAt:300,refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
         liveSessions = [s2,s3];
@@ -1005,7 +1006,7 @@ it("refuses stale or live threadReset and serializes threadReset behind in-fligh
     threadStore(pid).update(state => { state.main = {session:"s-gone",tool:"codex",conversation:"C-gone",since:100}; });
     const sayDone = made.actions!.threadSay.run(made.actions!.threadSay.input.parse({project:pid,tool:"claude",main:"C-gone",text:"새로",requestId:randomUUID()}) as never);
     await vi.waitFor(() => { expect(releaseStart).toBeDefined(); });
-    const resetDone = made.actions!.threadReset.run(made.actions!.threadReset.input.parse({project:pid,main:"C-gone"}) as never).then(() => { order.push("reset:ok"); },e => { order.push("reset:" + (e as {code?: string}).code); });
+    const resetDone = (made.actions!.threadReset.run(made.actions!.threadReset.input.parse({project:pid,main:"C-gone"}) as never) as Promise<unknown>).then(() => { order.push("reset:ok"); },(e: unknown) => { order.push("reset:" + (e as {code?: string}).code); });
     releaseStart!();
     await Promise.all([sayDone,resetDone]);
     expect(order).toEqual(["start:begin","start:end","reset:main-changed"]);
@@ -1023,7 +1024,7 @@ it("marks threads with missing conversation files as gone and never resurrects a
     talks.set("s-gone-thread","conv-gone-thread");
 
     let incomplete = false;
-    let keptImpl: (id: string) => Promise<{entries: TalkEntry[]; more: boolean} | undefined> = async () => undefined;
+    let keptImpl: (id: string) => Promise<{entries: TalkEntry[]; more: boolean; unanswered: boolean} | undefined> = async () => undefined;
     const t = createThreads({
         ...ports(),
         list:async () => [sAbandoned,sNewMain,sGoneThread],
@@ -1062,7 +1063,7 @@ it("marks threads with missing conversation files as gone and never resurrects a
     incomplete = true;
     expect((await t.read(pid)).threads.find(th => th.id === "conv-gone-thread")?.gone).toBeUndefined();
     incomplete = false;
-    keptImpl = async () => ({entries:[said("user","안녕")],more:false});
+    keptImpl = async () => ({entries:[said("user","안녕")],more:false,unanswered:false});
     expect((await t.read(pid)).threads.find(th => th.id === "conv-gone-thread")?.gone).toBeUndefined();
     keptImpl = async () => { throw Object.assign(new Error("EACCES"),{code:"EACCES"}); };
     expect((await t.read(pid)).threads.find(th => th.id === "conv-gone-thread")?.gone).toBeUndefined();
