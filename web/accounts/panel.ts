@@ -286,16 +286,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function accountItem(data: List, profile: Profile, account: Account) {
         const blocked = profile.blocked?.[account.runtime], problem = blocked && accountProblem(blocked), real = data.real.find(r => r.account === account.id);
         const release = () => review({kind:"disconnect",profile:profile.name,account:account.id},account.alias + " 연결 해제","연결 해제",true);
-        return h("div",{class:"acct-item"},h("b",{},account.alias),
+        return h("div",{class:"acct-item"},h("div",{},h("b",{},account.alias),
             h("span",{class:"ui-quiet"},[names[account.runtime],real?.email !== account.alias && real?.email].filter(Boolean).join(" · ")),
-            problem && badge(problem.badge,"wait"),h("span",{class:"acct-grow"}),
+            problem && badge(problem.badge,"wait")),
             more(account.alias + " 메뉴","menu:" + profile.name + ":" + account.id,() => [{label:"연결 해제",danger:true,run:release}]));
     }
     /** What this profile uses for a service without a connected account. */
     function ownLogin(data: List, profile: Profile, runtime: Runtime) {
         const login = data.logins.find(l => l.runtime === runtime && l.source === profile.name);
         const text = login && (login.email ?? "이 프로필에서 로그인한 계정");
-        return text && h("div",{class:"acct-item"},h("b",{},names[runtime]),h("span",{class:"ui-quiet"},text));
+        return text && h("div",{class:"acct-item"},h("div",{},h("b",{},names[runtime]),h("span",{class:"ui-quiet"},text)));
     }
     function profileCard(data: List, profile: Profile) {
         const accounts = profile.accounts.map(id => data.accounts.find(a => a.id === id)).filter(a => a !== undefined);
