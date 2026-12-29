@@ -67,10 +67,10 @@ export function madeBy(steps: readonly (TalkEntry & {kind: "step"})[], threads: 
     });
 }
 
-/** What stands below the threads: sessions that hold no conversation, and those in other terminals. The extra shells of a session are in its
+/** What stands below the threads: sessions that hold no conversation, and those in other terminals that no thread leads to. The extra shells of a session are in its
  *  terminal tool, but one that goes on after its session is over, or beside the main conversation, has no thread that leads to it. */
 export function terminalsOf<S extends TreeSession & {refs: {runtime: string}}>(sessions: S[], threads: readonly Pick<ShownThread,"open" | "tool" | "session">[]): S[] {
     const open = new Set(threads.filter(t => t.open).map(t => t.tool)), reached = new Set(threads.map(t => t.session)), {shells} = relations(sessions);
-    const own = treeRows(sessions).active.flatMap(({session:s}) => s && (s.source === "external" ? !open.has(s.refs.runtime) : !(talkRuntimes as readonly string[]).includes(s.refs.runtime)) ? [s] : []);
+    const own = treeRows(sessions).active.flatMap(({session:s}) => s && (s.source === "external" ? !reached.has(s.id) && !open.has(s.refs.runtime) : !(talkRuntimes as readonly string[]).includes(s.refs.runtime)) ? [s] : []);
     return [...own,...sessions.filter(s => !reached.has(s.id)).flatMap(s => shells(s.id))];
 }
