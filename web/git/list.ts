@@ -76,7 +76,7 @@ export class VirtualList {
     private get held() { return this.holds && this.pressed(); }
     /** What the lines stand for is something else now, so a press on one of them must not count. */
     drop() { this.holds = !this.pressed(); }
-    private readonly later = () => { this.frame ||= requestAnimationFrame(() => { this.frame = 0; this.draw(); }); };
+    private readonly later = () => { this.frame ||= requestAnimationFrame(() => { this.frame = 0; this.draw(true); }); };
     /** Draws everything in view again, after the data changed. */
     reset(count = this.count, width = this.width) {
         this.count = count;
@@ -113,12 +113,14 @@ export class VirtualList {
         // There may be fewer lines than that.
         this.look();
     }
-    draw() {
+    /** `again`: a frame later. Whoever hides the list and shows it before the next frame leaves nothing for the observer to tell. */
+    draw(again = false) {
         if (this.due && this.held) return;
         const {clientHeight,clientWidth} = this.host;
         this.across = clientWidth;
         if (!clientHeight) {
             this.owed = true;
+            if (!again) this.later();
             return;
         }
         this.settle(clientHeight);

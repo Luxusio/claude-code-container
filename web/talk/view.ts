@@ -432,13 +432,14 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             h("li",{data:{state:s.state}},h("span",{},verbOf(s.tool)),h("code",{class:"clip",tip:s.about},...aboutOf(s.about)),s.state === "failed" && h("small",{class:"warn"},"실패"))))]);
     }
     /** The CLI says that it waits a moment before the question itself is there. Until then nobody is sent to the terminal for it. */
-    let waitsFor = "", from = 0, again: ReturnType<typeof setTimeout> | undefined;
-    function isPatient(isUnknown: boolean) {
-        const what = session!.id + " " + session!.activity!.since;
-        if (what !== waitsFor) { waitsFor = what; from = Date.now(); }
-        const rest = from + 1500 - Date.now();
+    let unknown: {session: string; from: number} | undefined, again: ReturnType<typeof setTimeout> | undefined;
+    /** Its program and CCC can both notice the same wait, one after the other. That is no new one, so what the user was told stays. */
+    function isPatient(asks: boolean, isUnknown: boolean) {
         clearTimeout(again);
-        if (!isUnknown || rest <= 0) return true;
+        if (!asks || !isUnknown) { unknown = undefined; return asks; }
+        if (unknown?.session !== session!.id) unknown = {session:session!.id,from:Date.now()};
+        const rest = unknown.from + 1500 - Date.now();
+        if (rest <= 0) return true;
         again = setTimeout(draw,rest);
         return false;
     }
@@ -504,7 +505,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         takesWords = canSay;
         shutTo(!canSay);
         // The first words go with the start of the program. Before it takes them it may ask something, like whether the user trusts the folder.
-        const asks = runs && session?.activity?.state === "waiting", waits = asks && isPatient(!now.asks?.length), begins = runs && !now.asks?.length && (asks || session?.activity === undefined && Date.now() - (session?.createdAt ?? 0) < 300_000);
+        const asks = runs && session?.activity?.state === "waiting", waits = isPatient(asks,!now.asks?.length), begins = runs && !now.asks?.length && (asks || session?.activity === undefined && Date.now() - (session?.createdAt ?? 0) < 300_000);
         const open = pending(mine.own.values(),now), isOpen = new Set(open.map(o => o.id)), arrived = [...mine.own.values()].filter(o => o.left && !isOpen.has(o.id));
         // It had arrived before the earlier page ended.
         for (const own of arrived) mine.own.delete(own.id);

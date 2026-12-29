@@ -53,6 +53,16 @@ it("keeps edits that a cherry-pick would touch, and leaves a conflict to the use
     expect([box.get("a"),box.get("new")]).toEqual(["mine\n","secret\n"]);
 });
 
+it("does not lead a user who looks for the files of the first commit to losing them all", async () => {
+    box.put("a","1\n");
+    expect((await f.preview({kind:"stash",message:"되돌린 변경",untracked:true})).blocked).toMatchObject({code:"no-commit",message:expect.stringContaining("먼저 변경을 모두 저장(커밋)하세요")});
+    const first = save("a","1\n"); save("a","2\n");
+    const {blocked} = await f.preview({kind:"revert",commit:first});
+    expect(blocked?.code).toBe("root-commit"); expect(blocked?.message).toMatch(/모두 지워지므로.*‘여기서 새 브랜치’/); expect(blocked?.message).not.toContain("git revert");
+    await f.go({kind:"branch-create",name:"그때",from:first,switch:true});
+    expect(box.get("a")).toBe("1\n");
+});
+
 it("takes back only the last commit, and leaves its content staged and every file as it is", async () => {
     const first = save("a","1\n"), second = save("a","2\n");
     box.put("a","3\n");
