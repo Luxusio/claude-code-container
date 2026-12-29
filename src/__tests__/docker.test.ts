@@ -4889,7 +4889,7 @@ describe("docker.ts module exports", () => {
                 ? operation === "stop" ? [["stop", TEST_CONTAINER_ID]] : [["stop", TEST_CONTAINER_ID], ["rm", TEST_CONTAINER_ID]]
                 : []);
             if (!present) {
-                expect(console.log).toHaveBeenCalledWith("Container not found");
+                expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Container not found"));
                 expect(mockCleanupOwnerDevices).not.toHaveBeenCalled();
             }
         });
@@ -4904,7 +4904,7 @@ describe("docker.ts module exports", () => {
 
             expect(() => operation === "stop" ? stopProjectContainer(projectPath) : removeProjectContainer(projectPath))
                 .toThrow("Existing container ownership could not be verified");
-            expect(console.log).not.toHaveBeenCalledWith("Container not found");
+            expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Container not found"));
             expect(mockCleanupOwnerDevices).not.toHaveBeenCalled();
             expect(spawnSyncMock.mock.calls.some((call) => ["start", "stop", "rm"].includes((call[1] as string[])[0]))).toBe(false);
         });
@@ -4918,7 +4918,7 @@ describe("docker.ts module exports", () => {
 
             const consoleSpy = vi.spyOn(console, "log");
             stopProjectContainer(projectPath);
-            expect(consoleSpy).toHaveBeenCalledWith("Container not found");
+            expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("Container not found"));
             expect(mockCleanupOwnerDevices).not.toHaveBeenCalled();
         });
 
@@ -4957,7 +4957,7 @@ describe("docker.ts module exports", () => {
             claimTools.set("keeper.lock", "environment");
             answers();
             expect(() => { removeProjectContainer(projectPath); }).not.toThrow();
-            expect(console.log).toHaveBeenCalledWith("Container not found");
+            expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Container not found"));
 
             mockGetSessionLockClaimsForContainer.mockReturnValue(["keeper.lock", "active.lock"]);
             vi.spyOn(process, "cwd").mockReturnValue(resolve(projectPath));
@@ -5014,7 +5014,7 @@ describe("docker.ts module exports", () => {
 
             expect(() => stopProjectContainer(projectPath)).toThrow(/inventory could not be inspected|ownership could not be verified/);
 
-            expect(console.log).not.toHaveBeenCalledWith("Container not found");
+            expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Container not found"));
             expect(spawnSyncMock.mock.calls.some((call) => (call[1] as string[])[0] === "stop")).toBe(false);
             expect(mockCleanupOwnerDevices).not.toHaveBeenCalled();
         });
@@ -5030,7 +5030,7 @@ describe("docker.ts module exports", () => {
 
             expect(() => stopProjectContainer(projectPath)).toThrow(/inventory could not be inspected|ownership could not be verified/);
 
-            expect(console.log).not.toHaveBeenCalledWith("Container not found");
+            expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Container not found"));
             expect(spawnSyncMock.mock.calls.some((call) => (call[1] as string[])[0] === "stop")).toBe(false);
             expect(mockCleanupOwnerDevices).not.toHaveBeenCalled();
         });
@@ -5067,7 +5067,7 @@ describe("docker.ts module exports", () => {
 
             const consoleSpy = vi.spyOn(console, "log");
             removeProjectContainer(projectPath);
-            expect(consoleSpy).toHaveBeenCalledWith("Container not found");
+            expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("Container not found"));
         });
 
         it("stops and removes container when it exists", () => {
@@ -5136,7 +5136,7 @@ describe("docker.ts module exports", () => {
 
             expect(() => removeProjectContainer(projectPath)).toThrow("ownership could not be verified");
 
-            expect(console.log).not.toHaveBeenCalledWith("Container not found");
+            expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Container not found"));
             expect(spawnSyncMock.mock.calls.some((call) => (call[1] as string[])[0] === "rm")).toBe(false);
             expect(mockCleanupOwnerDevices).not.toHaveBeenCalled();
         });

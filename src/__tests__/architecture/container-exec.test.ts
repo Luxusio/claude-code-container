@@ -77,7 +77,7 @@ function fixture(options: {running?: boolean; replace?: boolean} = {}) {
         observeCommandEnvironment: vi.fn(() => ({forwarded, skippedKeys: [], containerMarker: ["container", "docker"] as const, hostLangPresent: true, hostTimezone: "Host/Zone", observedTimezone: "Observed/Zone"})),
         prepareCommand: vi.fn<ContainerExecPorts<symbol>["prepareCommand"]>(() => { events.push("prepare"); return handle; }),
         prepareCodexCommand: vi.fn<ContainerExecPorts<symbol>["prepareCodexCommand"]>(() => ({ok: true})),
-        launchCommand: vi.fn(async () => { events.push("launch"); return 0; }),
+        hasProgram: vi.fn(() => true), launchCommand: vi.fn(async () => { events.push("launch"); return 0; }),
         disposeCommand: vi.fn(() => { events.push("dispose"); }),
         reportConversationFiles: vi.fn(), setupFailure: cause => new Error("Container setup failed", {cause}),
         setupToolFailure: cause => new Error("Failed to install tools", {cause}),
@@ -1172,6 +1172,16 @@ describe("container exec semantic workflow", () => {
         expect(vi.mocked(f.ports.prepareCommand).mock.calls[0][0]).toMatchObject({environment: [...f.entries, ["CCC_CLIPBOARD_URL", "http://clipboard"], ["CCC_CLIPBOARD_TOKEN", "token"], ["LANG", "session-lang"], ["TZ", "Session/Zone"]], command: {kind: "command", arguments: ["codex", "--image", "/tmp/image with spaces.png"]}});
         expect(f.events.indexOf("attach")).toBeLessThan(f.events.indexOf("prepare")); expect(f.events.indexOf("bridge")).toBeLessThan(f.events.indexOf("prepare"));
         expect(f.ports.report).toHaveBeenCalledWith({kind: "environment-skipped", keys: ["LARGE_A", "LARGE_B"]});
+    });
+    it.each([[127, false, true], [127, true, false], [1, false, false]])("says of a word that is no program what else to type: exit code %i, program there %s", async (code, there, told) => {
+        const f = fixture();
+        vi.mocked(f.ports.launchCommand).mockResolvedValue(code);
+        // The container stops with the session, so it is asked before.
+        vi.mocked(f.ports.hasProgram).mockImplementation(() => { expect(f.events).not.toContain("cleanup"); return there; });
+        await expect(f.exec("/repo", ["stauts", "now"])).resolves.toBe(code);
+        const report = {kind: "program-missing", name: "stauts"};
+        if (told) expect(f.ports.report).toHaveBeenCalledWith(report); else expect(f.ports.report).not.toHaveBeenCalledWith(report);
+        if (code === 127) expect(f.ports.hasProgram).toHaveBeenCalledExactlyOnceWith("final-id", "/project/repo-id", "stauts");
     });
     it("preserves original Claude argument intent and requests its Node environment", async () => {
         const f = fixture(), args = ["literal with spaces", "$(never executed)"];

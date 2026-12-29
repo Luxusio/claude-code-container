@@ -236,7 +236,7 @@ const START_OPTIONS_BY_BACKEND = new Map<string, ReadonlySet<string>>([
 const REBOOT_OPTIONS = new Set(["force", "startIfStopped", "waitForBoot", "bootTimeoutMs"]);
 
 function lifecycleUsage(action?: DeviceLifecycleAction): string {
-    if (action === "create") return "Usage: ccc devices create <backend> <name-for-VM-or-device-id> [--name <name>] [provider options]";
+    if (action === "create") return "Usage: ccc devices create <backend> <name-for-VM-or-device-id> [--name <name>] [provider options]\nBackends: " + [...CREATABLE_DEVICE_BACKENDS].join(", ");
     if (action === "start") return "Usage: ccc devices start <device-id> [--minimized|--no-minimized] [provider options]";
     if (action === "stop") return "Usage: ccc devices stop <device-id> [--force]";
     if (action === "reboot") return "Usage: ccc devices reboot <device-id> [--force] [--start-if-stopped] [--wait-for-boot|--no-wait-for-boot] [--boot-timeout-ms <ms>]";

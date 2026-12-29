@@ -28,7 +28,7 @@ export function createMultiWorkspaceCreation<Prepared, Registration extends obje
 
         if (gitRepos.length === 0) {
             throw new Error(
-                "No git repositories found in current directory. Nothing to create worktrees for.",
+                "No Git repository was found here, so no workspace was created. Go to the top folder of a repository and run the same command there.",
             );
         }
 

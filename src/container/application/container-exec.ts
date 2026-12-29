@@ -388,6 +388,8 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                     ports.setCleanupEnabled(true);
                     await ports.confirmOwnership();
                     resultStatus = await ports.launchCommand(prepared, { interactive: options.interactive !== false, terminal });
+                    // 127 can also come from inside the command, as from a script that misses something.
+                    if (resultStatus === 127 && !commandTool && !ports.hasProgram(containerName, projectMountPath, cmd[0])) ports.report({ kind: "program-missing", name: cmd[0] });
                 } else {
                     resultStatus = preparationStatus;
                 }
