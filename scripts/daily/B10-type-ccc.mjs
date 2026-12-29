@@ -50,7 +50,8 @@ await task("B10","터미널에서 ccc",async t => {
         console.log(`     longest pause ${(longest / 1000).toFixed(1)} s after "${after}", load ${load().toFixed(1)} per core`);
         assert.doesNotMatch(terminal.screen(),/^ +at .+:\d+:\d+\)?$|WARNING|[a-f0-9]{64}/m,"no warning, stack or ID on the way");
     }
-    const prompt = /ccc@\S+:\S+\$ *$/, back = /(?:^|\n)(?:bash-\S+[$#]|\S*%|PS .*>) *$/;
+    // A Ctrl+C more, while ccc ends, stands before the prompt.
+    const prompt = /ccc@\S+:\S+\$ *$/, back = /(?:^|\n)(?:\^C)*(?:bash-\S+[$#]|\S*%|PS .*>) *$/;
     const left = terminal => terminal.sees(back,10_000 * load());
     /** Nothing may be left of the sessions: no running container, no lock, no program and no file of CCC in the project. */
     async function gone(patience = 20_000) {
