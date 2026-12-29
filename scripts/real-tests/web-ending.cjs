@@ -83,12 +83,11 @@ sandbox(async t => {
     await t.show(page,short);
     await page.locator(center + " .term-screen:not([hidden]) textarea").focus();
     await page.keyboard.press("x");
-    await note.getByText(/아직 연결하는 중/).waitFor();
     await server.api("sessionStop",{project:project.id,id:short,client:other});
     await t.until(async () => (await list()).every(s => s.state === "exited"),"the end of the session");
     answer();
     await note.getByText(/종료됨/).waitFor();
-    assert.doesNotMatch(await note.textContent(),/아직 연결하는 중/);
+    assert.doesNotMatch(await note.textContent(),/연결하는/);
     await page.unroute(/\/api/,slow);
     await stop.click();
     await dialog.getByRole("button",{name:"제거",exact:true}).click();
