@@ -24,8 +24,8 @@ const save = (name: string, content: string, message = name) => {
     return box.git("rev-parse","HEAD");
 };
 /** Opens a file like Excel does: others may read it, but not delete it. */
-async function hold(name: string) {
-    holder = spawn("powershell.exe",["-NoProfile","-Command",`$f = [IO.File]::Open('${join(box.root,name)}','Open','Read','Read'); 'open'; Start-Sleep 60`],{windowsHide:true,stdio:["ignore","pipe","ignore"]});
+async function hold(name: string, access = "Read", share = "Read") {
+    holder = spawn("powershell.exe",["-NoProfile","-Command",`$f = [IO.File]::Open('${join(box.root,name)}','Open','${access}','${share}'); 'open'; Start-Sleep 60`],{windowsHide:true,stdio:["ignore","pipe","ignore"]});
     await once(holder.stdout!,"data");
 }
 async function release() {
@@ -85,6 +85,35 @@ windows("tells which files a switch left behind when a program opened them at th
         const done = await f.run({kind:"switch",branch:"refs/heads/other"},ids).then(o => o.note,(e: Error & {code: string}) => e.code);
         expect(done).toMatch(/files-open|report\.xlsx/);
     } finally { blind.mockRestore(); }
+});
+
+windows("names the file that another program lets nobody read, and stages nothing", async () => {
+    save("a","1\n");
+    box.put("a","2\n");
+    box.put("~$견적.xlsx","x\n");
+    await hold("~$견적.xlsx","ReadWrite","None");
+    const refusal = await f.stage([...await f.rows("a"),...await f.rows("~$견적.xlsx")]).then(() => undefined,(e: Error & {code: string}) => e);
+    expect([refusal?.code,refusal?.message.includes("~$견적.xlsx"),box.git("diff","--cached","--name-only")]).toEqual(["files-open",true,""]);
+    await release();
+    await f.stage([...await f.rows("a"),...await f.rows("~$견적.xlsx")]);
+    expect(box.git("diff","--cached","--name-only").split("\n")).toHaveLength(2);
+});
+
+windows("takes no change back while another program holds its file, neither of a changed nor of a new one", async () => {
+    save("report.xlsx","v1\n");
+    box.put("report.xlsx","v2\n");
+    box.put("new.xlsx","x\n");
+    for (const name of ["report.xlsx","new.xlsx"]) {
+        await hold(name);
+        const files = (await f.rows(name)).map(r => r.id);
+        for (const request of [{kind:"stash",message:"",untracked:true,files},{kind:"stash",message:"",untracked:true}] as const) {
+            const {blocked} = await f.preview(request);
+            expect([name,blocked?.code,blocked?.message.includes(name)]).toEqual([name,"files-open",true]);
+        }
+        await release();
+    }
+    expect((await f.go({kind:"stash",message:"",untracked:true})).state).toBe("done");
+    expect([box.get("report.xlsx"),box.git("status","--porcelain")]).toEqual(["v1\n",""]);
 });
 
 windows("knows a branch that is rebased in another copy, and a copy whose folder is gone", async () => {

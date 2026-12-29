@@ -26,6 +26,8 @@ export async function isHeld(path: string) {
     if (await rename(path,path).then(() => false,refused)) return true;
     return program.test(path) && await open(path,"r+").then(async file => { await file.close(); return false; },refused);
 }
+/** Whether another program of Windows lets nobody read this file, as Excel does with the small one beside an open table. */
+export const isShut = (path: string) => open(path,"r").then(async file => { await file.close(); return false; },(error: NodeJS.ErrnoException) => error.code === "EBUSY");
 /** A session can put a pipe or a device where Git keeps a small file. Opening one normally would stop the whole server. */
 export function text(path: string, limit = 65536) {
     const file = openSync(path,constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
