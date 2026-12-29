@@ -1,5 +1,5 @@
 /** What xterm knows and its public interface does not tell. */
-interface Line { isWrapped: boolean }
+interface Line { isWrapped: boolean; getTrimmedLength(): number }
 interface Buffer {
     x: number; y: number; ybase: number; ydisp: number;
     lines: {length: number; get(index: number): Line | undefined; push(line: Line): void; pop(): void};
@@ -21,10 +21,13 @@ export function resizeLikeConsole(term: Term, cols: number, rows: number) {
     const first = lines.get(buffer.ybase);
     if (first) first.isWrapped = false;
     const startOf = (row: number) => { while (row > 0 && lines.get(row)?.isWrapped) row--; return row; };
-    const row = buffer.ybase + buffer.y, cells = (row - startOf(row)) * term.cols + buffer.x, atEnd = buffer.ydisp === buffer.ybase;
+    const row = buffer.ybase + buffer.y, cells = (row - startOf(row)) * term.cols + buffer.x, other = cols !== term.cols, atEnd = buffer.ydisp === buffer.ybase;
     const top = buffer.addMarker(buffer.ybase);
     term.resize(cols,rows);
-    const cursor = buffer.ybase + buffer.y, begin = Math.max(top.isDisposed ? buffer.ybase : top.line,cursor - rows + 1);
+    const last = buffer.ybase + buffer.y;
+    // Text that just fills its rows has the cursor at the beginning of the next one there, and xterm leaves it at the end.
+    const fills = other && cells > 0 && cells / cols === last - startOf(last) + 1 && !lines.get(last + 1)?.getTrimmedLength();
+    const cursor = fills ? last + 1 : last, begin = Math.max(top.isDisposed ? buffer.ybase : top.line,cursor - rows + 1);
     top.dispose();
     // A full store drops its first row for each new one.
     const kept = buffer.addMarker(begin);
@@ -35,5 +38,6 @@ export function resizeLikeConsole(term: Term, cols: number, rows: number) {
     buffer.ydisp = atEnd ? buffer.ybase : Math.min(buffer.ydisp,buffer.ybase);
     kept.dispose();
     const now = buffer.ybase + buffer.y;
+    if (fills) lines.get(now)!.isWrapped = true;
     if (Math.floor(cells / cols) === now - startOf(now)) buffer.x = cells % cols;
 }
