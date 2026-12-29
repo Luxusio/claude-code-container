@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isViewDomain, typedNotice, type ViewDomains } from "../../plugin/domain/index.js";
 
 function policy({connectDomains = [],resourceDomains = [],frameDomains = [],baseUriDomains = []}: ViewDomains, pages: string[]) {
@@ -34,24 +34,27 @@ addEventListener("DOMContentLoaded",()=>pages.forEach(p=>parent.postMessage({jso
 /** A second loopback address for the views of plugins. It serves this one empty frame: no key, no request, no file of CCC. */
 export async function startViews(wanted: number | undefined, pages: string[]) {
     let host = "";
-    const server = createServer((req,res) => {
+    /** `seen`: another computer shows the page, and leads its views here. */
+    function answer(req: IncomingMessage, res: ServerResponse, seen?: {views: string; around: string[]; page: string}) {
+        const own = seen ? seen.views.slice(7) : host, around = seen ? [seen.page,...seen.around] : pages;
         res.setHeader("Cache-Control","no-store");
         res.setHeader("Referrer-Policy","no-referrer");
         res.setHeader("X-Content-Type-Options","nosniff");
         // Another port alone is the same site, and browsers may give one process to a site. Then a view that never ends its work stops CCC too.
         res.setHeader("Origin-Agent-Cluster","?1");
-        const url = URL.canParse(req.url ?? "","http://" + host) ? new URL(req.url!,"http://" + host) : undefined;
-        if (req.method !== "GET" || req.headers.host !== host || url?.pathname !== "/view") return void res.writeHead(404).end();
+        const url = URL.canParse(req.url ?? "","http://" + own) ? new URL(req.url!,"http://" + own) : undefined;
+        if (req.method !== "GET" || req.headers.host !== own || url?.pathname !== "/view") return void res.writeHead(404).end();
         const domains = (name: string) => url.searchParams.getAll(name).filter(isViewDomain);
         res.setHeader("Content-Security-Policy",policy({connectDomains:domains("connect"),resourceDomains:domains("resource"),
-            frameDomains:domains("frame"),baseUriDomains:domains("base")},pages));
-        res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"}).end(proxy(pages));
-    });
+            frameDomains:domains("frame"),baseUriDomains:domains("base")},around));
+        res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"}).end(proxy(seen ? [seen.page] : pages));
+    }
+    const server = createServer((req,res) => answer(req,res));
     const listen = async (port: number) => { server.listen(port,"127.0.0.1"); await once(server,"listening"); };
     if (wanted === undefined) await listen(0); else await listen(wanted).catch(() => listen(0));
     const {port} = server.address() as {port: number};
     host = "127.0.0.1:" + port;
-    return {port,origin:"http://" + host,
+    return {port,origin:"http://" + host,through:answer,
         address({connectDomains = [],resourceDomains = [],frameDomains = [],baseUriDomains = []}: ViewDomains) {
             const all = [["connect",connectDomains],["resource",resourceDomains],["frame",frameDomains],["base",baseUriDomains]] as const;
             return "http://" + host + "/view?" + new URLSearchParams(all.flatMap(([name,list]) => list.map(d => [name,d])));

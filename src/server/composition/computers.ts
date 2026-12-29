@@ -1,0 +1,212 @@
+import { randomInt } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
+import type { Identity } from "../../computer/adapters/certificate.js";
+import { createDoor, type Door, type Seen } from "../../computer/adapters/door.js";
+import { connectHost, type Host } from "../../computer/adapters/host.js";
+import { beFound, lookAround, ownAddress } from "../../computer/adapters/nearby.js";
+import { isProof, proofOf, slowKey } from "../../computer/adapters/proof.js";
+import { ask, NotReached, ProvenAgent, reach } from "../../computer/adapters/reach.js";
+import { machineName, usualName, type SavedHost } from "../../computer/adapters/records.js";
+import { openTunnel, type Tunnel } from "../../computer/adapters/tunnel.js";
+import { createLink, createPairing, type Link } from "../../computer/application/index.js";
+import { readAddress, readCode, showAddress, shownCode, type Overview } from "../../computer/domain/index.js";
+import { ServerError } from "../adapters/errors.js";
+import { action, here, reading, typed, type FeatureFactory } from "../presentation/feature.js";
+import { computerOverview } from "./computer-overview.js";
+import { computerStore, ownIdentity, type ComputerStore } from "./computer-store.js";
+
+type Through = (req: IncomingMessage, res: ServerResponse, seen: Seen) => void;
+/** What the door leads to. `nearby`: the UDP port of the question who is there, only for tests. */
+export interface ComputerOptions { page: {path: string; through: Through; views: {through: Through}}; look?: typeof lookAround; nearby?: number | false; kept?: {store: ComputerStore; identity(): Identity} }
+
+const away = () => new ServerError("computer-away","그 컴퓨터에 연결하지 못했습니다. 켜져 있는지, 그 컴퓨터의 CCC에서 ‘다른 컴퓨터의 연결 허용’이 켜져 있는지, 방화벽이 CCC를 막지 않는지 확인하세요.");
+const wrongCode = () => new ServerError("pair-code","연결 코드가 맞지 않거나 시간이 지났습니다. 그 컴퓨터에 지금 보이는 코드를 입력하세요.",{field:"code"});
+const unknown = () => new ServerError("not-found","연결된 컴퓨터가 아닙니다. 목록을 새로고침하세요.");
+/** How many ports are tried if another program has the one that was used last. */
+const portTries = 10;
+const id = z.string().regex(/^[a-f0-9]{64}$/);
+const name = typed(z.string().trim().min(1).max(100),"이름은 1자부터 100자까지 쓸 수 있습니다.");
+const addressText = typed(z.string().trim().min(1).max(300),"컴퓨터의 이름이나 주소를 입력하세요.");
+
+/** Other computers of the user: the door to this one, and those that this one shows. It is made here, because it needs the page and the sessions,
+ *  and nothing needs it. */
+export const createComputerFeature = ({page,look = lookAround,nearby,kept = {store:computerStore(),identity:ownIdentity}}: ComputerOptions): FeatureFactory => context => {
+    const {events,report} = context;
+    const {store} = kept;
+    let known: Identity | undefined;
+    const own = () => known ??= kept.identity();
+    const selfName = () => store.look().name ?? usualName();
+    const changed = () => { events.publish({type:"computer.changed"}); };
+    const overview = computerOverview({projects:context.projects,sessions:context.sessions,events,name:selfName});
+
+    // The door
+    const pairing = createPairing({now:Date.now,pick:randomInt,async check(code,guest,proof) {
+        const ends = {guest,host:own().id}, key = await slowKey(code,ends.host);
+        return isProof(proof,proofOf("guest",key,ends)) ? proofOf("host",key,ends) : undefined;
+    }});
+    let door: {door: Door; port: number; hide(): void} | undefined, problem: string | undefined;
+    const guestOf = (guest: string) => store.look().guests.find(g => g.id === guest);
+    function makeDoor() {
+        return createDoor({identity:own(),report,allowed:guest => guestOf(guest) !== undefined,
+            async enter(guest,guestName,proof) {
+                const entered = await pairing.enter(guest,proof);
+                if (entered?.answer === undefined) return entered;
+                store.update(state => { state.guests = [...state.guests.filter(g => g.id !== guest),{id:guest,name:guestName,since:Date.now(),seen:Date.now()}]; });
+                changed();
+                return entered;
+            },
+            self:() => ({name:selfName(),machine:machineName()}),overview,path:() => page.path,page:page.through,view:page.views.through,
+            left:dismiss,
+            changed(guest) {
+                store.update(state => { const found = state.guests.find(g => g.id === guest); if (found) found.seen = Date.now(); });
+                changed();
+            }});
+    }
+    async function openDoor() {
+        if (door) return;
+        const wanted = store.look().port;
+        for (let port = wanted; ; port++) {
+            const made = makeDoor();
+            try {
+                const at = await made.open(port);
+                if (at !== wanted) store.update(state => { state.port = at; });
+                door = {door:made,port:at,hide:nearby === false ? () => undefined : beFound(() => ({id:own().id,name:selfName(),port:at}),nearby)};
+                problem = undefined;
+                return;
+            } catch (error) {
+                const {code} = error as NodeJS.ErrnoException;
+                if (code === "EADDRINUSE" && port < wanted + portTries) continue;
+                problem = "다른 컴퓨터를 기다릴 수 없습니다. 껐다가 다시 켜 보세요." + (code ? " (" + code + ")" : "");
+                throw error;
+            }
+        }
+    }
+    async function closeDoor() {
+        const open = door;
+        door = undefined;
+        pairing.close();
+        open?.hide();
+        await open?.door.close();
+    }
+    function dismiss(guest: string) {
+        store.update(state => { state.guests = state.guests.filter(g => g.id !== guest); });
+        door?.door.cut(guest);
+        changed();
+    }
+
+    // The computers that this one shows
+    interface Shown { host: Host; link: Link; tunnel?: Promise<Tunnel> }
+    const shown = new Map<string,Shown>();
+    const savedHost = (host: string) => store.look().hosts.find(h => h.id === host);
+    const change = (host: string, how: (saved: SavedHost) => void) => { store.update(state => { const saved = state.hosts.find(h => h.id === host); if (saved) how(saved); }); };
+    function show(host: string) {
+        if (shown.has(host)) return;
+        const connected = connectHost({own:own(),look,saved:() => savedHost(host),moved:address => change(host,saved => { saved.address = address; })});
+        const link: Link = createLink({ask:connected.overview,pause:(ms,signal) => delay(ms,undefined,{signal,ref:false}).catch(() => undefined),changed() {
+            const said = link.overview()?.name.slice(0,100), before = savedHost(host);
+            if (link.state() !== "connecting" && before) change(host,saved => { if (link.state() === "connected") saved.seen = Date.now(); if (said) saved.name = said; });
+            changed();
+        }});
+        shown.set(host,{host:connected,link});
+    }
+    async function hide(host: string, leave: boolean) {
+        const one = shown.get(host);
+        shown.delete(host);
+        if (!one) return;
+        one.link.end();
+        // So that the other computer does not keep one in its list that will never come again. It can also be removed there.
+        if (leave && one.link.state() === "connected") await one.host.leave().catch(() => undefined);
+        one.host.close();
+        await (await one.tunnel?.catch(() => undefined))?.close();
+    }
+    const tunnelOf = (host: string, one: Shown) => one.tunnel ??= (async () => {
+        const saved = savedHost(host), tunnel = await openTunnel({ports:{page:saved?.page,views:saved?.views},around:() => context.origins?.() ?? [context.origin()],send:one.host.send});
+        if (tunnel.ports.page !== saved?.page || tunnel.ports.views !== saved?.views) change(host,found => { found.page = tunnel.ports.page; found.views = tunnel.ports.views; });
+        return tunnel;
+    })().catch((error: unknown) => { one.tunnel = undefined; throw error; });
+
+    async function connect(text: string, typedCode: string) {
+        const address = readAddress(text), code = readCode(typedCode);
+        if (!address) throw new ServerError("invalid","컴퓨터의 이름이나 주소를 입력하세요. 예: 10.20.3.15",{field:"address"});
+        if (!code) throw new ServerError("invalid","그 컴퓨터에 보이는 연결 코드 8자리를 입력하세요.",{field:"code"});
+        const {socket,id:host} = await reach(address,own()).catch((error: unknown) => { throw error instanceof NotReached ? away() : error; });
+        const agent = new ProvenAgent(async () => socket);
+        try {
+            if (host === own().id) throw new ServerError("computer-itself","이 컴퓨터의 주소입니다. 연결할 다른 컴퓨터의 주소를 입력하세요.",{field:"address"});
+            const ends = {guest:own().id,host}, key = await slowKey(code,host);
+            const {status,body} = await ask<{proof?: string; name?: string; machine?: string}>(agent,"/pair",{version:1,name:selfName(),proof:proofOf("guest",key,ends)},{timeout:15_000})
+                .catch((error: unknown) => { throw error instanceof SyntaxError ? error : away(); });
+            // Whoever does not know the code either is not the computer that shows it.
+            if (status !== 200 || !isProof(String(body.proof),proofOf("host",key,ends))) throw wrongCode();
+            await hide(host,false);
+            store.update(state => {
+                const before = state.hosts.find(h => h.id === host);
+                state.hosts = [...state.hosts.filter(h => h.id !== host),{...before,id:host,name:String(body.name || address.host).slice(0,100),...(body.machine ? {machine:String(body.machine).slice(0,253)} : {}),address,since:Date.now()}];
+            });
+        } finally { agent.destroy(); socket.destroy(); }
+        show(host);
+        changed();
+        return {id:host};
+    }
+    const one = (host: string) => { const found = shown.get(host); if (!found) throw unknown(); return found; };
+    const stateOf = (host: string) => shown.get(host)?.link.state() ?? "connecting";
+
+    return {
+        actions:{
+            /** For the settings. */
+            computerState:here(reading(z.strictObject({}),async () => {
+                const state = store.read(), address = await ownAddress();
+                return {name:selfName(),on:state.on,...(door && address ? {address:showAddress({host:address,port:door.port})} : {}),...(problem && state.on ? {problem} : {}),
+                    guests:state.guests.map(({id,name,since,seen}) => ({id,name,since,seen,connected:door?.door.isHere(id) ?? false})),
+                    hosts:state.hosts.map(({id,name,address,since,seen}) => ({id,name,address:showAddress(address),since,seen,state:stateOf(id)}))};
+            })),
+            /** For the side bar. */
+            computerList:here(reading(z.strictObject({}),() => ({name:selfName(),computers:store.look().hosts.map(({id,name,address}) => {
+                const {projects,recent}: Pick<Overview,"projects" | "recent"> = shown.get(id)?.link.overview() ?? {projects:[],recent:[]};
+                return {id,name,address:showAddress(address),state:stateOf(id),projects,recent};
+            })}))),
+            computerAllow:here(action(z.strictObject({on:z.boolean()}),async ({on}) => {
+                store.update(state => { state.on = on; });
+                try { if (on) await openDoor(); else await closeDoor(); } finally { changed(); }
+            })),
+            /** Only this gives a code, so none counts while nobody looks at it. */
+            computerCode:here(action(z.strictObject({}),() => {
+                if (!door) throw new ServerError("door-closed","먼저 ‘다른 컴퓨터의 연결 허용’을 켜세요.");
+                const {code,until} = pairing.code();
+                return {code:shownCode(code),left:until - Date.now()};
+            })),
+            computerName:here(action(z.strictObject({name}),({name}) => { store.update(state => { state.name = name; }); changed(); })),
+            computerSearch:here(reading(z.strictObject({}),async () => ({found:(await look()).filter(n => n.id !== own().id).map(({id,name,...at}) => ({id,name,address:showAddress(at),connected:savedHost(id) !== undefined}))}))),
+            computerConnect:here(action(z.strictObject({address:addressText,code:typed(z.string().max(40),"연결 코드 8자리를 입력하세요.")}),({address,code}) => connect(address,code))),
+            /** It moved, and CCC does not find it by itself. */
+            computerAddress:here(action(z.strictObject({id,address:addressText}),({id,address:text}) => {
+                const address = readAddress(text);
+                if (!address) throw new ServerError("invalid","컴퓨터의 이름이나 주소를 입력하세요. 예: 10.20.3.15",{field:"address"});
+                const {link} = one(id);
+                change(id,saved => { saved.address = address; });
+                link.again();
+                changed();
+            })),
+            computerRemove:here(action(z.strictObject({id}),async ({id}) => {
+                store.update(state => { state.hosts = state.hosts.filter(h => h.id !== id); });
+                await hide(id,true);
+                changed();
+            })),
+            computerDismiss:here(action(z.strictObject({id}),({id}) => { dismiss(id); })),
+            /** Where its page can be opened now. */
+            computerOpen:here(reading(z.strictObject({id}),async ({id}) => {
+                const found = one(id), tunnel = await tunnelOf(id,found);
+                try { return {origin:tunnel.origin,url:tunnel.origin + await found.host.path()}; }
+                catch (error) { found.link.again(); if (error instanceof SyntaxError) throw error; throw away(); }
+            })),
+        },
+        async start() {
+            const {on,hosts} = store.read();
+            for (const {id} of hosts) show(id);
+            if (on) await openDoor();
+        },
+        async stop() { await Promise.all([closeDoor(),...[...shown.keys()].map(host => hide(host,false))]); },
+    };
+};

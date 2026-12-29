@@ -17,6 +17,8 @@ export interface Action {
     run(input: never): unknown;
     /** It changes nothing, so nobody has to look for effects after it failed. */
     reads?: true;
+    /** Only for whoever sits at this computer: a page that another computer shows is refused. */
+    here?: true;
 }
 export const action = <T>(input: ZodType<T>, run: (input: T) => unknown): Action => ({input,run:run as Action["run"]});
 /** A field that the user fills in. What does not fit is told as a mistake of theirs, in the words of `rule`. Everything else that
@@ -29,6 +31,8 @@ export const typed = <T>(schema: ZodType<T>, rule: string) => z.unknown().transf
     return z.NEVER;
 });
 export const reading = <T>(input: ZodType<T>, run: (input: T) => unknown): Action => ({...action(input,run),reads:true});
+
+export const here = (made: Action): Action => ({...made,here:true});
 
 /** This server process. Only src/system ends or replaces it. */
 interface ServerControl {

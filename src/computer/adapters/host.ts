@@ -1,0 +1,59 @@
+import { waitMs } from "./door.js";
+import type { Address, Overview } from "../domain/index.js";
+import type { Identity } from "./certificate.js";
+import { lookAround } from "./nearby.js";
+import { ask, NotReached, ProvenAgent, reach, send, type Sent } from "./reach.js";
+import type { SavedHost } from "./records.js";
+
+export interface HostPorts { own: Identity; saved(): SavedHost | undefined; /** It was found at another address. */ moved(address: Address): void; look?: typeof lookAround }
+const sameAddress = (a: Address, b: Address) => a.host === b.host && a.port === b.port;
+
+/** A computer that this one may use, wherever it is now. */
+export function connectHost({own,saved,moved,look = lookAround}: HostPorts) {
+    const agent = new ProvenAgent(async () => {
+        const host = saved();
+        if (!host) throw new NotReached("removed");
+        return (await reach(host.address,own,host.id)).socket;
+    });
+    /** First where it was, then by its name, then by asking the network. Only its key says that it is the same one. */
+    async function find(signal: AbortSignal) {
+        const host = saved();
+        if (!host) throw new NotReached("removed");
+        const tried: Address[] = [];
+        async function at(address: Address) {
+            if (tried.some(t => sameAddress(t,address))) return false;
+            tried.push(address);
+            try { (await reach(address,own,host!.id,signal)).socket.destroy(); }
+            catch (error) { if (error instanceof NotReached) return false; throw error; }
+            if (!sameAddress(address,host!.address)) moved(address);
+            return true;
+        }
+        if (await at(host.address)) return;
+        if (host.machine && await at({host:host.machine,port:host.address.port})) return;
+        const near = signal.aborted ? undefined : (await look()).find(n => n.id === host.id);
+        if (near && await at({host:near.host,port:near.port})) return;
+        throw new NotReached("away");
+    }
+    let found = false;
+    return {
+        async overview(known: string, wait: boolean, signal: AbortSignal) {
+            if (!found) await find(signal);
+            found = true;
+            try {
+                const {status,body} = await ask<{mark: string; overview: Overview; code?: string}>(agent,"/overview",{known,wait},{signal,timeout:waitMs + 10_000});
+                if (status === 403) return "refused" as const;
+                if (status !== 200) throw new NotReached("answer");
+                return body;
+            } catch (error) { found = false; throw error; }
+        },
+        async path() {
+            const {status,body} = await ask<{path?: string}>(agent,"/open",{},{timeout:10_000});
+            if (status !== 200 || !/^\/[a-f0-9]{48}$/.test(body.path ?? "")) throw new NotReached("answer");
+            return body.path!;
+        },
+        leave:() => ask(agent,"/leave",{},{timeout:3000}),
+        send:(what: Sent) => send(agent,what),
+        close() { agent.destroy(); },
+    };
+}
+export type Host = ReturnType<typeof connectHost>;
