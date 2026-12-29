@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,6 +29,80 @@ it("says what to do about the lock that a killed Git left behind, and nothing of
     }
     box.hook("pre-commit","exit 1\n"); await f.stage(await f.rows("a"));
     expect((await failure(f.go({kind:"commit",message:"x"})))?.message).not.toContain("잠금 파일");
+});
+
+describe("a merge while another Git has the index",() => {
+    const merge = {kind:"merge",source:"refs/heads/side",mode:"ff"} as const, lock = () => join(box.root,".git/index.lock");
+    beforeEach(() => { save("a","1\n"); box.git("switch","-qc","side"); save("b","2\n"); box.git("switch","-q","main"); save("c","3\n"); });
+    it("is ended with the lock named, instead of being committed later without the other side",async () => {
+        const head = box.git("rev-parse","HEAD");
+        writeFileSync(lock(),"");
+        const {code,message} = (await failure(f.go(merge)))!;
+        rmSync(lock());
+        expect(code).toBe("git-refused");
+        expect(message.replaceAll("\\","/")).toMatch(/지우고 다시 시도하세요: .*\/app\/\.git\/index\.lock$/);
+        const now = await f.status();
+        expect([now.operation,now.head,now.changes]).toEqual([undefined,head,[]]);
+        expect((await f.go(merge)).state).toBe("done");
+        expect(box.git("show","HEAD:b")).toBe("2");
+    });
+    it("is also ended when that Git has staged something and is gone by the time Git answers",async () => {
+        box.put("new","4\n");
+        const {ids} = await f.preview(merge), real = join(box.root,".git/index"), next = join(box.home,"next-index");
+        execFileSync("git",["read-tree","HEAD"],{cwd:box.root,env:{...process.env,GIT_INDEX_FILE:next}});
+        execFileSync("git",["add","new"],{cwd:box.root,env:{...process.env,GIT_INDEX_FILE:next}});
+        writeFileSync(lock(),"");
+        // It ends as soon as the merge has been noted.
+        const other = spawn(process.execPath,["-e",`const fs = require("node:fs"), [mark,next,index,lock] = process.argv.slice(1);
+            const wait = setInterval(() => { if (!fs.existsSync(mark)) return; clearInterval(wait); fs.copyFileSync(next,index); fs.rmSync(lock); },1); setTimeout(() => process.exit(1),20000).unref(); console.log("ready");`,
+        join(box.root,".git/MERGE_HEAD"),next,real,lock()]), ended = new Promise(done => other.once("exit",done));
+        await new Promise(done => other.stdout.once("data",done));
+        const failed = await failure(f.run(merge,ids));
+        expect(await ended).toBe(0);
+        expect(failed?.code).toBe("git-refused");
+        const now = await f.status();
+        expect([now.operation,now.changes.map(row => [row.path,row.layer])]).toEqual([undefined,[["new","staged"]]]);
+    });
+    it("goes on if rerere has solved everything with the own side, which leaves the stage as it was",async () => {
+        box.git("config","rerere.enabled","true"); box.git("config","rerere.autoupdate","true");
+        box.git("switch","-q","side"); save("a","side\n"); box.git("switch","-q","main"); save("a","main\n");
+        expect(() => box.git("merge","side")).toThrow();
+        save("a","main\n","solved"); box.git("reset","-q","--hard","HEAD~1");
+        expect((await failure(f.go(merge)))?.code).toBe("stopped");
+        expect((await f.status()).operation?.kind).toBe("merge");
+        expect((await f.go({kind:"continue"})).state).toBe("done");
+        expect([box.git("show","HEAD:b"),box.git("show","HEAD:a"),box.git("rev-parse","HEAD^2")]).toEqual(["2","main",box.git("rev-parse","side")]);
+    });
+    it("goes on after a hook has refused one that brings nothing new, whatever the hook prints",async () => {
+        save("b","2\n","same");
+        box.hook("pre-merge-commit","echo 'error: Unable to write index.'\nexit 1\n");
+        expect((await failure(f.go(merge)))?.code).toBe("stopped");
+        expect((await f.status()).operation?.kind).toBe("merge");
+    });
+    // The others refuse before they note anything.
+    it("leaves nothing begun of the other ways to bring in commits",async () => {
+        const head = box.git("rev-parse","HEAD"), side = box.git("rev-parse","side");
+        for (const request of [{kind:"cherry-pick",commit:side},{kind:"revert",commit:head},{kind:"rebase",onto:"refs/heads/side"}] as const) {
+            writeFileSync(lock(),"");
+            const {message} = (await failure(f.go(request)))!;
+            rmSync(lock());
+            expect(message,request.kind).toContain("index.lock");
+            expect([(await f.status()).operation,box.git("rev-parse","HEAD"),box.git("status","--porcelain")],request.kind).toEqual([undefined,head,""]);
+        }
+        box.put("a","9\n"); box.git("stash","-q");
+        writeFileSync(lock(),"");
+        expect((await failure(f.go({kind:"stash-apply",stash:box.git("rev-parse","stash@{0}"),drop:true})))?.message).toContain("index.lock");
+        expect(box.git("stash","list")).not.toBe("");
+    });
+});
+it("advises to delete only a lock of this repository, whatever a hook prints",async () => {
+    save("a","1\n"); box.put("a","2\n"); box.put("yarn.lock","mine\n"); await f.stage(await f.rows("a"));
+    const say = (path: string) => `echo "fatal: Unable to create '${path.replaceAll("\\","/")}': File exists." >&2\n`, own = join(box.root,".git/index.lock"), other = say(join(box.root,"yarn.lock"));
+    box.hook("pre-commit",other + "exit 1\n");
+    expect((await failure(f.go({kind:"commit",message:"x"})))?.message).not.toMatch(/yarn\.lock|잠금 파일/);
+    box.hook("pre-commit",other + say(own) + "touch .git/index.lock\nexit 1\n");
+    const {message} = (await failure(f.go({kind:"commit",message:"x"})))!;
+    expect(message.replaceAll("\\","/")).toMatch(/\/app\/\.git\/index\.lock$/);
 });
 
 describe("a merge that Git began with the edits set aside",() => {
@@ -94,6 +168,17 @@ it("does not call a branch up to date that is gone from the remote",async () => 
     // Everything else was read, and the last known place of the branch stays.
     expect((await fetch()).state).toBe("done");
     expect(box.git("rev-parse","origin/일/감")).toBe(box.git("rev-parse","HEAD"));
+});
+
+it("finds a branch that the settings of the remote give another name here",async () => {
+    const bare = join(box.home,"bare.git"), pull = () => f.go({kind:"fetch",remote:"origin",branch:"team/main"});
+    mkdirSync(bare); at(bare,"init","-q","--bare"); box.git("remote","add","origin",bare);
+    save("a","1\n"); box.git("push","-q","origin","main");
+    box.git("config","remote.origin.fetch","+refs/heads/*:refs/remotes/origin/team/*"); box.git("fetch","-q"); box.git("branch","-q","-u","origin/team/main");
+    expect((await f.status()).upstream).toBe("origin/team/main");
+    expect((await pull()).state).toBe("done");
+    at(bare,"update-ref","-d","refs/heads/main");
+    expect(await failure(pull())).toMatchObject({code:"missing",message:expect.stringContaining("origin에 main 브랜치가 없어")});
 });
 
 describe("the view of a conflict",() => {

@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mountMarker } from "../mount-marker.js";
+import * as asking from "../git/adapters/run.js";
 import * as looking from "../git/adapters/repository.js";
 import type { Status } from "../git/domain/model.js";
 import { gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
@@ -10,6 +11,10 @@ import { gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 vi.mock("../git/adapters/repository.js",async original => {
     const real = await original<typeof looking>();
     return {...real,snapshot:vi.fn(real.snapshot)};
+});
+vi.mock("../git/adapters/run.js",async original => {
+    const real = await original<typeof asking>();
+    return {...real,read:vi.fn(real.read)};
 });
 let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>;
 beforeEach(() => { box = gitSandbox(); f = box.feature(); });
@@ -67,6 +72,37 @@ it("answers after a change with what is there after it, also while an earlier lo
     expect((await f.status()).changes.map(row => row.layer)).toEqual(["staged"]);
     goOn();
     expect((await early).changes.map(row => row.layer)).toEqual(["unstaged"]);
+});
+
+it("tells of one moment, although the last conflict is solved while it looks", async () => {
+    save("old","1\n2\n3\n"); save("a","1\n");
+    box.git("switch","-qc","side"); save("a","side\n"); box.git("switch","-q","main"); save("a","main\n");
+    expect(() => box.git("merge","side")).toThrow();
+    box.git("mv","old","new");
+    const real = await vi.importActual<typeof asking>("../git/adapters/run.js"), read = vi.mocked(asking.read);
+    let solved = false;
+    read.mockImplementation(async (...asked) => {
+        if (!solved && asked[1].includes("--no-renames")) { solved = true; box.put("a","both\n"); box.git("add","a"); }
+        return real.read(...asked);
+    });
+    const now = await f.status().finally(() => read.mockImplementation(real.read));
+    expect([solved,now.conflicts,now.changes.map(row => [row.path,row.code])]).toEqual([true,0,[["a","M"],["new","R"]]]);
+    expect(now.stamp).toBe((await f.status()).stamp);
+});
+
+it("does not hand on what a look has found that began before a change made here and ended after it", async () => {
+    save("a","1\n"); box.put("a","2\n");
+    const rows = await f.rows("a"), real = await vi.importActual<typeof looking>("../git/adapters/repository.js");
+    let goOn = () => {};
+    const held = new Promise<void>(done => { goOn = done; setTimeout(done,20000).unref(); }), before = vi.mocked(looking.snapshot).mock.calls.length;
+    vi.mocked(looking.snapshot).mockImplementationOnce(async repo => { const now = await real.snapshot(repo); await held; return now; });
+    const early = f.status();
+    await vi.waitFor(() => expect(vi.mocked(looking.snapshot).mock.calls.length).toBeGreaterThan(before));
+    await f.stage(rows);
+    const now = await f.status(), told = box.seen.length;
+    goOn(); await early;
+    expect(await f.api("gitStatus",{heard:true})).toEqual(now);
+    expect(box.seen.length).toBe(told);
 });
 
 it("answers whoever heard of a change with what the look has found that told of it, so that looks do not cause each other", async () => {

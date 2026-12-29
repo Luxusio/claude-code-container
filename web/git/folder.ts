@@ -2,7 +2,7 @@ import type { Outcome, Preview, References, RepositorySummary, Request, Row, Sta
 import { RequestError, type App, type Change, type Scope, type Send } from "../app/contract";
 import { createIntent, mayBeDone } from "../app/change";
 import type { Choices } from "./choices";
-import { isPartial } from "./facts";
+import { isPartial, type askedBy } from "./facts";
 import type { Git } from "./git";
 import { requests } from "./words";
 
@@ -52,6 +52,10 @@ export class Folder {
     private timer = 0;
     /** Until the next look. Slower for repositories that need long to answer. */
     private pause = 3000;
+    /** When that is. What was only heard does not put it off. */
+    private due = 0;
+    /** Looks of its own that go on now. */
+    private looking = 0;
     /** How many changes run or are being prepared, by folder. One that takes long in a folder is no reason to wait in another one. */
     private readonly working = new Map<string | undefined,number>();
     /** Folders whose next state comes from a change made here, so nobody has to be told that something else changed a file. */
@@ -165,15 +169,15 @@ export class Folder {
         this.refs = undefined;
         this.missed = false;
     }
-    /** `listed`: folders or sessions of the project may be different. `touched`: this repository is. `heard`: a look has found that. */
-    news(listed: boolean, touched: boolean, heard = false) {
+    /** `listed`: folders or sessions of the project may be different. `touched`: this repository is. `how`: what to do about it now, see `askedBy`. */
+    news(listed: boolean, touched: boolean, how: ReturnType<typeof askedBy> = touched ? "look" : undefined) {
         this.stale ||= listed || touched;
         if (!this.visible) return;
         if (listed) {
             void this.loadRepositories();
             void this.loadReferences();
         }
-        if (touched) void this.poll(heard);
+        if (how) void this.poll(how === "heard");
     }
     forgetRepositories() {
         this.repositories = [];
@@ -202,13 +206,22 @@ export class Folder {
     }
     /** Reads the real state, and while the panel is visible it asks again. `heard`: only what the look has found that told of a change. */
     async poll(heard = false) {
+        // The own look has an answer at least as new.
+        if (heard && this.looking) return;
         clearTimeout(this.timer);
         if (!this.visible || !this.checkout) return;
         const here = this.choices.now("folder"), {signal} = this, started = performance.now(), {checkout} = this, own = this.own.has(checkout), turn = ++this.looks;
+        const wait = () => { this.due = performance.now() + this.pause; };
+        if (!heard) this.looking++;
         try {
             const next = await this.read<Status | {unchanged: true}>("gitStatus",{...(this.status ? {known:this.status.stamp} : {}),...(heard ? {heard} : {})})
                 // Only the look itself, not the history that is read and drawn for it.
-                .finally(() => { if (!heard) this.pause = Math.min(60000,Math.max(3000,(performance.now() - started) * 8)); });
+                .finally(() => {
+                    if (heard) return;
+                    this.looking--;
+                    this.pause = Math.min(60000,Math.max(3000,(performance.now() - started) * 8));
+                    wait();
+                });
             if (!here()) return;
             this.host.readable();
             // Several looks can be on their way at once. An earlier one that answers late does not bring back an old state.
@@ -219,7 +232,8 @@ export class Folder {
         if (own && !this.working.has(checkout)) this.own.delete(checkout);
         if (!here() || !this.visible) return;
         clearTimeout(this.timer);
-        this.timer = window.setTimeout(() => void this.poll(),this.pause);
+        if (!heard) wait();
+        this.timer = window.setTimeout(() => void this.poll(),Math.max(0,this.due - performance.now()));
     }
     /** The state of now, also while the panel is hidden and reads nothing for itself. */
     now() { return this.app.request<Status>("gitStatus",{project:this.scope.project,checkout:this.checkout}); }

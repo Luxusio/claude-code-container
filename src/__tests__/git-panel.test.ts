@@ -4,7 +4,7 @@ import { RequestError, type App } from "../../web/app/contract.js";
 import { BranchActions } from "../../web/git/branch-actions.js";
 import { Choices } from "../../web/git/choices.js";
 import { watchChanges } from "../../web/git/count.js";
-import { newsOf } from "../../web/git/facts.js";
+import { askedBy, newsOf } from "../../web/git/facts.js";
 import { Folder } from "../../web/git/folder.js";
 import type { Git } from "../../web/git/git.js";
 import { Message } from "../../web/git/message.js";
@@ -120,7 +120,8 @@ it("looks again as soon as a look takes long, not as what is read and drawn for 
         expect(sent).toHaveLength(1);
         await vi.advanceTimersByTimeAsync(3000);
         expect(sent,"3 seconds after the history was drawn").toHaveLength(2);
-        folder.news(false,true,true);
+        await vi.advanceTimersByTimeAsync(200);
+        folder.news(false,true,"heard");
         folder.news(false,true);
         expect(sent.slice(2).map(params => "heard" in params)).toEqual([true,false]);
         folder.show(false);
@@ -157,6 +158,45 @@ it("reads the folders and the branches again after a failure", async () => {
     expect([folder.refs,folder.missed]).toEqual([answers.gitReferences,false]);
 });
 
+it("keeps its own looks while somebody else's looks find changes, in this folder and in another working copy", async () => {
+    vi.useFakeTimers();
+    try {
+        vi.stubGlobal("window",globalThis);
+        const sent: Record<string,unknown>[] = [], ignore = () => { /* not part of this test */ };
+        let tell: Parameters<App["onEvents"]>[1] = () => undefined;
+        const request = async (action: string, params: Record<string,unknown>) => {
+            if (action === "gitRepositories") return {repositories:[{checkout:"c",name:"app"}]};
+            sent.push(params);
+            return state(String(sent.length));
+        };
+        const app = {request,onEvents:(_types: string[],run: typeof tell) => { tell = run; return () => undefined; }} as unknown as App;
+        const own = () => sent.splice(0).filter(params => !("heard" in params)).length, heard = () => sent.filter(params => "heard" in params).length;
+        const event = (checkout: string) => ({type:"git.changed",project:"p",data:{checkout,outside:true}}) as never;
+        // The number of the page: a look every 10 seconds.
+        watchChanges(app,ignore)({project:"p",checkout:"c"},true);
+        for (let i = 0; i < 20; i++) { tell([event("other")],false); await vi.advanceTimersByTimeAsync(2000); }
+        expect(heard()).toBe(0);
+        expect(own()).toBeGreaterThan(2);
+        for (let i = 0; i < 200; i++) { tell([event("c")],false); await vi.advanceTimersByTimeAsync(200); }
+        expect(heard()).toBeGreaterThan(20);
+        expect(own()).toBeGreaterThan(2);
+        vi.clearAllTimers();
+        // The panel: every 3 seconds.
+        const folder: Folder = new Folder(app,{project:"p"},new Choices(ignore),{draw:ignore,references:ignore,readable:ignore,none:ignore,gone:ignore,
+            failed(error) { throw error; },status:async () => undefined,same:async () => undefined,attempt:(_about,work) => work(() => true).then(() => true)});
+        folder.show(true);
+        await vi.advanceTimersByTimeAsync(100);
+        sent.length = 0;
+        for (let i = 0; i < 20; i++) { folder.news(false,true,askedBy([event("other")],"c")); await vi.advanceTimersByTimeAsync(1000); }
+        expect(heard()).toBe(0);
+        expect(own()).toBeGreaterThan(5);
+        for (let i = 0; i < 20; i++) { folder.news(false,true,askedBy([event("c")],"c")); await vi.advanceTimersByTimeAsync(1000); }
+        expect(heard()).toBe(20);
+        expect(own()).toBeGreaterThan(5);
+        folder.show(false);
+    } finally { vi.useRealTimers(); }
+});
+
 it("counts what another look has found instead of looking itself, unless something else happened too", async () => {
     vi.useFakeTimers();
     try {
@@ -165,7 +205,7 @@ it("counts what another look has found instead of looking itself, unless somethi
         let tell: Parameters<App["onEvents"]>[1] = () => undefined;
         const app = {onEvents:(_types: string[],run: typeof tell) => { tell = run; return () => undefined; },
             request:async (_action: string, params: Record<string,unknown>) => { sent.push(params); return state(String(sent.length)); }} as unknown as App;
-        const found = (outside: boolean) => { tell([{type:"git.changed",project:"p",data:{outside}} as never],false); };
+        const found = (outside: boolean) => { tell([{type:"git.changed",project:"p",data:{checkout:"c",outside}} as never],false); };
         watchChanges(app,count => { shown.push(count); })({project:"p",checkout:"c"},true);
         found(true);
         await vi.advanceTimersByTimeAsync(600);
