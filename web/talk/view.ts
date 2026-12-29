@@ -26,7 +26,7 @@ import { loading } from "../ui/molecules/empty";
 import { details } from "../ui/molecules/layout";
 import { answerAsk, askCard } from "./ask";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
-import { parts, beganOtherwise, cutOff, doingNow, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
+import { parts, isUnwritten, writesMs, beganOtherwise, cutOff, doingNow, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
 import { wrapped } from "./wrapped";
 import "../assistant/panel.css";
 import "./view.css";
@@ -222,11 +222,16 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 mine.listened ||= answer.listens;
                 // The answer to it was lost, but the server has it.
                 for (const s of answer.said) { const own = mine.own.get(s.id); if (own) { own.sent = true; delete own.failed; } }
-                for (const id of answer.entered) if (!answer.said.some(s => s.id === id)) mine.own.delete(id);
+                for (const id of answer.entered) if (!answer.said.some(s => s.id === id)) {
+                    const own = mine.own.get(id);
+                    if (!own || !isUnwritten(own,mine.answer)) mine.own.delete(id);
+                    else if (!own.sent || own.failed !== undefined) { own.sent = true; delete own.failed; }
+                    if (own && !answer.busy && Date.now() - own.at < writesMs) setTimeout(draw,writesMs);
+                }
                 // The conversation shows only its last part, so what arrived must not be looked for again later.
                 for (const own of mine.own.values()) if (own.opens && beganOtherwise(own,mine.answer)) delete own.opens;
                 const left = new Set(pending(mine.own.values(),mine.answer).map(o => o.id));
-                for (const own of mine.own.values()) if (own.sent && !left.has(own.id)) mine.own.delete(own.id);
+                for (const own of mine.own.values()) if (own.sent && !left.has(own.id) && !isUnwritten(own,mine.answer)) mine.own.delete(own.id);
                 rooms.save();
                 pause = 1000;
                 draw();
@@ -521,6 +526,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target(),isDead(own)),{kind:"quiet"});
             const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : isDead(own) ? ["답하기 전에 프로그램이 끝났습니다. 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
                 : own.state === "refused" ? ["세션이 이 말을 받지 않았습니다. 직접 만든 훅이 막았다면 터미널에 까닭이 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop]
+                : own.state === "unwritten" ? ["세션이 이 말을 받았지만 대화 기록에 적지 못했습니다. 답은 터미널에 있습니다. 디스크의 남은 공간을 확인하세요.",button("터미널에서 보기",acts.terminal,{kind:"quiet"})]
                 : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
                 : isHeld(own) ? ["아직 전달되지 않았습니다. 터미널에서 하는 일이 끝나거나 거기 열려 있는 목록이나 창을 닫으면 전달됩니다.",button("터미널 열기",acts.terminal,{kind:"quiet"})]
                 : own.state === "waiting" && now.busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? [opening?.held ? "아직 보내지 않았습니다. 아래에서 고르면 보냅니다." : own.opens ? "대화를 시작하는 중입니다. 처음에는 조금 걸릴 수 있습니다." : "보내는 중"] : [];
