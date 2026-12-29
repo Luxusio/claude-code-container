@@ -403,4 +403,25 @@ export const parts = {
         await t.scope({project:"b"});
         await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "environmentState" && c.params.project === "b"),{timeout:2500});
     },
+    async "opening an already-open dock panel without a scope preserves its explicit checkout scope (R2 M1)"(t) {
+        const saved = {id:"standard",revision:1,builtin:false,doc:{schemaVersion:1,id:"standard",title:"배치",root:{split:"row",sizes:[.5,.5],children:[{tabs:["session"]},{tabs:["one","two"],active:"two"}]}}};
+        await t.on("dashboardList",{answer:{items:[saved],selected:"standard"}});
+        await t.on("dashboardSave",{answer:{...saved,revision:2}});
+        await t.dock(["one","two"]);
+        await t.settle();
+        // Open panel "two" with explicit second-checkout scope.
+        await t.dockOpen("two",{project:"p",checkout:"c2"});
+        await t.settle();
+        assert.deepEqual(await t.page.evaluate(() => globalThis.t.dockScopes.two),{project:"p",checkout:"c2"});
+        // Re-opening "two" without a scope (like 더보기 > 에디터) must preserve checkout c2.
+        await t.dockOpen("two");
+        await t.settle();
+        assert.deepEqual(await t.page.evaluate(() => globalThis.t.dockScopes.two),{project:"p",checkout:"c2"});
+        // Closing "two" and opening it fresh without a scope reverts to the dock default scope (c1).
+        await t.page.locator('[data-tab="two"]').getByRole("button",{name:"two 닫기"}).click();
+        await t.settle();
+        await t.dockOpen("two");
+        await t.settle();
+        assert.deepEqual(await t.page.evaluate(() => globalThis.t.dockScopes.two),{project:"p",checkout:"c1"});
+    },
 };

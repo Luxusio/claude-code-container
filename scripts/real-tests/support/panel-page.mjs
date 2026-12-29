@@ -74,7 +74,7 @@ let state = {projects:[],sessions:[],options:{defaultTool:"claude",missing:[]}};
 let shownHome = {elsewhere:[]};
 const store = {home:() => shownHome,setHome(next) { shownHome = next; },rows:() => ({active:[],archived:[]}),projects:() => state.projects,project:id => state.projects.find(p => p.id === id),sessions:id => state.sessions.filter(s => s.project === id),
     session:(project,id) => state.sessions.find(s => s.project === project && s.id === id),scope:() => state.scope ?? {},view:() => state.view ?? {page:"home"},listed:() => state.listed ?? "read",visits:() => state.visits ?? 0,known:() => true,
-    load:async () => undefined,loadSessions:async () => undefined,loadOptions:async () => state.options,put() {},on(listener) { drawn.add(listener); return () => drawn.delete(listener); },options:() => state.options};
+    load:async () => undefined,loadSessions:async () => undefined,loadOptions:async () => state.options,add() {},put() {},on(listener) { drawn.add(listener); return () => drawn.delete(listener); },options:() => state.options};
 const terminal = {request:send,image:async () => ({path:""}),client:"c",ended() {}};
 const shared = {app,connection,terminal,newSession() {},open:(panel,scope) => opened.push(scope ? [panel,scope] : [panel]),failed:fail};
 setPage({...shared,store});
@@ -161,17 +161,19 @@ globalThis.t = {calls,said,failures,named,opened,questions:[],agrees:true,
     async leaveMenu() { (await import("./web/app/keyboard")).leaveMenu(); },
     /** The free arrangement, with panels that have nothing in them. \`unsaved\`: what would be lost with one of them. */
     async dock(ids,unsaved = {}) {
-        const {mountDock} = await import("./web/app/dock"), area = h("div",{id:"docks"}), enlarged = [], apps = {};
-        const empty = id => async () => ({mount:(_root,ownApp) => { apps[id] = ownApp; return {setVisible() {},dispose() {},enlarged(large) { enlarged.push([id,large]); },dirty:() => id in unsaved,unsaved:() => unsaved[id]}; }});
+        const {mountDock} = await import("./web/app/dock"), area = h("div",{id:"docks"}), enlarged = [], apps = {}, scopes = {};
+        const empty = id => async () => ({mount:(_root,ownApp,first) => { apps[id] = ownApp; scopes[id] = first; return {setVisible() {},setScope(s) { scopes[id] = s; },dispose() {},enlarged(large) { enlarged.push([id,large]); },dirty:() => id in unsaved,unsaved:() => unsaved[id]}; }});
         area.style.flex = "1";
         root.append(area);
         dock = mountDock(area,app,ids.map(id => ({id,title:id,place:"right",load:empty(id)})),() => undefined);
         globalThis.t.dockEnlarged = enlarged;
         globalThis.t.dockApps = apps;
+        globalThis.t.dockScopes = scopes;
         await dock.restore();
-        dock.show({},false);
+        dock.show({project:"p",checkout:"c1"},false);
     },
-    dockOpen(id) { dock.open(id); },
+    dockOpen(id,at) { dock.open(id,at); },
+    askInstall(tool) { void import("./web/sessions/install").then(m => m.askInstall(app,tool)); },
     async toolbar(items) {
         const {createToolbar} = await import("./web/app/toolbar");
         const {dismissFloats} = await import("./web/ui/molecules/float");
@@ -209,7 +211,7 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","online","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","project","sidebar","go","toast","pluginView","terminal","newSession","newLoose","middle","taskLine","relink","row","dock","dockOpen","toolbar","settings","leaveMenu","bell","beside","projects","newHome","newProject","changed","surface"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","online","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","project","sidebar","go","toast","pluginView","terminal","newSession","newLoose","newProject","relink","row","dock","dockOpen","askInstall","toolbar","settings","leaveMenu","bell","beside","projects","newHome","changed","surface","middle","taskLine"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
             /** What the failures were said to be about. */
             named:() => page.evaluate(() => globalThis.t.named),

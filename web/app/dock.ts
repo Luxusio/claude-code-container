@@ -209,8 +209,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     }
     function open(id: string, at?: Scope, inactive = false) {
         if (!known.has(id)) return;
-        if (at) own.set(id,at); else own.delete(id);
         const existing = dock.getPanel(id);
+        if (at) own.set(id,at); else if (!existing && !parts.has(id)) own.delete(id);
         if (existing) { activate(existing); return settle(); }
         const {panel,side} = narrow ? {panel:sessionPanel.id,side:"center" as const} : position(id,dock.panels.map(p => p.id)), direction = side === "center" ? "within" : side;
         const target: AddPanelPositionOptions | undefined = id === sessionPanel.id ? undefined : panel ? {referencePanel:panel,direction} : {direction:"right"};

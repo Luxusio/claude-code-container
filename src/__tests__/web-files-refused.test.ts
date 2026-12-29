@@ -56,7 +56,7 @@ it("turns a lost verification read after fileWrite into an unconfirmed save, not
     };
     let doneResult: unknown;
     const rawChange = createChange({
-        send:(async action => {
+        send:(async (action: string) => {
             if (action === "fileWrite") return {revision:"2"};
             if (action === "fileRead") throw new RequestError("offline","",undefined,{kind:"outside",action:"fileRead",about:at});
             throw new Error("unexpected " + action);
@@ -100,5 +100,106 @@ it("omits folder reveal action when opening failed due to offline, unknown-check
     openFile({...at,path:"a.xlsx",from:at});
     await settle();
     expect(buttons().some(label => /탐색기|Finder|폴더 열기/.test(label)),"file-binary").toBe(true);
+    panel.dispose();
+});
+
+it("keeps a deleted file protected even after an uneditable entry takes its path, and asks before overwriting or discarding (R2 H1)", async () => {
+    vi.stubGlobal("window",{setTimeout:() => 0,clearTimeout:() => undefined});
+    const at = {project:"p",checkout:"c"};
+    let mode: "ok" | "missing" | "link" | "different" = "ok";
+    const confirmed: {title: string; action: string}[] = [];
+    setPage({store:{scope:() => at,project:() => ({id:"p",name:"가게",checkouts:[{id:"c",path:"/w/shop",state:"ready"}]}),on:() => () => undefined},connection:{reachable:async () => true}} as never);
+    const request = async (_action: string, {path}: {path?: string}) => {
+        if (path === "b.txt") return {revision:"b1",mode:0o644,text:"other"};
+        if (mode === "missing") throw new RequestError("file-missing","",undefined,{kind:"state",action:"fileRead"});
+        if (mode === "link") throw new RequestError("file-link","",undefined,{kind:"state",action:"fileRead"});
+        if (mode === "different") return {revision:"r2",mode:0o644,text:"brand new"};
+        return {revision:"r1",mode:0o644,text:"original"};
+    };
+    const root = inPage(document.createElement("div"));
+    const app = {request,failed:vi.fn(),confirm:vi.fn(async (q: {title: string; action: string}) => { confirmed.push({title:q.title,action:q.action}); return false; })};
+    const panel = mount(root as unknown as HTMLElement,app as unknown as App,at);
+    panel.setVisible(true);
+    openFile({...at,path:"a.txt",from:at});
+    await settle();
+    expect(panel.dirty!()).toBe(false);
+
+    // Delete file on disk -> dirty becomes true.
+    mode = "missing";
+    panel.setVisible(true);
+    await settle();
+    expect(panel.dirty!()).toBe(true);
+
+    // Replace deleted path with a symlink -> file-link clears outside=null, but lost keeps dirty() true and warns!
+    mode = "link";
+    panel.setVisible(true);
+    await settle();
+    expect(panel.dirty!()).toBe(true);
+    const notices = () => root.all.filter(e => (e as unknown as {className?: string}).className?.includes("ui-notice")).map(e => e.textContent).join("\n");
+    expect(notices()).toContain("에디터에만 남아 있습니다");
+    expect(notices()).toContain("링크");
+
+    // Trying to open b.txt MUST ask before discarding the last copy.
+    openFile({...at,path:"b.txt",from:at});
+    await settle();
+    expect(confirmed).toEqual([{title:"디스크에 이 내용이 없습니다",action:"내용을 버리고 열기"}]);
+    expect(root.querySelector("strong")!.textContent).toBe("a.txt");
+
+    // If disk later becomes a different readable text, editor must NOT silently overwrite; it shows conflict instead.
+    mode = "different";
+    panel.setVisible(true);
+    await settle();
+    expect(notices()).toContain("다른 프로그램이 이 파일을 바꿨습니다");
+
+    // If disk returns to matching text, lost clears and dirty becomes false again.
+    mode = "ok";
+    panel.setVisible(true);
+    await settle();
+    expect(panel.dirty!()).toBe(false);
+    panel.dispose();
+});
+
+it("disambiguates detached unsaved notices with folder path and ordinal across repeated disconnect/reconnect (R2 L10)", async () => {
+    vi.stubGlobal("window",{setTimeout:() => 0,clearTimeout:() => undefined});
+    let checkouts = [{id:"c1",path:"/w/main",state:"ready"},{id:"c2",path:"/w/second",state:"ready"}];
+    let scope = {project:"p",checkout:"c2"};
+    const listeners = new Set<() => void>();
+    setPage({store:{scope:() => scope,project:(id: string) => id === "p" ? {id:"p",name:"가게",checkouts} : undefined,on:(fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); }},connection:{reachable:async () => true}} as never);
+    const texts = new Map<string,{text: string; onChange?: () => void}>();
+    const editorMod = await import("../../web/editor");
+    vi.spyOn(editorMod,"edit").mockImplementation(((_root: HTMLElement, path: string, text: string, changed: () => void) => {
+        const entry = {text,onChange:changed};
+        const key = scope.checkout + ":" + path;
+        texts.set(key,entry);
+        return {text:() => entry.text,replace(next: string) { entry.text = next; },focus() {},dispose() {},setReadOnly() {}};
+    }) as never);
+    const request = async () => ({revision:"1",mode:0o644,text:"base"});
+    const root = inPage(document.createElement("div"));
+    const panel = mount(root as unknown as HTMLElement,{request,failed:vi.fn(),confirm:vi.fn(async () => false)} as unknown as App,scope);
+    openFile({...scope,path:"a.txt",from:scope});
+    await vi.waitFor(() => expect(texts.has("c2:a.txt")).toBe(true));
+    texts.get("c2:a.txt")!.text = "draft 1";
+    texts.get("c2:a.txt")!.onChange!();
+    // Disconnect c2, reconnect as c3 at the same path /w/second, edit a.txt again, then disconnect c3.
+    checkouts = [{id:"c1",path:"/w/main",state:"ready"},{id:"c3",path:"/w/second",state:"ready"}];
+    scope = {project:"p",checkout:"c3"};
+    panel.setScope!(scope);
+    for (const fn of listeners) fn();
+    openFile({...scope,path:"a.txt",from:scope});
+    await vi.waitFor(() => expect(texts.has("c3:a.txt")).toBe(true));
+    texts.get("c3:a.txt")!.text = "draft 2";
+    texts.get("c3:a.txt")!.onChange!();
+    checkouts = [{id:"c1",path:"/w/main",state:"ready"}];
+    scope = {project:"p",checkout:"c1"};
+    panel.setScope!(scope);
+    for (const fn of listeners) fn();
+    await settle();
+    const notices = root.all.filter(e => (e as unknown as {className?: string}).className?.includes("ui-notice")).map(e => e.textContent);
+    expect(notices).toHaveLength(2);
+    expect(notices[0]).toContain("(1/2)");
+    expect(notices[0]).toContain("/w/second");
+    expect(notices[1]).toContain("(2/2)");
+    expect(notices[1]).toContain("/w/second");
+    expect(panel.unsaved!()).toEqual(["a.txt (/w/second)","a.txt (/w/second)"]);
     panel.dispose();
 });

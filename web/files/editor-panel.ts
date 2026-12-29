@@ -31,6 +31,10 @@ interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revi
     turn: number;
     /** What the disk has instead of the version that was read: another revision, or no file at all (null). */
     outside?: string | null;
+    /** The disk lost this text (deleted or replaced by an uneditable entry) and it has not been confirmed back on disk yet. */
+    lost?: boolean;
+    /** Last known checkout folder path, kept so detached notices stay identifiable after disconnect/reconnect. */
+    folderPath?: string;
     /** Why the text could not be saved. */
     refused?: Why;
     /** The code of that. */
@@ -131,9 +135,9 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const dirty = (d: Document) => textOf(d) !== d.saved;
     /** Only the disk can say whether the editor has the last copy. */
     const untouched = (d: Document) => !dirty(d) && d.saving === undefined;
-    /** Also while a save runs, because nobody knows yet whether the text gets to the disk, and when the disk has no such file any more:
+    /** Also while a save runs, because nobody knows yet whether the text gets to the disk, and when the disk lost this file:
      *  then the editor may have the last copy. */
-    const unsettled = (d: Document) => !untouched(d) || d.outside === null;
+    const unsettled = (d: Document) => !untouched(d) || d.outside === null || !!d.lost;
     /** Which working copy an open file belongs to, if the project has several. */
     function folder({project,checkout}: FileTarget) {
         const all = page().store.project(project)?.checkouts ?? [], own = all.find(c => c.id === checkout);
@@ -155,15 +159,17 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         return kind === "project" || d.target.project === scope.project;
     }
     async function giveUp(d: Document) {
-        const saving = d.saving !== undefined, missing = d.outside === null && !saving;
+        const saving = d.saving !== undefined, missing = d.outside === null && !saving, onlyHere = !saving && !missing && !!d.lost && !dirty(d);
         const text = saving
             ? d.target.path + " 파일을 아직 저장하고 있습니다. 저장은 계속하지만 그 뒤에 고친 내용은 버립니다. 저장하지 못하면 저장하던 내용도 되찾을 수 없습니다. 버릴까요?"
             : missing
                 ? d.target.path + " 파일이 디스크에 없습니다. 버리면 여기에 있는 내용도 되찾을 수 없습니다. 버릴까요?"
-                : d.target.path + "의 변경을 버릴까요? 되찾을 수 없습니다.";
+                : onlyHere
+                    ? d.target.path + " 파일의 이전 내용이 디스크에 없습니다. 버리면 여기에 있는 내용도 되찾을 수 없습니다. 버릴까요?"
+                    : d.target.path + "의 변경을 버릴까요? 되찾을 수 없습니다.";
         d.asked = true;
-        const sure = await app.confirm({title:missing ? "디스크에 없는 파일입니다" : "저장하지 않은 변경이 있습니다",text,
-            action:missing ? "내용 버리기" : "변경 버리기",danger:true,signal:closed.signal});
+        const sure = await app.confirm({title:missing ? "디스크에 없는 파일입니다" : onlyHere ? "디스크에 이 내용이 없습니다" : "저장하지 않은 변경이 있습니다",text,
+            action:missing || onlyHere ? "내용 버리기" : "변경 버리기",danger:true,signal:closed.signal});
         d.asked = false;
         if (!sure || d.gone) return;
         if (viewing === d) viewing = undefined;
@@ -172,17 +178,25 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         draw();
     }
     function drawLeft() {
-        const found = [...documents.values()].filter(unreachable), now = JSON.stringify(found.map(d => [place(d.target),d.target.path,detached(d)]));
+        const found = [...documents.values()].filter(unreachable);
+        const now = JSON.stringify(found.map(d => [place(d.target),d.target.path,d.folderPath,detached(d),dirty(d),d.saving === undefined,d.outside === null,!!d.lost]));
         if (now === leftOver) return;
         if (leftOver && pressingLeft()) { missedLeft = true; return; }
         leftOver = now;
         const focused = left.contains(document.activeElement);
         left.hidden = !found.length;
-        left.replaceChildren(...found.map(d => notice({kind:"state",title:"‘" + d.target.path.split("/").at(-1) + "’ 파일에 저장하지 않은 변경이 있습니다",
-            text:detached(d) === "project"
-                ? "이 파일이 속한 프로젝트가 더 이상 없습니다. 필요한 내용은 열어서 복사해 두세요."
-                : "이 파일이 있는 폴더는 더 이상 프로젝트에 없습니다. 필요한 내용은 열어서 복사해 두세요."},
-        {next:[{label:"내용 보기",run() { viewing = d; draw(); }},{label:"변경 버리기",run:() => giveUp(d)}]},{strip:true})));
+        left.replaceChildren(...found.map(d => {
+            const samePlace = found.filter(o => o.target.path === d.target.path && o.folderPath === d.folderPath);
+            const nth = samePlace.length > 1 ? ` (${samePlace.indexOf(d) + 1}/${samePlace.length})` : "";
+            const where = d.folderPath ? " (" + d.folderPath + ")" : "";
+            const onlyCopy = (d.outside === null || !!d.lost) && !dirty(d) && d.saving === undefined;
+            return notice({kind:"state",
+                title:onlyCopy ? "‘" + d.target.path + "’" + nth + " 파일의 내용이 에디터에만 남아 있습니다" : "‘" + d.target.path + "’" + nth + " 파일에 저장하지 않은 변경이 있습니다",
+                text:detached(d) === "project"
+                    ? "이 파일이 속한 프로젝트가 더 이상 없습니다" + where + ". 필요한 내용은 열어서 복사해 두세요."
+                    : "이 파일이 있던 폴더" + where + "는 더 이상 프로젝트에 없습니다. 필요한 내용은 열어서 복사해 두세요."},
+            {next:[{label:"내용 보기",run() { viewing = d; draw(); }},{label:onlyCopy ? "내용 버리기" : "변경 버리기",run:() => giveUp(d)}]},{strip:true});
+        }));
         if (focused) rest();
     }
     /** Takes the editor of a file away. */
@@ -204,13 +218,15 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     function problemsOf(d: Document): Problem[] {
         const gone = detached(d);
         if (gone) {
+            const where = d.folderPath ? " (" + d.folderPath + ")" : "";
+            const onlyCopy = (d.outside === null || !!d.lost) && !dirty(d) && d.saving === undefined;
             const steps: NoticeStep[] = [
                 ...(viewing === d ? [{label:"돌아가기",run() { viewing = undefined; draw(); }}] : []),
-                ...(unsettled(d) ? [{label:d.outside === null && d.saving === undefined ? "내용 버리기" : "변경 버리기",run:() => giveUp(d)}] : []),
+                ...(unsettled(d) ? [{label:onlyCopy ? "내용 버리기" : "변경 버리기",run:() => giveUp(d)}] : []),
             ];
             return [gone === "project"
-                ? {kind:"state",title:"프로젝트가 삭제되었습니다",text:"이 파일이 속한 프로젝트가 더 이상 없어 저장할 수 없습니다. 필요한 내용은 복사해 두세요.",steps}
-                : {kind:"state",title:"폴더 연결이 해제되었습니다",text:"이 파일이 있는 폴더는 더 이상 프로젝트에 없어 저장할 수 없습니다. 필요한 내용은 복사해 두세요.",
+                ? {kind:"state",title:"프로젝트가 삭제되었습니다",text:"이 파일이 속한 프로젝트가 더 이상 없어 저장할 수 없습니다" + where + ". 필요한 내용은 복사해 두세요.",steps}
+                : {kind:"state",title:"폴더 연결이 해제되었습니다",text:"이 파일이 있던 폴더" + where + "는 더 이상 프로젝트에 없어 저장할 수 없습니다. 필요한 내용은 복사해 두세요.",
                     next:{label:"저장소 열기",panel:"repositories",scope:{project:d.target.project}},steps}];
         }
         const found: Problem[] = [], compare = () => check(d);
@@ -218,6 +234,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             steps:[{label:"다시 만들기",run:recreate,data:{action:"recreate"}}]});
         else if (d.outside !== undefined) found.push({kind:"state",text:"다른 프로그램이 이 파일을 바꿨습니다. 저장하지 않은 편집과 다릅니다.",
             steps:[{label:"디스크 내용으로 바꾸기",run:() => reread(),data:{action:"reread"}},{label:"내 편집으로 덮어쓰기",run:keep,data:{action:"keep"}}]});
+        else if (d.lost) found.push({kind:"state",text:"디스크에서 이 파일의 이전 내용이 사라져 에디터에만 남아 있습니다. 디스크의 문제를 해결한 뒤 다시 확인하거나 필요한 내용을 복사해 두세요."});
         // Saving the same text over the same version again is harmless. With a decision to make, its buttons do that.
         if (d.refused) found.push({...d.refused,...(found.length ? {} : {again:() => store()}),check:compare});
         else if (d.unread) found.push({...d.unread,again:compare,check:compare});
@@ -239,7 +256,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     const polling = () => { const d = current(); return visible && !!d && !detached(d); };
     function draw() {
-        for (const doc of documents.values()) if (!doc.knownProject && page().store.project(doc.target.project)) doc.knownProject = true;
+        for (const doc of documents.values()) {
+            if (!doc.knownProject && page().store.project(doc.target.project)) doc.knownProject = true;
+            const live = checkoutOf(doc.target);
+            if (live) doc.folderPath = live.path;
+        }
         if (viewing && !detached(viewing)) viewing = undefined;
         const d = current(), own = d && folder(d.target), gone = d && detached(d);
         for (const other of documents.values()) other.root.hidden = other !== d;
@@ -279,13 +300,13 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         // First, because the editor reports this like any other change and that sets a message of its own.
         if (!d.gone && textOf(d) !== next.text) d.editor.replace(next.text);
         Object.assign(d,{revision:content.revision,mode:content.mode,bom:next.bom,newline:next.newline,saved:next.text,idle:idleOf(next.mixed),sent:new Set(),
-            outside:undefined,refused:undefined,reason:undefined,unread:undefined,unreadCode:undefined,message});
+            outside:undefined,lost:false,refused:undefined,reason:undefined,unread:undefined,unreadCode:undefined,message});
         d.turn++;
         if (!d.gone) draw();
     }
     /** The disk has this text of the editor. What was typed since stays. */
     function stored(d: Document, revision: string, text: string) {
-        Object.assign(d,{revision,saved:text,sent:new Set(),outside:undefined,refused:undefined,reason:undefined,unread:undefined,unreadCode:undefined,
+        Object.assign(d,{revision,saved:text,sent:new Set(),outside:undefined,lost:false,refused:undefined,reason:undefined,unread:undefined,unreadCode:undefined,
             message:textOf(d) === text ? "저장하고 디스크 내용을 확인했습니다." : "저장 후 추가 변경이 있습니다."});
         d.turn++;
         if (!d.gone) draw();
@@ -334,14 +355,15 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (late()) return;
             const saving = before?.saving !== undefined;
             if (before && unsettled(before)) {
-                const {path} = before.target;
+                const {path} = before.target, missing = !saving && before.outside === null, onlyHere = !saving && !missing && !!before.lost && !dirty(before);
                 const text = saving ? path + " 파일을 아직 저장하고 있습니다. 저장은 계속하지만 그 뒤에 고친 내용은 버립니다. "
                     + "저장하지 못하면 저장하던 내용도 되찾을 수 없습니다. 다른 파일을 열까요?"
-                    : path + (before.outside === null ? " 파일이 디스크에 없습니다. 다른 파일을 열면 여기에 있는 내용도 되찾을 수 없습니다. 이 내용을 남기려면 취소하고 ‘다시 만들기’를 누르세요."
-                        : "의 변경을 버리고 다른 파일을 열까요?");
+                    : missing ? path + " 파일이 디스크에 없습니다. 다른 파일을 열면 여기에 있는 내용도 되찾을 수 없습니다. 이 내용을 남기려면 취소하고 ‘다시 만들기’를 누르세요."
+                        : onlyHere ? path + " 파일의 이전 내용이 디스크에 없습니다. 다른 파일을 열면 여기에 있는 내용도 되찾을 수 없습니다. 필요한 내용은 취소하고 복사해 두세요."
+                            : path + "의 변경을 버리고 다른 파일을 열까요?";
                 before.asked = true;
-                const sure = await app.confirm({title:before.outside === null ? "디스크에 없는 파일입니다" : "저장하지 않은 변경이 있습니다",text,
-                    action:before.outside === null ? "내용을 버리고 열기" : "변경을 버리고 열기",danger:true,signal:closed.signal});
+                const sure = await app.confirm({title:missing ? "디스크에 없는 파일입니다" : onlyHere ? "디스크에 이 내용이 없습니다" : "저장하지 않은 변경이 있습니다",text,
+                    action:missing || onlyHere ? "내용을 버리고 열기" : "변경을 버리고 열기",danger:true,signal:closed.signal});
                 before.asked = false;
                 if (!sure) return taken();
             }
@@ -352,7 +374,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             buffer.append(element);
             const idle = idleOf(next.mixed);
             const made: Document = {target,root:element,revision:content.revision,mode:content.mode,bom:next.bom,newline:next.newline,saved:next.text,
-                sent:new Set(),turn:0,knownProject:!!page().store.project(target.project),
+                sent:new Set(),turn:0,knownProject:!!page().store.project(target.project),folderPath:checkoutOf(target)?.path,
                 message:idle,idle,
                 editor:module.edit(element,target.path,next.text,() => {
                     made.message = dirty(made) ? "저장하지 않은 변경" : made.idle;
@@ -442,13 +464,14 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (content.text === undefined) {
                 // The answer to a save was lost, and nothing was saved.
                 if (d.refused?.kind === "unsure") { d.refused = undefined; d.reason = undefined; }
+                d.lost = false;
                 differs(d,undefined);
             }
             // Saved after all, or by somebody else.
             else if (content.text === encode(d,textOf(d))) adopt(d,content,"디스크에 같은 내용이 저장되어 있습니다.");
             // The answer to the save was lost, and the user typed on.
             else if (found !== undefined) stored(d,content.revision,found);
-            else if (decided || d.saving !== undefined || dirty(d)) differs(d,content.revision);
+            else if (decided || d.saving !== undefined || dirty(d) || d.lost) differs(d,content.revision);
             else adopt(d,content,"다른 프로그램의 변경을 다시 읽었습니다.");
             return true;
         } catch (error) {
@@ -459,11 +482,13 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (code === "file-missing") {
                 // The user asked for a new file and there is still none. Nothing else on the page would show that.
                 if (decided && d.outside === null) d.refused = stillMissing;
+                d.lost = true;
                 differs(d,null);
                 return false;
             }
-            // It is there (or became non-text/linked/special). Any prior conflict/delete decision is invalid now.
-            if (uneditableCodes.has(code)) { d.outside = undefined; d.refused = undefined; d.reason = undefined; }
+            // It is there (or became non-text/linked/special). Any prior conflict/delete decision is invalid now,
+            // while the editor may still hold the last readable copy of the previous text.
+            if (uneditableCodes.has(code)) { d.lost = true; d.outside = undefined; d.refused = undefined; d.reason = undefined; }
             d.unread = reasonOf(error);
             d.unreadCode = code;
             // The same keeps the disk from being read. It is over as soon as that works again, and no longer.
@@ -490,9 +515,9 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         } catch (error) {
             if (d.gone || d.turn !== turn || d.saving !== undefined) return;
             const {code} = error as RequestError;
-            if (code === "file-missing") { differs(d,null); return; }
+            if (code === "file-missing") { d.lost = true; differs(d,null); return; }
             if (uneditableCodes.has(code)) {
-                d.outside = undefined; d.refused = undefined; d.reason = undefined;
+                d.lost = true; d.outside = undefined; d.refused = undefined; d.reason = undefined;
                 d.unread = reasonOf(error); d.unreadCode = code;
                 draw();
                 return;
@@ -571,9 +596,9 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (visible) void look();
         },
         dirty: () => [...documents.values()].some(unsettled),
-        unsaved: () => [...documents.values()].filter(unsettled).map(({target}) => {
-            const own = folder(target);
-            return target.path + (own ? " (" + own.label + ")" : "");
+        unsaved: () => [...documents.values()].filter(unsettled).map(d => {
+            const own = folder(d.target), label = own?.label ?? (detached(d) ? d.folderPath : undefined);
+            return d.target.path + (label ? " (" + label + ")" : "");
         }),
         dispose() {
             off();
