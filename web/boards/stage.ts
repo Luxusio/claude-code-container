@@ -16,6 +16,8 @@ export interface Around {
     counts?(open: number | undefined, asked: number): void;
     /** The home in which the list stands. */
     home: string | undefined;
+    /** Live projects list so adding or renaming a project does not tear down the board tile. */
+    projects?(): Catalog["projects"];
 }
 const at = (s: {project: string; session: string}) => s.project + " " + s.session;
 
@@ -50,7 +52,7 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
     const of = (n: {project?: string; session?: string}) => n.project && n.session ? issues.find(i => i.progress?.session && at(i.progress.session) === at({project:n.project!,session:n.session!})) : undefined;
     const notices = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!of(n),filter:n => { const i = of(n); return !!i && matches(i); },key:() => JSON.stringify(issues.map(i => i.progress?.session?.session)),
         names(n) {
-            const i = of(n), project = catalog.projects.find(p => p.id === n.project)?.name;
+            const i = of(n), project = (around.projects?.() ?? catalog.projects).find(p => p.id === n.project)?.name;
             return i && {title:i.title,detail:[i.key,project].filter(Boolean).join(" · ")};
         },
         count(number,sessions = [],visible = number) {

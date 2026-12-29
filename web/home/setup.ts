@@ -1,3 +1,4 @@
+import type { DashboardDocument } from "../../src/dashboard/domain/index.js";
 import type { App } from "../app/contract";
 import { failure } from "../app/failure";
 import { hasAutomation } from "../app/offered";
@@ -7,8 +8,9 @@ import { homes as shared } from "./homes";
 import { settingsOf, type Settings } from "./order";
 
 type Chosen = Pick<Settings,"main" | "projects"> & {title: string};
+export type HomeSettings = {title: string; main?: string; projects?: string[]};
 
-async function ask(app: App, now: Chosen, {title,about = "",action,submit}: {title: string; about?: string; action: string; submit(chosen: Chosen): Promise<unknown>}) {
+async function ask(app: App, now: Chosen, {title,about = "",action,submit}: {title: string; about?: string; action: string; submit(chosen: HomeSettings): Promise<unknown>}) {
     const {projects} = await app.request<{projects: Catalog["projects"]}>("dashboardCatalog"), picked = new Set(now.projects);
     const name = input({value:now.title,max:100,oninput:() => named.error()}), named = field("이름",name);
     const places = [{value:"assistant",label:"메인 에이전트와 대화"},{value:"work",label:"진행 중인 일"}];
@@ -27,7 +29,7 @@ async function ask(app: App, now: Chosen, {title,about = "",action,submit}: {tit
             if (!name.value.trim()) { named.error("이름을 입력하세요."); name.focus(); throw silent; }
             if (which.value === "some" && !picked.size) { problem.textContent = "프로젝트를 하나 이상 고르세요."; throw silent; }
         },
-        submit:() => submit({title:name.value.trim(),main:hasAutomation() ? now.main : main.value,...(which.value === "some" ? {projects:[...picked]} : {})})});
+        submit:() => submit({title:name.value.trim(),...(hasAutomation() ? {} : {main:main.value}),...(which.value === "some" ? {projects:[...picked]} : {})})});
 }
 /** The field itself says what is wrong. */
 const silent = new Error("The field says it.");
@@ -35,16 +37,20 @@ const silent = new Error("The field says it.");
 export async function newHome(app: App) {
     const homes = shared();
     await ask(app,{title:"",main:"assistant"},{title:"새 홈",action:"만들기",async submit({title,...settings}) {
-        await app.change({about:"홈 ‘" + title + "’",done:() => "만들었습니다.",run:send => homes.add(send,title,settings)});
+        await app.change({about:"홈 ‘" + title + "’",done:() => "만들었습니다.",run:send => homes.add(send,title,{main:"assistant",...settings})});
     }});
 }
+/** Applies chosen title and settings onto the current document without overwriting edits made while the form loaded. */
+export function applyHome<T extends DashboardDocument>(doc: T, {title,...settings}: HomeSettings): T {
+    const {projects:_before,...kept} = (doc.home ?? {}) as Partial<Settings>;
+    return {...doc,title,home:{...kept,...settings}};
+}
 /** For the editor, which keeps the answer until everything is saved. */
-export async function changeHome(app: App, doc: Parameters<typeof settingsOf>[0] & object): Promise<typeof doc | undefined> {
+export async function changeHome(app: App, doc: Parameters<typeof settingsOf>[0] & object): Promise<HomeSettings | undefined> {
     const {main,projects} = settingsOf(doc);
-    let next: typeof doc | undefined;
-    await ask(app,{title:doc.title ?? "",main,...(projects ? {projects} : {})},{title:"홈 설정",about:doc.id,action:"적용",async submit({title,...settings}) {
-        const {projects:_before,...kept} = (doc.home ?? {}) as Partial<Settings>;
-        next = {...doc,title,home:{...kept,...settings}};
+    let next: HomeSettings | undefined;
+    await ask(app,{title:doc.title ?? "",main,...(projects ? {projects} : {})},{title:"홈 설정",about:doc.id,action:"적용",async submit(chosen) {
+        next = chosen;
     }});
     return next;
 }

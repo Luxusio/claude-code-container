@@ -8,6 +8,7 @@ interface Made { id: string; revision: number; active?: number; problems: Proble
 /** The automation behind a list of issues, made in several steps. One that no list uses in the end is removed again. */
 export function createRuleMaker() {
     const making = createStep<{id: string}>();
+    const kept = new Set<string>();
     let unused: string | undefined;
     async function drop(send: Send) {
         const id = unused;
@@ -22,7 +23,7 @@ export function createRuleMaker() {
         /** Gives the ID of the automation, turned on. Asking again for the same goes on with the step that failed. */
         async make(send: Send, rule: ReturnType<typeof startRule>) {
             const {id} = await making(rule,requestId => send("automationCreate",{requestId,...rule}));
-            if (unused !== id) { await drop(send); unused = id; }
+            if (unused !== id) { await drop(send); if (!kept.has(id)) unused = id; }
             // It may be further than its creation, if something after that failed the last time.
             let now = await send<Made>("automationRead",{rule:id});
             const wrong = now.problems.find(p => !p.warning);
@@ -35,7 +36,11 @@ export function createRuleMaker() {
         /** Stores what uses it. After an unclear answer it may be in use, so it stays. */
         async use(id: string, save: () => Promise<unknown>) {
             try { await save(); }
-            catch (error) { if (id === unused && mayBeDone(error)) unused = undefined; throw error; }
+            catch (error) {
+                if (mayBeDone(error)) { kept.add(id); if (id === unused) unused = undefined; }
+                throw error;
+            }
+            kept.add(id);
             if (id === unused) unused = undefined;
         },
     };

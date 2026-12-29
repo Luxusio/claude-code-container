@@ -645,4 +645,213 @@ export const parts = {
         const saved = (await t.calls("dashboardSave")).at(-1).params.doc.widgets.find(w => w.id === "w");
         assert.equal(saved.automationId,"r-off");
     },
+    async "home editing keeps saved arrangement on failed list refresh, preserves in-flight edits and setup edits, and cleans up interrupted drags (R3 M1-M3, 4-M6, 3-L5)"(t) {
+        // R3 M1 + 4-M6 (including F3 builtin first save): dashboardSave answered, dashboardList fails offline -> saved arrangement stays, message says saved-not-listed, next edit sends base:1.
+        const builtinHome = home("standard",{revision:0,builtin:true,doc:{schemaVersion:1,id:"standard",title:"기본 홈",columns:12,widgets:[],home:{order:[],hidden:[]}}});
+        await begin(t,{homes:[builtinHome],applets:[]});
+        await t.edit();
+        await t.page.getByRole("button",{name:"할 일 빼기"}).click();
+        await t.on("dashboardSave",{answer:{revision:1}});
+        await t.on("dashboardSelect",{answer:{}});
+        await t.on("dashboardList",{failure:{code:"offline",kind:"outside"}});
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        await t.page.getByRole("button",{name:"완료",exact:true}).waitFor({state:"detached"});
+        await t.settle();
+        assert.equal(await t.page.locator('[data-part="todo"]').count(),0,"saved arrangement stays visible when list refresh fails");
+        assert.match((await t.failures()).at(-1),/저장했지만 목록을 새로 읽지 못했습니다/);
+        assert.doesNotMatch((await t.failures()).at(-1),/요청을 보내지 못했습니다/);
+
+        // R3 M2: editing a second tile while dashboardSave is in flight keeps the editor open and saves the second edit on top of the new revision.
+        await t.edit();
+        await t.page.getByRole("button",{name:"자동화 빼기"}).click();
+        await t.on("dashboardSave",{held:true});
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        const save2 = await t.open("dashboardSave");
+        assert.equal(save2.params.base,1,"second save uses revision from homes.kept, not stale base 0");
+        await t.page.getByRole("button",{name:"진행 중 빼기"}).click();
+        await t.on("dashboardList",{answer:{items:[{id:"standard",revision:2,builtin:false,doc:save2.params.doc}],selected:"standard"}});
+        await t.answer(save2.number,{revision:2});
+        await t.settle();
+        assert.equal(await t.page.getByRole("button",{name:"완료",exact:true}).isVisible(),true,"editor stays open when draft changed during save");
+        assert.match((await t.said()).at(-1),/저장하는 동안 바꾼 내용은 아직 저장하지 않았습니다/);
+        await t.on("dashboardSave",{answer:{revision:3}});
+        await t.on("dashboardList",{answer:{items:[{id:"standard",revision:3,builtin:false,doc:{...save2.params.doc,home:{...save2.params.doc.home,hidden:[...(save2.params.doc.home.hidden ?? []),"work"]}}}],selected:"standard"}});
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        await t.page.getByRole("button",{name:"완료",exact:true}).waitFor({state:"detached"});
+        const save3 = (await t.calls("dashboardSave")).at(-1);
+        assert.equal(save3.params.base,2);
+        assert.equal(save3.params.doc.home.hidden.includes("work"),true);
+
+        // R3 M3: removing a tile while dashboardCatalog loads for "홈 설정" is preserved when clicking "적용".
+        await t.edit();
+        await t.on("dashboardCatalog",{held:true});
+        await t.page.getByRole("button",{name:"홈 설정"}).click();
+        const catCall = await t.open("dashboardCatalog");
+        await t.page.locator('[data-hide="notices"]').click();
+        await t.answer(catCall.number,catalog([]));
+        const dialog = t.page.locator("dialog[open]");
+        await dialog.waitFor();
+        await dialog.locator("input").first().fill("이름 바꿈");
+        await dialog.getByRole("button",{name:"적용"}).click();
+        await dialog.waitFor({state:"detached"});
+        assert.equal(await t.page.locator('[data-part="notices"]').count(),0,"tile removal made while 홈 설정 loaded must survive 적용");
+
+        // R3 L5: starting a second drag (second finger) cleans up tile-moving and translate on the first tile.
+        const covers = t.page.locator(".tile-cover");
+        const firstBox = await covers.nth(0).boundingBox(), secondBox = await covers.nth(1).boundingBox();
+        const cdp = await t.page.context().newCDPSession(t.page);
+        const p1 = {id:1,x:Math.round(firstBox.x + 15),y:Math.round(firstBox.y + 15)};
+        const p2 = {id:2,x:Math.round(secondBox.x + 15),y:Math.round(secondBox.y + 15)};
+        await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[p1]});
+        await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...p1,x:p1.x + 30,y:p1.y + 20}]});
+        await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{...p1,x:p1.x + 30,y:p1.y + 20},p2]});
+        await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...p1,x:p1.x + 30,y:p1.y + 20},{...p2,x:p2.x + 25,y:p2.y + 15}]});
+        await t.settle();
+        assert.deepEqual(await t.page.evaluate(() => {
+            const tiles = [...document.querySelectorAll(".tile")];
+            return [tiles[0].classList.contains("tile-moving"),tiles[0].style.translate];
+        }),[false,""],"second pointer cleans up first tile drag state");
+        // Closing editor during an active drag cleans up tile-moving and translate on the dragged tile too.
+        await t.page.getByRole("button",{name:"취소",exact:true}).click();
+        await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => [...document.querySelectorAll(".tile")].some(el => el.classList.contains("tile-moving") || el.style.translate !== "")),false);
+
+        // R3 L4: without automations and without Element.prototype.moveBefore, dragging a part keeps its new position instead of jumping back via lostpointercapture!
+        await t.close();
+        await t.page.evaluate(() => {
+            document.documentElement.dataset.automation = "off";
+            delete Element.prototype.moveBefore;
+        });
+        await begin(t,{homes:[home("one",{doc:doc("one",{widgets:[]})})],applets:[]});
+        await t.edit();
+        await t.page.locator(".home-editing").waitFor();
+        const handles = t.page.locator(".home-editing section:not([hidden]) .home-tools");
+        const orderParts = () => t.page.evaluate(() => [...document.querySelectorAll(".home-editing section:not([hidden]) .home-tools b")].map(b => b.textContent));
+        const beforeOrder = await orderParts();
+        const dragIdx = beforeOrder.indexOf("확인 필요");
+        const belowBox = await handles.nth(dragIdx + 1).boundingBox();
+        const dragBox = await handles.nth(dragIdx).boundingBox();
+        await t.page.mouse.move(dragBox.x + 12,dragBox.y + 12);
+        await t.page.mouse.down();
+        await t.page.mouse.move(dragBox.x + 12,belowBox.y + belowBox.height + 10,{steps:6});
+        await t.page.mouse.up();
+        await t.settle();
+        const afterOrder = await orderParts();
+        assert.ok(afterOrder.indexOf("확인 필요") > dragIdx,"drag without moveBefore keeps reordered part: " + JSON.stringify([beforeOrder,afterOrder]));
+    },
+    async "plugin widget project picker uses live catalog, reports deleted widget, and issue board survives project change and reports failures after leaving dashboard (R3 M4, M5, L6, L10)"(t) {
+        const viewWidget = {id:"acme/v",title:"플러그인 타일",minimum:[3,2],settings:[],source:{view:"v"},plugin:"acme",available:true};
+        const finishedIssue = {key:"A-1",title:"끝난 이슈",status:"완료",url:"",progress:{state:"done",run:"r1"}};
+        const openIssue = {key:"A-2",title:"열린 이슈",status:"열림",url:""};
+        await issues(t,[finishedIssue,openIssue]);
+        const d = doc("one",{widgets:[{id:"w-view",type:"acme/v",rect:[0,0,6,3],settings:{}},list]});
+        await begin(t,{homes:[home("one",{doc:d})],widgets:[viewWidget,...issueCatalog.widgets]});
+        const initCat = (await t.calls("dashboardCatalog")).length;
+        await t.on("dashboardCatalog",{answer:{...issueCatalog,projects:[{id:"p1",name:"가게"},{id:"p2",name:"창고"}],widgets:[viewWidget,...issueCatalog.widgets]}});
+        await t.tell("dashboard.changed",{});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "dashboardCatalog" && !c.open).length > n,initCat);
+        await t.settle();
+        const pickBtn = t.page.getByRole("button",{name:"프로젝트 고르기"});
+        await pickBtn.waitFor();
+        await t.page.evaluate(() => { document.querySelector('[data-part="widget:w"]').dataset.marker = "kept"; });
+        const issuesBefore = (await t.calls("boardIssues")).length;
+        // Add a 3rd project via project.changed -> plugin widget picker MUST see it (R3 M4) AND issue board tile MUST NOT be torn down (R3 L10)!
+        const catBefore = (await t.calls("dashboardCatalog")).length;
+        await t.on("dashboardCatalog",{answer:{...issueCatalog,projects:[{id:"p1",name:"가게"},{id:"p2",name:"창고"},{id:"p3",name:"새것"}],widgets:[viewWidget,...issueCatalog.widgets]}});
+        await t.tell("project.changed",{});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "dashboardCatalog" && !c.open).length > n,catBefore);
+        await t.settle();
+        assert.equal(await t.page.locator('[data-part="widget:w"]').getAttribute("data-marker"),"kept","project change must not tear down ccc.issues tile (R3 L10)");
+        assert.equal((await t.calls("boardIssues")).length,issuesBefore,"issue tile did not remount");
+        // R3 L10: open modal dialog also defers tile renewal when automation rules change, then renews once the dialog closes.
+        await t.page.evaluate(() => { const d = document.createElement("dialog"); d.id = "r3l10-prompt"; document.body.append(d); d.showModal(); });
+        const autoCat = (await t.calls("dashboardCatalog")).length;
+        await t.on("dashboardCatalog",{answer:{...issueCatalog,automations:[{id:"r",title:"개발 2",enabled:false}],projects:[{id:"p1",name:"가게"},{id:"p2",name:"창고"},{id:"p3",name:"새것"}],widgets:[viewWidget,...issueCatalog.widgets]}});
+        await t.tell("automation.rules",{});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "dashboardCatalog" && !c.open).length > n,autoCat);
+        await t.settle();
+        assert.equal(await t.page.locator('[data-part="widget:w"]').getAttribute("data-marker"),"kept","open dialog defers tile renewal");
+        await t.page.evaluate(() => { const d = document.getElementById("r3l10-prompt"); d.close(); d.remove(); });
+        await t.page.waitForFunction(() => document.querySelector('[data-part="widget:w"]')?.getAttribute("data-marker") === null);
+        await t.settle();
+        await pickBtn.click();
+        const selectBtn = t.page.locator("dialog[open] .ui-select").first();
+        await selectBtn.click();
+        const menu = t.page.locator('.ui-menu[role="listbox"]:popover-open');
+        await menu.getByRole("option",{name:"새것"}).click();
+        // R3 L6: widget removed on server before user clicks "적용" -> refuses with not-found message instead of silently saving unchanged home!
+        await t.on("dashboardList",{answer:{items:[home("one",{revision:2,doc:doc("one",{widgets:[list]})})],selected:"one"}});
+        const savesBefore = (await t.calls("dashboardSave")).length;
+        await t.page.locator("dialog[open]").getByRole("button",{name:"적용"}).click();
+        await t.settle();
+        assert.equal((await t.calls("dashboardSave")).length,savesBefore,"deleted widget must not trigger a silent dashboardSave");
+        assert.match((await t.failures()).at(-1),/그 사이 삭제되었습니다/);
+
+        // R3 M5: on "대시보드" page, boardStart failing after switching to another dashboard still reports the failure!
+        const all = [home("one",{doc:doc("one",{widgets:[list]})}),home("two",{doc:doc("two",{widgets:[]})})];
+        await t.on("dashboardList",{answer:{items:all,selected:"one",standard:doc("standard")}});
+        await t.on("dashboardCatalog",{answer:{...issueCatalog,panels:[]}});
+        await t.close();
+        await t.panel("dashboard",{});
+        await t.on("boardStart",{held:true});
+        await t.page.getByRole("button",{name:"개발 시작"}).click();
+        const startCall = await t.open("boardStart");
+        // Leave this dashboard before boardStart answers.
+        const dashPicker = t.page.getByRole("combobox",{name:"대시보드 선택"});
+        await dashPicker.click();
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"홈 two"}).click();
+        await t.settle();
+        const failCountBefore = (await t.failures()).length;
+        await t.fail(startCall.number,{code:"disabled",kind:"state",text:"꺼져 있는 자동화입니다."});
+        await t.settle();
+        assert.equal((await t.failures()).length,failCountBefore + 1,"boardStart failure must be reported even after leaving dashboard");
+    },
+    async "applet restores single-line input focus after failed run, updates live result while focused, and dashboard add-widget dropdown refreshes after closing (R3 L7, L8, L9)"(t) {
+        const shortApp = {...applet,inputs:[{name:"제목",kind:"short"}]};
+        await begin(t,{applets:[shortApp]});
+        // R3 L7: failed appletRun restores focus to single-line input so typing continues in the field.
+        const input = t.page.locator(".applet-inputs input").first();
+        await input.fill("글");
+        await t.on("appletRun",{failure:{code:"refused",kind:"state",text:"실패"}});
+        await input.press("Enter");
+        await t.settle();
+        await t.page.keyboard.type("xyz");
+        assert.equal(await input.inputValue(),"글xyz","single-line input regains focus after failed appletRun");
+        await input.blur();
+
+        // R3 L8: clicking into the applet result does not stall live updates when another window runs the applet.
+        await t.on("automationRuns",{answer:{runs:[{id:"run1",createdAt:1,endedAt:2,status:"done",sessions:[]}]}});
+        await t.on("automationRun",{answer:{id:"run1",createdAt:1,endedAt:2,status:"done",sessions:[],event:{},steps:[{activity:{output:{answer:"처음 결과"}}}]}});
+        await t.tell("automation.run",{});
+        const resultBox = t.page.locator(".applet-result");
+        await resultBox.getByText("처음 결과").waitFor();
+        await resultBox.focus();
+        await t.on("automationRuns",{answer:{runs:[{id:"run2",createdAt:3,endedAt:4,status:"done",sessions:[]}]}});
+        await t.on("automationRun",{answer:{id:"run2",createdAt:3,endedAt:4,status:"done",sessions:[],event:{},steps:[{activity:{output:{answer:"바뀐 결과"}}}]}});
+        await t.tell("automation.run",{});
+        await resultBox.getByText("바뀐 결과").waitFor({timeout:1500});
+
+        // R3 L9: dashboard editor "위젯 추가" dropdown offers a widget that arrived while the dropdown was open.
+        const baseCatalog = {widgets:[{id:"ccc.usage",title:"사용량",minimum:[3,2],settings:[],source:{query:"usage"},available:true}],automations:[],projects:[],panels:[]};
+        const nextCatalog = {widgets:[...baseCatalog.widgets,{id:"acme/new",title:"새 플러그인 위젯",minimum:[3,2],settings:[],source:{view:"new"},available:true}],automations:[],projects:[],panels:[]};
+        await t.on("dashboardList",{answer:{items:[home("one",{doc:doc("one",{widgets:[]})})],selected:"one",standard:doc("standard")}});
+        await t.on("dashboardCatalog",{answer:baseCatalog});
+        await t.close();
+        await t.panel("dashboard",{});
+        await t.page.getByRole("button",{name:"편집",exact:true}).click();
+        const addBtn = t.page.getByRole("combobox",{name:"위젯 추가"});
+        await addBtn.click();
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').waitFor();
+        const plugCat = (await t.calls("dashboardCatalog")).length;
+        await t.on("dashboardCatalog",{answer:nextCatalog});
+        await t.tell("plugin.changed",{});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "dashboardCatalog" && !c.open).length > n,plugCat);
+        await t.settle();
+        await t.page.keyboard.press("Escape");
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').waitFor({state:"detached"});
+        await t.settle();
+        await addBtn.click();
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"새 플러그인 위젯"}).waitFor();
+    },
 };

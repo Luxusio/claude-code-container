@@ -2,7 +2,7 @@ import "../ui/tokens/work-tokens.css";
 import "./tiles.css";
 import "./icons";
 import { addWidget, updateWidget, type DashboardDocument, type WidgetEntry } from "../../src/dashboard/domain/index.js";
-import type { App, Panel, PanelEntry, PanelModule, Send } from "../app/contract";
+import { RequestError, type App, type Panel, type PanelEntry, type PanelModule, type Send } from "../app/contract";
 import { appletKind, appletOf, applets as readApplets, createSave, shownApplets, widgetType, type Applet } from "../applet/model";
 import type { Making } from "../applet/make";
 import { keepPut } from "../app/dom";
@@ -93,25 +93,35 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         issues:async () => root => { root.replaceChildren(invite()); return {setVisible() {},dispose() { root.replaceChildren(); }}; },
     };
     const covers = (start: string) => new Set([...covered].filter(([by]) => by.startsWith(start)).flatMap(([,s]) => [...s]));
-    async function configureWidget(entry: WidgetEntry, known: Catalog, home: string | undefined) {
+    async function configureWidget(entry: WidgetEntry, home: string | undefined) {
         const {askWidget} = await import("../dashboard/widget-form");
-        if (disposed) return;
-        const next = await askWidget(entry,known,home ?? "",{inHome:true});
+        if (disposed || !catalog) return;
+        const next = await askWidget(entry,catalog,home ?? "",{inHome:true});
         if (!next || disposed) return;
-        if (draft) { draft = updateWidget(draft,entry.id,next); draw(); return; }
-        try { await app.change({about:"위젯",done:() => "저장했습니다.",run:send => homes.save(send,doc => updateWidget(doc,entry.id,next),home)}); }
-        catch (error) { if (!disposed) app.failed(error); }
+        const missing = () => new RequestError("not-found","이 위젯은 그 사이 삭제되었습니다.",undefined,{kind:"state"});
+        if (draft) {
+            if (!draft.widgets.some(w => w.id === entry.id)) { app.failed(missing()); return; }
+            draft = updateWidget(draft,entry.id,next);
+            draw();
+            return;
+        }
+        try {
+            await app.change({about:"위젯",done:() => "저장했습니다.",run:send => homes.save(send,doc => {
+                if (!doc.widgets.some(w => w.id === entry.id)) throw missing();
+                return updateWidget(doc,entry.id,next);
+            },home)});
+        } catch (error) { if (!disposed) app.failed(error); }
     }
     const widget = (entry: WidgetEntry, known: Catalog, home: string | undefined) => async (): Promise<Mount> => {
         if (entry.type === "ccc.issues") {
             const {mountStage} = await import("../boards/stage"), id = widgetTile(entry.id);
-            return (root,app,_scope,tell) => mountStage(root,app,entry,known,{home,covers:sessions => cover(id,sessions),
+            return (root,app,_scope,tell) => mountStage(root,app,entry,known,{home,projects:() => catalog?.projects ?? [],covers:sessions => cover(id,sessions),
                 // A small tile has room for one thing, and what waits for the user is only asked here.
                 counts:(open,asked) => tell(asked ? {value:String(asked),caption:"확인할 일"} : open === undefined ? undefined : {value:String(open),caption:"시작할 이슈"})});
         }
         if (entry.type === widgetType) return appletIn(entry,home);
         const {mountWidget} = await drawing();
-        return (root,app,scope,tell) => mountWidget(root,app,entry,known,scope,false,home,tell,() => void configureWidget(entry,known,home));
+        return (root,app,scope,tell) => mountWidget(root,app,entry,known,scope,false,home,tell,() => void configureWidget(entry,home));
     };
 
     /** An app, one that is still being designed, or the place of one that is gone. */
@@ -165,7 +175,20 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             figure.replaceChildren(...(!now ? [] : now.part === undefined ? [h("b",{},now.value),h("span",{},now.caption)] : [ring(now.part,{value:now.value}),h("span",{},now.caption)]));
         };
         const load: PanelEntry["load"] = async () => { const mount = await get(); return {mount:(root,app,scope) => mount(root,app,scope,tell)}; };
-        return {id,key,home,title:kind.title,kind,element,size:kind.size,renew:lateDrawing(element,() => { if (!disposed) draw(id); }).late,...(entry ? {entry} : {}),host:createHost({id:"home-" + id,load},place,app,scope)};
+        let waitingPrompt: Element | undefined;
+        const late = lateDrawing(element,() => {
+            if (disposed) return;
+            const openPrompt = document.querySelector("dialog[open]");
+            if (openPrompt) {
+                if (waitingPrompt !== openPrompt) {
+                    waitingPrompt = openPrompt;
+                    openPrompt.addEventListener("close",() => { if (waitingPrompt === openPrompt) waitingPrompt = undefined; late.late(); },{once:true});
+                }
+                return;
+            }
+            draw(id);
+        });
+        return {id,key,home,title:kind.title,kind,element,size:kind.size,renew:late.late,...(entry ? {entry} : {}),host:createHost({id:"home-" + id,load},place,app,scope)};
     }
     function open(id: string) {
         const before = opened;
@@ -215,7 +238,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             const entry = doc?.widgets.find(w => w.id === widgetOf(id)), kind = entry ? kindOf(entry) : partKinds[id];
             const info = entry && catalog!.widgets.find(w => w.id === entry.type);
             const projectsKey = entry && entry.type !== widgetType
-                ? (entry.type === "ccc.issues" || info && "query" in info.source && info.source.query === "graph"
+                ? (info && "query" in info.source && info.source.query === "graph"
                     ? catalog!.projects
                     : typeof entry.project === "string"
                         ? catalog!.projects.some(p => p.id === entry.project)
@@ -347,7 +370,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             // The standard widgets repeat what the page shows anyway, so an own page begins without them.
             draft = chosen.builtin ? {...chosen.doc,title:"내 홈",widgets:[]} : chosen.doc;
             draw();
-            await editTiles({app,page,board,chosen,catalog,signal:abort.signal,tiles:() => wanted().map(t => tiles.get(t.id)!),doc:() => draft!,change(next) { draft = next; draw(); }});
+            await editTiles({app,page,board,chosen,catalog:() => catalog!,signal:abort.signal,tiles:() => wanted().map(t => tiles.get(t.id)!),doc:() => draft!,change(next) { draft = next; draw(); }});
         } catch (error) { if (!disposed) app.failed(error); }
         finally {
             if (editingAbort === abort) editingAbort = undefined;

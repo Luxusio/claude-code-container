@@ -35,7 +35,7 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
         if (disposed) return;
         try {
             // Pressing again after a lost answer finds the same run, because the server knows what was started for the issue.
-            const {value} = await following.during(() => app.change({about:issue.key,done:() => label + ": 시작했습니다.",
+            const {value} = await following.during(() => app.change({about:issue.key,shown:() => !disposed,done:() => label + ": 시작했습니다.",
                 run:send => send<{progress: Progress}>("boardStart",{connection,key:issue.key,automation:id,...(again === undefined ? {} : {again})})}));
             if (disposed) return;
             now.set(issue.key,value.progress);

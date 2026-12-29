@@ -64,9 +64,19 @@ function createHomes(app: App) {
         wanted = id;
         tell();
     }
+    /** Applies a home that was just saved so the page shows it immediately even if the follow-up list read fails. */
+    function kept(doc: DashboardDocument, revision: number, select = true) {
+        latest++;
+        newest = Promise.resolve();
+        const entry: Home = {id:doc.id,revision,builtin:false,doc};
+        const at = all.findIndex(h => h.id === doc.id);
+        all = at < 0 ? [entry,...all] : all.map((h,i) => i === at ? entry : h);
+        if (select) wanted = doc.id;
+        tell();
+    }
     let locked = false;
     return {
-        load,save,use,current,
+        load,save,use,kept,current,
         all:() => all,
         settings:(): Settings => settingsOf(current()?.builtin ? undefined : current()?.doc),
         /** Whether something of this project belongs to the home that is shown. */

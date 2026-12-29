@@ -1,5 +1,5 @@
 import { updateWidget, type DashboardDocument } from "../../src/dashboard/domain/index.js";
-import type { App } from "../app/contract";
+import { RequestError, type App } from "../app/contract";
 import { askWidget } from "../dashboard/widget-form";
 import { askWhose, theirsOf } from "../dashboard/conflict";
 import type { Catalog } from "../dashboard/widgets";
@@ -7,19 +7,20 @@ import { button, h, iconButton, bare, restFocus, setButton } from "../ui";
 import { glide } from "../ui/motion";
 import { homes as shared, type Home } from "./homes";
 import { movedTo, withoutTile, withTiles, type Size } from "./order";
-import { changeHome } from "./setup";
+import { applyHome, changeHome } from "./setup";
 import type { Shown } from "./tiles";
 
-interface Place { app: App; page: HTMLElement; board: HTMLElement; chosen: Home; catalog: Catalog; signal?: AbortSignal; tiles(): Shown[]; doc(): DashboardDocument; change(next: DashboardDocument): void }
+interface Place { app: App; page: HTMLElement; board: HTMLElement; chosen: Home; catalog(): Catalog; signal?: AbortSignal; tiles(): Shown[]; doc(): DashboardDocument; change(next: DashboardDocument): void }
 const names: Record<Size,string> = {small:"작게",medium:"보통",large:"크게"};
 
 /** The board itself becomes the editor: a tile can be taken, moved, made larger and put away where it stands.
  *  Resolves when the user has finished. Nothing is saved before that. */
 export async function editTiles({app,page,board,chosen,catalog,signal:outer,tiles,doc,change}: Place): Promise<void> {
-    const homes = shared(), before = JSON.stringify(doc()), covers = new Map<HTMLElement,HTMLElement>();
+    const homes = shared(), covers = new Map<HTMLElement,HTMLElement>();
+    let before = JSON.stringify(doc()), savedBase = chosen.revision, isBuiltin = chosen.builtin;
     /** Where the user began. The focus goes back there with the editor. */
     const began = document.activeElement;
-    let busy = false, closed = false, activeDrag: AbortController | undefined;
+    let busy = false, closed = false, activeDrag: (() => void) | undefined;
     const heading = h("strong",{},"홈 편집"), live = h("span",{class:"tiles-said",attrs:{"aria-live":"polite"}});
     const done = button("완료",() => finish(true),{kind:"main",data:{action:"done"}});
     const cancel = button("취소",() => finish(false),{kind:"quiet"});
@@ -46,32 +47,50 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
         if (event.button || (event.target as Element).closest("button")) return;
         event.preventDefault();
         cover.focus({preventScroll:true});
+        activeDrag?.();
         const {element} = tile, start = doc(), end = new AbortController(), {signal} = end, first = element.getBoundingClientRect();
-        activeDrag?.abort();
-        activeDrag = end;
         const x = event.clientX - first.left, y = event.clientY - first.top;
         /** The tile that was passed last. It moves away under the pointer, and is not passed again before the pointer has left it. */
-        let passed: HTMLElement | undefined;
+        let passed: HTMLElement | undefined, reordering = false;
         cover.setPointerCapture(event.pointerId);
         element.classList.add("tile-moving");
-        const stop = () => { if (activeDrag === end) activeDrag = undefined; end.abort(); element.classList.remove("tile-moving"); glide([element],() => { element.style.translate = ""; }); };
+        const stop = () => {
+            if (activeDrag === stop) activeDrag = undefined;
+            end.abort();
+            if (cover.hasPointerCapture?.(event.pointerId)) cover.releasePointerCapture(event.pointerId);
+            element.classList.remove("tile-moving");
+            glide([element],() => { element.style.translate = ""; });
+        };
+        activeDrag = stop;
+        const back = () => { stop(); set(start); };
         cover.addEventListener("pointermove",e => {
             const inside = (other: Shown) => { const r = other.element.getBoundingClientRect(); return e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom; };
             const over = tiles().findIndex(other => other.element !== element && inside(other)), hit = tiles()[over]?.element;
             element.style.translate = "";
-            if (hit && hit !== passed) moveTo(tile,over,element);
+            if (hit && hit !== passed) {
+                reordering = true;
+                try { moveTo(tile,over,element); }
+                finally { reordering = false; }
+                if (!cover.hasPointerCapture?.(event.pointerId)) {
+                    try { cover.setPointerCapture(event.pointerId); }
+                    catch { back(); return; }
+                }
+            }
             passed = hit;
             const now = element.getBoundingClientRect();
             element.style.translate = `${e.clientX - x - now.left}px ${e.clientY - y - now.top}px`;
         },{signal});
-        const back = () => { stop(); set(start); };
         cover.addEventListener("pointerup",stop,{signal});
-        for (const name of ["pointercancel","lostpointercapture"] as const) cover.addEventListener(name,back,{signal});
+        cover.addEventListener("pointercancel",back,{signal});
+        cover.addEventListener("lostpointercapture",() => {
+            if (reordering || cover.hasPointerCapture?.(event.pointerId)) return;
+            back();
+        },{signal});
         window.addEventListener("keydown",e => { if (e.key === "Escape") { e.preventDefault(); back(); } },{signal});
     }
     async function settings(tile: Shown) {
         if (busy || closed) return;
-        const next = tile.entry && await askWidget(tile.entry,catalog,chosen.id,{inHome:true});
+        const next = tile.entry && await askWidget(tile.entry,catalog(),chosen.id,{inHome:true});
         if (!next || closed) return;
         set(updateWidget(doc(),tile.entry!.id,next));
         // The tile was made anew, and its button with it.
@@ -118,7 +137,7 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
     async function setup() {
         if (busy || closed) return;
         setBusy(true);
-        try { const next = await changeHome(app,doc()); if (next && !closed) set(next); }
+        try { const next = await changeHome(app,doc()); if (next && !closed) set(applyHome(doc(),next)); }
         catch (error) { if (!closed) app.failed(error); }
         finally { if (!closed) setBusy(false); }
     }
@@ -138,7 +157,7 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
     function teardown() {
         if (closed) return;
         closed = true;
-        activeDrag?.abort();
+        activeDrag?.();
         seen.disconnect();
         const inside = page.contains(document.activeElement);
         for (const [element,cover] of covers) { cover.remove(); for (const child of element.children) (child as HTMLElement).inert = false; }
@@ -150,18 +169,32 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
     }
     outer?.addEventListener("abort",teardown,{once:true});
     /** `base`: what the arrangement goes on top of. */
-    async function finish(keep: boolean, base = chosen.revision): Promise<void> {
+    async function finish(keep: boolean, base = savedBase): Promise<void> {
         if (busy || closed) return;
         setBusy(true);
         try {
             let currentBase = base;
             while (keep && page.dataset.changed === "true") {
-                const of = {kind:"dashboard",id:doc().id};
+                const sent = doc(), sentJson = JSON.stringify(sent), of = {kind:"dashboard",id:sent.id};
+                let listError: unknown;
                 try {
-                    await app.change({about:"홈",done:() => "저장했습니다.",async run(send) {
-                        await send("dashboardSave",{...of,base:currentBase,doc:doc()});
-                        if (chosen.builtin) await send("dashboardSelect",of);
-                    }});
+                    await app.change({
+                        about:"홈",
+                        done:() => listError ? "저장했지만 목록을 새로 읽지 못했습니다. 잠시 뒤 다시 확인하세요." : "저장했습니다.",
+                        async run(send) {
+                            const res = await send<{revision?: number}>("dashboardSave",{...of,base:currentBase,doc:sent});
+                            const nextRev = typeof res?.revision === "number" ? res.revision : currentBase + 1;
+                            savedBase = currentBase = nextRev;
+                            homes.kept(sent,nextRev);
+                            if (isBuiltin) {
+                                await send("dashboardSelect",of);
+                                isBuiltin = false;
+                            }
+                            before = sentJson;
+                            try { await homes.load(undefined,send); homes.use(of.id); }
+                            catch (error) { listError = error; }
+                        },
+                    });
                 } catch (error) {
                     if (closed) return;
                     const theirs = theirsOf(error);
@@ -174,7 +207,12 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
                     break;
                 }
                 if (closed) return;
-                await homes.load().then(() => homes.use(of.id),e => { if (!closed) app.failed(e); });
+                if (listError) app.failed(new RequestError("not-readable","저장했지만 목록을 새로 읽지 못했습니다. 잠시 뒤 목록을 확인하세요.",undefined,{kind:"outside"}),{again:() => homes.load()});
+                if (JSON.stringify(doc()) !== sentJson) {
+                    draw();
+                    app.say("저장했습니다. 저장하는 동안 바꾼 내용은 아직 저장하지 않았습니다.");
+                    return;
+                }
                 break;
             }
             teardown();

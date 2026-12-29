@@ -194,4 +194,34 @@ it("turns post-save lost dashboardList into unconfirmed while keeping pre-save o
     expect(maker2.left()).toBe(false);
     await maker2.drop(rawSend as never);
     expect(deleted).toEqual([]);
+
+    // 3) R4 M5: Pressing "만들기" a second time while server is away (automationRead fails offline) must NEVER re-mark the kept automation as unused!
+    let readFails = true;
+    const offlineSend = async (action: string, params?: Record<string,unknown>) => {
+        if (action === "automationRead" && readFails) throw new RequestError("offline","offline",undefined,{kind:"outside",action:"automationRead"});
+        return rawSend(action,params);
+    };
+    await expect(maker2.make(offlineSend as never,{name:"n2"} as never)).rejects.toMatchObject({code:"offline"});
+    expect(maker2.left()).toBe(false);
+    readFails = false;
+    await maker2.drop(rawSend as never);
+    expect(deleted).toEqual([]);
+});
+
+it("homes.kept immediately applies the saved home and prevents stale in-flight dashboardList from reverting it (R3 M1)", async () => {
+    vi.resetModules();
+    const {setPage:setFreshPage} = await import("../../web/app/page.js");
+    const {homes:freshHomes} = await import("../../web/home/homes.js");
+    const oldDoc = {schemaVersion:1,id:"h1",title:"예전",columns:12,widgets:[]};
+    const newDoc = {schemaVersion:1,id:"h1",title:"바뀜",columns:12,widgets:[]};
+    let releaseOld!: (v: unknown) => void;
+    const req = vi.fn(() => new Promise(resolve => { releaseOld = resolve; }));
+    setFreshPage({app:{request:req,onEvents() {}},store:{home:() => ({id:"h1",elsewhere:[]}),setHome() {}}} as unknown as Page);
+    const homes = freshHomes();
+    const staleLoad = homes.load();
+    homes.kept(newDoc,2);
+    expect(homes.current()).toMatchObject({id:"h1",revision:2,builtin:false,doc:newDoc});
+    releaseOld({items:[{id:"h1",revision:1,builtin:false,doc:oldDoc}],selected:"h1"});
+    await staleLoad;
+    expect(homes.current()).toMatchObject({id:"h1",revision:2,builtin:false,doc:newDoc});
 });

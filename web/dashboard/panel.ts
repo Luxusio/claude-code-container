@@ -68,7 +68,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     frame.addEventListener("toggle",event => {
         if ((event as ToggleEvent).newState === "closed" && deferredMenu && !disposed) {
             deferredMenu = false;
-            queueMicrotask(() => { if (!disposed) drawBar(); });
+            setTimeout(() => { if (!disposed) drawBar(); });
         }
     },true);
 

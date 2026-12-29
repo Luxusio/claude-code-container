@@ -38,7 +38,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     const starting = createIntent();
     const start = button(label,undefined,{kind:"main",submit:true,data:{key:"start"},blocked:applet.enabled ? "" : "꺼져 있는 앱입니다."}), last = bare({class:"applet-last",data:{key:"last"},onclick() { chosen = undefined; fresh = false; void found.refresh(); draw(); }});
     const form = h("form",{class:"applet-form",onsubmit(event: SubmitEvent) { event.preventDefault(); void run(); }},...(applet.enabled ? [] : [notice({kind:"state",title:"꺼져 있는 앱입니다",text:"이 앱의 자동화가 꺼져 있어 실행할 수 없습니다."},{next:{label:"다시 켜기",run:() => turnOn(),data:{key:"on"}}})]),fields.root,h("div",{class:"applet-foot"},fields.problem,last,start));
-    const now = h("div",{class:"applet-now",tabIndex:-1}), asks = h("div",{class:"applet-asks"}), answer = h("div",{class:"applet-result talk-answer",attrs:{tabindex:"0",role:"region","aria-label":applet.name + " 결과"}}), state = h("div",{class:"applet-state",attrs:{role:"status"}});
+    const now = h("div",{class:"applet-now",tabIndex:-1}), asks = h("div",{class:"applet-asks"}), answer = h("div",{class:"applet-result talk-answer",data:{key:"result"},attrs:{tabindex:"0",role:"region","aria-label":applet.name + " 결과"}}), state = h("div",{class:"applet-state",attrs:{role:"status"}});
     const foot = h("div",{class:"applet-foot"}), list = h("div",{class:"applet-past"});
     now.append(state,asks,answer,foot);
     const options = iconButton("more",applet.name + " 메뉴",undefined,{data:{key:"menu"}}), body = h("div",{class:"applet"},form,now,list);
@@ -81,6 +81,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     }
     function again() {
         fresh = true;
+        from = undefined;
         draw();
         // In a field of one line or select a second Enter would act or open a list.
         const first = fields.root.querySelector<HTMLElement>("input,textarea,.ui-select");
@@ -95,7 +96,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
         if (disposed) return;
         const active = document.activeElement as HTMLElement | null, typing = form.contains(active), reading = now.contains(active);
         keepFocus(body,undefined,drawAll);
-        if (typing && !form.checkVisibility()) from = active && active.matches("textarea") ? active : undefined;
+        if (typing && !form.checkVisibility()) from = active ?? undefined;
         if (typing && !form.checkVisibility() || reading && now.checkVisibility() && document.activeElement === document.body) restFocus(now);
         else if (reading && !now.checkVisibility()) { restFocus(from?.isConnected && from.checkVisibility() ? from : form); from = undefined; }
     }

@@ -1,5 +1,5 @@
 import { addWidget, updateWidget, type DashboardDocument } from "../../src/dashboard/domain/index.js";
-import type { App } from "../app/contract";
+import { RequestError, type App } from "../app/contract";
 import { keepFocus, keepPut } from "../app/dom";
 import { createGrid } from "../dashboard/live";
 import { askWidget, firstSize } from "../dashboard/widget-form";
@@ -11,7 +11,7 @@ import "./edit.css";
 import { homes as shared } from "./homes";
 import { movedTo, ordered, settingsOf, type Settings } from "./order";
 import type { HomePart } from "./panel";
-import { changeHome } from "./setup";
+import { applyHome, changeHome } from "./setup";
 import "./icons";
 
 /** `page`: the column in which all parts stand below each other while they are arranged. */
@@ -27,8 +27,9 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
     let doc: DashboardDocument = chosen.builtin ? {...chosen.doc,title:"내 홈",widgets:[]} : chosen.doc;
     /** Where the user began. The focus goes back there with the editor. */
     const began = document.activeElement;
-    let busy = false, closed = false, activeDrag: AbortController | undefined;
-    const before = JSON.stringify(doc), ids = parts.map(p => p.id);
+    let busy = false, closed = false, activeDrag: (() => void) | undefined;
+    let before = JSON.stringify(doc), savedBase = chosen.revision, isBuiltin = chosen.builtin;
+    const ids = parts.map(p => p.id);
     const now = () => { const wanted = settingsOf(doc); return {...wanted,order:ordered(ids,wanted)}; };
 
     const grid = createGrid(app,{mode:"edit",change:next => change(next),settings:id => void settings(id)});
@@ -51,7 +52,7 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
     async function setup() {
         if (busy || closed) return;
         setBusy(true);
-        try { const next = await changeHome(app,doc); if (next && !closed) change(next); }
+        try { const next = await changeHome(app,doc); if (next && !closed) change(applyHome(doc,next)); }
         catch (error) { if (!closed) app.failed(error); }
         finally { if (!closed) setBusy(false); }
     }
@@ -105,18 +106,20 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
     function follow(event: PointerEvent, {id,element}: HomePart) {
         if (event.button || (event.target as Element).closest("button:not(.home-grip)") || fixed(id)) return;
         event.preventDefault();
+        activeDrag?.();
         const handle = event.currentTarget as HTMLElement, start = doc, end = new AbortController(), {signal} = end;
-        activeDrag?.abort();
-        activeDrag = end;
-        let from = event.clientY - element.getBoundingClientRect().top;
+        let from = event.clientY - element.getBoundingClientRect().top, reordering = false;
         handle.setPointerCapture(event.pointerId);
         element.classList.add("home-moving");
         const stop = () => {
-            if (activeDrag === end) activeDrag = undefined;
+            if (activeDrag === stop) activeDrag = undefined;
             end.abort();
+            if (handle.hasPointerCapture?.(event.pointerId)) handle.releasePointerCapture(event.pointerId);
             element.classList.remove("home-moving");
             glide([element],() => { element.style.translate = ""; });
         };
+        activeDrag = stop;
+        const back = () => { stop(); change(start); };
         handle.addEventListener("pointermove",e => {
             element.style.translate = "";
             let top = element.getBoundingClientRect().top;
@@ -125,15 +128,24 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
             const to = above && e.clientY < above.top + above.height / 2 ? -1 : below && e.clientY > below.top + below.height / 2 ? 1 : 0;
             if (to) {
                 const {order} = now();
-                glide(parts.map(p => p.element),() => set({order:movedTo(order,id,order.indexOf(list[at + to]))}),element);
+                reordering = true;
+                try { glide(parts.map(p => p.element),() => set({order:movedTo(order,id,order.indexOf(list[at + to]))}),element); }
+                finally { reordering = false; }
+                if (!handle.hasPointerCapture?.(event.pointerId)) {
+                    try { handle.setPointerCapture(event.pointerId); }
+                    catch { back(); return; }
+                }
                 top = element.getBoundingClientRect().top;
             }
             from = Math.min(from,element.offsetHeight);
             element.style.translate = `0 ${e.clientY - from - top}px`;
         },{signal});
         handle.addEventListener("pointerup",stop,{signal});
-        const back = () => { stop(); change(start); };
-        for (const name of ["pointercancel","lostpointercapture"] as const) handle.addEventListener(name,back,{signal});
+        handle.addEventListener("pointercancel",back,{signal});
+        handle.addEventListener("lostpointercapture",() => {
+            if (reordering || handle.hasPointerCapture?.(event.pointerId)) return;
+            back();
+        },{signal});
         window.addEventListener("keydown",e => { if (e.key === "Escape") { e.preventDefault(); back(); } },{signal});
     }
     const tools = new Map(parts.map(part => {
@@ -149,10 +161,12 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
     }));
     function draw() {
         const wanted = now(), list = seen(), middle = center(), first = [middle,"assistant"].filter((id,i,all) => id !== "board" && all.indexOf(id) === i);
+        let next: ChildNode | null = bar.nextSibling;
         for (const id of [...first,...wanted.order.filter(id => !first.includes(id))]) {
             const {element} = parts.find(p => p.id === id)!;
             element.hidden = id !== middle && wanted.hidden.includes(id) || id === "board" && !doc.widgets.length;
-            keepPut(page,element,foot);
+            if (element !== next) keepPut(page,element,next ?? foot);
+            next = element.nextSibling;
         }
         const placed = "가운데 화면은 홈 설정에서 바꿉니다.";
         for (const [id,{up,down,hide}] of tools) {
@@ -171,7 +185,7 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
     function teardown() {
         if (closed) return;
         closed = true;
-        activeDrag?.abort();
+        activeDrag?.();
         const inside = page.contains(document.activeElement);
         for (const {id,element} of parts) {
             for (const child of element.children) (child as HTMLElement).inert = false;
@@ -188,18 +202,32 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
     }
     outer?.addEventListener("abort",teardown,{once:true});
     /** `base`: what the arrangement goes on top of. */
-    async function finish(keep: boolean, base = chosen.revision): Promise<void> {
+    async function finish(keep: boolean, base = savedBase): Promise<void> {
         if (busy || closed) return;
         setBusy(true);
         try {
             let currentBase = base;
             while (keep && page.dataset.changed === "true") {
-                const of = {kind:"dashboard",id:doc.id};
+                const sent = doc, sentJson = JSON.stringify(sent), of = {kind:"dashboard",id:sent.id};
+                let listError: unknown;
                 try {
-                    await app.change({about:"홈",done:() => "저장했습니다.",async run(send) {
-                        await send("dashboardSave",{...of,base:currentBase,doc});
-                        if (chosen.builtin) await send("dashboardSelect",of);
-                    }});
+                    await app.change({
+                        about:"홈",
+                        done:() => listError ? "저장했지만 목록을 새로 읽지 못했습니다. 잠시 뒤 다시 확인하세요." : "저장했습니다.",
+                        async run(send) {
+                            const res = await send<{revision?: number}>("dashboardSave",{...of,base:currentBase,doc:sent});
+                            const nextRev = typeof res?.revision === "number" ? res.revision : currentBase + 1;
+                            savedBase = currentBase = nextRev;
+                            homes.kept(sent,nextRev);
+                            if (isBuiltin) {
+                                await send("dashboardSelect",of);
+                                isBuiltin = false;
+                            }
+                            before = sentJson;
+                            try { await homes.load(undefined,send); homes.use(sent.id); }
+                            catch (error) { listError = error; }
+                        },
+                    });
                 } catch (error) {
                     if (closed) return;
                     const theirs = theirsOf(error);
@@ -213,9 +241,13 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
                     break;
                 }
                 if (closed) return;
-                // The parts are read again before the editor goes, so the page never shows the state before.
-                await homes.load().then(() => homes.use(doc.id),e => { if (!closed) app.failed(e); });
-                await saved()?.catch(e => { if (!closed) app.failed(e); });
+                if (listError) app.failed(new RequestError("not-readable","저장했지만 목록을 새로 읽지 못했습니다. 잠시 뒤 목록을 확인하세요.",undefined,{kind:"outside"}),{again:() => homes.load()});
+                else await saved()?.catch(e => { if (!closed) app.failed(e); });
+                if (JSON.stringify(doc) !== sentJson) {
+                    draw();
+                    app.say("저장했습니다. 저장하는 동안 바꾼 내용은 아직 저장하지 않았습니다.");
+                    return;
+                }
                 break;
             }
             teardown();
