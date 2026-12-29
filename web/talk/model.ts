@@ -8,7 +8,7 @@ import { finder, isUnanswered, saidIn, whyNow, type TalkEntry, type Why } from "
 
 export type { Said, TalkEntry };
 /** `entries` is missing if the page has them already. */
-export interface Answer { state: string; entries?: TalkEntry[]; more?: boolean; missed?: number; asks?: (Ask & {/** CCC itself asks. */ own?: true})[]; shown?: ShownNow[]; listens: boolean; busy: boolean; said: Said[]; entered: string[] }
+export interface Answer { state: string; entries?: TalkEntry[]; more?: boolean; missed?: number; /** The conversation was found and read. Until then nobody knows what is missing in it. */ readable?: boolean; asks?: (Ask & {/** CCC itself asks. */ own?: true})[]; shown?: ShownNow[]; listens: boolean; busy: boolean; said: Said[]; entered: string[] }
 type Step = TalkEntry & {kind: "step"};
 /** What the user sees as one thing. Steps in a row are one line, because what counts is the answer behind them. */
 export type Part = Exclude<TalkEntry,Step> | {kind: "note"; what: "woken"; id: string; at: number} | {kind: "steps"; id: string; at: number; steps: Step[]};
@@ -72,7 +72,8 @@ const reachesTo = ({entries = [],more}: Pick<Answer,"entries" | "more">, at: num
 export const beganOtherwise = (own: Own, {entries = [],more}: Pick<Answer,"entries" | "more">) =>
     reachesTo({entries,more},own.at) && entries.some(e => saidIn(e) !== undefined && e.at >= own.at) && !finder(entries)(own.text,own.at);
 /** The CLI has taken it, and since then nothing at all came into the conversation: right after it, or for good if the CLI could not write, for example on a full disk. */
-export function isUnwritten({id,at,after}: Pick<Own,"id" | "at" | "after">, {entered,entries = []}: Pick<Answer,"entered" | "entries">) {
+export function isUnwritten({id,at,after}: Pick<Own,"id" | "at" | "after">, {entered,entries = [],readable}: Pick<Answer,"entered" | "entries" | "readable">) {
+    if (!readable) return false;
     // Its place tells too, because the clock of a phone or another computer that shows the page can be ahead.
     const known = after === undefined ? -1 : entries.findIndex(e => e.id === after);
     return entered.includes(id) && !entries.some((e,place) => e.at >= at || place > known);
@@ -86,7 +87,7 @@ export function missesAnswerIn(entries: readonly TalkEntry[], isDone: boolean) {
     return isDone && last !== undefined && saidIn(last) !== undefined ? Math.max(0,last.at + writesMs - Date.now()) : Infinity;
 }
 /** What still has to stand below the conversation: until its CLI has entered it, or longer if nobody can tell. */
-export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" | "entries" | "more"> & {busy?: boolean}): (Own & {state: Reach | "sending" | "failed" | "unwritten"})[] {
+export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" | "entries" | "more" | "readable"> & {busy?: boolean}): (Own & {state: Reach | "sending" | "failed" | "unwritten"})[] {
     // The conversation can have it before its CLI says so.
     const has = finder(now.entries ?? []);
     const begins = (at: number) => { const since = (now.entries ?? []).filter(e => e.at >= at); return since.length > 0 && (!reachesTo(now,at) || !since.some(e => saidIn(e) !== undefined)); };

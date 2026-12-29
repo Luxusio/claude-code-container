@@ -221,14 +221,14 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 for (const s of answer.said) { const own = mine.own.get(s.id); if (own) { own.sent = true; delete own.failed; } }
                 for (const id of answer.entered) if (!answer.said.some(s => s.id === id)) {
                     const own = mine.own.get(id);
-                    if (!own || !isUnwritten(own,mine.answer)) mine.own.delete(id);
+                    if (!own || answer.readable && !isUnwritten(own,mine.answer)) mine.own.delete(id);
                     else if (!own.sent || own.failed !== undefined) { own.sent = true; delete own.failed; }
                     if (own && !answer.busy && Date.now() - own.at < writesMs) setTimeout(draw,writesMs);
                 }
                 // The conversation shows only its last part, so what arrived must not be looked for again later.
                 for (const own of mine.own.values()) if (own.opens && beganOtherwise(own,mine.answer)) delete own.opens;
                 const left = new Set(pending(mine.own.values(),mine.answer).map(o => o.id));
-                for (const own of mine.own.values()) if (own.sent && !left.has(own.id) && !isUnwritten(own,mine.answer)) mine.own.delete(own.id);
+                for (const own of mine.own.values()) if (own.sent && !left.has(own.id) && answer.readable && !isUnwritten(own,mine.answer)) mine.own.delete(own.id);
                 rooms.save();
                 pause = 1000;
                 draw();
