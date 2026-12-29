@@ -252,7 +252,9 @@ instead of ten after an error of its service, unless the user has set `CLAUDE_CO
 A question can have 30,000 characters. Of an answer with more than 32,768 the middle is left out.
 
 `scripts/daily/B16-ask-several.mjs` does this with the real Claude Code and Codex, stand-in models and a stand-in `agy`, `B16-container-ask.mjs` from inside of a container.
-Not tried: real models, a real `agy`. Whether Google's terms allow another program to call a signed-in `agy -p` has no
+The first passes on Linux, on Windows and on an Intel Mac (there before the last repairs). On Windows the asked Codex reads in its
+own `unelevated` sandbox, which refuses writing.
+Not tried: containers on Windows or a Mac, real models, a real `agy`. Whether Google's terms allow another program to call a signed-in `agy -p` has no
 official answer ([question](https://discuss.ai.google.dev/t/is-a-local-single-user-orchestrator-allowed-to-invoke-the-official-agy-p-cli/179013)).
 
 ## Limits
