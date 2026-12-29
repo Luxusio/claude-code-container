@@ -111,4 +111,17 @@ export const parts = {
         await t.page.getByRole("button",{name:"작업 사본 만들기"}).click();
         assert.deepEqual(await t.page.locator(".repos-body").evaluate(e => [...e.querySelectorAll("*")].filter(c => c.getBoundingClientRect().right > innerWidth).map(c => c.tagName + "." + c.className)),[]);
     },
+    async "a folder that Git cannot read, or whose repository was moved, tells the way out"(t) {
+        const folder = (checkout,more) => ({checkout,path:"/w/" + checkout,state:"ready",sessions:0,repository:"r",...more});
+        await t.on("repositoryList",{answer:{folders:[folder("a",{unreadable:true}),folder("b",{links:"source-missing"}),folder("c",{links:"path-mismatch"})],
+            repositories:[{id:"r",kind:"linked",name:"shop"}],others:[]}});
+        await t.on("repositoryProviders",{answer:{providers:[]}});
+        await t.panel("repositories",{project:"p"});
+        await t.settle();
+        const row = n => t.page.locator(".repos-folder").nth(n), git = n => row(n).getByRole("button",{name:"Git 열기"});
+        assert.equal(await git(0).count(),1);
+        await row(1).getByText(/원본 저장소 폴더에서 git worktree repair/).waitFor();
+        await row(2).getByText(/이 폴더에서 git worktree repair/).waitFor();
+        assert.equal(await git(1).count() + await git(2).count(),0);
+    },
 };

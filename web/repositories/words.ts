@@ -1,6 +1,10 @@
 import { register } from "../app/errors";
 
 export const some = (names: string[]) => names.slice(0,5).join(", ") + (names.length > 5 ? " 등" : "");
+/** What helps when a folder and the repository it belongs to do not find each other. */
+export const linkRepairs = {
+    "source-missing":"이 작업 폴더의 원본 저장소가 옮겨졌거나 없어졌습니다. 옮겼다면 원본 저장소 폴더에서 git worktree repair를 실행하세요.",
+    "path-mismatch":"작업 폴더가 옮겨져 Git이 아는 위치와 다릅니다. 이 폴더에서 git worktree repair를 실행하세요."};
 /** What a failed request left behind or stumbled over. */
 function traces({files,lock,left}: {files?: string[]; lock?: string; left?: string[]}) {
     return (files?.length ? "\n파일: " + some(files) : "") + (lock ? "\n실행 중인 Git이 없으면 이 파일을 지우고 이어서 준비하세요: " + lock : "")

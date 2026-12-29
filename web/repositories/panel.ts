@@ -7,7 +7,7 @@ import { createReading } from "../app/reading";
 import { badge, button, confirm, effects, empty, field, h, iconButton, input, notice, row, section, select, setButton, setOptions,
     type ButtonOptions, type Child, type Field, type NoticeActions, type NoticeContent, type NoticeStep, type Tone } from "../ui";
 import { folderPlace, folderProblem, type FolderFacts } from "./parts/folder";
-import { some } from "./words";
+import { linkRepairs, some } from "./words";
 
 interface Folder extends FolderFacts {
     checkout: string; repository?: string; inside?: string; sessions: number; copy?: string; base?: {ref: string; sha: string}; target?: string;
@@ -469,8 +469,10 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         return h("div",{class:"repos-folder"},folderPlace(folder,{title,marks:[...ready ? gitMarks(folder) : [],sessions > 0 && quiet("세션 " + sessions)]}),
             copy && h("p",{class:"ui-quiet"},"CCC 작업 사본" + (from ? " · 기준 " + short(from.ref) + " " + from.sha.slice(0,8) : "")),
             inside && h("p",{class:"ui-quiet"},"저장소 " + inside + "의 하위 폴더입니다. Git과 작업 사본은 저장소 폴더를 연결하면 쓸 수 있습니다."),
+            folder.links && h("p",{class:"ui-quiet"},linkRepairs[folder.links]),
             !!emptySubmodules && h("p",{class:"ui-quiet"},"서브모듈 " + emptySubmodules + "개가 비어 있습니다. 필요하면 이 폴더에서 git submodule update --init을 실행하세요."),
-            h("div",{class:"ui-actions"},ready && folder.repository && make("Git 열기",() => openGit(scope.project,checkout)),
+            // What Git says about a folder that it cannot read stands there.
+            h("div",{class:"ui-actions"},(ready || folder.state === "ready" && folder.unreadable) && folder.repository && make("Git 열기",() => openGit(scope.project,checkout)),
                 ready && folder.target && make("로컬에서 합치기",() => merge(folder)),
                 folder.state !== "ready" && make("새 위치 연결",() => openMove(folder)),
                 inside && !connected.has(inside) && make("저장소 폴더 연결",() => connectFolder(inside)),
