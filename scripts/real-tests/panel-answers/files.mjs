@@ -118,6 +118,12 @@ export const parts = {
         await row(t,"b.txt").focus();
         await without("a.txt","c.txt");
         assert.equal(await focused(t),"file-list");
+        await without("a.txt","c.txt");
+        await row(t,"c.txt").focus();
+        await t.on("fileList",{failure:{code:"file-unreadable",text:"CCC may not read this file or folder."}});
+        await t.page.getByRole("button",{name:"파일 목록 새로고침"}).evaluate(b => { b.click(); });
+        await t.settle();
+        assert.equal(await focused(t),"file-list");
     },
     async "a copy that is no longer in the project leaves the list for another one, and unsaved text says what became of it"(t) {
         const copies = [{id:"c",path:"/home/me/shop"},{id:"d",path:"/home/me/shop--two"}];
@@ -132,9 +138,11 @@ export const parts = {
         const gone = {failure:{code:"unknown-checkout",text:"Select a folder connected to this project.",kind:"input"}};
         await t.on("fileRead",gone);
         await t.on("fileList",{answer:list(["left.txt"])});
+        await t.page.locator(".files .ui-select").focus();
         await t.state({projects:[{id:"p",name:"가게",checkouts:copies.slice(0,1)}]});
         await t.projects();
         await row(t,"left.txt").waitFor();
+        assert.equal(await t.page.evaluate(() => document.activeElement.textContent),"shop","the choice of folders is gone");
         assert.equal((await t.page.evaluate(() => globalThis.t.calls.filter(c => c.action === "fileList").at(-1).params.checkout)),"c");
         assert.equal(await t.page.locator(".files .file-bar strong").innerText(),"shop");
         await looks(t);
