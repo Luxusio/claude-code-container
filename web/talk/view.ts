@@ -461,8 +461,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(toLast);
     sizes?.observe(log);
     const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
-    /** Whether the user has moved up since the page was here last. */
-    const hasLeft = () => log.scrollTop < top && log.scrollHeight - log.scrollTop - log.clientHeight > 1;
+    /** Whether the user has moved up since the page was here last. The first step can be a single pixel. At the end less than one is missing. */
+    const hasLeft = () => log.scrollTop < top && log.scrollHeight - log.scrollTop - log.clientHeight >= 1;
     /** The place where the user was reading, until the conversation is drawn that they came back to. */
     let back: number | undefined;
     /** What did not change stays in place, with the focus and with what is folded out. */
