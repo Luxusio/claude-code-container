@@ -23,7 +23,6 @@ interface DelegationPorts {
     projects: Projects;
     events: Events;
     entry: string;
-    client: string;
     /** Read when work starts, because they are created later. */
     sessions(): Pick<Sessions, "list" | "start" | "reserve">;
     accounts(): AccountService | undefined;
@@ -63,7 +62,7 @@ type Launch = Parameters<typeof coordinator>[0];
 const answerRule = "\n\n(Another AI asks you this for the user, and may ask others the same. Your last message is your answer: complete, from your own judgment, in the language of the question. You may read the project, but change nothing and start no other work.)";
 /** Starts and follows the work that sessions, the user and other parts of CCC delegate. */
 export function delegation(ports: DelegationPorts) {
-    const {projects,events,client,report,names,commits} = ports;
+    const {projects,events,report,names,commits} = ports;
     /** Work of `start` below whose process does not exist yet. */
     const beginnings = new Map<string,Beginning>();
     /** By project. */
@@ -149,7 +148,7 @@ export function delegation(ports: DelegationPorts) {
             profile,
             ...(parent ? {parent} : {}),
             origin,
-            client,
+            // Without a client: CCC types nothing into it, so the first window that shows it may.
             cols:100,
             rows:30,
             requestId,
