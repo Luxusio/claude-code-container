@@ -248,3 +248,25 @@ it("reads again when the server is back", async () => {
     heard([],true);
     await vi.waitFor(() => { expect(keys(projects())).toEqual(["f:/w/b"]); });
 });
+
+it("opens a conversation that was pressed while another one was still being opened, after that one", async () => {
+    const a = talk("a","하나"), b = talk("b","둘");
+    answer = {folders:[{...folder("/scratch",a,b),loose:true}],unplaced:0,incomplete:false};
+    const {list,press} = await shown(), change = app.change;
+    let goOn!: () => void, begun = 0;
+    const slow = new Promise<void>(done => { goOn = done; });
+    app.change = (async (what: never) => { if (!begun++) await slow; return change(what); }) as App["change"];
+    press(list.loose(""),"t:a"); press(list.loose(""),"t:a"); press(list.loose(""),"t:b");
+    await vi.waitFor(() => expect(begun).toBe(1));
+    goOn();
+    const opened = () => sent.filter(([action]) => action === "sessionStart").map(([,params]) => params.conversation);
+    await vi.waitFor(() => expect(opened()).toEqual(["a","b"]));
+});
+
+it("says which conversation could not be archived or opened", async () => {
+    const told: string[] = [], own = {...app,change:async () => { throw new Error("no"); },failed:(_e: unknown, {about}: {about?: string}) => told.push(about ?? "")} as unknown as App;
+    const {archiveTalk} = await import("../../web/sessions/talk-archive.js"), {continueTalk} = await import("../../web/sessions/past.js"), one = {...talk("a","하나"),checkout:"c"} as never;
+    await archiveTalk(own,one);
+    await continueTalk(own,connected("p") as never,one);
+    expect(told).toEqual(["‘하나’ 대화 보관:","‘하나’ 대화 이어가기:"]);
+});

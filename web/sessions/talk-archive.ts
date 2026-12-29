@@ -25,9 +25,9 @@ export const archiveWords = (archived: boolean, inTool: boolean, tool: string) =
 /** Archives it, or brings it back. False if that failed, which the user has been told.
  *  It leaves the list that the user looks at, so they hear where it went. `open`: opens it after it came back. */
 export async function archiveTalk(app: App, talk: FoundTalk, scope: Scope = {}, open?: () => unknown) {
-    const {runtime,environment,profile,id,title} = talk, archived = !talk.archived;
+    const {runtime,environment,profile,id,title} = talk, archived = !talk.archived, about = "‘" + (title ?? toolName(runtime)) + "’ 대화 " + (archived ? "보관" : "보관 해제");
     try {
-        const {value,told} = await app.change<{inTool: boolean}>({about:"‘" + (title ?? toolName(runtime)) + "’ 대화 " + (archived ? "보관" : "보관 해제"),of:scope,
+        const {value,told} = await app.change<{inTool: boolean}>({about,of:scope,
             done:({inTool}) => archiveWords(archived,inTool,toolName(runtime)),
             run:send => send<{inTool: boolean}>("conversationArchive",{runtime,environment,profile,conversation:id,archived})});
         archiveChanged();
@@ -35,5 +35,9 @@ export async function archiveTalk(app: App, talk: FoundTalk, scope: Scope = {}, 
         else archiveTold(app,"‘" + talkName(talk) + "’ 대화" + (archived ? "를 " : "의 ") + archiveWords(archived,value.inTool,toolName(runtime)),
             archived ? {undo:() => archiveTalk(app,{...talk,archived:true},scope,open)} : {open});
         return true;
-    } catch (error) { app.failed(error,{scope}); return false; }
+    } catch (error) {
+        // Several can be on their way at once.
+        app.failed(error,{scope,about:about + ":"});
+        return false;
+    }
 }

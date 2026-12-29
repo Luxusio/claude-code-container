@@ -103,16 +103,23 @@ export function createTalks(app: App, changed: () => void) {
     // After the server was away, what was read before or failed then says nothing.
     app.onEvents([],(_events,gap) => { if (gap) void read(); });
     const busy = new Set<string>();
-    /** Each thing once at a time, and then the list as it is now. Something is opened only after what was pressed before. */
-    async function doing(work: () => Promise<unknown>, what = "open") {
+    /** Each thing once at a time, and then the list as it is now. */
+    async function doing(work: () => Promise<unknown>, what: string) {
         if (busy.has(what)) return;
         busy.add(what);
         try { await work(); } catch (error) { app.failed(error); }
         finally { busy.delete(what); void read(); }
     }
+    let before: Promise<unknown> = Promise.resolve();
+    /** Something is opened only after what was pressed before, so the last press decides what the user sees in the end. */
+    const opening = (what: string, work: () => Promise<unknown>) => doing(() => {
+        const mine = before.then(work);
+        before = mine.catch(() => undefined);
+        return mine;
+    },what);
     const archive = (talk: FoundTalk) => doing(async () => (await load(() => import("./talk-archive"))).archiveTalk(app,talk),talk.id);
     const opened = new Set<string>();
-    const go = (folder: TalkFolder, talk: FoundTalk) => doing(() => { opened.add("t:" + talk.id); return openTalk(app,folder,talk); });
+    const go = (folder: TalkFolder, talk: FoundTalk) => opening("t:" + talk.id,() => { opened.add("t:" + talk.id); return openTalk(app,folder,talk); });
     function talkRow({folder,talk}: Placed, alone = false) {
         const name = talkName(talk), words = [name,placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.unopenable && "이어갈 수 없음",talk.environment === "docker" && "Docker",talk.open && "다른 곳에서 실행 중"].filter(Boolean).join(" · ");
         const line = bare({class:"session talk",tip:words + "\n" + folder.path,ariaLabel:words,data:{key:"t:" + talk.id},onclick:() => void go(folder,talk)},
@@ -163,7 +170,7 @@ export function createTalks(app: App, changed: () => void) {
                 const name = folderName(path), named = !!query && holds(path,query), below = [...held.get(path) ?? [],...rows(path,parts,query,{named})];
                 if (!below.length) return [];
                 const twice = names.filter(n => n === name).length > 1 && folderName(path.slice(0,-name.length)), open = () => connected(app,{path});
-                const show = () => void doing(async () => app.select({project:(await open()).id})), create = () => doing(async () => newSession((await open()).id));
+                const show = () => void opening("f:" + path,async () => app.select({project:(await open()).id})), create = () => opening("n:" + path,async () => newSession((await open()).id));
                 return [{path,rows:[contextMenu(h("div",{class:"project"},bare({tip:path,data:{key:"f:" + path},onclick:show},
                     icon("folder"),h("span",{class:"clip"},name),twice && h("small",{class:"clip"},twice)),
                     iconButton("plus",name + "에 새 스레드",create,{data:{key:"n:" + path}})),

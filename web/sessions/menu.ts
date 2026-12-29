@@ -1,4 +1,4 @@
-import type { App } from "../app/contract";
+import type { App, Scope } from "../app/contract";
 import { folderLabel, showFolder } from "../app/folder";
 import { page } from "../app/page";
 import type { Project, Session } from "../app/store";
@@ -16,9 +16,9 @@ const archiving = "완료한 세션으로 표시하고 설정의 보관한 대�
     + "가득 차면 끝난 지 가장 오래된 것부터 제거하고, 보관한 세션은 이 수에 넣지 않고 직접 제거할 때까지 둡니다. 보관해도 출력은 저장하지 않습니다. "
     + "실행 중인 세션이 하나도 없이 30분이 지나거나 컴퓨터를 다시 시작하면 출력은 사라집니다.";
 
-/** Archives a session, or brings it back. */
-export async function complete(app: App, s: Session, completed: boolean) {
-    const of = {project:s.project,session:s.id}, tool = toolName(s.refs.runtime);
+/** Archives a session, or brings it back. `of`: what the user looks at while they do it, for a list of many projects nothing of one. */
+export async function complete(app: App, s: Session, completed: boolean, of: Scope = {project:s.project,session:s.id}) {
+    const tool = toolName(s.refs.runtime);
     const more = {tool:completed ? " " + tool + "의 대화도 보관했습니다." : "",ccc:"",refused:" " + tool + "의 대화는 바꾸지 못했습니다."};
     interface Done { conversation?: keyof typeof more }
     const done = ({conversation}: Done) => (completed ? "보관했습니다." + (s.state === "running" ? " 프로그램은 계속 실행됩니다." : "") : "보관을 해제했습니다.") + (conversation ? more[conversation] : "");
@@ -26,7 +26,7 @@ export async function complete(app: App, s: Session, completed: boolean) {
         const {value,told} = await app.change<Done>({about:"‘" + s.title + "’ 세션",of,done,run:send => send<Done>("sessionComplete",{project:s.project,id:s.id,completed})});
         if (told) archiveOver();
         else archiveTold(app,"‘" + s.title + "’ 세션" + (completed ? "을 " : "의 ") + done(value),completed ? {undo:() => complete(app,s,false)} : {open:() => app.select({project:s.project,session:s.id})});
-    } catch (error) { app.failed(error); }
+    } catch (error) { app.failed(error,{about:"‘" + s.title + "’ 세션 " + (completed ? "보관:" : "보관 해제:")}); }
     await page().store.loadSessions(s.project);
 }
 async function stop(app: App, s: Session) {
@@ -50,7 +50,7 @@ export async function archiveProject(app: App, project: Project) {
     const {id,archived:hidden} = project;
     if (!hidden && !await app.confirm({title:"프로젝트를 보관할까요?",text:"목록에서 숨깁니다. 실행 중인 세션, 작업 사본, 파일은 그대로 유지됩니다.",action:"보관"})) return;
     try {
-        await app.change({about:"프로젝트 보관",of:{project:id},done:() => hidden ? "복원했습니다." : "보관했습니다.",run:send => send("projectArchive",{project:id,archived:!hidden})});
+        await app.change({about:"‘" + project.name + "’ 프로젝트 " + (hidden ? "복원" : "보관"),done:() => hidden ? "복원했습니다." : "보관했습니다.",run:send => send("projectArchive",{project:id,archived:!hidden})});
         await page().store.load();
     } catch (error) { app.failed(error); }
 }
