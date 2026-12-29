@@ -5,7 +5,7 @@ import { isLooking, testPlace } from "../../domain/index.js";
 import { quoted, type Link } from "./link.js";
 import { cut, keys, launch, nodesOf, watchCrashes } from "./phone.js";
 import { looksOf, pictureOf, readCapture } from "./picture.js";
-import { fieldIn, readScreen, sortOf, type Place } from "./screen.js";
+import { fieldIn, isField as isFieldKind, readScreen, sortOf, whichOf, type Place } from "./screen.js";
 import { follow, type } from "./typing.js";
 import { askWindows, lookOf, meet, onlyAt, readWindows, sumOf, type Box, type Window } from "./windows.js";
 
@@ -27,7 +27,7 @@ const isIn = (x: number, y: number, box: Box) => x >= box.left && x < box.right 
 const middle = (p: Box): [number,number] => [Math.round((p.left + p.right) / 2),Math.round((p.top + p.bottom) / 2)];
 /** Where a step goes. `body`: all of what is there, because `ref` can be one point of it. `looks`: what the user saw there on the card, if no name tells all of what is at that place. */
 type Target = Place & {body: Box; looks?: string};
-const isField = (p: Place) => p.kind.endsWith("EditText"), isNameless = (p: Place) => !p.name && !isField(p), isPoint = (p: Place) => p.ref.includes(",");
+const isField = (p: Place) => isFieldKind(p.kind), isNameless = (p: Place) => !p.name && !isField(p), isPoint = (p: Place) => p.ref.includes(",");
 /** Where the finger starts and ends. Undefined if the way is so short that Android takes it for a press. */
 function swipe({left,top,right,bottom}: Box, isUp: boolean, screen: number): {x: number; from: number; to: number} | undefined {
     const x = Math.round((left + right) / 2), tall = bottom - top, [from,to] = (isUp ? [.3,.7] : [.7,.3]).map(part => Math.round(top + tall * part));
@@ -150,7 +150,7 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
         let field = "";
         for (const until = Date.now() + settleMs / 2;;) {
             const all = await read(), own = focused(all.places);
-            if (all.app === now.app && own && sortOf(own) === sortOf(place!)) { field = all.id; break; }
+            if (all.app === now.app && own && whichOf(all.places,own) === whichOf(now.places,place!,place!.body)) { field = all.id; break; }
             if (Date.now() > until) throw new Unfit("That place takes no text.");
         }
         await type(link,text,follow(async () => { const all = await read(); return all.text === undefined ? false : all.id === field ? fieldIn(all.places) : undefined; }),async () => {

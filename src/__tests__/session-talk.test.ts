@@ -17,13 +17,19 @@ import { matching, mention } from "../talk/domain/find.js";
 import { asWords, isCommand, saidWords } from "../slash/domain/index.js";
 import { filesIn, plainName, spoken, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
-import { beganOtherwise, cutOff, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
+import { awaited, awaitedWords, beganOtherwise, cutOff, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
 
 const at = "2026-12-24T01:00:00.000Z", folders: string[] = [];
 afterEach(() => { for (const f of folders.splice(0)) rmSync(f,{recursive:true,force:true}); });
 const claude = (type: string, content: unknown, more = {}) => claudeLine({type,uuid:"u1",timestamp:at,message:{content},...more});
 
 describe("a line of a conversation file", () => {
+    it("names those whose answers a conversation waits for, and how long already",() => {
+        const job = (id: string, runtime: string, more = {}) => ({id,parent:"a",state:"running",createdAt:1000,refs:{runtime},agent:{job:true},...more});
+        const jobs = awaited([job("1","codex"),job("2","antigravity",{createdAt:90_000}),job("3","claude",{state:"exited"}),job("4","claude",{parent:"b"}),job("5","claude",{agent:{}})],"a");
+        expect([awaitedWords(jobs,30_000),awaitedWords(jobs,125_000)]).toEqual(["Codex, Antigravity의 답을 기다리는 중","Codex, Antigravity의 답을 기다리는 중 · 2분"]);
+        expect(verbOf("mcp__ccc_agent__ask_agents")).toBe("다른 AI에게 묻기");
+    });
     it("tells no number of a thread as what the agent does now", () => {
         const step = (about: string) => doingNow({id:"s",at:1,kind:"step",tool:"mcp__ccc_agent__thread_message",about,state:"running"});
         expect(step(randomUUID())).toBe("스레드에 맡기기"); expect(step("영수증")).toBe("스레드에 맡기기 · 영수증");
@@ -41,7 +47,8 @@ describe("a line of a conversation file", () => {
     });
     it("of Claude that only fills a turn without an answer is none, but a failure is", () => {
         const own = (more = {}) => claudeLine({type:"assistant",uuid:"u1",timestamp:at,message:{model:"<synthetic>",content:[{type:"text",text:"No response requested."}]},...more});
-        expect(own()).toEqual([]); expect(own({isApiErrorMessage:true})).toMatchObject([{kind:"answer"}]);
+        expect(own()).toEqual([]); expect(own({isApiErrorMessage:true})).toMatchObject([{kind:"answer",failed:"other"}]);
+        expect(["rate_limit","authentication_failed"].flatMap(error => own({isApiErrorMessage:true,error}))).toMatchObject([{failed:"limit"},{failed:"login"}]);
     });
     it("shows where work was cut off that began before the session was opened again", () => {
         const user = {id:"a",at:1,kind:"user",text:"해 줘"} as const, step = {id:"b",at:2,kind:"step",tool:"Read",about:"",state:"running"} as const, answer = {id:"c",at:3,kind:"answer",text:"네"} as const, stopped = {id:"d",at:3,kind:"note",what:"stopped"} as const;
@@ -213,6 +220,10 @@ describe("attached files", () => {
         expect(plainName("a\nb$(x).png")).toBe("a_b$(x).png");
         expect(plainName("...")).toBe("file");
         expect(plainName(plainName("가".repeat(300) + ".png"))).toBe(plainName("가".repeat(300) + ".png"));
+    });
+    it("get a name that Claude Code reads without asking: no dot or space at the end, no short name of Windows", () => {
+        for (const [given,name] of [["끝에 점.","끝에 점"],["초안...","초안"],["초안 . ","초안"],["v1.2 정리.txt.","v1.2 정리.txt"],["보고서~1.txt","보고서_1.txt"],["~메모~.txt","~메모~.txt"]]) expect(plainName(given)).toBe(name);
+        for (const mark of [" ","."]) { const cut = plainName("가".repeat(59) + mark + "나".repeat(30)); expect([cut,plainName(cut)]).toEqual(["가".repeat(59),cut]); }
     });
 });
 

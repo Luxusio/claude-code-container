@@ -59,7 +59,7 @@ export const savedState = z.object({
         job:z.boolean().optional(),lost:z.int().optional(),removed:z.boolean().optional(),over:z.boolean().optional(),
         unlinked:z.boolean().optional(),create:permission.optional(),environment:z.string().max(64).optional(),
         place:z.object({checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).optional(),folder:z.string().optional(),profile:z.string().optional()}).optional(),
-        request:z.object({id:z.string(),meaning:z.string()}).optional(),origin:z.enum(origins).optional(),forkOf:z.uuid().optional(),
+        request:z.object({id:z.string(),meaning:z.string()}).optional(),reads:z.boolean().optional(),question:z.string().max(64).optional(),heard:z.boolean().optional(),origin:z.enum(origins).optional(),forkOf:z.uuid().optional(),
         /** Missing for the agents of an earlier version, which report none. */
         assigned:z.object({fields:z.array(z.object({name:z.string(),title:z.string(),type:z.enum(["text","number","boolean","choice"]),choices:z.array(z.string()).optional()})).max(maximumFields),
             at:z.number(),asked:z.boolean().optional(),quiet:z.number().optional(),question:z.string().optional(), asking: z.string().optional(),wrong:z.number().optional(),reported:z.number().optional(),cancelled:z.boolean().optional()}).optional(),
@@ -273,6 +273,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         askedLimits.delete(id);
         ended.delete(id);
         resumed.delete(id);
+        wakings.delete(id);
+        forAnswers.delete(id);
         sent.delete(id);
         said.end(id);
         asks.forget(id);
@@ -302,10 +304,14 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     const helps = (id: string, helper: string) => registry.list().find(s => s.id === id)?.subagents?.some(a => a.id === helper && a.state === "running") === true;
     /** Each turn costs the user something. If the hook of the prompt does not bring the messages, another turn does not either. */
     /** How long the first answer waits for the others. */
-    const patience = 5 * 60_000;
+    const patience = 90_000;
     /** So often a session goes on by itself for the ends of its jobs before the user writes there again. */
     const mostResumed = 20, resumed = new Map<string, {wrote: number; times: number}>();
     const wakings = new Map<string, {waits: string; times: number}>();
+    /** Sessions whose next prompt CCC begins because answers of other AIs are there. */
+    const forAnswers = new Set<string>();
+    /** Such answers get a turn of their own, where they are all that is asked for. Beside other words of the user they would be passed over. */
+    const comesLater = (id: string) => said.read(id).listens && threads?.goesOn(id) === true && goneOn(id) < mostResumed && (wakings.get(id)?.times ?? 0) < 2;
     /** How often it went on so since the user wrote there. */
     function goneOn(id: string) {
         const ends = resumed.get(id);
@@ -325,6 +331,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         try { may = threads?.wakes(id, worth) === true; } catch (error) { continuity?.report?.(error); }
         may ||= registry.list().some(s => s.id === id && s.origin === "automation");
         if (may && areReady) resumed.set(id, {wrote: registry.wrote(id) ?? 0, times: goneOn(id) + 1});
+        if (may && areReady) forAnswers.add(id);
         if (may) wakings.set(id, {waits: now, times: times + 1});
         return may;
     }
@@ -419,7 +426,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             }
             if (caller && req.url === "/inbox") {
                 if (await main?.is(caller)) return reply({context: main!.context(), ids: []});
-                const {messages, left, provider} = registry.inbox(caller, data?.confirm === true, (list, provider) => fitsContext(provider, promptContext(list, 99) + " ".repeat(longestCommitRule)));
+                const isLater = !forAnswers.delete(caller) && comesLater(caller);
+                const {messages, left, provider} = registry.inbox(caller, data?.confirm === true, (list, provider) => fitsContext(provider, promptContext(list, 99) + " ".repeat(longestCommitRule)), isLater);
                 // The hook of an agent that an earlier version started expects only the messages.
                 if (data?.confirm !== true) return reply(messages);
                 const delivered = promptContext(messages, left);

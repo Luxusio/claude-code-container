@@ -52,8 +52,8 @@ Known limit of going back: a version that still stored the answer of the user un
 | System | State |
 | --- | --- |
 | macOS | A private file in `~/Library/LaunchAgents`. launchd reads it at the next login. It is never loaded or unloaded, so switching never touches the running server. It holds `PATH`, `LANG` and the variables named below. If the saved Node.js was removed, the page says so and asks to switch it off and on. |
-| Windows | Not supported yet. Planned: a Task Scheduler task with a logon trigger for this user, without elevation. |
-| Linux | Not supported yet. Planned: a systemd user unit enabled for `default.target`, without lingering. |
+| Windows | A value of the `Run` key of the user, without elevation. It starts `~/.ccc/server/system/login.mjs` through `conhost --headless`, because a task of the Task Scheduler shows a window. An installation with `ccc.mjs` is started through that, so an update needs no new value. If the user switched it off in the Task Manager, the page says so. Windows gives it the variables of the user. |
+| Linux | `~/.config/systemd/user/ccc-server.service`, enabled for `default.target`. The first login starts it, also one over SSH. When the last login ends, systemd ends it with its terminals unless the user has run `loginctl enable-linger`, which also starts it with the computer. CCC does not turn that on. Without systemd the page says that this is not possible. |
 
 The login item serves the projects that are already connected and adds no folder. It never prints the private address. `ccc agent serve` prints it, and in the home folder it adds no project. Its errors go to `~/.ccc/server/system/login.log`. launchd gives it no variables of the shell, so turning the switch on saves those that say where Docker or Podman and the folders of the CLIs are. Keys and proxies are not saved. They come from the running server, and one that was started at login knows only the saved ones. After a change of such a variable, end CCC, start it in a terminal that has the new value, and turn the switch off and on again. A server that knows another value than the saved one says so on the page.
 

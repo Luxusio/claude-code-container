@@ -2,6 +2,7 @@
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { task, until } from "./kit.mjs";
 import { cleanUp, containers, engine } from "./containers.mjs";
@@ -99,7 +100,7 @@ await task("D1","첫 컨테이너",async t => {
             await until(() => all()[0].state !== "running","the container stops",20000);
             window.close();
         });
-        // Podman has no server that could be off.
+        // Podman has no server that could be off, only a socket for programs in containers.
         if (engine === "docker") await t.step("Docker is off: says what to do, and works again afterwards",async () => {
             const off = t.terminal(project,{env:{DOCKER_HOST:"unix:///tmp/ccc-no-docker.sock"}});
             const {text,code} = await off.run("ccc shell",20000);
@@ -113,6 +114,19 @@ await task("D1","첫 컨테이너",async t => {
                 assert.match(r.text,/docker does not answer/);
             }
             off.close();
+        });
+        else await t.step("the socket of Podman that a container may use is gone: says how to get it, keeps the container, and goes on afterwards",async () => {
+            const path = join(t.home,"podman.sock"), one = t.terminal(project,{env:{CCC_RUNTIME_SOCKET:path}}), listen = () => new Promise(done => { const server = createServer().listen(path,() => done(server)); });
+            let server = await listen();
+            for (const command of ["ccc docker-access on","ccc rm --yes","ccc pwd"]) { const {text,code} = await one.run(command,120000); assert.equal(code,0,text); }
+            const {id} = all()[0];
+            await new Promise(done => server.close(done));
+            const {text,code} = await one.run("ccc pwd",60000);
+            log("without the socket",text);
+            assert.notEqual(code,0); assert.match(text,/enable --now podman\.socket/); assert.doesNotMatch(text,/anew|\n\s+at /); assert.equal(all()[0].id,id);
+            server = await listen();
+            const again = await one.run("ccc pwd",60000); assert.equal(again.code,0,again.text); assert.equal(all()[0].id,id);
+            await new Promise(done => server.close(done)); await one.run("ccc docker-access off"); one.close();
         });
         await t.step("ccc rm",async () => {
             terminal.enter("clear; ccc rm");

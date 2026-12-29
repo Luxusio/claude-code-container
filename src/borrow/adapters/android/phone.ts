@@ -2,7 +2,7 @@ import type { Step } from "../../domain/index.js";
 import { Unfit, type Device, type Screen } from "../../ports/index.js";
 import { randomUUID } from "node:crypto";
 import { quoted, type Link } from "./link.js";
-import { fieldIn, readScreen, type Place } from "./screen.js";
+import { fieldIn, isField, readScreen, whichOf, type Place } from "./screen.js";
 import { follow, type } from "./typing.js";
 
 const lookMs = 15_000, installMs = 180_000, shellMs = 60_000, mostSaid = 30_000, focusMs = 8000;
@@ -88,12 +88,16 @@ export function leadAndroid(link: Link, close: () => Promise<void>): Device {
             case "type": {
                 const [x,y] = middle(ref!);
                 await sure(ref!);
+                // At a point of the picture: the field that lies there.
+                const own = places.get(ref!) ?? [...places.values()].find(p => isField(p.kind) && x >= p.left && x < p.right && y >= p.top && y < p.bottom), wanted = own && whichOf(places,own);
                 await shell("input tap " + x + " " + y);
                 // Written before the field has the focus, it would be lost. A busy Android takes a while.
                 for (const until = Date.now() + focusMs;;) {
                     const now = await read();
-                    if (now && fieldIn(now.places)) break;
-                    if (Date.now() > until) { if (now) throw new Unfit("That place takes no text."); break; }
+                    const has = now && fieldIn(now.places);
+                    // Any other field may hold something that nobody wants to lose.
+                    if (has && has.which === wanted) break;
+                    if (Date.now() > until) throw new Unfit(!now ? "The tap was done, but nothing was written, because Android cannot say what has the focus while the screen moves. borrowed_run with `input text` writes plain letters all the same." : has ? "The tap was done, but another field has the focus, so nothing was written. Look again with borrowed_see." : "The tap was done, but that place takes no text. Look again with borrowed_see.");
                 }
                 await type(link,text,follow(async () => { const now = await read(); return now ? fieldIn(now.places) : false; })); return;
             }

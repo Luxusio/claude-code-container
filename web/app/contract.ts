@@ -137,6 +137,8 @@ export interface PanelEntry {
     entry: "session" | "page" | "settings";
     /** A page that another page leads to. The sidebar names only that one. */
     within?: string;
+    /** A page that no list names, because the side bar leads to it by what it shows. */
+    hidden?: true;
     /** A settings section that few people need. It stands folded away under one heading. */
     advanced?: true;
     /** Also a page of its own, about more than one session. No list names it: other panels lead there. */

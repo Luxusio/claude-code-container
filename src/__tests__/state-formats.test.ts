@@ -4,6 +4,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { computerStore, identityStore } from "../server/composition/computer-store.js";
 import { z } from "zod";
 import "../account/adapters/store.js";
 import * as queue from "../agent/adapters/queue-file.js";
@@ -58,6 +59,8 @@ function makeStores() {
     for (const make of [appletStore,proposalStore,automation.ruleStore,automation.sessionStore,automation.beforeStore,startStore,browserStore,noteStore,phoneStore,documentStore,environment.settingsStore,
         environment.operationStore,environment.requestStore,noticeStore,integration.settingsStore,integration.roomStore,integration.recordStore,integration.secretStore,
         plugin.stateStore,plugin.secretStore,runningServers,nativeStore,archivedTalks,closedSessions,laterArchives,restoredSessions,readOperations]) make();
+    computerStore();
+    identityStore();
     assistantState(0);
     taskStore(id);
     threadStore(id);

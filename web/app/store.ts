@@ -46,7 +46,8 @@ export interface Session {
     refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; checkouts?: string[]; folder?: string; parent?: string; origin?: Origin; forkOf?: string};
     agent?: {phase: string; job?: boolean; queued: number; lost: number};
 }
-export type View = {page: string} | {project: string; session?: string};
+/** `computer`: another one, whose own page is shown. `at`: what that one shows, as its address has it, for example `p/<project>`. */
+export type View = {page: string; computer?: string; at?: string} | {project: string; session?: string};
 export interface Options { profiles: {id: string; name: string}[]; defaultTool: string; /** Tools that a session on this computer would not find. */ missing: string[]; refreshSeconds: number; /** Of the computer where CCC runs. The page may be open on another one. */ platform?: string }
 
 /** The home that the user looks at on this device, kept so that the first drawing is right. `web/home/homes.ts` decides it.
@@ -58,9 +59,10 @@ export function parse(hash: string): View {
     let parts: string[] = [];
     try { parts = hash.replace(/^#/,"").split("/").map(decodeURIComponent); } catch { /* cut inside a character */ }
     const [kind,a,b] = parts;
+    if (kind === "c" && a) return {page:"computer",computer:a,at:parts.slice(2).join("/")};
     return kind === "p" && a ? {project:a,...(b ? {session:b} : {})} : {page:kind === "v" && a ? a : "home"};
 }
-const format = (view: View) => "page" in view ? "#v/" + encodeURIComponent(view.page) : "#p/" + view.project + (view.session ? "/" + view.session : "");
+const format = (view: View) => "page" in view && view.computer ? "#c/" + view.computer + "/" + (view.at ?? "") : "page" in view ? "#v/" + encodeURIComponent(view.page) : "#p/" + view.project + (view.session ? "/" + view.session : "");
 
 /** An answer that never comes must not keep the page from asking again. */
 const readLimitMs = 60_000;
@@ -210,6 +212,12 @@ export function createStore(connection: Connection, events: Events, failed: (err
             // Going back to an empty one would only choose a place again.
             if (instead || isFresh()) history.replaceState(null,"",format(view));
             else if (format(parse(location.hash)) !== format(view)) history.pushState(null,"",format(view));
+            changed();
+        },
+        /** What stands in the address without any choice of the user: the page of another computer has moved on. */
+        follow(next: View) {
+            view = next;
+            history.replaceState(null,"",format(view));
             changed();
         },
         /** A project that the server has just made, so that work in it does not wait for the list. */

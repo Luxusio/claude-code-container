@@ -154,11 +154,22 @@ export function ensureClaudePermissionDefaults(claudeDirectory: string): void {
         if (wanted === "file" && metadata.nlink !== 1n) return `${path} has a second name elsewhere, and a change would reach both. Replace it with a copy.`;
         return `Other users can change ${path}. Allow that only to yourself: chmod go-w ${pasteableArgument(path)}`;
     };
+    /** A folder with the usual umask of Ubuntu, as an earlier CCC made it: like the settings below, it is taken away from the group instead of refused. */
+    const qualified = (path: string): BigIntStats => {
+        const metadata = lstatSync(path, {bigint: true});
+        if (process.platform === "win32" || !metadata.isDirectory() || metadata.uid !== owner || (metadata.mode & 0o022n) !== 0o020n) return metadata;
+        const descriptor = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+        try {
+            if (!same(metadata, fstatSync(descriptor, {bigint: true}))) throw new Error("CCC Claude settings directory changed; preserved.");
+            fchmodSync(descriptor, Number(metadata.mode & 0o7755n));
+        } finally { closeSync(descriptor); }
+        return lstatSync(path, {bigint: true});
+    };
     const directories: Array<[string, BigIntStats]> = [];
     let current = root;
     for (const component of ["", ...child.split(sep).filter(Boolean)]) {
         current = component ? join(current, component) : current;
-        const metadata = lstatSync(current, {bigint: true});
+        const metadata = qualified(current);
         if (!ordinary(metadata) || !metadata.isDirectory()) throw new CccError("failed", `Unsafe CCC Claude settings directory; preserved. ${why(current, metadata, "folder")}`);
         directories.push([current, metadata]);
     }
@@ -176,7 +187,7 @@ export function ensureClaudePermissionDefaults(claudeDirectory: string): void {
         checkDirectories();
         current = component ? join(current, component) : current;
         let metadata: BigIntStats;
-        try { metadata = lstatSync(current, {bigint: true}); }
+        try { metadata = qualified(current); }
         catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
             if (current === profileRoot) throw new Error("CCC state root is unavailable for Claude settings; preserved.");
@@ -185,7 +196,7 @@ export function ensureClaudePermissionDefaults(claudeDirectory: string): void {
             catch (created) { if ((created as NodeJS.ErrnoException).code !== "EEXIST") throw created; }
             metadata = lstatSync(current, {bigint: true});
         }
-        if (!ordinary(metadata) || !metadata.isDirectory()) throw new Error("Unsafe CCC Claude settings lock directory; preserved.");
+        if (!ordinary(metadata) || !metadata.isDirectory()) throw new CccError("failed", `Unsafe CCC Claude settings lock directory; preserved. ${why(current, metadata, "folder")}`);
         directories.push([current, metadata]);
     }
     checkDirectories();

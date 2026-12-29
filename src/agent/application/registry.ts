@@ -1,7 +1,7 @@
 import type { AgentHost, Finish, Gate, TerminalRequest, WorkPlace } from "../ports/host.js";
 import { afterAbsence, askedAfter, askedWithout, follow, stillAsked, type Activity, type ActivityEvent, type Asked, type ToolUse } from "../domain/activity.js";
 import { assigned as assignment, called, maximumAnswer, mostWrong, notKnown, overdue, questions, reminder, restoredWithin, type Field, type FieldValue, type Report } from "../domain/assignment.js";
-import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, mainAgent, operator, reporter, type Delivered } from "../domain/message.js";
+import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumQuestion, maximumText, mainAgent, operator, reporter, type Delivered } from "../domain/message.js";
 import {
     common, covered, initialPermission, maximumChildren, maximumDepth, maximumStarts, startWindow, within, type CreatePermission,
 } from "../domain/permission.js";
@@ -22,10 +22,19 @@ export interface ChildRequest {
     work?: WorkPlace;
     /** Only an answer is wanted, so the job may not change files. */
     reads?: true;
+    /** Jobs with the same one belong to one question. */
+    question?: string;
 }
 const keptNotices = 300;
-/** Characters kept of a result, from its end. */
+/** Characters kept of a result. Of a longer one the middle goes: it begins with what it is about and ends with what follows from it. */
 const longestResult = 32768;
+function kept(text: string) {
+    if (text.length <= longestResult) return {text,isCut:false};
+    const gap = "\n\n[...]\n\n", start = Math.floor(longestResult * 0.6);
+    return {text:text.slice(0,start) + gap + text.slice(start + gap.length - longestResult),isCut:true};
+}
+/** So often the end of a question to another AI is handed over before CCC takes it for heard although nobody read the answer. */
+const mostHanded = 3;
 /** The end of a cancelled task is asked for again after this time, until it is seen. */
 const stopsAgain = 30_000;
 /** `caller` is the session that asks. Nothing in the request itself says who it is from. */
@@ -46,8 +55,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     const jobs: {id: string; cancel: () => void}[] = [];
     /** Finished jobs of an earlier server whose text is being read again. */
     const reading = new Set<string>();
-    /** Jobs that only give an answer. After a server change the user's inbox tells of their end like of any other. */
-    const answersOnly = new Set<string>();
+    /** How often the end of each question to another AI was handed over without anybody reading its answer. */
+    const handedEnds = new Map<string,number>();
     const began = host.now();
     /** Tasks that wait at their end for an answer of the user, and those whose user wrote in the terminal instead. No answer can be handed to
      *  these until the CLI takes what was written. */
@@ -72,8 +81,12 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         const open = notices.filter(n => n.session === s.id && isAwaited(n));
         if (open.length) return {state:"waiting",since:Math.min(...open.map(n => n.at))};
         // A job starts and ends by itself, so its hooks say nothing that its phase does not.
-        return s.job ? undefined : s.activity;
+        if (s.job) return undefined;
+        // Its turn is over, but it goes on once those that it asked have answered. There is nothing to look at yet.
+        return s.activity?.state === "ready" && asksOthers(s.id) ? {...s.activity,state:"working"} : s.activity;
     }
+    /** Whether other AIs still work on a question of this session. */
+    const asksOthers = (id: string) => sessions.some(child => child.parent === id && child.reads && active(child));
     const shown = new Map(sessions.map(s => [s.id,activityOf(s)?.state]));
     /** Told only if the page would show something else. */
     function tell(s: Session) {
@@ -138,7 +151,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             released.delete(gone.id);
             held.delete(gone.id);
             for (const known of [asked,unfit,dismissed]) known.delete(gone.id);
-            if (gone.assigned) host.reports?.drop(gone.id);
+            handedEnds.delete(gone.id);
+            if (gone.assigned || gone.reads) host.reports?.drop(gone.id);
         }
         const own = initialPermission(environment), above = find(parent);
         // A shell is not registered here, but it is a generation of its own.
@@ -226,6 +240,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     }
     /** Jobs of a session that have not ended. */
     const jobEnds = (id: string) => messages.waiting(id).filter(m => isEnd(m.id) && find(m.from)?.job);
+    /** The question to another AI whose end this message tells. */
+    const questionOf = (message: string) => { const child = isEnd(message) ? sessions.find(s => endOf(s.id) === message) : undefined; return child?.reads ? child : undefined; };
     /** Jobs that the session which started them has cancelled itself. */
     const dropped = new Set<string>();
     const atWork = (parent: string | undefined) => jobs.filter(j => find(j.id)?.parent === parent).length;
@@ -237,16 +253,30 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (index >= 0) jobs.splice(index, 1);
             // An answer is there only if it could not be stopped. Then the work is done, whatever was asked meanwhile.
             child.phase = ok === undefined ? "unknown" : ok ? "completed" : child.phase === "cancelling" ? "cancelled" : "failed";
-            child.result = result.slice(-longestResult);
-            child.answered = ok === true;
+            settleResult(child,ok,ok === undefined && child.reads ? lostAnswer : result);
+            // Its text is otherwise only with the process that holds the terminals, and a power failure ends that.
+            if (ok && child.reads) try { host.reports?.keep(child.id,{answer:child.result!,fields:{}}); } catch { /* Then only a power failure loses it. */ }
             // Told before anything is saved, so no server knows an end that the user's inbox does not.
             // Whoever asked gets the answer and shows it.
-            if (!answersOnly.has(child.id)) record(child, child.phase === "unknown" ? "failed" : child.phase as "completed" | "failed" | "cancelled", "");
+            if (!child.reads) record(child, child.phase === "unknown" ? "failed" : child.phase as "completed" | "failed" | "cancelled", "");
             leave(child);
             const others = atWork(child.parent), isKnown = dropped.delete(child.id) && child.phase === "cancelled";
-            if (!isKnown) announce(child, "Child " + child.id + " (" + child.provider + ") " + child.phase + ". Use get_agent_result." + (others ? " Your other jobs still at work: " + others + "." : ""));
+            if (isKnown) child.heard = true; else announce(child, endWords(child,others));
             changed(child.id);
+            const above = find(child.parent);
+            if (above) tell(above);
         };
+    }
+    const endWords = (child: Session, others: number) => "Child " + child.id + " (" + child.provider + ") " + child.phase + ". Use get_agent_result."
+        + (child.reads ? " The user waits for this, so tell them in this turn what it says or why there is no answer." : "")
+        + (others ? " Your other jobs still at work: " + others + ". CCC tells you when they end." : "");
+    /** Why there is no answer after the computer or CCC went off. */
+    const lostAnswer = "It was interrupted before it had answered, because its program or the computer went off. Nothing was changed. Ask it again if the user still wants its answer.";
+    function settleResult(s: Session, ok: boolean | undefined, result: string) {
+        const {text,isCut} = kept(result);
+        s.result = text;
+        s.cut = isCut || undefined;
+        s.answered = ok === true;
     }
     /** `caller` is the session that asks. The user needs no permission, only room. */
     function room(caller: string | undefined, parent: string | undefined, {provider,work}: ChildRequest, place: string | undefined) {
@@ -260,7 +290,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (!create.runtimes.some(r => r === provider)) throw refuse("This session may not start " + provider + ".");
             // An unknown place is not allowed either: nobody could have agreed to it.
             if (!place || !create.environments.includes(place)) throw refuse("This session may not start work in the environment \"" + (place ?? "unknown") + "\".");
-            if (busy(caller) >= create.children) throw refuse("This session already has " + create.children + " active children.");
+            if (busy(caller) >= create.children) throw refuse("This session already has " + create.children + " active children. Wait for one to end, or end one that is no longer needed with cancel_agent.");
         } else if (!parent && busy() >= (work ? maximumChildren : 3)) throw new AgentError("limit",(work ? "Eight" : "Three") + " jobs are already active.");
         if (sessions.filter(s => s.parent && active(s)).length + [...opening.values()].filter(o => !o.session).length >= maximumChildren) throw new AgentError("limit","This project already has " + maximumChildren + " active child sessions. Wait for one to end.");
         if (!caller) return;
@@ -271,7 +301,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         starts.set(caller,[...recent,now]);
     }
     function check(request: ChildRequest) {
-        const {provider,task,mode,work} = request, longest = work ? maximumPrompt : maximumText;
+        const {provider,task,mode,work,reads} = request, longest = work ? maximumPrompt : reads ? maximumQuestion : maximumText;
         if (!isProvider(provider)) throw new AgentError("invalid","Unknown runtime.");
         // The skill itself says what to do.
         if (!task.trim() && !work?.skill || task.length > longest) throw new AgentError("invalid","Describe the task in 1 to " + longest + " characters.");
@@ -306,7 +336,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         room(caller,parent,request,place);
         const origin = originOf(caller,request), child = create(provider,"running",parent,place,{origin});
         child.job = true;
-        if (request.reads) { answersOnly.add(child.id); child.create = {...permission(child),enabled:false}; }
+        if (request.reads) { child.reads = true; child.create = {...permission(child),enabled:false}; }
+        if (request.question) child.question = request.question;
         if (request.request) child.request = {id:request.request,meaning:meant(request)};
         // Known before it starts: a crash from here on leaves an uncertain child, not an unknown process.
         if (host.changed?.() === false) {
@@ -319,6 +350,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (child.phase === "running") jobs.push({id: child.id, cancel});
         } catch { finish(false, "Launch failed"); }
         host.fact?.({kind:"session",id:child.id});
+        const above = find(parent);
+        if (above) tell(above);
         return child.id;
     }
     /** Closes CCC's own question about a task, because its answer became clear in another way. */
@@ -375,8 +408,9 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             reading.add(s.id);
             host.resume(s.id,s.provider,(ok,result) => {
                 reading.delete(s.id);
-                s.result = ok === undefined ? "The result text is no longer available." : result.slice(-longestResult);
-                s.answered = ok === true;
+                let own: string | undefined;
+                if (!ok && s.reads && s.phase === "completed") try { own = host.reports?.read(s.id)?.answer; } catch { /* It cannot be read any more. */ }
+                if (own !== undefined) settleResult(s,true,own); else settleResult(s,ok,ok === undefined ? "The result text is no longer available." : result);
                 // Its end was not seen, but the confirmed answer tells it.
                 if (ok && s.phase === "unknown") { s.phase = "completed"; host.changed?.(); }
                 host.fact?.({kind:"session",id:s.id});
@@ -570,7 +604,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             host.changed?.();
             tell(s);
         },
-        saved: (): SavedSession[] => sessions.map(({result: _result,answered: _answered,subagents: _subagents,unconfirmed: _unconfirmed,...s}) => ({...s,peers:s.peers.slice()})),
+        saved: (): SavedSession[] => sessions.map(({result: _result,answered: _answered,cut: _cut,subagents: _subagents,unconfirmed: _unconfirmed,...s}) => ({...s,peers:s.peers.slice()})),
         savedMessages: messages.saved,
         attention(caller: string, kind: "input" | "conflict" | "limit", text: string, choices?: Notice["choices"]) {
             const s = lookup(caller, caller);
@@ -688,6 +722,17 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 : "CCC lost track of child " + id + ". It may have ended or never started. Check for changes before you repeat its task.");
             changed(id);
         },
+        /** Another session goes on with the conversation of this one. What that started belongs to it from now on, and it hears of the answers that this one never read. */
+        carry(from: string, to: string) {
+            const next = find(to);
+            if (!next || from === to) return;
+            const moved = sessions.filter(s => s.parent === from && s.job);
+            for (const child of moved) child.parent = to;
+            const open = moved.filter(child => child.reads && !child.heard && !active(child));
+            for (const child of open) { messages.drop(endOf(child.id)); announce(child,endWords(child,atWork(to))); }
+            if (moved.length) changed(to);
+            tell(next);
+        },
         /** The terminal owner showed that its process is gone. Kept, because the owner forgets the session some time later. */
         over(id: string) {
             const session = find(id);
@@ -700,7 +745,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             const session = find(id);
             if (!session) return;
             session.removed = true;
-            if (session.assigned) host.reports?.drop(id);
+            if (session.assigned || session.reads) host.reports?.drop(id);
             changed(id);
         },
         /** A new link that cannot be stored is refused. A removed one is gone at once, and `not-saved` says that a crash could bring it back. */
@@ -850,11 +895,23 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             return messages.waiting(id).map(({id:message,from,text}) => ({id:message,from,text:text!}));
         },
         /** `confirm`: the runtime will name what it really took, see `received`. `fits` bounds one delivery, `left` counts what stays behind. */
-        inbox(id: string, confirm = false, fits: (messages: Delivered[], provider: Provider) => boolean = () => true) {
-            const {provider} = lookup(undefined, id), given = messages.take(id,confirm,list => fits(list,provider));
-            return {messages:given,provider,left:messages.waiting(id).length - (confirm ? given.length : 0)};
+        /** `later`: the ends of questions to other AIs stay, because they get a turn of their own. */
+        inbox(id: string, confirm = false, fits: (messages: Delivered[], provider: Provider) => boolean = () => true, later = false) {
+            const {provider} = lookup(undefined, id), isLater = (message: string) => later && questionOf(message) !== undefined;
+            const given = messages.take(id,confirm,list => fits(list,provider),isLater);
+            return {messages:given,provider,left:messages.waiting(id).filter(m => !isLater(m.id)).length - (confirm ? given.length : 0)};
         },
-        received(id: string, ids: string[]) { lookup(undefined, id); messages.received(id,ids); },
+        /** The end of a question to another AI is heard only once somebody has read its answer, see `knows`. A turn can break off before that. */
+        received(id: string, ids: string[]) {
+            lookup(undefined, id);
+            messages.received(id,ids.filter(message => {
+                const child = questionOf(message);
+                if (!child || child.heard) return true;
+                const times = (handedEnds.get(child.id) ?? 0) + 1;
+                handedEnds.set(child.id,times);
+                return times >= mostHanded;
+            }));
+        },
         report(caller: string, id: string, outcome: "processed" | "failed") { const m = messages.report(caller,id,outcome); return {id:m.id,state:m.state}; },
         /** Without a caller: every message to the sessions of the project. With one also what it sent to other projects. Texts only as long as this server knows them. */
         messages(caller?: string) {
@@ -870,19 +927,22 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         result(caller: string | undefined, id: string) {
             const s = lookup(caller, id);
             if (caller && caller !== s.parent && caller !== id) throw new AgentError("not-owner","Only the parent can retrieve results.");
-            return {id, provider: s.provider, phase: s.phase, result: s.result, ...(s.result?.length === longestResult ? {note: "It was longer. CCC kept only its end."} : {}), ...(reading.has(id) ? {reading: true as const} : {})};
+            return {id, provider: s.provider, phase: s.phase, result: s.result, ...(s.cut ? {note: "It was longer. CCC left out its middle, where [...] stands."} : {}), ...(reading.has(id) ? {reading: true as const} : {})};
         },
         /** Whether an idle session has reason to go on for the ends of its jobs: all have ended, or the first end has waited long enough for the others. */
         rests(id: string, patience: number) {
-            const ends = jobEnds(id);
-            return ends.length > 0 && (!atWork(id) || host.now() - Math.min(...ends.map(m => m.at)) >= patience);
+            const works = new Set(jobs.map(j => find(j.id)).filter(s => s?.parent === id).map(s => s!.question));
+            // One question does not wait for the answers to another one.
+            return jobEnds(id).some(m => !works.has(find(m.from)!.question) || host.now() - m.at >= patience);
         },
         /** Whether a session waits for its jobs, or has just heard of an end. It goes on after that. */
         awaits: (id: string) => atWork(id) > 0 || jobEnds(id).some(m => host.now() - m.at < 5 * 60_000),
         /** The session that started a job has its result. Its end is no news there any more. */
         knows(caller: string, id: string) {
             const s = find(id);
-            if (s?.parent === caller && !active(s) && !reading.has(id)) messages.needless(caller,endOf(id));
+            if (s?.parent !== caller || active(s) || reading.has(id)) return;
+            if (s.reads && !s.heard) { s.heard = true; host.changed?.(); }
+            messages.needless(caller,endOf(id));
         },
         cancel(caller: string | undefined, id: string) {
             const child = lookup(caller, id);

@@ -3,6 +3,7 @@ import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ask, missing, type Args } from "../../git/adapters/process.js";
+import { passageProblem } from "../../git/domain/connection.js";
 import { createWorkspaceBranchValidation } from "../../workspace/application/workspace-branch-validation.js";
 import { checkFiles, isRepositoryAddress, PluginError, isPrivatePath, limits, withoutPrivate, type SourceFile } from "../domain/index.js";
 
@@ -32,7 +33,7 @@ async function git(cwd: string, args: Args, input: string | undefined, limit: nu
     if (stopped) throw signal.reason instanceof PluginError ? signal.reason : new PluginError("timeout","저장소에서 제시간에 응답이 오지 않았습니다.");
     if (code === 0) return out;
     const line = err.split("\n").filter(l => /^(fatal|error|ssh|remote):/i.test(l)).at(-1) ?? "";
-    throw new PluginError("git-failed","저장소를 읽지 못했습니다. 주소와 접근 권한을 확인하세요. " + line.slice(0,300));
+    throw new PluginError("git-failed","저장소를 읽지 못했습니다. " + (passageProblem(err) ?? "주소와 접근 권한을 확인하세요. " + line.slice(0,300)));
 }
 
 async function packed(directory: string) {

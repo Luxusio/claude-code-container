@@ -1,20 +1,14 @@
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
-import { cccHome } from "../../home-layout.js";
+import { join } from "node:path";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 import type { LoginItem } from "../ports/system.js";
 import { lessMemory, nodeProgram, serverProcess } from "./installation.js";
+import { hasSystemd, systemdLogin } from "./login-linux.js";
+import { keptPlaces } from "./login-places.js";
+import { registryLogin } from "./login-windows.js";
 
-/** Where Docker or Podman is, and which of them the user chose. */
-const ofContainers = ["CCC_RUNTIME","CCC_RUNTIME_SOCKET","CCC_DOCKER_SOCKET","DOCKER_CONTEXT","DOCKER_HOST","DOCKER_CONFIG","DOCKER_TLS","DOCKER_TLS_VERIFY","DOCKER_CERT_PATH",
-    "DOCKER_API_VERSION","CONTAINER_HOST","CONTAINER_CONNECTION","CONTAINER_SSHKEY"];
-/** Where the CLIs keep their conversations and settings. */
-const ofTools = ["CLAUDE_CONFIG_DIR","CODEX_HOME","GEMINI_CLI_HOME","OPENCODE_DB","XDG_CONFIG_HOME","XDG_DATA_HOME"];
-const places = [...ofContainers,...ofTools];
-/** A session of CCC gives its programs the folder of its account. A server that was started in there must not keep that one for ever. */
-const isOwn = (path: string) => { const way = relative(cccHome(),path); return way === "" || !way.startsWith("..") && !isAbsolute(way); };
 const label = "claude-code-container.server";
 const program = /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)<\/string>/;
 const unescape = (text: string) => text.replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&amp;/g,"&");
@@ -24,11 +18,7 @@ const escape = (text: string) => text.replace(/[&<>]/g,c => ({"&":"&amp;","<":"&
 export const loginLog = () => join(featureDirectory("system"),"login.log");
 
 const text = (value: string) => "<string>" + escape(value) + "</string>";
-/** Nothing else is copied than what names a place, because the environment may hold keys. */
-const kept = (names: string[], environment: NodeJS.ProcessEnv) => names.flatMap(name => {
-    const value = environment[name];
-    return value && !(ofTools.includes(name) && isOwn(value)) ? ["<key>" + name + "</key>" + text(value)] : [];
-});
+const lines = (all: [name: string, value: string | undefined][]) => all.flatMap(([name,value]) => value ? ["<key>" + name + "</key>" + text(value)] : []);
 
 function launchAgent(entry: string, environment: NodeJS.ProcessEnv) {
     // launchd offers only the system programs. Without the user's PATH no installed CLI would be found.
@@ -37,7 +27,7 @@ function launchAgent(entry: string, environment: NodeJS.ProcessEnv) {
 <plist version="1.0"><dict>
 <key>Label</key>${text(label)}
 <key>ProgramArguments</key><array>${[nodeProgram(environment.PATH),lessMemory,serverProcess(entry),"serve"].map(text).join("")}</array>
-<key>EnvironmentVariables</key><dict>${kept(["PATH","LANG",...places],environment).join("")}</dict>
+<key>EnvironmentVariables</key><dict>${lines([["PATH",environment.PATH],["LANG",environment.LANG],...keptPlaces(environment)]).join("")}</dict>
 <key>WorkingDirectory</key>${text(homedir())}
 <key>RunAtLoad</key><true/>
 <key>StandardErrorPath</key>${text(loginLog())}
@@ -70,7 +60,7 @@ export function launchdLogin(entry: string, options: {launchctl?: string; enviro
             const node = program.exec(content)?.[1];
             if (node && !existsSync(unescape(node))) return "stale";
             // Saved by an earlier version, or before the user moved something. A server that was started at login knows only what is saved.
-            return kept(places,environment).every(one => content.includes(one)) ? "on" : "outdated";
+            return lines(keptPlaces(environment)).every(one => content.includes(one)) ? "on" : "outdated";
         },
         async set(on) {
             if (!on) return rmSync(file(),{force:true});
@@ -84,5 +74,6 @@ export function launchdLogin(entry: string, options: {launchctl?: string; enviro
     };
 }
 
-/** Undefined where CCC cannot do this yet. Windows needs a logon task and Linux a systemd user unit. */
-export const loginItem = (entry: string): LoginItem | undefined => process.platform === "darwin" ? launchdLogin(entry) : undefined;
+/** Undefined where nothing of the system could start it. */
+export const loginItem = (entry: string): LoginItem | undefined => process.platform === "darwin" ? launchdLogin(entry)
+    : process.platform === "win32" ? registryLogin(entry) : process.platform === "linux" && hasSystemd() ? systemdLogin(entry) : undefined;

@@ -54,6 +54,23 @@ it("touches a named place only in the window it was seen in, and says what crash
     expect((await device.see()).text).toMatch(/^The app t\.app crashed: java\.lang\.IllegalStateException: empty title\n/);
     expect(asked).toEqual(["put","input tap 10 5","input tap 5 5"]);
 });
+it("writes only into the field that was tapped, also into one that offers words", async () => {
+    const asked: string[] = [], field = (kind: string, y: number, more = "") => `<node class="android.widget.${kind}" text="kept" bounds="[0,${y}][20,${y + 10}]" package="t.app"${more} />`;
+    vi.useFakeTimers({toFake:["Date"]});
+    try {
+        let nodes = field("EditText",0,` focused="true"`) + field("EditText",10) + field("AutoCompleteTextView",20);
+        const shell = (command: string) => {
+            if (command.startsWith("uiautomator")) { vi.setSystemTime(Date.now() + 3000); return `<hierarchy rotation="0">${nodes}</hierarchy>`; }
+            asked.push(command);
+            return "";
+        };
+        const device = leadAndroid({shell:async c => shell(c),bytes:async () => Buffer.from("p"),put:async () => { throw new Error("it writes"); },keep:() => Promise.reject(new Error("no")),open:() => Promise.reject(new Error("no")),close:async () => undefined},async () => undefined);
+        await device.see();
+        for (const ref of ["a2","5,15"]) expect(await device.act([{do:"type",ref,text:"x"}])).toEqual({done:0,stopped:expect.stringContaining("another field has the focus")});
+        nodes = field("EditText",0) + field("EditText",10) + field("AutoCompleteTextView",20,` focused="true"`);
+        expect(await device.act([{do:"type",ref:"a3",text:"x"}])).toEqual({done:0,stopped:expect.stringContaining("it writes")});
+    } finally { vi.useRealTimers(); }
+});
 const holder = (session: string) => ({project:"p1",session,local:false}), never = new AbortController().signal;
 function setUp(start: (left: AbortSignal) => Promise<void> = async () => undefined, faults: unknown[] = []) {
     const told: string[] = [], notes: string[] = [], ran: string[] = [];

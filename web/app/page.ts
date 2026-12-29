@@ -1,3 +1,4 @@
+import type { Computers } from "./computers";
 import type { Connection } from "./connection";
 import { RequestError, type App } from "./contract";
 import { setPlaces, textOf } from "./errors";
@@ -10,6 +11,8 @@ export interface Page {
     app: App;
     store: Store;
     connection: Connection;
+    /** Other computers of the user. */
+    computers: Computers;
     terminal: TerminalPorts;
     newSession(project: string, like?: Session): void;
     /** Shows a panel of the session screen without changing the project. */

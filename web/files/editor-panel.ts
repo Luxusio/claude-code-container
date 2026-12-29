@@ -270,7 +270,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             stored(d,revision,snapshot);
         } catch (error) {
             const {code} = error as RequestError;
-            const seen = ["changed","file-missing","file-unreadable"].includes(code);
+            const seen = ["changed","file-missing","file-unreadable","files-open"].includes(code);
             d.refused = seen ? undefined : explain(error);
             if (seen) await check(d,decided,send);
         }
@@ -309,7 +309,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                 return differs(d,null);
             }
             // It is there. What was known about its content is not certain any more.
-            if (code === "file-unreadable") d.outside = d.refused = undefined;
+            if (code === "file-unreadable" || code === "files-open") d.outside = d.refused = undefined;
             d.unread = explain(error);
             draw();
         }

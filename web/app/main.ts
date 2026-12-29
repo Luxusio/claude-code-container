@@ -11,13 +11,15 @@ import "../ui/atoms/atoms.css";
 import "../ui/molecules/molecules.css";
 import { button } from "../ui/atoms/button";
 import { loading } from "../ui/molecules/empty";
-import { leaveDialog } from "../ui/organisms/held";
+import { icon } from "../ui/atoms/icon";
+import { leaveBoxes, leaveDialog } from "../ui/organisms/held";
 import { notice } from "../ui/molecules/notice";
 import { toast } from "../ui/organisms/toast";
 import type { Dock, Toolbar, Usage } from "./screen";
 import type { Switch } from "../home/switch";
 import { h, iconButton, setText } from "./dom";
 import { createEvents } from "./events";
+import { createComputers } from "./computers";
 import { createHost, type Host } from "./host";
 import { isLetter, mac } from "./keys";
 import { runtimes, sessionState } from "./labels";
@@ -27,10 +29,11 @@ import { panels } from "./panels";
 import { ask, prepare } from "./questions";
 import { createSidebar } from "./sidebar";
 import { firstPlace, remember, remembered } from "./last";
-import { createStore, type Session } from "./store";
+import { createStore, parse, type Session } from "./store";
 import type { TaskRow } from "../tasks/words";
-import { startTheme } from "./theme";
+import { chooseTheme, startTheme, type Choice } from "./theme";
 import { relations } from "./tree";
+import { isWithin, joinAround, nameWithin } from "./within";
 import { workspacePanels } from "./workspace";
 import { setTip } from "../ui/atoms/tip";
 
@@ -144,10 +147,22 @@ function create(run: (part: Awaited<ReturnType<typeof creating>>) => Promise<voi
 }
 const newProject = (back?: Element | null) => create(m => m.createProject(app,back));
 const newSession = (project?: string, like?: Session, back?: Element | null) => create(m => project ? m.createSession(app,project,like,back) : m.createLoose(app,back));
-setPage({app,store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id),failed});
+const computers = createComputers(app), inside = isWithin();
+setPage({app,store,computers,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id),failed});
 
-const sidebar = createSidebar(app,store,{newProject,newSession});
+const sidebar = createSidebar(app,store,{newProject,newSession,
+    newThere:computer => void load(() => import("../computers/frame")).then(m => m.newProjectThere(computer),failed)},inside ? undefined : computers);
+/** The CCC around this page hears what the user looks at, and says what they chose in its side bar. */
+const around = inside ? joinAround(message => {
+    if (message.ccc === "show") { leaveBoxes(); store.show(parse("#" + message.at),true); }
+    else if (message.ccc === "name") draw();
+    else if (message.ccc === "lost") { lostAround = message.lost; drawLine(); }
+    else if (message.ccc === "new-project") newProject();
+    else if (message.ccc === "theme" && ["system","dark","light"].includes(message.choice)) chooseTheme(message.choice as Choice);
+}) : undefined;
 const setTitle = attend(app,store,sidebar.notices);
+/** In a frame: the computer of this page, which the side bar around it does not always show. */
+const whose = h("span",{class:"whose",hidden:true},icon("monitor"),h("span",{class:"clip"}));
 const title = h("strong",{class:"clip"}), place = h("small",{class:"clip"});
 const tools: PanelEntry[] = [...panels.filter(p => p.entry === "session"),...workspacePanels];
 let toolbar: Toolbar | undefined, usage: Usage | undefined, homes: Switch | undefined, coming = false;
@@ -173,19 +188,22 @@ const reload = button("새 버전으로 새로고침",() => location.reload());
 reload.hidden = true;
 const gone = h("div",{hidden:true},"이 주소에서 CCC 서버를 찾을 수 없습니다. 서버가 꺼졌거나 다른 주소에서 실행 중일 수 있습니다. 터미널에서 ccc agent serve를 실행하면 현재 링크가 나옵니다. 저장하지 않은 편집은 이 페이지를 닫기 전에 복사해 두세요.");
 gone.setAttribute("role","alert");
-const header = h("header",{},iconButton("menu","사이드바",() => document.body.classList.toggle("menu")),
-    iconButton("sidebar","사이드바 접기",() => document.body.classList.toggle("compact")),title,place);
+const header = h("header",{},iconButton("menu","사이드바",() => around ? around({ccc:"sidebar",over:true}) : document.body.classList.toggle("menu")),
+    iconButton("sidebar","사이드바 접기",() => around ? around({ccc:"sidebar",over:false}) : document.body.classList.toggle("compact")),whose,title,place);
 /** Only while there is something to say about it: everybody expects a page to be connected. */
 const line = h("span",{class:"line clip"},state,link);
+let lostAround = false;
+const drawLine = () => { line.hidden = connection.online() || lostAround; };
 const footer = h("footer",{},line,reload,message);
-document.body.append(sidebar.root,h("main",{},header,
+document.body.classList.toggle("within",inside);
+document.body.append(...(inside ? [] : [sidebar.root]),h("main",{},header,
     h("div",{class:"alerts"},gone,alert),h("div",{class:"content"},welcome,startRoot,pageRoot,dockWait,dockRoot)),footer);
 
 /** Pages stay loaded after the first visit, hidden and silent. */
 const pageScopes = new Map<string,Scope>();
 const pages = new Map<string,{root: HTMLElement; host: Host}>();
 const settings: Pick<PanelEntry,"id" | "load"> = {id:"settings",load:() => import("./settings")};
-let chosen = "", dock: Dock | undefined, loadingDock: Promise<void> | undefined, pending: [id: string, scope?: Scope][] = [], visits = 0;
+let chosen = -1, dock: Dock | undefined, loadingDock: Promise<void> | undefined, pending: [id: string, scope?: Scope][] = [], visits = 0;
 /** In a narrow window the side bar covers what the user has just chosen. */
 const uncover = () => { document.body.classList.remove("menu"); };
 function openTool(id: string, scope?: Scope) {
@@ -209,7 +227,7 @@ function loadDock() {
         // The saved arrangement comes before the first drawing. Without it the default is used.
         await made.restore().catch(() => app.say("저장한 화면 배치를 읽지 못해 기본 배치를 사용합니다."));
         dock = made;
-        screen.followMarked(document.querySelector(".tree")!);
+        if (!inside) screen.followMarked(document.querySelector(".tree")!);
         void loadFinder().catch(() => undefined);
         showChanges = screen.watchChanges(app,bar.changes);
         draw();
@@ -247,9 +265,11 @@ function drawStart(shown: boolean) {
     }).catch(error => { started = false; failed(error); }); // the next drawing tries again
 }
 function draw() {
-    const view = store.view(), choice = JSON.stringify([store.visits(),view]);
+    const view = store.view(), choice = store.visits();
     if (chosen !== choice) uncover();
     chosen = choice;
+    around?.({ccc:"shown",at:location.hash.slice(1)});
+    document.body.classList.toggle("far","page" in view && view.computer !== undefined);
     const asked = "page" in view ? view.page : undefined;
     const known = store.known(), empty = known && store.projects().every(p => p.archived || p.loose && store.known(p.id) && !store.sessions(p.id).length), fresh = store.isFresh();
     // Nothing to do here yet, and no notice either: the start screen says more than an empty list.
@@ -262,11 +282,14 @@ function draw() {
     // All settings sections are one page.
     const shownPage = page !== undefined && isSetting(page) ? "settings" : page;
     const entry = shownPage === "settings" ? {title:"계정 및 설정"} : panels.find(p => p.id === shownPage && isPage(p.id));
-    const pageName = starting ? "시작하기" : page !== undefined ? (page === "home" && store.home().title || entry?.title) ?? "" : undefined;
+    const other = "page" in view && view.computer ? computers.find(view.computer)?.name : undefined;
+    const pageName = other ?? (starting ? "시작하기" : page !== undefined ? (page === "home" && store.home().title || entry?.title) ?? "" : undefined);
     const sessionName = session?.source === "external" ? runtimes[session.refs.runtime] : session?.title;
     const state = session && sessionState(session);
     const heading = pageName ?? sessionName ?? (project?.loose ? "최근" : project?.name) ?? "";
     setText(title,heading);
+    whose.hidden = !nameWithin();
+    setText(whose.lastElementChild!,nameWithin());
     const inHome = page === "home" || page === "tasks";
     title.hidden = inHome && !!homes;
     homes?.show(inHome);
@@ -319,6 +342,7 @@ function draw() {
     usage?.show(session?.project,session?.id,session && Object.hasOwn(runtimes,session.refs.runtime) ? session.refs.runtime : undefined);
 }
 store.on(draw);
+computers.on(draw);
 /** Notices that wait for the user. The list itself belongs to the Inbox. */
 const readAttention = () => void app.request("inboxList").then(answer => {
     attention = answer.attention;
@@ -334,17 +358,17 @@ events.on(["inbox.changed","task.changed","agent.activity","session.ended"],read
 events.on(["plugin.changed"],() => { if (dock) void loadExternal().catch(() => undefined); });
 document.addEventListener("visibilitychange",draw);
 connection.onChange(({online,replaced,outdated,missing}) => {
-    line.hidden = online;
+    drawLine();
     state.className = "dot failed";
     setText(link,"서버 연결 끊김 · 다시 연결하는 중");
     // Panels that show something of the server dim it by this.
     document.documentElement.toggleAttribute("data-offline",!online);
-    gone.hidden = !missing;
+    gone.hidden = !missing || inside;
     reload.hidden = !outdated;
     if (!online) return;
     if (!dock) draw(); // it could not be loaded without the server
-    if (!store.ready() || replaced) { void store.load(); void store.loadOptions().catch(() => undefined); readAttention(); readWaiting(); }
-    if (replaced) app.say("CCC 서버에 다시 연결했습니다.");
+    if (!store.ready() || replaced) { void store.load(); void store.loadOptions().catch(() => undefined); readAttention(); readWaiting(); if (!inside) void computers.read(); }
+    if (replaced && !inside) app.say("CCC 서버에 다시 연결했습니다.");
 });
 type Finder = typeof import("./commands");
 let finder: Finder | undefined;
@@ -362,6 +386,7 @@ document.addEventListener("keydown",event => {
         if (back instanceof HTMLElement) back.blur();
         const inSession = !!toolbar && !toolbar.root.hidden, offered = tools.filter(t => toolbar?.offers(t.id));
         const open = (m: Finder) => m.openCommands([...m.sessionCommands(store,(project,back) => newSession(project,undefined,back)),
+            ...m.computerCommands(computers.all(),store),
             ...m.pageCommands(store,{...(inSession ? {tools:offered,external} : {tools:[],external:[]}),openTool,newProject})],sidebar.talks(),back);
         // At once if it can be. Then the first letters are not lost.
         if (finder) open(finder); else loadFinder().then(open).catch(failed);
@@ -381,6 +406,7 @@ window.addEventListener("beforeunload",event => { if (dock?.dirty() || [...pages
 draw();
 await connection.start();
 events.start();
+around?.({ccc:"ready"});
 // What answers the user comes with their first move, or by itself soon after the first screen. So a click opens its question at once,
 // also when the server is away by then.
 const first = new AbortController(), ready = () => {

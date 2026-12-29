@@ -5,6 +5,7 @@ import type { PanelModule } from "../app/contract";
 import { folderName, keepFocus } from "../app/dom";
 import { homeOf, homeOfFolder, placeIn, placeOfCheckout, type Home } from "../app/family";
 import { page } from "../app/page";
+import { holds } from "../app/search";
 import type { Project, Session } from "../app/store";
 import { put } from "../app/tree";
 import { button, empty, h, input, row, section, select, setOptions, time } from "../ui";
@@ -86,11 +87,11 @@ export const mount: PanelModule["mount"] = (root,app) => {
         drawn = known();
         tools.hidden = !answer;
         if (!answer) return list.replaceChildren();
-        const query = search.value.trim().toLowerCase(), {incomplete} = answer, groups = groupsOf(answer.folders,store.projects(),sessions());
+        const query = search.value.trim(), {incomplete} = answer, groups = groupsOf(answer.folders,store.projects(),sessions());
         setOptions(chosen,[{value:"",label:"모든 프로젝트"},...groups.map(({id,name}) => ({value:id,label:name}))]);
         const wanted = groups.filter(g => !chosen.value || g.id === chosen.value)
-            .map(g => ({...g,items:!query || g.name.toLowerCase().includes(query) ? g.items : g.items.filter(({name}) => name.toLowerCase().includes(query))})).filter(g => g.items.length);
-        const projects = chosen.value ? [] : store.projects().filter(p => p.archived && !p.loose && p.name.toLowerCase().includes(query));
+            .map(g => ({...g,items:holds(g.name,query) ? g.items : g.items.filter(({name}) => holds(name,query))})).filter(g => g.items.length);
+        const projects = chosen.value ? [] : store.projects().filter(p => p.archived && !p.loose && holds(p.name,query));
         tools.hidden = !groups.length && !store.projects().some(p => p.archived && !p.loose);
         // All of a project are shown: the first one that was not there before.
         const became = (key: string) => {

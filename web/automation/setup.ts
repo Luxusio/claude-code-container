@@ -2,9 +2,10 @@ import type { Intent } from "../app/change";
 import { RequestError, type App } from "../app/contract";
 import { explain, register } from "../app/errors";
 import { button, h, notice, select, working } from "../ui";
+import { workComputer } from "../app/within";
 
-const elsewhere = " Docker 없이 쓰려면 실행 환경에서 ‘이 컴퓨터’를 고르세요.";
-register("automationSetup",{"engine-unavailable":"Docker가 꺼져 있거나 응답하지 않습니다. Docker를 실행한 뒤 다시 시도하세요." + elsewhere,"engine-missing":"Docker가 설치되어 있지 않습니다. Docker를 설치하고 실행한 뒤 다시 시도하세요." + elsewhere});
+const elsewhere = () => " Docker 없이 쓰려면 실행 환경에서 ‘" + workComputer() + "’ 항목을 고르세요.";
+register("automationSetup",{"engine-unavailable":() => "Docker가 꺼져 있거나 응답하지 않습니다. Docker를 실행한 뒤 다시 시도하세요." + elsewhere(),"engine-missing":() => "Docker가 설치되어 있지 않습니다. Docker를 설치하고 실행한 뒤 다시 시도하세요." + elsewhere()});
 
 export interface Asked { text: string; /** Unknown if the sentence names none and there are several. */ project?: string; /** Offered first when the user has to say which one. */ likely?: string; runtime: "claude" | "codex" }
 interface State { state?: "running" | "completed" | "failed" | "cancelled" | "unknown"; waiting?: boolean; answer?: string; reason?: string; rule?: string }

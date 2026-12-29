@@ -77,12 +77,14 @@ export function leadWindows({give,take}: Folders, stop: () => Promise<void>, the
         switch (action) {
             case "tap": await ask(others.has(ref!) ? {do:"front",window:others.get(ref!)} : {do:"tap",...middle(ref!)}); return;
             case "choose": await ask({do:"choose",...middle(ref!),text}); return;
-            case "type":
-                await ask({do:"tap",...middle(ref!)});
+            case "type": {
+                // Only into the window that was tapped. The tap can open another one.
+                const {window} = z.object({window:z.string()}).parse(await ask({do:"tap",...middle(ref!)}));
                 // Everything that is there. Older programs do not know Control+A.
-                await ask({do:"keys",keys:["Control","Home"]});
-                await ask({do:"keys",keys:["Control","Shift","End"]});
-                await ask(text ? {do:"write",text} : {do:"keys",keys:["Delete"]},answerMs + text.length * 10); return;
+                await ask({do:"keys",keys:["Control","Home"],window});
+                await ask({do:"keys",keys:["Control","Shift","End"],window});
+                await ask(text ? {do:"write",text,window} : {do:"keys",keys:["Delete"],window},answerMs + text.length * 10); return;
+            }
             case "key": await ask({do:"keys",keys:text.split("+").map(k => k.trim())}); return;
             case "scroll": await ask({do:"scroll",...(ref ? middle(ref) : {x:Math.round(size.width / 2),y:Math.round(size.height / 2)}),amount:text === "up" ? 480 : -480}); return;
             default: throw new Unfit("Windows knows tap, type, key, choose and scroll.");

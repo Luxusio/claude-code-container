@@ -5,6 +5,9 @@ What the server must keep, the one place in the code that ensures it, and the te
 | Requirement | Ensured in | Test |
 | --- | --- | --- |
 | The page listens on loopback only. | `startPage` in `web/presentation/server.ts` | `system-requirements` |
+| Only the door listens to other computers, and only while the user has turned it on. It speaks TLS 1.3 with a key on both sides. A computer that was not let in with the code can only offer a proof of the code. | `createDoor` in `computer/adapters/door.ts`, `createComputerFeature` in `server/composition/computers.ts` | `computers` |
+| A page that another computer shows cannot let in or remove computers, stop the server or open a folder on the screen here, and never reaches `/control` or `/hooks/`. | `here` in `server/presentation/feature.ts`, `sessionApi` in `server/presentation/api.ts`, `web/presentation/server.ts` | `computers` |
+| The page of another computer, and what a program shows only there, get loopback addresses of this computer. The page shows such frames from loopback only (`frame-src`). | `computer/adapters/tunnel.ts`, `computer/adapters/ports.ts`, `web/presentation/server.ts` | `computers` |
 | The connection for agents listens on loopback only. | `listen` in `server/composition/agent-ports.ts` | `system-requirements` |
 | On Linux nobody else gets the port that agents know while the server is away. The owner of the terminals holds it and leads it to a private socket of the server. | `terminal/adapters/held-ports.ts` | `agent-ports` |
 | The page answers only for its own Host. It changes something only for its own Origin. `/control` and `/hooks/` refuse every page and ask for a key or a signature. | `answer` in `web/presentation/server.ts`, `server/composition/outside-requests.ts` | `web-page`: "serves one private address" |
@@ -77,6 +80,8 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `automation/sessions.json` | Sessions that were open, to notice their end | No |
 | `automation/webhook-origins.json` | Address of the server that each sender was told | No |
 | `automation/webhooks.json` | Secret of each webhook | Secret. [A signature cannot be checked without it](../automation/GUIDE__automation-engine.md) |
+| `computer/computers.json` | Computers that may use this one and those that it uses: name, ID, address, times. Whether the door is open, its port | Names and addresses in the user's network |
+| `computer/identity.json` | Key and certificate of this computer | Key. [The connected computers know it by this key](../computer/DESIGN__other-computers.md) |
 | `containers/folders.json` | Folders of this computer that a container could write in at any time, so that a plugin in one of them is confirmed before it runs | Paths on this computer |
 | `dashboard/documents.json` | Screens and layouts | No. [Settings of widgets are no secrets](../dashboard/GUIDE__screens-and-inbox.md) |
 | `environment/folder-requests.json` | Folders that a session asked for and the user has not decided about: path, reason, whether to read only | The reason, which the session wrote |
@@ -121,6 +126,7 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `sessions/archive-later.json` | Sessions that the user archived while they ran, until their own CLI has heard of it: ID, project and time | No |
 | `state/coordinator-<project>.json` | Hashes of agent keys, relations, states of messages, port | No |
 | `state/server.json`, `state/page.json` | Address and keys of the server | Key. [A browser and `ccc` find the server with it](../terminal/REQ__session-server.md#what-is-on-disk) |
+| `system/login.mjs` | What Windows starts at login: paths of Node.js and CCC | No |
 | `system/login.log` | Errors of a server that started at login. Set aside in the same way | No |
 | `automation-runs/<run>.json`, `automation-ended/` | Runs with event, prompts and results; IDs of runs that were removed | Text. [A run goes on after a restart](../automation/GUIDE__automation-engine.md) |
 | `automation-events/<rule>.json` | The latest events of a rule, for counting and for trying it out | Text of the events. The user can clear it, and it goes with the rule |

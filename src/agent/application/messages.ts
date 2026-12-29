@@ -115,10 +115,10 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
         onPicked(m: Message, notify: () => void) { if (m.state === "queued") picked.set(m.id,notify); else notify(); },
         /** With `confirm` the messages stay queued until `received` names them. Without an answer they are handed over again, marked as repeated.
          *  What does not fit stays queued as well. The user's words come first, then the oldest. */
-        take(to: string, confirm: boolean, fits: (messages: Delivered[]) => boolean) {
+        take(to: string, confirm: boolean, fits: (messages: Delivered[]) => boolean, isLater: (id: string) => boolean = () => false) {
             expire();
             const given: Message[] = [], messages: Delivered[] = [];
-            for (const m of waiting(to).sort((a,b) => Number(b.from === operator) - Number(a.from === operator))) {
+            for (const m of waiting(to).filter(w => !isLater(w.id)).sort((a,b) => Number(b.from === operator) - Number(a.from === operator))) {
                 const project = outside.projectOf(m.from);
                 const next: Delivered = {id:m.id,from:m.from,...(project === undefined ? {} : {project}),text:m.text!,...(m.handed ? {repeated:true} : {})};
                 if (!fits([...messages,next])) break;
@@ -163,6 +163,14 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
         give: (reason: Undeliverable, match: (m: Message) => boolean) => give(waiting().filter(match),reason),
         expire,
         waiting,
+        /** As if it had never been sent. */
+        drop(id: string) {
+            const i = records.findIndex(m => m.id === id);
+            if (i < 0) return;
+            const [{state,text}] = records.splice(i,1);
+            if (state === "queued") leaving.push({id,text:text!});
+            clear();
+        },
         forget(session: string) { for (let i = records.length; i--;) if (records[i].to === session) records.splice(i,1); },
         find: (id: string) => records.find(m => m.id === id),
         all: () => records.map(m => ({...m})),

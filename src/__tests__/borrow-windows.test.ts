@@ -151,7 +151,7 @@ function guest(...all: object[]) {
         for (const name of readdirSync(give).filter(n => n.endsWith(".json") && !existsSync(join(take,n)))) {
             const ask = JSON.parse(readFileSync(join(give,name),"utf8")) as {do: string};
             asked.push(ask);
-            writeFileSync(join(take,name + ".part"),JSON.stringify({ok:true,got:ask.do === "see" ? all.shift() : {}}));
+            writeFileSync(join(take,name + ".part"),JSON.stringify({ok:true,got:ask.do === "see" ? all.shift() : ask.do === "tap" ? {window:"7,8"} : {}}));
             renameSync(join(take,name + ".part"),join(take,name));
         }
     },10);
@@ -171,5 +171,12 @@ it("touches a named place only in the window it was seen in, chooses from lists 
     expect(text).toContain('"Ledger" [ref=o1]');
     expect(await device.act([{do:"choose",ref:"w1",text:"In"},{do:"tap",ref:"w1"},{do:"tap",ref:"3,4"},{do:"tap",ref:"o1"}])).toEqual({done:4});
     expect(asked.slice(1)).toEqual([{do:"choose",x:10,y:5,window:"7",text:"In"},{do:"tap",x:10,y:5,window:"7"},{do:"tap",x:3,y:4},{do:"front",window:"9"}]);
+    await device.close();
+});
+it("writes only into the window that was tapped", async () => {
+    const {device,asked} = guest({...screen,lines:[{...box,kind:"Edit"}]});
+    await device.see();
+    expect(await device.act([{do:"type",ref:"w1",text:"x"}])).toEqual({done:1});
+    expect(asked.slice(1)).toMatchObject([{do:"tap",window:"7"},{do:"keys",window:"7,8"},{do:"keys",window:"7,8"},{do:"write",text:"x",window:"7,8"}]);
     await device.close();
 });

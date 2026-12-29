@@ -1,3 +1,4 @@
+import { useProxy } from "../../local-connections.js";
 import { realPath } from "../../real-path.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -37,6 +38,7 @@ import { attachedFile } from "../../talk/presentation/attach.js";
 import { pastedImage } from "../../web/presentation/images.js";
 import { startPage } from "../../web/presentation/server.js";
 import { agentHosts } from "./agent-hosts.js";
+import { createComputerFeature } from "./computers.js";
 import { delegation } from "./delegation.js";
 import { offered, withAutomation } from "../../features.js";
 import { nativeOperations } from "./operations.js";
@@ -59,6 +61,8 @@ function buildOf(entry: string): {build?: string} {
 /** Without a folder it serves the projects that are already connected. `findable`: from now on others can find it, so it must end in order. */
 async function become(entry: string, folder: string | undefined, findable: (end: () => void) => void) {
     const startedAt = Date.now();
+    // Before the first request to a service.
+    useProxy();
     const id = randomUUID(), client = randomUUID(), key = randomBytes(32).toString("hex");
     const projects = nativeProjects();
     projects.keep();
@@ -126,7 +130,7 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         },
         holdFolder:sessions.holdFolder,
     };
-    const features: Feature[] = [createPageFeature(),createFileFeature,...offered()].map(create => create(context));
+    const features: Feature[] = [createPageFeature(),createFileFeature,createComputerFeature({page}),...offered()].map(create => create(context));
     // Somebody archived it while it ran. Its CLI can be told only now.
     events.subscribe(({type,project,session}) => {
         if (type !== "session.ended" || !project || !session || closing) return;
@@ -151,7 +155,7 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         await changed();
         return sessions.startTyped(session,project.id,checkout.id);
     }});
-    page.serve({api,happened:() => events.since(Infinity).sequence,image:pastedImage(projects,sessions),file:attachedFile(projects),outside});
+    page.serve({api:(request,from) => api(request,from !== undefined),happened:() => events.since(Infinity).sequence,image:pastedImage(projects,sessions),file:attachedFile(projects),outside});
 
     const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION};
     /** The server's own address and saved links, wherever they were deleted. */
@@ -191,7 +195,8 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         if (unwanted) return;
         unwanted = true;
         // No server follows that could end what the user has closed.
-        void Promise.race([ends.endAll().catch(report),new Promise(done => { setTimeout(done,5000); })]).then(stop).finally(over);
+        let limit: ReturnType<typeof setTimeout> | undefined;
+        void Promise.race([ends.endAll().catch(report),new Promise(done => { limit = setTimeout(done,5000); })]).finally(() => { clearTimeout(limit); }).then(stop).finally(over);
     }
     try {
         await refresh();

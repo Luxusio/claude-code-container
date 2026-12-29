@@ -151,7 +151,8 @@ await task("D4","개발 서버 보기",async t => {
     await close("on this computer",here,here.one,here.two);
     if (process.platform !== "linux" || !image()) return t.skip("in a container","needs Linux, Docker and the image of CCC");
     edit(shop,"<h1>새 초록상점","<h1>초록상점");
-    try {
+    // After the pictures of a failure, which would otherwise show the end of the containers instead of its cause.
+    t.after(() => { for (const id of containers().split(/\s+/).filter(Boolean)) execFileSync("docker",["rm","-f",id],{stdio:"ignore"}); });
     const there = await day("in a container","docker",300000);
     let viewer;
     await t.step("in a container: the panel 앱 화면 shows a Linux app within seconds and passes presses on",async () => {
@@ -189,5 +190,4 @@ await task("D4","개발 서버 보기",async t => {
         }
         assert.equal(containers(),"");
     });
-    } finally { for (const id of containers().split(/\s+/).filter(Boolean)) execFileSync("docker",["rm","-f",id],{stdio:"ignore"}); }
 });

@@ -44,6 +44,8 @@ export const isReserved = (id: string) => isEnd(id) || isAnswer(id);
 export const maximumText = 8192;
 /** First input of a session or of work that another part of CCC starts. */
 export const maximumPrompt = 32768;
+/** A question to other AIs, with room for what CCC adds. The user may hand on several pages of requirements. */
+export const maximumQuestion = 30_000;
 /** Waiting for one receiver. The user has the same room again, which no session can take. */
 export const maximumWaiting = 32;
 /** Waiting from one session for one receiver. */

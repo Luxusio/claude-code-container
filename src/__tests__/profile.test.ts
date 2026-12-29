@@ -334,6 +334,18 @@ describe("selected CCC Claude permission defaults", () => {
         expect(statSync(file).mode & 0o022).toBe(0);
     });
 
+    it.skipIf(process.platform === "win32")("takes that right away for folders too, which everybody with the umask of Ubuntu has from an earlier version", () => {
+        const directory = join(mockProfilesDir, "work", "claude"), folders = [directory, join(mockProfilesDir, "work"), mockProfilesDir];
+        mkdirSync(directory, {recursive: true, mode: 0o700});
+        for (const folder of folders) chmodSync(folder, 0o775);
+        ensureClaudePermissionDefaults(directory);
+        for (const folder of folders) expect(statSync(folder).mode & 0o777).toBe(0o755);
+        chmodSync(directory, 0o777);
+        expect(() => ensureClaudePermissionDefaults(directory)).toThrow(`chmod go-w ${pasteableArgument(directory)}`);
+        expect(statSync(directory).mode & 0o777).toBe(0o777);
+        chmodSync(directory, 0o700); chmodSync(mockProfilesDir, 0o700);
+    });
+
     it.skipIf(process.platform === "win32")("says which file is in the way, why, and what helps", () => {
         const directory = join(mockProfilesDir, "work", "claude"), file = join(directory, "settings.json");
         mkdirSync(directory, {recursive: true, mode: 0o700});

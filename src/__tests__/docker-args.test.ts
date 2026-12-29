@@ -120,8 +120,8 @@ describe("Docker daemon-side socket source", () => {
         _setRuntimeInfoForTest({ runtime: "docker", socketPath: null });
         expect(extractVolumeMounts(buildDockerRunArgs({ ...makeOpts(), managerSocket: true }))).toContain("/var/run/docker.sock:/var/run/docker.sock");
     });
-    it("retains Podman's existing fallback when its configured client socket is absent", () => {
-        _setRuntimeInfoForTest({ runtime: "podman", socketPath: "/ccc-absent-client/podman.sock" });
+    it("retains Podman's fallback when its machine has the socket", () => {
+        _setRuntimeInfoForTest({ runtime: "podman", remote: true, socketPath: "/ccc-absent-client/podman.sock" });
         expect(extractVolumeMounts(buildDockerRunArgs({ ...makeOpts(), managerSocket: true }))).toContain("/var/run/docker.sock:/var/run/docker.sock");
     });
     it("omits the manager socket by default", () => {

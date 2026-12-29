@@ -8,7 +8,7 @@ import { delay, task, until } from "./kit.mjs";
 import { cleanUp, containers, engine, run } from "./containers.mjs";
 
 await task("G25","컨테이너를 매일 쓸 때의 곁길",async t => {
-    if (process.platform !== "linux" || engine === "none") return void t.skip("all","needs a Docker whose files and network are the ones of this computer");
+    if (process.platform !== "linux" || engine === "none") return void t.skip("all","needs an engine whose files and network are the ones of this computer");
     t.env.CCC_RUNTIME = engine;
     const plain = {"mise.toml":"[tools]\n"}, project = t.folder("shop",{git:true,files:{...plain,"sub/a.txt":"a\n"}}), blog = t.folder("내 블로그",{git:true,files:plain}), api = t.folder("api",{git:true,files:plain});
     const of = name => containers(t.home).find(c => c.name.startsWith("ccc-" + name + "-")), shop = () => of("shop");
@@ -74,7 +74,7 @@ await task("G25","컨테이너를 매일 쓸 때의 곁길",async t => {
         assert.equal(await (await fetch(`http://127.0.0.1:${port}/`)).text(),"drin");
         one.interrupt(); await inside(one);
     });
-    for (const [what,...command] of [["stops","stop","-t","2"],["kills","kill"],["removes","rm","-f"]]) await t.step("someone " + what + " the container with docker: the open shell says so, and ccc goes on",async () => {
+    for (const [what,...command] of [["stops","stop","-t","2"],["kills","kill"],["removes","rm","-f"]]) await t.step("someone " + what + " the container from outside: the open shell says so, and ccc goes on",async () => {
         if (!prompt.test(last(one))) await open(one);
         run(...command,shop().id);
         await back(one);
@@ -140,6 +140,7 @@ await task("G25","컨테이너를 매일 쓸 때의 곁길",async t => {
         assert.notEqual(code,0); assert.match(text,/is no longer there\..*Go to a folder that exists/); assert.doesNotMatch(text,/\n\s+at /);
         await one.run("cd " + project);
     });
+    if (engine === "podman") return t.skip("the page and two terminals in one container","the page works with Docker only, see D2");
     const server = await t.serve(project), {open: visit} = await t.browser(), page = await visit(server.url);
     await t.step("the page and two terminals in one container, which somebody stops",async () => {
         await t.session(page,"shop","shell","docker");

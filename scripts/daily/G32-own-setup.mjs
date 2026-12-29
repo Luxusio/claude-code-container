@@ -35,25 +35,48 @@ createInterface({input:process.stdin}).on("line",l => { const m = JSON.parse(l);
   out({id:m.id,error:{code:-32601,message:"no"}}); });`;
 const put = (root, files) => { for (const [name,text] of Object.entries(files)) { mkdirSync(dirname(join(root,name)),{recursive:true}); writeFileSync(join(root,name),text); if (name.endsWith(".sh")) chmodSync(join(root,name),0o755); } };
 const node = process.execPath;
-/** `at`: the folder of these files as the CLI sees it. */
-const claudeFiles = at => ({
+/** Windows PowerShell reads a file without this mark in the old code page of the country. */
+const ps1 = text => "\ufeff" + text.replaceAll("\n","\r\n"), inPowershell = file => `powershell -NoProfile -ExecutionPolicy Bypass -File "${file}"`;
+const status = `#!/bin/sh\ncat > /dev/null\nprintf '내 상태줄 🍎 %s\\n둘째 줄' "$(basename "$PWD")"\n`;
+/** Claude Code runs hooks and the status line in Git Bash there. So hooks are for Node, for PowerShell, or for PowerShell as their shell, and the status line is the script with `~` of its guide. */
+const windowsFiles = () => ({
+    "hooks/log.mjs":`import { appendFileSync, readFileSync } from "node:fs";
+const input = readFileSync(0,"utf8"), [,,event] = process.argv, no = why => { console.error(why); process.exit(2); };
+appendFileSync(new URL("../hooks.log",import.meta.url),event + "\\n");
+if (event === "SessionStart") console.log("시작 맥락 사과");
+if (event === "UserPromptSubmit") { if (input.includes("금지어")) no("우리 팀은 금지어를 쓰지 않습니다"); console.log("질문 맥락 포도"); }
+if (event === "PreToolUse" && input.includes("never-this")) no("팀 규칙이 막았습니다");
+if (event === "Stop" && !input.includes('"stop_hook_active":true') && input.includes("한 번 더")) console.log('{"decision":"block","reason":"검사도 돌리세요"}');
+`,
+    "hooks/slow.ps1":ps1("$null = [Console]::In.ReadToEnd()\nStart-Sleep -Seconds 3\n"),
+    "status.sh":status,
+});
+const unixFiles = at => ({
     "hooks/log.sh":`#!/bin/sh\ninput=$(cat)\necho "$1" >> "${at}/hooks.log"\ncase "$1" in\nSessionStart) echo "시작 맥락 사과";;\nUserPromptSubmit) case "$input" in *금지어*) echo "우리 팀은 금지어를 쓰지 않습니다" >&2; exit 2;; esac; echo "질문 맥락 포도";;\nPreToolUse) case "$input" in *never-this*) echo "팀 규칙이 막았습니다" >&2; exit 2;; esac;;\nStop) case "$input" in *'"stop_hook_active":true'*) ;; *"한 번 더"*) echo '{"decision":"block","reason":"검사도 돌리세요"}';; esac;;\nesac\nexit 0\n`,
     "hooks/slow.sh":"#!/bin/sh\ncat > /dev/null\nsleep 3\n","hooks/fails.sh":"#!/bin/sh\ncat > /dev/null\necho 고장난 훅 >&2\nexit 1\n",
-    "status.sh":`#!/bin/sh\ncat > /dev/null\nprintf '내 상태줄 🍎 %s\\n둘째 줄' "$(basename "$PWD")"\n`,
+    "status.sh":status,
+});
+/** `at`: the folder of these files as the CLI sees it. */
+const claudeFiles = (at,onWindows = windows) => {
+    const log = e => ({type:"command",command:onWindows ? `node "${at.replaceAll("\\","/")}/hooks/log.mjs" ${e}` : `${at}/hooks/log.sh ${e}`});
+    const others = {UserPromptSubmit:[{type:"command",command:onWindows ? inPowershell(at + "\\hooks\\slow.ps1") : at + "/hooks/slow.sh"}],
+        PreToolUse:[onWindows ? {type:"command",shell:"powershell",command:"[Console]::Error.WriteLine('고장난 훅'); exit 1"} : {type:"command",command:at + "/hooks/fails.sh"}]};
+    return {...onWindows ? windowsFiles() : unixFiles(at),
     "settings.json":`{
   // mine
   "permissions": {"defaultMode": "default", "allow": ["Bash(echo allowed-one)", "mcp__mini__hello"], "deny": ["Bash(curl:*)"], "ask": ["Bash(echo asked-one)"]},
   "outputStyle": "사투리",
-  "statusLine": {"type": "command", "command": "${at}/status.sh", "padding": 2},
+  "statusLine": {"type": "command", "command": ${JSON.stringify(onWindows ? "~/.claude/status.sh" : at + "/status.sh")}, "padding": 2},
   "env": {"MY_OWN": "내값"},
-  "hooks": {${["SessionStart","UserPromptSubmit","PreToolUse","Stop"].map(e => `"${e}": [{"hooks": [{"type": "command", "command": "${at}/hooks/log.sh ${e}"}${e === "UserPromptSubmit" ? `, {"type": "command", "command": "${at}/hooks/slow.sh"}` : e === "PreToolUse" ? `, {"type": "command", "command": "${at}/hooks/fails.sh"}` : ""}]}]`).join(", ")}}
+  "hooks": {${["SessionStart","UserPromptSubmit","PreToolUse","Stop"].map(e => `"${e}": ${JSON.stringify([{hooks:[log(e),...others[e] ?? []]}])}`).join(", ")}}
 }
 `.replace("  // mine\n",""),
     "CLAUDE.md":"# 내 규칙\n늘 존댓말로 답합니다 참외\n@more/규칙.md\n","more/규칙.md":"들여온 규칙 수박\n",
     "commands/인사.md":"---\ndescription: 인사하는 명령\n---\n인사말을 적어 주세요 $ARGUMENTS\n","commands/team/deploy.md":"---\ndescription: 배포하는 명령\n---\n배포합니다 $1\n",
     "skills/보고서/SKILL.md":"---\nname: 보고서\ndescription: 보고서를 쓸 때 쓰는 기술\n---\n보고서 쓰는 법\n",
     "agents/검토자.md":"---\nname: 검토자\ndescription: 코드를 검토하는 사람\n---\n검토합니다\n","output-styles/사투리.md":"---\nname: 사투리\ndescription: 사투리로\n---\n사투리로 답합니다 자두\n",
-});
+    };
+};
 const servers = (at,run = node) => ({mini:{type:"stdio",command:run,args:[at + "/mini.mjs"],env:{MINI_WORD:"반갑습니다"}},broken:{type:"stdio",command:"/no/such/program",args:[]}});
 /** Everything that they wrote, byte for byte. */
 const snapshot = files => Object.fromEntries(files.map(path => [path,createHash("sha256").update(readFileSync(path)).digest("hex").slice(0,16) + " " + (statSync(path).mode & 0o777).toString(8)]));
@@ -66,16 +89,15 @@ const last = request => { const m = request.messages.findLast(m => m.role === "u
 const turns = () => got.claude.filter(q => q.tools?.length);
 
 await task("G32","쓰던 설정 그대로",async t => {
-    if (windows) return t.skip("all","the hooks are shell scripts");
     if (engine === "none") t.without("docker","podman"); else { t.env.CCC_RUNTIME = engine; t.after(() => cleanUp(t.home)); }
     delete t.env.DISPLAY; delete t.env.WAYLAND_DISPLAY;
     const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n","mise.toml":"[tools]\n","CLAUDE.md":"프로젝트 규칙 딸기\n","AGENTS.md":"프로젝트 규칙 앵두\n",".mcp.json":JSON.stringify({mcpServers:{team:{command:node,args:[join(t.home,"mini.mjs")]}}})}});
     const home = join(t.home,".claude"), log = join(home,"hooks.log"), codexHome = join(t.home,".codex"), own = join(t.home,".claude.json"), config = join(codexHome,"config.toml"), told = join(t.home,"notify.log");
     const mine = claudeFiles(home), ofCodex = {"AGENTS.md":"내 규칙 참외\n","careful.config.toml":'model = "careful-model"\n',"skills/보고서/SKILL.md":mine["skills/보고서/SKILL.md"]};
-    t.settleClaude(project); put(home,mine); put(t.home,{"mini.mjs":mini,"notify.sh":`#!/bin/sh\nprintf '%s\\n' "$1" >> "${told}"\n`});
+    t.settleClaude(project); put(home,mine); put(t.home,{"mini.mjs":mini,...windows ? {"notify.ps1":ps1(`param($json)\nAdd-Content -Encoding UTF8 -LiteralPath "${told}" -Value $json\n`)} : {"notify.sh":`#!/bin/sh\nprintf '%s\\n' "$1" >> "${told}"\n`}});
     writeFileSync(own,JSON.stringify({...JSON.parse(readFileSync(own,"utf8")),mcpServers:servers(t.home)}));
     writeFileSync(told,""); t.settleCodex(project); put(codexHome,ofCodex);
-    writeFileSync(config,`# 내 설정\nnotify = ["${t.home}/notify.sh"]\nsandbox_mode = "workspace-write"\n` + readFileSync(config,"utf8") + `[mcp_servers.mini]\ncommand = "${node}"\nargs = ["${t.home}/mini.mjs"]\n[mcp_servers.mini.env]\nMINI_WORD = "반갑습니다"\n[mcp_servers.broken]\ncommand = "/no/such/program"\n`);
+    writeFileSync(config,`# 내 설정\nnotify = ${JSON.stringify(windows ? ["powershell.exe","-NoProfile","-ExecutionPolicy","Bypass","-File",join(t.home,"notify.ps1")] : [t.home + "/notify.sh"])}\nsandbox_mode = "workspace-write"\n` + readFileSync(config,"utf8") + `[mcp_servers.mini]\ncommand = ${JSON.stringify(node)}\nargs = ${JSON.stringify([join(t.home,"mini.mjs")])}\n[mcp_servers.mini.env]\nMINI_WORD = "반갑습니다"\n[mcp_servers.broken]\ncommand = "/no/such/program"\n`);
     const files = [...Object.keys(mine).map(f => join(home,f)),...Object.keys(ofCodex).map(f => join(codexHome,f)),config,...[".mcp.json","CLAUDE.md","AGENTS.md"].map(f => join(project,f))], servers0 = JSON.stringify(servers(t.home));
     const logged = () => existsSync(log) ? readFileSync(log,"utf8").trim().split("\n") : [], forget = () => { got.claude.length = got.codex.length = 0; writeFileSync(log,""); writeFileSync(told,""); };
     /** The server of the project is asked about again, as in a project that is new to Claude. */
@@ -110,13 +132,13 @@ await task("G32","쓰던 설정 그대로",async t => {
         const w = t.terminal(project,{cols:140,rows:50}); w.enter("claude"); await begin(w,true);
         bare = await through(word => typed(w,word),async () => { await w.sees("Do you want to proceed?"); await delay(300); w.type("\r"); }); first = knows(turns()[0]);
         await typed(w,"/인사 길동"); await until(() => last(turns().at(-1)).includes("인사말을 적어 주세요 길동"),"the command");
-        await delay(4000); await typed(w,"여기 금지어 있음"); await w.sees("우리 팀은 금지어를 쓰지 않습니다"); w.close();
+        await delay(4000); await typed(w,"여기 금지어 있음"); await w.sees(/우리 팀은 금지어를\s+쓰지\s+않습니다/); w.close();
         assert.deepEqual(first,Object.keys(marks)); assert.match(bare["금지된 일"].back,/denied/); assert.match(bare["훅이 막는 일"].back,/팀 규칙이 막았습니다/); assert.match(bare["작은 도구"].back,/안녕하세요 길동 반갑습니다/);
     });
     await t.also("bare Codex, to compare with",async () => {
         const w = t.terminal(project,{cols:140,rows:50}); w.enter("codex"); await w.sees("Ask Codex",20000);
-        // It loses an Enter while it still starts its servers. One of them never comes.
-        await w.sees("warnings",15000); await delay(3000); await typed(w,"안녕"); await until(() => got.codex.length === 1 && readFileSync(told,"utf8").trim(),"notify",10000); w.close();
+        // It loses an Enter while it still starts its servers. One of them never comes, which it says as a warning.
+        await w.sees(/\d warnings?/,15000); await delay(3000); await typed(w,"안녕"); await until(() => got.codex.length === 1 && readFileSync(told,"utf8").trim(),"notify",10000); w.close();
         assert.match(JSON.stringify(got.codex[0].input),/참외[^]*앵두/);
     });
     // Both programs write their own settings files anew. From here on nothing may.
@@ -145,7 +167,7 @@ await task("G32","쓰던 설정 그대로",async t => {
     });
     await t.also("words that a hook of the user blocks: the page says so and leads to the reason",async () => {
         const before = turns().length; await say("여기 금지어 있음"); await talk.getByText("받지 않았습니다",{exact:false}).waitFor({timeout:10000}); await t.picture(page,"6-blocked"); assert.equal(turns().length,before);
-        await talk.getByRole("button",{name:"까닭 보기"}).click(); await t.sees(page,"우리 팀은 금지어를 쓰지 않습니다"); await t.picture(page,"7-reason"); await toTalk(); await talk.getByRole("button",{name:"지우기"}).click();
+        await talk.getByRole("button",{name:"까닭 보기"}).click(); await t.sees(page,/우리 팀은 금지어를\s+쓰지\s+않습니다/); await t.picture(page,"7-reason"); await toTalk(); await talk.getByRole("button",{name:"지우기"}).click();
         await say("마지막 말"); await talk.getByText("답: 마지막 말",{exact:true}).waitFor({timeout:10000});
     });
     await t.also("their files are as they were",same);
@@ -157,14 +179,14 @@ await task("G32","쓰던 설정 그대로",async t => {
     await t.also("the bare programs in a terminal of the page, Codex with a profile",async () => {
         forget(); unasked(); await t.session(page,"가게 shop","shell"); await take(); await keys("claude"); await t.sees(page,"New MCP server found",undefined,20000); await delay(800); await page.keyboard.press("Enter"); await t.sees(page,"내 상태줄 🍎",undefined,10000); await delay(1500); await keys("안녕"); await until(() => turns().length,"the words",10000);
         assert.deepEqual(knows(turns()[0]),first); await t.picture(page,"10-terminal"); await delay(4000); await page.keyboard.press("Control+c"); await delay(300); await page.keyboard.press("Control+c"); await delay(2000);
-        await keys("codex --profile careful"); await t.sees(page,"careful-model",undefined,20000); await t.sees(page,"warnings",undefined,15000); await delay(3000); await keys("안녕"); await until(() => got.codex.length,"the words",10000); assert.equal(got.codex[0].model,"careful-model"); await t.picture(page,"11-profile");
+        await keys("codex --profile careful"); await t.sees(page,"careful-model",undefined,20000); await t.sees(page,/\d warnings?/,undefined,15000); await delay(3000); await keys("안녕"); await until(() => got.codex.length,"the words",10000); assert.equal(got.codex[0].model,"careful-model"); await t.picture(page,"11-profile");
     });
     await t.also("their files are still as they were",same);
     await server.stop();
     if (engine === "none") return t.skip("ccc claude","DAILY_ENGINE is none");
     await t.also("ccc claude: the same setup in the profile of the container",async () => {
         const w = t.terminal(project,{cols:140,rows:50}), {code,text} = await w.run("ccc pwd",180000); assert.equal(code,0,text);
-        const folder = /\/project\/\S.*/.exec(w.screen())[0].trim(), profile = join(t.home,".ccc/profiles/default"), inside = claudeFiles("/home/ccc/.claude"), state = join(profile,"claude.json"); put(join(profile,"claude"),inside);
+        const folder = /\/project\/\S.*/.exec(w.screen())[0].trim(), profile = join(t.home,".ccc/profiles/default"), inside = claudeFiles("/home/ccc/.claude",false), state = join(profile,"claude.json"); put(join(profile,"claude"),inside);
         writeFileSync(state,JSON.stringify({...JSON.parse(existsSync(state) && readFileSync(state,"utf8") || "{}"),...model.settled(folder),bypassPermissionsModeAccepted:true}));
         writeFileSync(join(profile,"claude/settings.json"),JSON.stringify({...JSON.parse(inside["settings.json"]),skipDangerousModePermissionPrompt:true}));
         const kept = Object.keys(inside).filter(f => f !== "settings.json").map(f => join(profile,"claude",f)), before = snapshot(kept);

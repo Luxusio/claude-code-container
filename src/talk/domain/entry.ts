@@ -1,17 +1,20 @@
 import { sameWords } from "./files.js";
 import { wordsIn, type Proof } from "./wrapped.js";
+/** Why a CLI could not get an answer. */
+export type Why = "limit" | "login" | "connection" | "other";
 /** One thing in the conversation of a session, as its CLI wrote it down. `id` stays the same while the entry changes. */
 export type TalkEntry = {id: string; at: number} & (
     | {kind: "user"; text: string; files?: number}
     /** A message with tags that programs put into it. `wrapped.ts` tells what they hold. */
     | {kind: "wrapped"; raw: string; proof?: Proof; files?: number}
-    | {kind: "answer"; text: string}
+    /** `failed`: words of the CLI itself, because it could not get an answer. */
+    | {kind: "answer"; text: string; failed?: Why}
     /** Something the agent did. `about`: the file, command or question it was about. */
     | {kind: "step"; tool: string; about: string; state: "running" | "done" | "failed"}
     /** `summary`: the CLI shortened its own memory. `stopped`: the user ended the turn. `left`: steps before this place are left out. */
     | {kind: "note"; what: "summary" | "stopped" | "left"}
     /** The turn ended without an answer, because the CLI could not get one. */
-    | {kind: "failed"; why: "limit" | "login" | "connection" | "other"});
+    | {kind: "failed"; why: Why});
 
 /** What one line of a file says. `ends`: the result of a step that began before. `gone`: other steps say what it did.
  *  `unsaid`: ends with what the agent wrote last, which was for itself. */

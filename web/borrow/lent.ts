@@ -16,6 +16,7 @@ export function createLent(app: App) {
             button("돌려받기",() => app.change({about:"돌려받기",done:() => undefined,run:send => own.isPhone ? send("borrowTakeBackPhone",{phone:own.id}) : send("borrowTakeBack",{browser:own.id})}).then(() => undefined,app.failed),{data:{key:"borrow-take-back"}}));
     }
     async function read() {
+        if (session === undefined) return;
         const mine = ++asked;
         try {
             const {browsers,phones} = await app.request<{browsers: Held[]; phones: Held[]}>("borrowList");
@@ -25,6 +26,5 @@ export function createLent(app: App) {
         } catch { /* The next change asks again, and the settings say what is wrong. */ }
     }
     const off = app.onEvents(["borrow.changed"],() => void read());
-    void read();
-    return {root,show(next: string | undefined) { if (next !== session) { session = next; draw(); } },dispose() { asked++; off(); }};
+    return {root,show(next: string | undefined) { if (next !== session) { session = next; if (!next) { asked++; all = []; } draw(); void read(); } },dispose() { asked++; off(); }};
 }

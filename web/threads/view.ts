@@ -60,7 +60,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const preparing = h("div"), asked = h("div",{class:"thread-asks",hidden:true}), warning = h("p",{class:"ui-quiet thread-other",hidden:true});
     const talk = createTalk(app,{above:h("div",{class:"thread-above"},preparing,asked),below:warning,terminal:() => inTerminal(read?.main?.session),changed() { /* It is always on screen here. */ },cards(steps) {
         const made = madeBy(steps,read?.threads ?? []);
-        return made.length ? {key:JSON.stringify(made.map(m => [m.title,m.thread?.id,m.thread?.state])),elements:() => made.map(({thread,title,how}) => threadCard(title,how,thread))} : undefined;
+        return made.length ? {key:JSON.stringify(made.map(m => [m.title,m.thread?.id,m.thread && wordOf(m.thread)])),elements:() => made.map(({thread,title,how}) => threadCard(title,how,thread))} : undefined;
     },source(session) {
         const thread = read?.threads.find(t => t.session === session || t.id === session), of = project;
         return thread && of && talksHere(thread) ? {title:thread.title || toolName(thread.tool),say:(id,text) => app.change({about:"보낸 말",of:{project:of.id},shown:() => project?.id === of.id,done:() => undefined,run:send => say(send,of.id,{thread:thread.id},id,text)})} : undefined;
@@ -71,7 +71,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const tool = select((["claude","codex"] as const).map(t => ({value:t,label:names[t],logo:t})),{quiet:true,label:"메인 대화의 AI",onchange(value) { place().tool = value as Tool; draw(); }});
     const toSide = button("스레드",() => { place().side = true; draw(); toOther(); },{kind:"quiet",data:{action:"threads"}});
     const failedPlace = h("div",{hidden:true});
-    const main = h("section",{class:"thread-main",ariaLabel:"메인 대화"},h("div",{class:"thread-narrow"},toSide),talk.root);
+    const lentMain = createLent(app), main = h("section",{class:"thread-main",ariaLabel:"메인 대화"},h("div",{class:"thread-narrow"},toSide),lentMain.root,talk.root);
 
 
     const list = h("div",{class:"thread-list"}), decisions = h("div",{class:"thread-list",hidden:true}), folder = h("div",{class:"thread-about",hidden:true}), panel = h("div",{class:"thread-panel"},failedPlace,list,decisions,folder);
@@ -317,6 +317,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const talkOf = read?.main?.talk, known = talkOf && past(of.id,talkOf.id,String(talkOf.at));
         // What is said from now on is not in there.
         if (read?.main?.session !== undefined && pastMain !== undefined) { readAt.delete(pastMain); pastMain = undefined; } else if (talkOf) pastMain = talkOf.id;
+        lentMain.show(read?.main?.session);
         talk.show(sessionOf(read?.main?.session),true,focus,{key,held:held.has(key),project:of.id,placeholder:of.name + "에 말하기",tools:tool,
             empty:"할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 스레드 목록에서 그대로 이어갈 수 있습니다." : ""),
             ...(read && !read.main ? {entries:[]} : known ? {entries:known.entries,more:known.more,shown:known.shown} : {}),tool:now,say:(id,text,send,by = now) => say(send,of.id,{tool:by as Tool},id,text)});
@@ -393,6 +394,6 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             if (next) draw();
         },
         dirty:() => talk.dirty() || beside.dirty(),
-        dispose() { offArchive(); talk.dispose(); beside.dispose(); lent.dispose(); life.dispose(); },
+        dispose() { offArchive(); talk.dispose(); beside.dispose(); lent.dispose(); lentMain.dispose(); life.dispose(); },
     };
 }

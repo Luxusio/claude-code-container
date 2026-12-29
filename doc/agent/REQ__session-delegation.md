@@ -228,13 +228,28 @@ There is no screen or feature of its own for this. The AI of the conversation do
   stays open for up to 45 seconds, for a session that CCC cannot wake.
 
 These jobs only answer. Claude runs with `--permission-mode=dontAsk` and without its tools for changing
-files, Codex with `--sandbox=read-only`, also in a container. Antigravity has no such option.
+files, Codex with `--sandbox=read-only`, also in a container, and on Windows with `windows.sandbox="unelevated"`, without which it refuses every command there. Antigravity has no such option.
 A command that the user has allowed Claude before can still run. Because of this neither tool asks for permission.
 They can start no sessions themselves. No inbox entry tells of their end, because the conversation does.
 
-When its jobs have ended, an idle session goes on by itself, once for all of them. An end that it has learned already, through `get_agent_result` or because it cancelled the job, starts no turn. If one takes longer than five
-minutes more than the first, it goes on without it. After 20 such turns it waits until the user writes there again, also the session of an automation, whose
+When those that were asked one question have answered, an idle session goes on by itself. One question does not wait for
+another, and after 90 seconds the answers that are there do not wait for the rest: whoever takes longer is told in a later turn.
+The answers get a turn of their own. If the user writes just then, they come right after that turn, because beside other words
+they would be passed over. They count as heard only once `get_agent_result` was asked for them, so a turn that broke off is
+begun once more. An end that it has learned already, through `get_agent_result` or because it cancelled the job, starts no turn.
+After 20 such turns it waits until the user writes there again, also the session of an automation, whose
 user then has the question about a task without a result. After those turns, and where the user has turned off that the main conversation goes on by itself, `ask_agents` tells it to wait for the answers in the same turn. The main conversation does not take a thread that waits for its jobs for one that stopped without a report.
+
+While others still work, the session counts as working, and its conversation names them with "그만 기다리기", which ends
+their work. Those that have answered are told all the same.
+
+The questions go along with the conversation: a session that continues it, also after a power failure, takes them over and hears
+of every answer that was not read. Answers are kept in `~/.ccc/server/reports/` until the session is forgotten or removed.
+What was interrupted is told as that. One whose program is missing is named at once. Antigravity waits for ever for a sign-in
+where nobody can make it, so CCC ends such a run when it writes the address of the sign-in, and says so. Claude tries three times
+instead of ten after an error of its service, unless the user has set `CLAUDE_CODE_MAX_RETRIES`.
+
+A question can have 30,000 characters. Of an answer with more than 32,768 the middle is left out.
 
 `scripts/daily/B16-ask-several.mjs` does this with the real Claude Code and Codex, stand-in models and a stand-in `agy`, `B16-container-ask.mjs` from inside of a container.
 Not tried: real models, a real `agy`. Whether Google's terms allow another program to call a signed-in `agy -p` has no

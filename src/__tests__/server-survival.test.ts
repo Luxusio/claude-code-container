@@ -64,6 +64,19 @@ describe("a delegated job",() => {
         ends();
         await vi.waitFor(() => expect(finish).toHaveBeenCalledWith(true,"다 했습니다"));
     });
+    it("does not wait for ever for a sign-in that nobody can make there, and says why there is no answer",async () => {
+        const end = (provider: "antigravity" | "claude", output: string, exitCode: number, waits = false) => {
+            const finish = vi.fn(); let ends: (value: unknown) => void = () => undefined; const settled = new Promise(done => { ends = done; });
+            const owner = ownerOf(method => method === "settled" ? settled : method === "read" ? {data:output,cursor:output.length,exited:!waits} : method === "stop" ? (waits = false, ends({state:"exited",exitCode:143}), {}) : {});
+            delegatedJobs(owner,project,client,undefined,1).resume(randomUUID(),provider,finish);
+            if (!waits) ends({state:"exited",exitCode});
+            return vi.waitFor(() => { expect(finish).toHaveBeenCalledOnce(); return finish.mock.calls[0]; });
+        };
+        expect(await end("antigravity","Opening browser to sign in: https://accounts.google.com/o/oauth2/auth?x=1\n",0,true)).toEqual([false,expect.stringContaining("not signed in")]);
+        expect(await end("antigravity",JSON.stringify({response:"https://accounts.google.com/ 를 여세요."}),0)).toEqual([true,"https://accounts.google.com/ 를 여세요."]);
+        expect(await end("antigravity","",139)).toEqual([false,expect.stringContaining("exit code 139")]);
+        expect(await end("claude",JSON.stringify({type:"result",is_error:false,result:" "}),0)).toEqual([false,"It ended without an answer."]);
+    });
     it("is not called failed if nobody could read its answer, and is left to the next server if this one closes",async () => {
         const lost = job(() => { throw new TerminalError("not-found","x"); });
         lost.ends();
