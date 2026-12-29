@@ -106,7 +106,7 @@ it("does not list the conversation of a run of Antigravity before the run has na
     const shown = async () => (await folders()).folders.flatMap(f => f.talks.map(t => t.id)).sort();
     add("earlier-one");
     expect(await shown()).toEqual(["earlier-one"]);
-    const run = {id:"s1",project,mode:"pipe",state:"running",refs:{runtime:"antigravity",environment:"local",profile:"default",origin:"agent",checkouts:[checkout]},title:"질문",args:[]};
+    const run = {id:"s1",pid:process.pid,project,mode:"pipe",state:"running",refs:{runtime:"antigravity",environment:"local",profile:"default",origin:"agent",checkouts:[checkout]},title:"질문",args:[]};
     open.push(run); add("of-the-run");
     expect(await shown()).toEqual(["earlier-one"]);
     // It has ended and told its own. What the user began meanwhile is there now.

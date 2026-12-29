@@ -175,7 +175,7 @@ it("gives Claude a path as words, and says before anything is sent that a comman
 it("tells tasks and decisions each for itself, and notes only what went out", async () => {
     const heard: string[] = [], long = "일".repeat(9000);
     let tasks = long;
-    const {host,post} = await serve({tasks:{tools() {},briefing:() => tasks},threads:{tools() {},wakes:() => false,briefing:(_s,_first,room) => { if (!room("결정")) return undefined; heard.push("결정"); return "결정"; }}});
+    const {host,post} = await serve({tasks:{tools() {},briefing:() => tasks},threads:{tools() {},wakes:() => false,goesOn:() => false,briefing:(_s,_first,room) => { if (!room("결정")) return undefined; heard.push("결정"); return "결정"; }}});
     try {
         const {key} = host.open("codex"), prompt = async () => (await (await post(key,"/inbox",{confirm:true})).json() as {context: string}).context;
         expect(await prompt()).toBe("결정");
