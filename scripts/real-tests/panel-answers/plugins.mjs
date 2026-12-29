@@ -117,6 +117,15 @@ export const parts = {
         await news(list([plugin({state:"failed",problem:{...problem,revision:"a"}})]));
         assert.equal(await title(),"실행하지 못했습니다");
     },
+    async "what is wrong in the files of a plugin is no entry of the user"(t) {
+        const {card} = await begin(t,list([fresh()]));
+        await t.on("pluginApprove",{held:true});
+        await card("notes").locator('[name="project/p1"]').click();
+        await card("notes").getByRole("button",{name:"확인하고 켜기"}).click();
+        await t.fail((await t.open("pluginApprove")).number,{code:"invalid",kind:"input",text:"steps add: execute 함수가 필요합니다."});
+        await t.settle();
+        assert.deepEqual(await t.failures(),["steps add: execute 함수가 필요합니다. 플러그인을 고친 뒤 다시 시도하세요."]);
+    },
     async "an empty package file is refused before it is sent"(t) {
         await begin(t,list([]));
         await t.page.getByRole("button",{name:"플러그인 추가"}).click();

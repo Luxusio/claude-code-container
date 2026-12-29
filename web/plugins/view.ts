@@ -84,7 +84,8 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
     async function limited<T>(work: () => Promise<T>): Promise<T> {
         const now = Date.now(), {signal} = lifetime;
         recent = recent.filter(at => now - at < 1000);
-        if (!visible) throw new Refused(refusedCode,"숨은 화면은 요청할 수 없습니다.");
+        // One that is asked to save what was typed may be out of sight already.
+        if (!visible && !isLeaving) throw new Refused(refusedCode,"숨은 화면은 요청할 수 없습니다.");
         if (running >= 8 || recent.length >= 30) throw new Refused(refusedCode,"요청이 너무 많습니다. 잠시 후 다시 시도하세요.");
         recent.push(now);
         running++;

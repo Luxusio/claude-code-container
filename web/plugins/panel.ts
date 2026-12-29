@@ -80,7 +80,11 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         } catch (error) {
             // Turning off, returning or removing ends a check for updates. The user did that.
             const ended = error instanceof RequestError && error.code === "cancelled";
-            if (!ended) app.failed(error,{check:refresh});
+            const shown = !ended && explain(error);
+            // Only settings are entered here. Everything else that is wrong stands in the files of the plugin.
+            if (shown && shown.kind === "input" && action !== "pluginSettings" && error instanceof RequestError)
+                app.failed(new RequestError(error.code,error.message,error.details,{...error,kind:"outside"}),{check:refresh,why:error.original + (/[.!?]$/.test(error.original) ? " " : ". ") + "플러그인을 고친 뒤 다시 시도하세요."});
+            else if (shown) app.failed(error,{check:refresh});
             return false;
         } finally {
             busy.delete(key);
