@@ -2,7 +2,9 @@
 import { rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { ConsoleMessage, Page } from "playwright-core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createBorder } from "../borrow/adapters/border.js";
 import { chrome, program } from "../borrow/adapters/chrome.js";
 import { browserKind } from "../borrow/application/kinds.js";
 import { createLoans } from "../borrow/application/loans.js";
@@ -292,4 +294,19 @@ it.skipIf(!installed)("finds a part of another site also where the page hides it
     expect(await act({do:"key",text:"Enter"})).toMatchObject({state:"refused",why:expect.stringContaining(other)});
     expect(hits.join()).toContain("/own");
     expect(hits.join()).not.toContain("send");
+});
+it("takes a line for what it was when it was written, not for what the page is when its origin is known", async () => {
+    const listeners: ((frame: unknown) => void)[] = [], frame = (address: string, parent: unknown = null) => ({url:() => address,parentFrame:() => parent}), main = frame("https://a.example/");
+    const page = {on:(_name: string, run: (frame: unknown) => void) => { listeners.push(run); },mainFrame:() => main} as unknown as Page;
+    const border = createBorder(place => place === "https://a.example");
+    border.watch(page);
+    listeners[0](frame("https://mail.example/",main));
+    let gone!: () => void;
+    const line = (origin: Promise<string>) => ({location:() => ({url:"https://a.example/say.js"}),type:() => "log",text:() => "MAILWORD",args:() => [{evaluate:() => origin}]}) as unknown as ConsoleMessage;
+    const said = border.said(page,line(new Promise((_done,failed) => { gone = () => { failed(new Error("gone")); }; })));
+    listeners[0](main);
+    gone();
+    await said;
+    expect(border.log().join()).not.toContain("MAILWORD");
+    expect(border.log().join()).toContain("left out");
 });
