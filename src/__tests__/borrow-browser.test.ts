@@ -1,12 +1,13 @@
 // A real browser and a real page. Skipped where no Chrome is installed.
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chrome, program } from "../borrow/adapters/chrome.js";
+import { featureDirectory } from "../feature-directory.js";
 import type { Running, View } from "../borrow/ports/index.js";
 import { startsManyProcesses } from "./helpers/limits.js";
 import { homeForChrome } from "./helpers/chrome-home.js";
@@ -133,6 +134,18 @@ it.skipIf(!installed)("keeps the sign-in for the next time, opens no port, and n
     await again.close();
     chrome.remove("one");
     expect(readdirSync(join(folder,".."))).toEqual([]);
+});
+it.runIf(process.platform === "linux")("says that a browser could not start, for the user and for an agent", async () => {
+    const programs = join(home,"programs"), refused = {code:"browser-start"}, folder = join(featureDirectory("borrow"),"browsers","one");
+    mkdirSync(programs); mkdirSync(folder,{recursive:true});
+    writeFileSync(join(programs,"google-chrome"),"#!/bin/sh\necho 'No usable sandbox!' >&2\nexit 1\n",{mode:0o755});
+    vi.stubEnv("PATH",programs + ":" + process.env.PATH); vi.stubEnv("DISPLAY",":9");
+    await expect(chrome.signIn("one",site,() => undefined)).rejects.toMatchObject(refused);
+    // Its folder was made ready before.
+    writeFileSync(join(folder,"ccc-prepared-2"),"");
+    await expect(chrome.signIn("one",site,() => undefined)).rejects.toMatchObject(refused);
+    expect(await chrome.inUse("one")).toBe(false);
+    await expect(chrome.start("one",() => true,() => undefined)).rejects.toMatchObject(refused);
 });
 it.skipIf(process.platform === "win32")("a folder is free if another program has the number that its Chrome had", async () => {
     const folder = join(home,".ccc","server","borrow","browsers","one"), lock = join(folder,"SingletonLock");
