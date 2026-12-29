@@ -10,7 +10,7 @@ const picture = async (page, name) => { if (process.env.CCC_WEB_TEST_ARTIFACTS) 
 
 await sandbox(strong => sandbox(async weak => {
     let there = await strong.serve(strong.folder("shop-api"));
-    const here = await weak.serve(weak.folder("blog"));
+    let here = await weak.serve(weak.folder("blog"));
     await there.api("computerName",{name:"개발 PC"});
     await here.api("computerName",{name:"노트북"});
     const [{browser},{browser:other}] = await Promise.all([weak.browser(),strong.browser()]), look = {viewport:{width:1280,height:800},colorScheme:"dark"};
@@ -52,6 +52,8 @@ await sandbox(strong => sandbox(async weak => {
     await frame.locator(".tools").waitFor();
     assert.equal(await frame.locator("body>aside").count(),0,"only one side bar");
     assert.match(new URL(page.url()).hash,/^#c\/[a-f0-9]{64}\/p\//);
+    assert.equal(await frame.locator("header .whose").textContent(),"개발 PC","whose page it is");
+    assert.match(await page.title(),/개발 PC/);
     await picture(page,"6-project");
     const [{id:project}] = (await there.api("projectList")).projects;
     await frame.locator("body").evaluate(() => { location.hash = "#v/settings"; });
@@ -71,16 +73,44 @@ await sandbox(strong => sandbox(async weak => {
     await strong.until(() => strong.content("shop-api/typed.txt")?.includes("typed-42"),"what was typed here arrived there");
     await picture(page,"7-terminal");
 
-    // What a program shows only on its own computer opens here too.
+    // What moves in there takes the keyboard from nobody here, and cannot put another page in the place of this one.
+    const search = page.locator("aside .filter input");
+    await search.click();
+    await page.keyboard.type("bl");
+    await frame.locator("body").evaluate(() => { location.hash = "#v/settings"; });
+    await weak.until(async () => (await page.evaluate(() => location.hash)).endsWith("/v/settings"),"the page around it follows");
+    await page.keyboard.type("og");
+    assert.equal(await search.inputValue(),"blog","typing goes on where it was");
+    await search.fill("");
+    await frame.locator("header strong").click();
+    assert.equal(await frame.locator("body").evaluate(() => { try { window.top.location = "about:blank"; return "moved"; } catch { return "refused"; } }),"refused");
+    assert.ok(page.url().startsWith(new URL(here.url).origin),"it is still the page of this computer");
+
+    // What a program shows only on its own computer opens here too, after the user has said so in the page of this computer.
     const app = createServer((_,res) => { res.setHeader("Content-Type","text/html").end("<h1>made there</h1>"); });
     await new Promise(done => app.listen(0,"127.0.0.1",done));
-    const opened = page.context().waitForEvent("page");
     await frame.locator("body").evaluate((body,href) => { const a = Object.assign(document.createElement("a"),{href,target:"_blank",rel:"noopener noreferrer",id:"made",textContent:"made"}); a.style = "position:fixed;top:200px;left:300px;z-index:9"; body.append(a); },"http://localhost:" + app.address().port + "/");
+    const question = page.locator("dialog[open]");
     await frame.locator("#made").click();
+    await picture(page,"8-open");
+    await question.getByRole("button",{name:"취소"}).click();
+    await frame.locator("#made").click();
+    const opened = page.context().waitForEvent("page");
+    await question.getByRole("button",{name:"열기"}).click();
     const made = await opened;
     await made.getByRole("heading",{name:"made there"}).waitFor();
     assert.notEqual(new URL(made.url()).port,String(app.address().port),"both are one computer in this test, so the port was taken");
     await made.close();
+    const again = page.context().waitForEvent("page");
+    await frame.locator("#made").click();
+    await (await again).close();
+    await page.locator("#settings").click();
+    await section(page,"computers");
+    await page.getByText("localhost:" + new URL(made.url()).port).waitFor();
+    await picture(page,"8-ports");
+    await page.getByRole("button",{name:"닫기",exact:true}).click();
+    await page.getByText("localhost:" + new URL(made.url()).port).waitFor({state:"detached"});
+    await page.locator(".tree .far .project").getByText("shop-api").click();
     await frame.locator("#made").evaluate(a => a.remove());
     app.closeAllConnections();
     app.close();
@@ -93,10 +123,25 @@ await sandbox(strong => sandbox(async weak => {
     await make.getByRole("button",{name:"프로젝트 만들기"}).click();
     await page.locator(".tree .far .project").getByText("installer").waitFor();
 
+    // CCC here is started again: the open page of the other computer goes on by itself.
+    await here.end("SIGKILL");
+    await frame.locator("html[data-offline]").waitFor({state:"attached"});
+    here = await weak.serve(join(weak.home,"blog"));
+    await weak.until(async () => !await frame.locator("html[data-offline]").count(),"the page inside is connected again",30000);
+    await page.locator(".tree .far:not(.away) .project").getByText("installer").click();
+    await weak.until(async () => (await frame.locator("header strong").textContent()) === "installer","it can be used again");
+
     // The strong computer goes away and comes back.
     await there.end("SIGKILL");
     await page.locator(".computer-bar").getByText("개발 PC에 연결할 수 없습니다.").waitFor();
     await picture(page,"9-away");
+    // Also without the side bar there is a way out.
+    await page.setViewportSize({width:600,height:800});
+    await page.locator("main>header").getByRole("button",{name:"사이드바",exact:true}).click();
+    await page.locator("body>aside").waitFor();
+    await picture(page,"9-narrow");
+    await page.keyboard.press("Escape");
+    await page.setViewportSize(look.viewport);
     await page.locator(".tree").getByText("blog").click();
     await page.locator(".content > #docks:not([hidden])").waitFor();
     there = await strong.serve(join(strong.home,"shop-api"));
@@ -114,7 +159,7 @@ await sandbox(strong => sandbox(async weak => {
     await page.locator(".computer-bar").getByText("개발 PC에서 이 컴퓨터의 연결을 해제했습니다.").waitFor();
     await picture(page,"10-removed");
     assert.equal(await page.locator(".computer iframe").count(),0,"nothing of it stays on the screen");
-    // What was on its way when it was removed is refused.
-    weak.problems.splice(0,weak.problems.length,...weak.problems.filter(p => !p.includes("403")));
+    // What was on its way when it was removed is refused, and the browser told of the page that wanted to replace this one.
+    weak.problems.splice(0,weak.problems.length,...weak.problems.filter(p => !p.includes("403") && !p.includes("allow-top-navigation")));
     console.log("Two computers: connected, used, away, back and removed.");
 }));

@@ -1,7 +1,7 @@
 import type { LinkState, RemoteProject, RemoteSession } from "../../src/computer/domain/index.js";
 import type { App } from "./contract";
 
-export interface Computer { id: string; name: string; address: string; state: LinkState; projects: RemoteProject[]; recent: RemoteSession[] }
+export interface Computer { id: string; name: string; address: string; state: LinkState; /** Another one after each connecting and each start of CCC here. */ number?: string; projects: RemoteProject[]; recent: RemoteSession[] }
 
 /** The other computers whose projects stand in the side bar. */
 export function createComputers(app: Pick<App,"request" | "onEvents">) {

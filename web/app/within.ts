@@ -1,7 +1,7 @@
 /** Another computer shows this page in a frame of its own CCC. That one has the side bar, and both tell each other a few things. A page and the CCC
  *  around it can have different versions: nothing here may change its meaning, and what one side does not know it ignores. */
 export type FromInside = {ccc: "ready"} | /** What the user looks at, as the address of the page has it. */ {ccc: "shown"; at: string} | /** They want to open a page that only the computer of this page reaches. */ {ccc: "open"; url: string} | /** They want the side bar: over the page in a narrow window, or folded away. */ {ccc: "sidebar"; over: boolean};
-export type FromAround = {ccc: "show"; at: string} | {ccc: "new-project"} | {ccc: "theme"; choice: string} | /** How the user calls the computer of this page. */ {ccc: "name"; name: string};
+export type FromAround = {ccc: "show"; at: string} | {ccc: "new-project"} | {ccc: "theme"; choice: string} | /** How the user calls the computer of this page. */ {ccc: "name"; name: string} | /** The CCC around it says itself that the connection is lost. */ {ccc: "lost"; lost: boolean};
 
 const facts = () => typeof document === "undefined" ? undefined : document.documentElement?.dataset;
 export const isWithin = () => facts()?.within !== undefined;
@@ -14,6 +14,8 @@ const isLocal = (address: string) => URL.canParse(address) && /^(localhost|.*\.l
 let tell: ((message: FromInside) => void) | undefined, name = "";
 /** The computer where the work of this page is done. */
 export const workComputer = () => name || "이 컴퓨터";
+/** Empty outside of a frame. */
+export const nameWithin = () => name;
 /** A page outside of CCC. What only the other computer reaches is opened by the CCC around this page. */
 export function openPage(address: string) {
     if (tell && isLocal(address)) tell({ccc:"open",url:address}); else window.open(address,"_blank","noopener,noreferrer");

@@ -131,6 +131,7 @@ export const systemFeature = (options: SystemOptions = {}): FeatureFactory => co
                         choices:[{id:"restart",label:"다시 시도"}],source:{feature:"system",id:"held"}});
                 }
             });
+            void login?.renew?.().catch(report);
             timer = setInterval(update.look,options.every ?? 5000);
             timer.unref();
         },

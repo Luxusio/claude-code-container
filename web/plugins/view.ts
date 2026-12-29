@@ -1,6 +1,6 @@
 import { typedNotice, type ViewDomains } from "../../src/plugin/domain/index.js";
 import { createIntent } from "../app/change";
-import { placeOfView } from "../app/within";
+import { isWithin, openPage, placeOfView } from "../app/within";
 import { RequestError, type App, type Panel, type Scope, type Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { h, loading as loadingPart, notice } from "../ui";
@@ -58,6 +58,8 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
     async function confirmLink(value: unknown, signal: AbortSignal) {
         const url = typeof value === "string" && URL.canParse(value) ? new URL(value) : undefined;
         if (!url || !/^https?:$/.test(url.protocol)) throw new Refused(wrongInput,"열 수 없는 주소입니다.");
+        // The CCC around this page asks the user, and leads there.
+        if (isLoopback(url) && isWithin()) { openPage(url.href); return {}; }
         if (isLoopback(url)) {
             app.say("이 링크는 작업 컴퓨터에서만 열립니다: " + url.href,"error");
             throw new Refused(refusedCode,"작업 컴퓨터에서만 열립니다.");

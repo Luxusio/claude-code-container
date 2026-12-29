@@ -1,4 +1,4 @@
-import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
@@ -63,14 +63,16 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
     const assets = options.assets ?? builtAssets();
     const instance = randomUUID(), path = "/" + randomBytes(24).toString("hex");
     const key = options.address?.key ?? randomBytes(32).toString("hex");
+    /** For a page that another computer shows. That one keeps it for as long as it likes, so it is not the one of the pages here. */
+    const guestKey = createHmac("sha256",key).update("another computer").digest("hex");
     /** The usual address first. Pages that an earlier server had to serve on another port still look for it there. */
     const hosts: string[] = [];
     let routes: PageRoutes | undefined;
 
     /** The current path, for a page that an earlier server gave the key. It is worthless to everyone else, for another
      *  question and on another port, so nobody can pass it on as an own answer. */
-    function sealed(challenge: string, host: string) {
-        const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm",Buffer.from(key,"hex"),iv).setAAD(Buffer.from(challenge + " " + host));
+    function sealed(challenge: string, host: string, withKey: string) {
+        const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm",Buffer.from(withKey,"hex"),iv).setAAD(Buffer.from(challenge + " " + host));
         return Buffer.concat([iv,cipher.update(JSON.stringify({path,instance,build:assets.build,happened:routes?.happened?.()})),cipher.final(),cipher.getAuthTag()]).toString("base64");
     }
 
@@ -91,7 +93,7 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
             const accepted = req.headers["accept-encoding"]?.split(",").map(e => e.trim()) ?? [];
             const encoding = (["br","gzip"] as const).find(e => accepted.includes(e));
             if (url === path && !req.headers.origin) {
-                const text = pageHtml(key,nonce,assets.build,assets.integrity,options.automation,seen);
+                const text = pageHtml(seen ? guestKey : key,nonce,assets.build,assets.integrity,options.automation,seen);
                 if (encoding) res.setHeader("Content-Encoding",encoding);
                 return void res.writeHead(200,html).end(packed(text,encoding));
             }
@@ -137,7 +139,7 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
             try { asked = await json(req,1024) as typeof asked; } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
             const challenge = asked?.challenge;
             if (typeof challenge !== "string" || !/^[a-f0-9]{64}$/.test(challenge)) return void res.writeHead(400).end();
-            return reply(res,200,{sealed:sealed(challenge,host)});
+            return reply(res,200,{sealed:sealed(challenge,host,seen ? guestKey : key)});
         }
         if (url !== path + "/api") return void res.writeHead(404).end();
         let request: unknown;

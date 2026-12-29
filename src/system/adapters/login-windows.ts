@@ -1,12 +1,14 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 import type { LoginItem } from "../ports/system.js";
 import { lessMemory, nodeProgram, serverProcess } from "./installation.js";
 
-const run = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", approved = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run", name = "CCC";
+const run = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", approved = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+/** All programs of the user share these names. */
+const name = "claude-code-container.server";
 const starter = () => join(featureDirectory("system"),"login.mjs");
 
 /** What starts now and after every update. An installation of ccc.mjs gets a new folder with each version, and only ccc.mjs knows the current one. */
@@ -14,6 +16,8 @@ function program(entry: string): [file: string, ...args: string[]] {
     const releases = dirname(dirname(dirname(entry))), launcher = join(dirname(releases),"ccc.mjs");
     return basename(releases) === "releases" && existsSync(launcher) ? [launcher,"agent","serve"] : [serverProcess(entry),"serve"];
 }
+/** The desktop app has a folder for each of its builds, beside each other, and removes those of earlier ones. */
+const buildsOf = (entry: string) => { const builds = dirname(dirname(dirname(dirname(entry)))); return basename(builds) === "runtime" ? builds : undefined; };
 /** Windows starts it in a folder of its own, which must not become a project. */
 function script(node: string, [file,...args]: [string,...string[]]) {
     return "// " + JSON.stringify({node,file}) + `
@@ -37,7 +41,21 @@ export function registryLogin(entry: string, {reg,environment = process.env}: {r
         try { return JSON.parse(readFileSync(starter(),"utf8").split("\n",1)[0].slice(3)) as {node: string; file: string}; }
         catch { return undefined; }
     }
+    async function save() {
+        const node = nodeProgram(environment.PATH ?? environment.Path), next = starter() + "." + process.pid;
+        mkdirSync(dirname(next),{recursive:true,mode:0o700});
+        writeFileSync(next,script(node,program(entry)),{mode:0o600,flush:true});
+        renameSync(next,starter());
+        // Without conhost a window of the terminal would stay open for as long as the server runs.
+        await must(["add",run,"/v",name,"/t","REG_SZ","/d",`"${join(system,"conhost.exe")}" --headless "${node}" ${lessMemory} "${starter()}"`,"/f"]);
+    }
     return {
+        async renew() {
+            const builds = buildsOf(entry), {file} = saved() ?? {}, way = builds && file && relative(builds,file);
+            if (!way || way.startsWith("..") || file === program(entry)[0] || await ask(["query",run,"/v",name]) === undefined) return;
+            // A choice of the user in the settings of Windows stays.
+            await save();
+        },
         async state() {
             if (await ask(["query",run,"/v",name]) === undefined) return "off";
             const own = saved();
@@ -52,12 +70,7 @@ export function registryLogin(entry: string, {reg,environment = process.env}: {r
                 await ask(["delete",run,"/v",name,"/f"]);
                 return rmSync(starter(),{force:true});
             }
-            const node = nodeProgram(environment.PATH ?? environment.Path), next = starter() + "." + process.pid;
-            mkdirSync(dirname(next),{recursive:true,mode:0o700});
-            writeFileSync(next,script(node,program(entry)),{mode:0o600,flush:true});
-            renameSync(next,starter());
-            // Without conhost a window of the terminal would stay open for as long as the server runs.
-            await must(["add",run,"/v",name,"/t","REG_SZ","/d",`"${join(system,"conhost.exe")}" --headless "${node}" ${lessMemory} "${starter()}"`,"/f"]);
+            await save();
             await ask(["delete",approved,"/v",name,"/f"]);
         },
     };

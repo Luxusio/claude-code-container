@@ -19,7 +19,7 @@ export function beFound(self: () => {id: string; name: string; port: number}, po
     socket.on("error",() => socket.close());
     socket.on("message",(message,from) => {
         // The answer is not much longer than the question, so nobody can use it to flood others.
-        if (message.length >= 100 && message.toString("latin1",0,question.length) === question) socket.send(JSON.stringify({ccc:1,...self()}),from.port,from.address,() => undefined);
+        if (from.port && message.length >= 100 && message.toString("latin1",0,question.length) === question) socket.send(JSON.stringify({ccc:1,...self()}),from.port,from.address,() => undefined);
     });
     socket.bind(port);
     return () => { try { socket.close(); } catch { /* it is closed */ } };

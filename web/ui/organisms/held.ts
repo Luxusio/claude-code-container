@@ -15,3 +15,8 @@ export function leaveDialog(pressed: Element): boolean {
     box?.close();
     return true;
 }
+/** Closes what is open as Escape does, because the user has chosen something else outside of this page. Not while a change is being sent. */
+export function leaveBoxes() {
+    for (const box of [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].reverse())
+        if (!held(box) && box.dispatchEvent(new Event("cancel",{cancelable:true}))) box.close();
+}

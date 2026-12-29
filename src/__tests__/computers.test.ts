@@ -2,18 +2,20 @@ import { randomInt, randomUUID } from "node:crypto";
 import { createServer, request } from "node:http";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { createServer as createTcp } from "node:net";
+import { createConnection, createServer as createTcp, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect as tlsConnect } from "node:tls";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { newIdentity } from "../computer/adapters/certificate.js";
+import { newIdentity, type Identity } from "../computer/adapters/certificate.js";
 import { beFound, lookAround } from "../computer/adapters/nearby.js";
 import { proofOf, slowKey } from "../computer/adapters/proof.js";
 import { ask, ProvenAgent, reach } from "../computer/adapters/reach.js";
+import { openPort } from "../computer/adapters/ports.js";
+import { openTunnel } from "../computer/adapters/tunnel.js";
 import { noComputers, type Computers } from "../computer/adapters/records.js";
 import { createPairing } from "../computer/application/index.js";
-import { codeTries, readAddress, readCode, shownCode, type Overview } from "../computer/domain/index.js";
+import { readAddress, readCode, shownCode, type Overview } from "../computer/domain/index.js";
 import { createEvents } from "../server/application/events.js";
 import { createComputerFeature } from "../server/composition/computers.js";
 import { sessionApi } from "../server/presentation/api.js";
@@ -43,14 +45,14 @@ const assets = {build:"0123456789abcdef",integrity:new Map(),has:() => false} as
 interface Row { id: string; name: string; state: string; activity?: {state: string}; completed?: boolean }
 /** One CCC, with its page, its door and its own memory. Everything else of it is made up. */
 async function computer(name: string, port?: number) {
-    const page = await startPage({assets}), events = createEvents(Date.now,error => { throw error; }), identity = newIdentity();
+    const page = await startPage({assets}), events = createEvents(Date.now,error => { throw error; }), identity = newIdentity(), at = new Map<string,Identity>();
     let saved: Computers = {...noComputers(),name,port:port ?? await freePort()};
     let awake = false;
     const store = {read:() => structuredClone(saved),look:() => saved,update<R>(change: (content: Computers) => R) { const next = structuredClone(saved), result = change(next); saved = next; return result; }};
     const project = {id:randomUUID(),name:name + "-api",archived:false,checkouts:[{id:randomUUID(),path:join(home,name),state:"ready" as const}]}, sessions: Row[] = [], reported: unknown[] = [];
     const projects = {shown:() => [project],list:() => [project],look:async () => undefined};
     const context = {events,projects,sessions:{list:async () => ({sessions})},origin:() => page.origin,origins:() => page.origins,report:(error: unknown) => reported.push(error)} as unknown as FeatureContext;
-    const feature = createComputerFeature({page,look:async () => [],nearby:false,awake:{set:on => { awake = on; }},kept:{store,identity:() => identity}})(context);
+    const feature = createComputerFeature({page,look:async () => [],nearby:false,awake:{set:on => { awake = on; }},kept:{store,keys:{own:() => identity,at:host => at.get(host),keep(host,one) { if (one) at.set(host,one); else at.delete(host); }}}})(context);
     const typed: unknown[] = [], other: Feature = {actions:{testType:action(z.strictObject({text:z.string()}),({text}) => { typed.push(text); return {got:text}; })}};
     const api = sessionApi({projects,sessions:context.sessions,events,features:[feature,other],changed:async () => undefined} as never);
     const outside = vi.fn(async (_req: unknown, res: {writeHead(status: number): {end(): void}}) => { res.writeHead(200).end(); });
@@ -64,7 +66,7 @@ async function computer(name: string, port?: number) {
     let ended = false;
     const end = async () => { if (ended) return; ended = true; await feature.stop?.(); await Promise.all([page.close(),page.views.close()]); };
     open.push(end);
-    return {awake:() => awake,page,events,identity,run,sessions,typed,project,reported,outside,end,port:() => saved.port,saved:() => saved};
+    return {awake:() => awake,at,page,events,identity,run,sessions,typed,project,reported,outside,end,port:() => saved.port,saved:() => saved};
 }
 type Computer = Awaited<ReturnType<typeof computer>>;
 interface Shown { state: string; name: string; projects: Overview["projects"] }
@@ -97,30 +99,32 @@ it("reads what a user types as code and address",() => {
     expect(readAddress("fe80::1")).toEqual({host:"fe80::1",port:28620});
     for (const wrong of ["","a b","http://x","x:0","x:70000","user@x","a/b"]) expect(readAddress(wrong),wrong).toBeUndefined();
 });
-it("ends a code after its time, after one use and after some wrong ones",async () => {
+it("ends a code after its time and after one use, but not because somebody else tries",async () => {
     let now = 0;
     const pairing = createPairing({now:() => now,pick:below => now % below,check:async (code,_,proof) => proof === code ? "yes" : undefined});
-    expect(await pairing.enter("x","anything")).toBeUndefined();
-    const {code} = pairing.code();
+    expect([await pairing.enter("x","anything","1"),pairing.over()]).toEqual([undefined,0]);
+    const {code,number} = pairing.code();
     expect(pairing.code().code).toBe(code);
-    expect(await pairing.enter("x","wrong")).toEqual({});
-    expect(await pairing.enter("x",code)).toEqual({answer:"yes"});
-    expect(await pairing.enter("x",code)).toBeUndefined();
+    expect(await pairing.enter("x","wrong","1")).toEqual({});
+    expect(pairing.over()).toBe(number - 1);
+    expect(await pairing.enter("x",code,"1")).toEqual({answer:"yes"});
+    // The page takes it away by that.
+    expect(pairing.over()).toBe(number);
+    expect(await pairing.enter("x",code,"1")).toBeUndefined();
     const next = pairing.code().code;
     now = 600_000;
-    expect(await pairing.enter("x",next)).toBeUndefined();
+    expect(await pairing.enter("x",next,"1")).toBeUndefined();
     const last = pairing.code().code;
-    // Many at once are not more tries.
-    const all = await Promise.all(Array.from({length:codeTries + 3},() => pairing.enter("x","wrong")));
-    expect(all.filter(a => a === undefined)).toHaveLength(3);
-    expect(await pairing.enter("x",last)).toBeUndefined();
+    // One address has one try at a time, and another one gets its turn.
+    const all = await Promise.all([...Array.from({length:8},() => pairing.enter("x","wrong","1")),pairing.enter("y",last,"2")]);
+    expect(all).toEqual([{},...Array.from({length:7},() => "busy"),{answer:"yes"}]);
 });
 it("shows the page of another computer after its code was entered, with the same rights as there",async context => {
     await pagesArriveOrSkip(context);
     const {strong,weak,id} = await connected();
     expect(id).toBe(strong.identity.id);
     expect(await shown(weak)).toMatchObject([{name:"strong",projects:[{id:strong.project.id,name:"strong-api"}]}]);
-    await vi.waitFor(async () => expect(await guests(strong)).toMatchObject([{id:weak.identity.id,name:"weak",connected:true}]));
+    await vi.waitFor(async () => expect(await guests(strong)).toMatchObject([{id:weak.at.get(id)!.id,name:"weak",connected:true}]));
     expect([strong.awake(),weak.awake()]).toEqual([true,false]);
     // The code was for one computer.
     const third = await computer("third");
@@ -171,7 +175,7 @@ it("cuts what is open at once when a computer is removed",async context => {
     await pagesArriveOrSkip(context);
     const {strong,weak,id} = await connected(), {url} = await weak.run<{url: string}>("computerOpen",{id});
     await vi.waitFor(async () => expect((await guests(strong))[0].connected).toBe(true));
-    await strong.run("computerDismiss",{id:weak.identity.id});
+    await strong.run("computerDismiss",{id:weak.at.get(id)!.id});
     expect(await guests(strong)).toEqual([]);
     await vi.waitFor(async () => expect((await shown(weak))[0].state).toBe("removed"),5000);
     const answer = await raw(url).catch(() => ({status:0,body:""}));
@@ -190,7 +194,7 @@ it("lets nobody in without the code, whoever stands in between",async context =>
     const {socket} = await reach(address,stranger,strong.identity.id), agent = new ProvenAgent(async () => socket);
     expect((await ask(agent,"/overview",{},{timeout:3000})).status).toBe(403);
     // It saw the proof of the user's computer and passes it on with its own key.
-    const weak = newIdentity(), key = await slowKey(readCode(code)!,strong.identity.id), stolen = proofOf("guest",key,{guest:weak.id,host:strong.identity.id});
+    const weak = newIdentity(), key = await slowKey(readCode(code)!,{guest:weak.id,host:strong.identity.id}), stolen = proofOf("guest",key,{guest:weak.id,host:strong.identity.id});
     const again = new ProvenAgent(async () => (await reach(address,stranger)).socket);
     expect((await ask(again,"/pair",{name:"x",proof:stolen},{timeout:3000})).body).toEqual({code:"code-wrong"});
     again.destroy();
@@ -246,4 +250,133 @@ it("opens at the weak computer what a program shows only on the strong one",asyn
     const [guest] = await guests(strong);
     await strong.run("computerDismiss",{id:guest.id});
     await expect(fetch(url)).rejects.toThrow();
+});
+
+const allowedPort = (c: Computer) => ({host:"127.0.0.1",port:c.port()});
+it("ends everything with the door, also a connection that has not said yet who it is",async () => {
+    const strong = await computer("strong"), code = await allow(strong), {port} = allowedPort(strong);
+    const early = createConnection({host:"127.0.0.1",port}), ended = new Promise(done => early.once("close",done));
+    early.on("error",() => undefined);
+    await new Promise(done => early.once("connect",done));
+    const weak = await computer("weak"), {id} = await weak.run<{id: string}>("computerConnect",{address:"127.0.0.1:" + port,code});
+    const paired = (await reach(allowedPort(strong),weak.at.get(id)!)).socket, cut = new Promise(done => paired.once("close",done));
+    paired.on("error",() => undefined);
+    const before = Date.now();
+    await strong.run("computerAllow",{on:false});
+    await Promise.all([ended,cut]);
+    expect(Date.now() - before).toBeLessThan(2000);
+    // On and off at once: the last one counts.
+    await Promise.all([strong.run("computerAllow",{on:true}),strong.run("computerAllow",{on:false})]);
+    await expect(reach(allowedPort(strong),newIdentity())).rejects.toThrow();
+});
+it("does not keep a refused stranger",async () => {
+    const strong = await computer("strong");
+    await allow(strong);
+    const {socket} = await reach(allowedPort(strong),newIdentity()), said: string[] = [];
+    socket.on("data",(part: Buffer) => { said.push(part.toString()); });
+    socket.allowHalfOpen = true;
+    socket.write("CONNECT localhost:80 HTTP/1.1\r\nHost: ccc\r\n\r\n");
+    await vi.waitFor(() => { expect(said.join("")).toContain("403"); expect(socket.readableEnded || socket.destroyed).toBe(true); });
+    socket.destroy();
+    // What is no text of a proof is a wrong one, and no failure of CCC.
+    const agent = new ProvenAgent(async () => (await reach(allowedPort(strong),newIdentity())).socket);
+    expect((await ask(agent,"/pair",{name:"x",proof:"한".repeat(64)},{timeout:3000})).body).toEqual({code:"code-wrong"});
+    agent.destroy();
+    expect(strong.reported).toEqual([]);
+});
+it("has a new key after each connecting, so a copy of an earlier one opens nothing",async context => {
+    await pagesArriveOrSkip(context);
+    const {strong,weak,id} = await connected(), copied = weak.at.get(id)!;
+    const again = async () => { await weak.run("computerConnect",{address:"127.0.0.1:" + strong.port(),code:(await strong.run<{code: string}>("computerCode")).code}); };
+    await again();
+    expect(weak.at.get(id)!.id).not.toBe(copied.id);
+    await vi.waitFor(async () => expect((await guests(strong)).map(g => g.id)).toEqual([weak.at.get(id)!.id]));
+    // A code that somebody has seen before the removal lets nobody in after it.
+    const seen = (await strong.run<{code: string}>("computerCode")).code;
+    await strong.run("computerDismiss",{id:weak.at.get(id)!.id});
+    await expect(weak.run("computerConnect",{address:"127.0.0.1:" + strong.port(),code:seen})).rejects.toMatchObject({code:"pair-code"});
+    await again();
+    const agent = new ProvenAgent(async () => (await reach(allowedPort(strong),copied)).socket);
+    expect((await ask(agent,"/overview",{},{timeout:3000})).status).toBe(403);
+    agent.destroy();
+    await weak.run("computerRemove",{id});
+    expect(weak.at.size).toBe(0);
+},20_000);
+it("notices a connection that has died without a word, and uses none of it any more",async context => {
+    await pagesArriveOrSkip(context);
+    const strong = await computer("strong"), weak = await computer("weak"), code = await allow(strong), pairs: [Socket,Socket][] = [];
+    let silent = false;
+    // The way between them. Silent: it takes everything and passes nothing on, as after the sleep of a computer.
+    const way = createTcp(near => {
+        const far = createConnection({host:"127.0.0.1",port:strong.port()});
+        for (const end of [near,far]) end.on("error",() => undefined);
+        if (silent) near.resume(); else near.pipe(far).pipe(near);
+        near.once("close",() => far.destroy());
+        pairs.push([near,far]);
+    });
+    await new Promise<void>(done => way.listen(0,"127.0.0.1",done));
+    open.push(async () => { for (const pair of pairs) for (const end of pair) end.destroy(); way.close(); });
+    const {id} = await weak.run<{id: string}>("computerConnect",{address:"127.0.0.1:" + (way.address() as AddressInfo).port,code});
+    const state = async () => (await shown(weak))[0].state;
+    await vi.waitFor(async () => expect(await state()).toBe("connected"),5000);
+    const {url} = await weak.run<{url: string}>("computerOpen",{id});
+    expect((await raw(url)).status).toBe(200);
+    await new Promise(done => setTimeout(done,500));
+    silent = true;
+    for (const [near,far] of pairs) { near.unpipe(far); far.unpipe(near); near.resume(); far.resume(); }
+    const waits = raw(url).then(() => "answered",() => "lost"), before = Date.now();
+    await vi.waitFor(async () => expect(await state()).toBe("away"),{timeout:12_000,interval:50});
+    expect(await waits).toBe("lost");
+    silent = false;
+    await vi.waitFor(async () => expect(await state()).toBe("connected"),{timeout:12_000,interval:50});
+    expect((await raw(url)).status).toBe(200);
+    expect(Date.now() - before).toBeLessThan(25_000);
+},40_000);
+it("passes an end on as an end, and gives a port back",async () => {
+    const {weak,id} = await connected(), later = createTcp({allowHalfOpen:true},socket => {
+        let text = "";
+        socket.on("data",(part: Buffer) => { text += part.toString(); }).on("end",() => { setTimeout(() => { socket.end("got " + text + "x".repeat(300_000)); },50); }).on("error",() => undefined);
+    });
+    await new Promise<void>(done => later.listen(0,"127.0.0.1",done));
+    open.push(() => new Promise(done => later.close(done)));
+    const {port} = later.address() as AddressInfo, url = "http://localhost:" + port, here = Number(new URL((await weak.run<{url: string}>("computerPort",{id,url})).url).port);
+    const said = await new Promise<string>(done => {
+        const socket = createConnection({host:"127.0.0.1",port:here,allowHalfOpen:true});
+        let text = "";
+        socket.on("data",(part: Buffer) => { text += part.toString(); }).on("end",() => done(text));
+        socket.end("all");
+    });
+    expect([said.slice(0,8),said.length]).toEqual(["got allx",300_007]);
+    const ports = async () => (await weak.run<{hosts: {ports: object[]}[]}>("computerState")).hosts[0].ports;
+    expect(await ports()).toEqual([{there:port,here}]);
+    await weak.run("computerPortClose",{id,port});
+    expect(await ports()).toEqual([]);
+    await expect(fetch("http://127.0.0.1:" + here)).rejects.toThrow();
+    // Removed while it is being opened: nothing stays.
+    const opening = weak.run<{url: string}>("computerPort",{id,url}).catch(() => undefined);
+    await weak.run("computerRemove",{id});
+    const left = await opening;
+    if (left) await expect(fetch(left.url)).rejects.toThrow();
+});
+it("gives a port back that nobody uses, and leaves one alone that a program here has",async () => {
+    const taken = createTcp(), port = await freePort();
+    await new Promise<void>(done => taken.listen(port,"127.0.0.1",done));
+    open.push(() => new Promise(done => taken.close(done)));
+    let closed = 0;
+    const opened = await openPort(port,async () => { throw new Error("Not asked."); },() => { closed++; },100);
+    expect(opened.port).not.toBe(port);
+    await vi.waitFor(() => expect(closed).toBe(1));
+    await expect(fetch("http://127.0.0.1:" + opened.port)).rejects.toThrow();
+});
+it("keeps cookies and the key of the page on their own side",async context => {
+    await pagesArriveOrSkip(context);
+    const {strong,weak,id} = await connected(), {origin,url} = await weak.run<{origin: string; url: string}>("computerOpen",{id});
+    let got: unknown = "none";
+    const keyOf = async (at: string) => /data-key="([a-f0-9]{64})"/.exec((await raw(at)).body)![1], [here,there] = [await keyOf(url),await keyOf(strong.page.url)];
+    expect(here).not.toBe(there);
+    const tunnel = await openTunnel({ports:{},around:() => [origin],send:async what => { got = what.headers; throw new Error("enough"); }});
+    open.push(tunnel.close);
+    await raw(tunnel.origin + "/",{headers:{Cookie:"own=1"}}).catch(() => undefined);
+    expect(got).toMatchObject({"ccc-for":"page"});
+    expect(got).not.toHaveProperty("cookie");
 });

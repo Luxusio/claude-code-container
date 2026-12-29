@@ -2,6 +2,7 @@ import { createIntents } from "../app/change";
 import { RequestError, type App, type Scope } from "../app/contract";
 import { failure } from "../app/failure";
 import { page } from "../app/page";
+import { workComputer } from "../app/within";
 import { repairable, repairLabel, repairs } from "../environments/repair";
 import type { Review } from "../environments/end";
 import { phases, problems, whyFailed } from "../environments/words";
@@ -31,7 +32,7 @@ export function createContainer(app: App, name: string, target: () => {project: 
     let waiting: {done(): void; failed(error: Error): void} | undefined;
 
     const offer = (label: string, action: string, run: (event: MouseEvent) => void) => button(label,run,{data:{action}});
-    const instead = () => tell.local ? [offer("이 컴퓨터에서 실행","local",tell.local)] : [];
+    const instead = () => tell.local ? [offer(workComputer() + "에서 실행","local",tell.local)] : [];
     const settings = ({currentTarget}: MouseEvent) => { if (leaveDialog(currentTarget as Element)) app.open("environments",place()); };
     function show(next: Container, ...offers: HTMLElement[]) {
         state = next;

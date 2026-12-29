@@ -10,7 +10,9 @@ const unit = "ccc-server.service";
 /** systemd reads backslashes, quotes and `%` everywhere, and `$` in commands. */
 const quoted = (text: string) => '"' + text.replace(/[\\"]/g,"\\$&").replace(/%/g,"%%").replace(/\n/g,"\\n") + '"';
 const word = (text: string) => quoted(text).replace(/\$/g,"$$$$");
-const program = /^ExecStart="((?:[^"\\]|\\.)*)"/m;
+/** systemd takes the first word of a command as it stands, so a path with `$` or a quote could not be the first one. */
+const env = "/usr/bin/env";
+const program = /^ExecStart=\/usr\/bin\/env "((?:[^"\\]|\\.)*)"/m;
 const plain = (text: string) => text.replace(/\$\$/g,"$").replace(/%%/g,"%").replace(/\\(.)/g,"$1");
 
 const lines = (environment: NodeJS.ProcessEnv) => keptPlaces(environment).map(([name,value]) => "Environment=" + quoted(name + "=" + value));
@@ -21,7 +23,7 @@ function service(entry: string, environment: NodeJS.ProcessEnv) {
 Description=CCC server
 
 [Service]
-ExecStart=${[nodeProgram(environment.PATH),lessMemory,serverProcess(entry),"serve"].map(word).join(" ")}
+ExecStart=${env} ${[nodeProgram(environment.PATH),lessMemory,serverProcess(entry),"serve"].map(word).join(" ")}
 WorkingDirectory=~
 KillMode=process
 ${[...start,...lines(environment)].join("\n")}
@@ -52,16 +54,23 @@ export function systemdLogin(entry: string, {systemctl = "/usr/bin/systemctl",en
         async set(on) {
             if (!on) {
                 if (!existsSync(file())) return;
-                await run("disable",unit);
+                // Without a running systemd of the user, as after `su`, only the files can be taken away. They are all that it is.
+                await run("disable",unit).catch(() => { rmSync(join(folder(),"default.target.wants",unit),{force:true}); });
                 rmSync(file(),{force:true});
-                return void await run("daemon-reload");
+                return void await run("daemon-reload").catch(() => undefined);
             }
-            const next = file() + "." + process.pid;
+            const next = file() + "." + process.pid, before = existsSync(file()) ? readFileSync(file()) : undefined;
             mkdirSync(folder(),{recursive:true,mode:0o700});
             writeFileSync(next,service(entry,environment),{mode:0o600,flush:true});
             renameSync(next,file());
-            await run("daemon-reload");
-            await run("enable",unit);
+            try {
+                await run("daemon-reload");
+                await run("enable",unit);
+            } catch (error) {
+                // Nothing would start it, so nothing may look as if it did.
+                if (before) writeFileSync(file(),before,{mode:0o600}); else rmSync(file(),{force:true});
+                throw error;
+            }
         },
     };
 }

@@ -1,11 +1,11 @@
-import { waitMs } from "./door.js";
+import { signOfLifeMs } from "./door.js";
 import type { Address, Overview } from "../domain/index.js";
 import type { Identity } from "./certificate.js";
 import { lookAround } from "./nearby.js";
 import { ask, connectPort, NotReached, ProvenAgent, reach, send, type Sent } from "./reach.js";
 import type { SavedHost } from "./records.js";
 
-export interface HostPorts { own: Identity; saved(): SavedHost | undefined; /** It was found at another address. */ moved(address: Address): void; look?: typeof lookAround }
+export interface HostPorts { /** What this computer is known by there. */ own: Identity; saved(): SavedHost | undefined; /** It was found at another address. */ moved(address: Address): void; look?: typeof lookAround }
 const sameAddress = (a: Address, b: Address) => a.host === b.host && a.port === b.port;
 
 /** A computer that this one may use, wherever it is now. */
@@ -37,14 +37,22 @@ export function connectHost({own,saved,moved,look = lookAround}: HostPorts) {
     let found = false;
     return {
         async overview(known: string, wait: boolean, signal: AbortSignal) {
-            if (!found) await find(signal);
+            if (!found) {
+                await find(signal);
+                // It was lost or moved. What still seems to be connected leads nowhere.
+                agent.drop();
+            }
             found = true;
             try {
-                const {status,body} = await ask<{mark: string; overview: Overview; code?: string}>(agent,"/overview",{known,wait},{signal,timeout:waitMs + 10_000});
+                const {status,body} = await ask<{mark: string; overview: Overview; code?: string}>(agent,"/overview",{known,wait},{signal,timeout:signOfLifeMs * 3});
                 if (status === 403) return "refused" as const;
                 if (status !== 200) throw new NotReached("answer");
                 return body;
-            } catch (error) { found = false; throw error; }
+            } catch (error) {
+                found = false;
+                if (!signal.aborted) agent.drop();
+                throw error;
+            }
         },
         async path() {
             const {status,body} = await ask<{path?: string}>(agent,"/open",{},{timeout:10_000});

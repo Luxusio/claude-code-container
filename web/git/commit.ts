@@ -1,5 +1,6 @@
 import type { CommitDetail, Status } from "../../src/git/domain/model";
 import { createTexts } from "../app/drafts";
+import { workComputer } from "../app/within";
 import { button, checkbox, h, iconButton, setButton, textarea } from "../ui";
 import { isPartial, isWork } from "./facts";
 import type { Git } from "./git";
@@ -152,7 +153,7 @@ export class CommitBox {
             quick:!look && !isPartial(status),
             title:amend ? "마지막 커밋 고치기" : this.git.full ? "커밋" : "변경 저장",
             action:this.git.full ? "커밋" : "저장",
-            ...(this.git.full ? {} : {says:() => ({text:"변경을 이 컴퓨터에 저장했습니다."
+            ...(this.git.full ? {} : {says:() => ({text:"변경을 " + workComputer() + "에 저장했습니다."
                 + (status.unlisted ? ` 이름을 읽을 수 없는 파일 ${status.unlisted}개는 제외했습니다. 터미널에서 저장하세요.` : "")})}),
             request:() => ({kind:"commit",message,...(amend ? {amend} : {})}),
             shown:{ids:{index:status.index,head:amend ? amended : head,branch},...(isPartial(status) ? {} : {files:staged})},

@@ -3,8 +3,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { headers } from "./door.js";
 import type { Sent } from "./reach.js";
 
-/** They are about one connection, not about the request. */
-const ofConnection = ["connection","keep-alive","proxy-connection","te","trailer","upgrade"];
+/** They are about one connection, not about the request, or belong to all programs at 127.0.0.1 of one computer: a browser does not tell its ports apart. */
+const ofConnection = ["cookie","set-cookie","connection","keep-alive","proxy-connection","te","trailer","upgrade"];
 const without = (all: IncomingMessage["headers"], more: string[] = []) => Object.fromEntries(Object.entries(all).filter(([name]) => !ofConnection.includes(name) && !more.includes(name)));
 
 /** The page of another computer at two addresses of this one, on loopback only. A browser takes only such an address, or one with a certificate that it

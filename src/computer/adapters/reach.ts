@@ -38,10 +38,17 @@ export function reach(address: Address, own: Identity, wanted?: string, signal?:
 }
 /** Connections to one computer, all of them proven. `address` is asked for each new one. */
 export class ProvenAgent extends Agent {
+    private readonly made = new Set<Duplex>();
     constructor(private readonly open: () => Promise<Duplex>) { super({keepAlive:true,keepAliveMsecs:30_000,timeout:0}); }
     override createConnection(_options: unknown, done?: (error: Error | null, stream: Duplex) => void): undefined {
-        this.open().then(socket => done?.(null,socket),(error: Error) => done?.(error,undefined as never));
+        this.open().then(socket => {
+            this.made.add(socket);
+            socket.once("close",() => this.made.delete(socket));
+            done?.(null,socket);
+        },(error: Error) => done?.(error,undefined as never));
     }
+    /** One of them has died without a word, so all of them may have. Whoever waits for an answer hears it now, and the next request makes a new one. */
+    drop() { for (const socket of this.made) socket.destroy(); }
 }
 export interface Sent { method: string; path: string; headers?: OutgoingHttpHeaders; body?: Buffer | NodeJS.ReadableStream; signal?: AbortSignal; timeout?: number }
 export const send = (agent: Agent, {method,path,headers,body,signal,timeout}: Sent) => new Promise<IncomingMessage>((done,fail) => {
@@ -58,6 +65,8 @@ export const connectPort = (socket: Duplex, port: number) => new Promise<Duplex 
     out.once("connect",({statusCode},through,first: Buffer) => {
         if (statusCode !== 200) { through.destroy(); return done(undefined); }
         through.setTimeout(0);
+        // An end is passed on as such. The other direction may still go on.
+        through.allowHalfOpen = true;
         if (first.length) through.unshift(first);
         done(through);
     });
