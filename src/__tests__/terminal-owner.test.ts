@@ -85,6 +85,15 @@ local("gives new files in a session the rights that the user gives them, and kee
     } finally { process.umask(before); }
 });
 
+local("shows the errors of a program only where they were asked for, and only until it says something itself", async () => {
+    const client = connect(), run = async (env: Record<string,string>) => {
+        const command = {...localShell(home),file:"/bin/sh",args:["-c",'echo "sign in: $CCC_SHOWS_FIRST_ERRORS." >&2; sleep 0.3; echo answer; sleep 0.3; echo late >&2; echo end'],mode:"pipe" as const};
+        const {id} = await start(client,"a",{command:{...command,env:{...command.env,...env}}});
+        return (await until(client,id,"end")).output;
+    };
+    expect(await run({})).toBe("answer\nend\n"); expect(await run({CCC_SHOWS_FIRST_ERRORS:"1"})).toBe("sign in: .\nanswer\nend\n");
+});
+
 local("gets the answer to a large request while the server is busy", async () => {
     const client = connect(), requestId = randomUUID();
     // Larger than what macOS keeps for a local socket, as with the environment of a usual shell.
@@ -376,6 +385,20 @@ local("ends a foreground program that ignores hangup, and exits when nothing is 
     expect(await gone(ownerPid(home)!,9000)).toBe(true);
     expect(readdirSync(directory).filter(f => f !== "owner.log")).toEqual([]);
 });
+
+// A program that runs servers starts each in a group of its own and ends them itself, by force if one does not listen.
+it.runIf(process.platform !== "win32").each([["gives a program the time to end its servers itself",1500],["ends the servers of a program that it has to kill",60000]])("%s", async (_,patience) => {
+    const client = connect(), {id} = await start(client,"a"), script = join(home,"manager.cjs"), note = join(home,"server"), deaf = `for (const s of ["SIGHUP","SIGTERM"]) process.on(s,() => {});`;
+    writeFileSync(script,`const {spawn} = require("child_process"), server = spawn(process.execPath,["-e",${JSON.stringify(deaf + "setInterval(() => {},1000); console.log(1);")}],{detached:true,stdio:["ignore","pipe","ignore"]});
+        server.stdout.once("data",() => require("fs").writeFileSync(${JSON.stringify(note)},String(server.pid)));
+        process.on("SIGHUP",() => setTimeout(() => { process.kill(server.pid,"SIGKILL"); process.exit(); },${patience})); setInterval(() => {},1000);`);
+    await type(client,id,`'${process.execPath}' '${script}'\r`);
+    const server = await vi.waitFor(() => { const pid = Number(readFileSync(note,"utf8")); expect(pid).toBeGreaterThan(0); return pid; },{timeout:20000});
+    try {
+        await client.call("stop",{project:"a",id,client:me});
+        expect(await gone(server,3000) || probeDeviceRuntimeProcessLiveness(server) === "exited").toBe(true);
+    } finally { if (alive(server)) process.kill(server,"SIGKILL"); }
+},40000);
 
 local("tells the same process apart from others in any locale and time zone", async () => {
     const client = connect();

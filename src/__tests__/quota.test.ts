@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { realPath } from "../real-path.js";
 import { usageSummary } from "../../web/app/usage.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import type { AccountService } from "../server/presentation/services.js";
@@ -78,6 +79,14 @@ it.skipIf(process.platform === "win32")("names the agents that a start on this c
     // Not a program that could be started.
     writeFileSync(join(home,"bin/claude"),"",{mode:0o644});
     expect((await call("pageOptions",{})).missing).toEqual(["claude"]);
+});
+
+it("names the folder of Codex as it really is, and none before there is one", async () => {
+    const {call} = page();
+    vi.stubEnv("CODEX_HOME",join(home,"codex here"));
+    expect((await call("pageOptions",{})).codexFolder).toBeUndefined();
+    mkdirSync(join(home,"codex here"));
+    expect((await call("pageOptions",{})).codexFolder).toBe(realPath(join(home,"codex here")));
 });
 
 it("says that the saved settings could not be read, instead of passing the defaults off as them", async () => {

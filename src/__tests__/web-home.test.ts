@@ -7,7 +7,7 @@ import { activeRules, startable, startText } from "../../web/home/plan.js";
 import { elsewhere, hiddenTiles, mainList, movedTo, ordered, settingsOf, tilesOf, withoutTile, withTiles, type Tile } from "../../web/home/order.js";
 import { fitting, partKinds, standard, widgetKind } from "../../web/home/kinds.js";
 import { needsOf } from "../../web/home/switch.js";
-import { jobs, shownSessions, type RunningSession } from "../../web/home/work.js";
+import { jobs, jobsThere, shownSessions, type RunningSession } from "../../web/home/work.js";
 
 const session = (id: string, more: Partial<RunningSession> = {}): RunningSession =>
     ({id,project:"p",source:"ccc",title:id,state:"running",refs:{runtime:"claude"},createdAt:1,...more});
@@ -122,4 +122,11 @@ it("removes only the home that was chosen, also if another window removed it and
     expect(homes.current()?.id).toBe("y");
     await homes.remove(send as never,chosen);
     expect(send.mock.calls).toEqual([["dashboardRemove",{kind:"dashboard",id:"x",base:3}]]);
+});
+it("shows what other computers do beside the work here, as far as they can be reached",() => {
+    const there = (state: "connected" | "away") => jobsThere([{id:"c",name:"개발 PC",address:"",state,projects:[{id:"p",name:"shop",mark:"waiting"},{id:"q",name:"idle"}],recent:[{project:"l",id:"s",title:"질문",mark:"working"}]}]);
+    expect(there("connected")).toMatchObject([{title:"shop",tone:"wait",asks:true,there:{computer:"c",at:"p/p"}},{title:"질문",tone:"good",there:{computer:"c",at:"p/l/s"}}]);
+    expect(there("connected")[0].state).toContain("개발 PC · ");
+    // What was so before it went away says nothing about now.
+    expect(there("away")).toEqual([]);
 });

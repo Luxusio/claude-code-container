@@ -44,11 +44,12 @@ export interface Session {
     /** Agents inside its program. */
     subagents?: Helper[];
     refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; checkouts?: string[]; folder?: string; parent?: string; origin?: Origin; forkOf?: string};
-    agent?: {phase: string; job?: boolean; queued: number; lost: number};
+    agent?: {phase: string; job?: boolean; /** It only answers a question, and changes nothing. */ reads?: true; queued: number; lost: number};
 }
 /** `computer`: another one, whose own page is shown. `at`: what that one shows, as its address has it, for example `p/<project>`. */
 export type View = {page: string; computer?: string; at?: string} | {project: string; session?: string};
-export interface Options { profiles: {id: string; name: string}[]; defaultTool: string; /** Tools that a session on this computer would not find. */ missing: string[]; refreshSeconds: number; /** Of the computer where CCC runs. The page may be open on another one. */ platform?: string }
+export interface Options { profiles: {id: string; name: string}[]; defaultTool: string; /** Tools that a session on this computer would not find. */ missing: string[]; refreshSeconds: number; /** Of the computer where CCC runs. The page may be open on another one. */ platform?: string;
+    /** Where Codex keeps its conversations on that computer. */ codexFolder?: string }
 
 /** The home that the user looks at on this device, kept so that the first drawing is right. `web/home/homes.ts` decides it.
  *  `elsewhere`: projects that belong to other homes only. */

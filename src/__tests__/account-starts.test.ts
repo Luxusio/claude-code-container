@@ -309,3 +309,11 @@ it("opens a sign-in without an account", async () => {
     expect(context.services.accounts!.accountOf(session.id)).toBeUndefined();
     await expect(start({signIn:true,environment:"local",profile:"default"})).rejects.toMatchObject({code:"unsupported"});
 });
+
+it("takes over what every earlier session of the conversation asked, also one after the session that is named", async () => {
+    await connect();
+    const talk = randomUUID(), first = await start(); says(first.id,talk); end(first.id);
+    const second = await start({resumeOf:first.id}); says(second.id,talk); end(second.id);
+    const carry = vi.spyOn(agents.registry,"carry"), last = await start({resumeOf:first.id});
+    expect(carry.mock.calls).toEqual([[first.id,last.id],[second.id,last.id]]);
+});

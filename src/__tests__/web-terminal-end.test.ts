@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StandInElement, standInPage } from "./helpers/page-elements.js";
 
-interface Drawn { options: {linkHandler: {activate(event: unknown, address: string): void}; macOptionClickForcesSelection?: boolean; altClickMovesCursor?: boolean}; modes: {mouseTrackingMode?: string}; type(data: string): void; click(data: string): void; asks: ((params: number[]) => boolean)[] }
+interface Drawn { options: {linkHandler: {activate(event: unknown, address: string): void}; macOptionClickForcesSelection?: boolean; altClickMovesCursor?: boolean}; modes: {mouseTrackingMode?: string}; type(data: string): void; key(event: object): boolean; input(text: string): void; click(data: string): void; asks: ((params: number[]) => boolean)[] }
 const {ask,drawn} = vi.hoisted(() => ({ask:vi.fn(async (_question: {text?: string; signal?: AbortSignal}) => true),drawn:[] as unknown[]}));
 vi.mock("../../web/app/questions",() => ({ask}));
 vi.mock("@xterm/xterm",() => ({Terminal:class {
@@ -13,8 +13,12 @@ vi.mock("@xterm/xterm",() => ({Terminal:class {
     paste(text: string) { this.type(text); }
     onData(type: (data: string) => void) { this.type = type; }
     click: (data: string) => void = () => undefined;
+    rendered: () => void = () => undefined;
+    onRender(rendered: () => void) { this.rendered = rendered; }
     onBinary(click: (data: string) => void) { this.click = click; }
-    attachCustomKeyEventHandler() { /* nobody types */ }
+    key: (event: object) => boolean = () => true;
+    attachCustomKeyEventHandler(key: (event: object) => boolean) { this.key = key; }
+    input(text: string) { this.type(text); }
     open(root: StandInElement) { const screen = new StandInElement("div"); screen.className = "xterm-screen"; root.append(screen); }
     /** Answers what the program asks about the terminal. */
     write(data: string, done: () => void) { if (data.includes("\x1b[c")) this.type("\x1b[?1;2c"); done(); }
@@ -195,6 +199,23 @@ it("sends nothing for a composition that ends without a text", async () => {
     expect(view.typing()).toBe(false);
     term.type("a");
     await vi.waitFor(() => expect(sent).toEqual(["a"]));
+    view.dispose();
+});
+
+it("leaves the text of a key to the syllable that it began, also when a busy computer comes to it only after the syllable", async () => {
+    const {view,term,sent} = await typing(), target = {value:""}, tell = (name: string) => view.root.dispatchEvent(new Event(name));
+    /** A key that the input method has, and what stands in the field before the page has a moment. */
+    const key = async (leaves: string, syllable: boolean) => {
+        expect(term.key({type:"keydown",keyCode:229,target})).toBe(false);
+        if (syllable) tell("compositionstart");
+        target.value = leaves;
+        if (syllable) tell("compositionend");
+        await new Promise(done => setTimeout(done,0));
+    };
+    await key("둘",true);
+    await key("둘1",false);
+    await key("둘",false);
+    await vi.waitFor(() => expect(sent.join("")).toBe("1\x7f"));
     view.dispose();
 });
 
@@ -379,4 +400,19 @@ describe("what is given to a terminal that is still being connected",() => {
         expect(view.status().note?.text).toMatch(/다시 입력하세요/);
         view.dispose();
     });
+});
+
+// The rows belong to the larger window that types. Their end is in sight, which is empty after a short output.
+it.each([["a short output",["$ echo","hello","$"],2,"-140px"],["an output that ends a little below the middle",Array.from({length:14},() => "x"),13,"-100px"],
+    ["a line that is typed below everything",["$ echo"],23,""],["a full screen",Array.from({length:24},() => "x"),0,""]])("shows %s in a window that is lower than the rows", (_title,lines,cursorY,moved) => {
+    const view = openTerminal({project:"p",id:"s"},{request:async () => new Promise(() => undefined),image:vi.fn(),client:"c",ended:vi.fn()},true), root = view.root as unknown as StandInElement;
+    const rows = Object.assign(new StandInElement("div"),{className:"xterm",offsetHeight:240}), screen = Object.assign(new StandInElement("div"),{className:"xterm-screen",clientHeight:240});
+    Object.assign(root,{clientHeight:100}); rows.append(screen); root.append(rows);
+    const term = drawn.at(-1) as {buffer: object; rendered(): void};
+    term.buffer = {active:{type:"normal",baseY:0,cursorY,getLine:(y: number) => ({translateToString:() => lines[y] ?? ""})}};
+    term.rendered(); expect(rows.style.marginBottom).toBe(moved);
+    // A window that has room for all rows needs nothing of it, and the full screen of a program has no end.
+    Object.assign(root,{clientHeight:240}); term.rendered(); expect(rows.style.marginBottom).toBe("");
+    Object.assign(root,{clientHeight:100}); Object.assign(term.buffer,{active:{type:"alternate"}}); term.rendered(); expect(rows.style.marginBottom).toBe("");
+    view.dispose();
 });

@@ -35,3 +35,18 @@ it("says that the server was started again only once the panel shows the new one
     expect([shown(),root.querySelector(".sys-news")!.hidden]).toEqual(["1.0.1",true]);
     panel.dispose();
 });
+it("asks again at once after a cancelled question, also while the server takes long to answer", async () => {
+    let reads = 0, asked = 0;
+    const state = {id:"a",release:"1.0.0",startedAt:0,now:1,pid:1,node:"24",system:"win32",owner:{state:"absent"},sessions:[],ended:0,login:"unsupported",update:{version:"1.0.1"}};
+    const app = {request:() => ++reads === 1 ? Promise.resolve(state) : new Promise(() => undefined),onEvents:() => () => undefined,confirm:() => { asked++; return Promise.resolve(false); }};
+    const root = inPage(document.createElement("div")), panel = mount(root as unknown as HTMLElement,app as unknown as App,{});
+    panel.setVisible!(true);
+    await settle();
+    const apply = root.all.find(e => e.tag === "button" && e.textContent === "다시 시작해서 적용")!;
+    apply.press();
+    await settle();
+    apply.press();
+    await settle();
+    expect(asked).toBe(2);
+    panel.dispose();
+});

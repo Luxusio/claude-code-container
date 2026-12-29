@@ -223,9 +223,13 @@ export function createSessions(ports: SessionPorts) {
             const {said} = host.coordinator, all = said.left().map(l => ({id:l.session})), known = talks.of(all);
             for (const from of all) if (known.get(from.id) === request.conversation) said.carry(from.id,id);
         }});
+        const before = !resumed || forkOf || request.copy ? [] : [...new Set([...resumeOf ? [resumeOf] : [],...resumed.id === undefined ? [] : sessionsOf(resumed.id,await terminals(project.id))])];
+        hold.take({opened:() => { for (const from of before) host.coordinator.registry.carry(from,id); }});
         const command = await prepared.begin({session:id,key,port:host.port,resume:resumed?.id,resumeOf,signIn,copy:request.copy},hold);
         return openIn(start,id,command,labelOf(runtime),resumed?.about);
     }
+    /** The sessions that showed this conversation so far. */
+    const sessionsOf = (conversation: string, all: OwnerReplies["start"][]) => { const known = talks.of(all); return all.filter(s => known.get(s.id) === conversation).map(s => s.id); };
     /** A conversation that its CLI kept. The page names it, and the files tell whether it belongs here. */
     async function openPast({request:{environment,requestId,copy},project,checkout,folder,profile,hold}: Start, runtime: TalkRuntime, id: string): Promise<Resumed> {
         const found = folder !== undefined || environment !== "local" && environment !== "docker" ? undefined

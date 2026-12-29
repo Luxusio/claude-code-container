@@ -3,6 +3,7 @@ import { folderName } from "../app/dom";
 import { createFolders } from "../app/folders";
 import { workComputer } from "../app/within";
 import { button, h, icon, iconButton, setButton } from "../ui";
+import { isComposed } from "../ui/composing";
 
 /** The place of a new project's files: empty, a list to choose from, or the chosen folder. Everything happens in this one place,
  *  so no second dialog lies above the first. `changed` is called whenever the user goes from one to another. */
@@ -31,7 +32,7 @@ export function createSource(app: App, changed: () => void) {
         });
         // Enter in the path means this folder and not yet the project.
         own.root.addEventListener("keydown",event => {
-            if (event.key !== "Enter" || event.isComposing || !(event.target instanceof HTMLInputElement)) return;
+            if (event.key !== "Enter" || isComposed(event) || !(event.target instanceof HTMLInputElement)) return;
             event.preventDefault();
             take();
         });

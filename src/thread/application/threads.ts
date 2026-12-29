@@ -3,7 +3,7 @@ import { answerTo, isAnswer, isEnd, mainAgent, operator, talkRuntimes } from "..
 import { forUserOnly, meaningOf, orderIn, quiet, standingOf, startup, type Seen, type Standing } from "../../board/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
-import { finder, withFiles, type KeptPlace, type KeptTalk } from "../../talk/domain/index.js";
+import { finder, whyNow, withFiles, type KeptPlace, type KeptTalk } from "../../talk/domain/index.js";
 import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, failures, give, inWords, isBehind, isOver, keep, know, limits, mainTitle, mark, noteOf, ownNote, owesNothing, pageOf, quietMs, rest, sent, settle, sinceThen, stampOf as wordsNow, takeBack, wordsOf,
     type Decision, type Reach, type State, type Thread, type ThreadState, type Wish, type Words, type Work } from "../domain/index.js";
 
@@ -19,6 +19,8 @@ export interface ListedSession {
     /** Missing: the one that was asked about. */
     project?: string;
     id: string; title: string; label?: string; source: string; state: string; mode?: string; exitCode?: number; origin?: string; completed?: boolean; closed?: number; createdAt?: number; /** When CCC saw its end. */ endedAt?: number; /** Neither the user nor CCC gave it its title. It says what was asked first, or only which tool it is. */ unnamed?: true; restored?: string;
+    /** Its CLI tells the server what it does. Missing in a session that a window opened while no server ran. */
+    agent?: object;
     activity?: {state: string; since: number}; subagents?: {state: string}[];
     refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; folder?: string; checkouts?: string[]};
 }
@@ -91,7 +93,7 @@ const nameOf = ({title,label}: ListedSession) => label !== undefined && title.en
 /** `work`: what its session has from the main one. */
 interface Found extends Thread { work?: Work; keys: string[]; from: {session?: ListedSession; talk?: PastTalk}; standing?: Standing; activity?: ListedSession["activity"] }
 /** `talk`: no session shows the main conversation any more, but it goes on from its record. */
-interface Look { main?: {tool: string} & ({session: ListedSession; talk?: undefined; runs: boolean} | {session?: undefined; talk: PastTalk; runs: false}); threads: Found[]; /** Every session, also those that are no threads. */ sessions: ListedSession[]; incomplete: boolean; older: boolean }
+interface Look { main?: {tool: string} & ({session: ListedSession; talk?: undefined; runs: boolean; /** It ended before anything was said there. */ fresh?: true} | {session?: undefined; talk: PastTalk; runs: false}); threads: Found[]; /** Every session, also those that are no threads. */ sessions: ListedSession[]; incomplete: boolean; older: boolean }
 
 /** So long after the end of its program a CLI may still write what belongs to that. */
 const lastWords = 30_000;
@@ -132,8 +134,10 @@ export function createThreads(ports: Ports) {
             const best = all.sort((a,b) => Number(runs(b)) - Number(runs(a)) || (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
             // A main conversation that ended before anything was said, for example at the sign-in. There is nothing to go on with.
             const isEmpty = !runs(best) && nameOf(best) === mainTitle && !talks.has(best.id);
+            // The user typed `ccc` while no server ran, so nobody heard of a conversation. If there was one, it is among the ones of before.
+            const isUnheard = best.state === "exited" && !best.agent && takesMessages(best.refs.runtime) && !talks.has(best.id) && !given.has(best.id) && ports.registry(best.project ?? project)?.wrote(best.id) === undefined;
             // Closing ends the program. The conversation can go on, like the ones of before.
-            return best.completed || isEmpty || isShut(best) && !talks.has(best.id) ? [] : [{key,best,session:best.id,keys:[...new Set([key,...all.flatMap(s => [s.id,s.restored ?? s.id])])]}];
+            return best.completed || isEmpty || isUnheard || isShut(best) && !talks.has(best.id) ? [] : [{key,best,session:best.id,keys:[...new Set([key,...all.flatMap(s => [s.id,s.restored ?? s.id])])]}];
         });
         // First, because a session that was opened again takes over only what still counts.
         if (state.notes.some(n => n.work?.old)) state = store(project).update(s => { dropGone(s,new Set(chosen.flatMap(c => c.keys))); return structuredClone(s); });
@@ -181,7 +185,7 @@ export function createThreads(ports: Ports) {
                 ...(known?.byMain ? {byMain:true} : {}),...(known?.began === undefined ? {} : {began:known.began}),...(talk.app ? {app:true} : {}),...(talk.unopenable ? {unopenable:true} : {}),...(talk.open ? {open:true} : {}),...(said ? {words:said} : {})});
         }
         const kept = main ? undefined : past.talks.find(t => t.id === mainTalk && !t.archived);
-        return {...(main ? {main:{session:main,tool:main.refs.runtime,runs:runs(main)}} : kept ? {main:{talk:kept,tool:kept.runtime,runs:false as const}} : {}),threads:threads.sort((a,b) => b.at - a.at),sessions:all,incomplete:past.incomplete,older:past.older === true};
+        return {...(main ? {main:{session:main,tool:main.refs.runtime,runs:runs(main),...(!runs(main) && conversation === undefined ? {fresh:true as const} : {})}} : kept ? {main:{talk:kept,tool:kept.runtime,runs:false as const}} : {}),threads:threads.sort((a,b) => b.at - a.at),sessions:all,incomplete:past.incomplete,older:past.older === true};
     }
     const placeOf = ({session,talk}: Found["from"]): KeptPlace => talk ?? {runtime:session!.refs.runtime,environment:session!.refs.environment ?? "local",profile:session!.refs.profile ?? "default"};
     /** Another one after something was said, and after a run has ended, which has no later time of its own. */
@@ -224,7 +228,7 @@ export function createThreads(ports: Ports) {
         if (work.rested && isOver(work)) return undefined;
         if (since !== undefined || work.rested && standing.state === "ended") {
             await fill([t]);
-            return {meaning:"quiet|" + (since ?? work.at),what:since === work.moved && since !== undefined ? "was interrupted, because its program ended. CCC opened it again, and it waits there. Its task may be unfinished. Its last words" : t.words?.failed ? "got no answer from its AI, because " + failures[t.words.failed] + ". Its task is not finished" + (t.words.answer ? ". Its last words" : "") : "ended its turn without a report on its task",text:t.words?.answer};
+            return {meaning:"quiet|" + (since ?? work.at),what:since === work.moved && since !== undefined ? "was interrupted, because its program ended. CCC opened it again, and it waits there. Its task may be unfinished. Its last words" : t.words?.failed ? "got no answer from its AI, because " + failures[whyNow(t.words.failed,t.runs)] + ". Its task is not finished" + (t.words.answer ? ". Its last words" : "") : "ended its turn without a report on its task",text:t.words?.answer};
         }
         if (standing.state === "doing") return {meaning};
         return {meaning,what:{done:"reported its task as done",attention:"needs the user" + (standing.why ? " (" + standing.why + ")" : ""),ended:"ended without a report"}[standing.state],text:standing.text};
@@ -341,7 +345,7 @@ export function createThreads(ports: Ports) {
             }
             const names = new Map(threads.flatMap(t => t.keys.map(k => [k,t.title] as const)));
             const asks = new Map(threads.flatMap(t => t.state === "waiting" && t.session !== undefined ? [[t.id,ports.asks(t.project ?? project,t.session)] as const] : []));
-            return {main:main && {...(main.session ? {session:main.session.id} : {talk:{id:main.talk.id,runtime:main.talk.runtime,environment:main.talk.environment,profile:main.talk.profile,checkout:main.talk.checkout}}),tool:main.tool,runs:main.runs},had:state.main !== undefined,turns:state.turns,stopped:state.stopped === true,most:state.most,...(incomplete ? {incomplete:true} : {}),...(older ? {older:true} : {}),
+            return {main:main && {...(main.session ? {session:main.session.id} : {talk:{id:main.talk.id,runtime:main.talk.runtime,environment:main.talk.environment,profile:main.talk.profile,checkout:main.talk.checkout}}),tool:main.tool,runs:main.runs,...(main.session && main.fresh ? {fresh:true as const} : {})},had:state.main !== undefined,turns:state.turns,stopped:state.stopped === true,most:state.most,...(incomplete ? {incomplete:true} : {}),...(older ? {older:true} : {}),
                 threads:threads.map(({keys:_keys,from:_from,standing,activity:_activity,work:_work,...t}) => ({...t,...(standing?.why ? {why:standing.why} : {}),...(asks.get(t.id)?.length ? {asks:asks.get(t.id)} : {})})),
                 decisions:state.decisions.filter(d => !d.over).reverse().map(({over:_over,inside:_inside,...d}) => ({...d,...(names.has(d.by) ? {thread:names.get(d.by)} : {})}))};
         },

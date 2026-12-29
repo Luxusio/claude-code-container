@@ -50,7 +50,9 @@ await task("G27","키보드로 하는 하루와 창 다루기",async t => {
         await find("하나"); await until(async () => await hash() === first,"the first session"); assert.equal(await field.inputValue(),""); await type("첫째에 쓰다 만 글");
         await page.goBack(); await until(async () => await field.inputValue() === "둘째에 쓰다 만 글","the words of the second"); await has(field,"the message box after going back");
         await find("일반 설정"); await page.getByText("화면 테마").waitFor(); await page.goBack(); await field.waitFor(); assert.equal(await field.inputValue(),"둘째에 쓰다 만 글");
-        await page.reload(); await has(field,"the message box after a reload"); assert.equal(await field.inputValue(),"둘째에 쓰다 만 글"); await field.fill("");
+        // Until the words are on the disk the browser asks whether to leave them. Playwright would say yes by itself, a person would not.
+        const asks = []; page.on("dialog",d => { asks.push(d.type()); void d.accept(); }); await delay(1000); await page.reload(); assert.deepEqual(asks,[],"a second later the words are kept"); page.removeAllListeners("dialog");
+        await has(field,"the message box after a reload"); assert.equal(await field.inputValue(),"둘째에 쓰다 만 글"); await field.fill("");
         await go(first); assert.equal(await field.inputValue(),"첫째에 쓰다 만 글"); await field.fill("");
     });
     await t.also("Korean: a syllable that is not finished is neither sent nor lost",async () => {

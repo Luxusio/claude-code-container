@@ -9127,6 +9127,144 @@
     "hosts"
    ],
    "type": "object"
+  },
+  "2": {
+   "properties": {
+    "awake": {
+     "type": "boolean"
+    },
+    "guests": {
+     "items": {
+      "properties": {
+       "id": {
+        "pattern": "^[a-f0-9]{64}$",
+        "type": "string"
+       },
+       "name": {
+        "maxLength": 100,
+        "minLength": 1,
+        "type": "string"
+       },
+       "seen": {
+        "type": "number"
+       },
+       "since": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "id",
+       "name",
+       "since"
+      ],
+      "type": "object"
+     },
+     "maxItems": 100,
+     "type": "array"
+    },
+    "hosts": {
+     "items": {
+      "properties": {
+       "address": {
+        "properties": {
+         "host": {
+          "maxLength": 253,
+          "minLength": 1,
+          "type": "string"
+         },
+         "port": {
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+         }
+        },
+        "required": [
+         "host",
+         "port"
+        ],
+        "type": "object"
+       },
+       "id": {
+        "pattern": "^[a-f0-9]{64}$",
+        "type": "string"
+       },
+       "machine": {
+        "maxLength": 253,
+        "type": "string"
+       },
+       "name": {
+        "maxLength": 100,
+        "minLength": 1,
+        "type": "string"
+       },
+       "page": {
+        "maximum": 65535,
+        "minimum": 1,
+        "type": "integer"
+       },
+       "projects": {
+        "items": {
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "id",
+          "name"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "seen": {
+        "type": "number"
+       },
+       "since": {
+        "type": "number"
+       },
+       "views": {
+        "maximum": 65535,
+        "minimum": 1,
+        "type": "integer"
+       }
+      },
+      "required": [
+       "id",
+       "name",
+       "address",
+       "since"
+      ],
+      "type": "object"
+     },
+     "maxItems": 100,
+     "type": "array"
+    },
+    "name": {
+     "maxLength": 100,
+     "minLength": 1,
+     "type": "string"
+    },
+    "on": {
+     "type": "boolean"
+    },
+    "port": {
+     "maximum": 65535,
+     "minimum": 1,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "on",
+    "port",
+    "awake",
+    "guests",
+    "hosts"
+   ],
+   "type": "object"
   }
  },
  "computer/identity.json": {
@@ -9156,6 +9294,107 @@
       "type": "string"
      },
      "type": "object"
+    },
+    "own": {
+     "properties": {
+      "certificate": {
+       "maxLength": 4000,
+       "type": "string"
+      },
+      "key": {
+       "maxLength": 1000,
+       "type": "string"
+      }
+     },
+     "required": [
+      "key",
+      "certificate"
+     ],
+     "type": "object"
+    }
+   },
+   "type": "object"
+  },
+  "2": {
+   "properties": {
+    "at": {
+     "additionalProperties": {
+      "properties": {
+       "certificate": {
+        "maxLength": 4000,
+        "type": "string"
+       },
+       "key": {
+        "maxLength": 1000,
+        "type": "string"
+       }
+      },
+      "required": [
+       "key",
+       "certificate"
+      ],
+      "type": "object"
+     },
+     "default": {},
+     "propertyNames": {
+      "pattern": "^[a-f0-9]{64}$",
+      "type": "string"
+     },
+     "type": "object"
+    },
+    "leaving": {
+     "default": [],
+     "items": {
+      "properties": {
+       "address": {
+        "properties": {
+         "host": {
+          "maxLength": 253,
+          "minLength": 1,
+          "type": "string"
+         },
+         "port": {
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+         }
+        },
+        "required": [
+         "host",
+         "port"
+        ],
+        "type": "object"
+       },
+       "certificate": {
+        "maxLength": 4000,
+        "type": "string"
+       },
+       "host": {
+        "pattern": "^[a-f0-9]{64}$",
+        "type": "string"
+       },
+       "key": {
+        "maxLength": 1000,
+        "type": "string"
+       },
+       "machine": {
+        "type": "string"
+       },
+       "since": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "key",
+       "certificate",
+       "host",
+       "address",
+       "since"
+      ],
+      "type": "object"
+     },
+     "maxItems": 100,
+     "type": "array"
     },
     "own": {
      "properties": {
@@ -15727,6 +15966,433 @@
          "antigravity"
         ],
         "type": "string"
+       },
+       "removed": {
+        "type": "boolean"
+       },
+       "request": {
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "meaning": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "meaning"
+        ],
+        "type": "object"
+       },
+       "retrieved": {
+        "maximum": 9007199254740991,
+        "minimum": -9007199254740991,
+        "type": "integer"
+       },
+       "starting": {
+        "type": "boolean"
+       },
+       "turn": {
+        "enum": [
+         "given",
+         "user",
+         "other"
+        ],
+        "type": "string"
+       },
+       "unlinked": {
+        "type": "boolean"
+       },
+       "wrote": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "id",
+       "provider",
+       "phase",
+       "retrieved",
+       "peers"
+      ],
+      "type": "object"
+     },
+     "maxItems": 256,
+     "type": "array"
+    }
+   },
+   "required": [
+    "port",
+    "keys",
+    "sessions",
+    "external"
+   ],
+   "type": "object"
+  },
+  "4": {
+   "properties": {
+    "commitRule": {
+     "additionalProperties": {
+      "maxLength": 64,
+      "type": "string"
+     },
+     "default": {},
+     "propertyNames": {
+      "format": "uuid",
+      "type": "string"
+     },
+     "type": "object"
+    },
+    "external": {
+     "additionalProperties": {
+      "anyOf": [
+       {
+        "properties": {
+         "pid": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+         },
+         "started": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "pid",
+         "started"
+        ],
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "propertyNames": {
+      "format": "uuid",
+      "type": "string"
+     },
+     "type": "object"
+    },
+    "keys": {
+     "items": {
+      "properties": {
+       "hash": {
+        "pattern": "^[a-f0-9]{64}$",
+        "type": "string"
+       },
+       "id": {
+        "format": "uuid",
+        "type": "string"
+       }
+      },
+      "required": [
+       "hash",
+       "id"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "messages": {
+     "default": [],
+     "items": {
+      "properties": {
+       "at": {
+        "type": "number"
+       },
+       "changed": {
+        "type": "number"
+       },
+       "from": {
+        "type": "string"
+       },
+       "handed": {
+        "type": "boolean"
+       },
+       "id": {
+        "type": "string"
+       },
+       "meaning": {
+        "type": "string"
+       },
+       "reason": {
+        "enum": [
+         "ended",
+         "unlinked",
+         "expired",
+         "lost"
+        ],
+        "type": "string"
+       },
+       "state": {
+        "enum": [
+         "queued",
+         "received",
+         "processed",
+         "failed",
+         "undeliverable",
+         "unconfirmed"
+        ],
+        "type": "string"
+       },
+       "to": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "from",
+       "to",
+       "state",
+       "at",
+       "changed",
+       "meaning"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "port": {
+     "maximum": 65535,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "sessions": {
+     "items": {
+      "properties": {
+       "activity": {
+        "properties": {
+         "since": {
+          "type": "number"
+         },
+         "state": {
+          "enum": [
+           "working",
+           "waiting",
+           "ready",
+           "idle"
+          ],
+          "type": "string"
+         }
+        },
+        "required": [
+         "state",
+         "since"
+        ],
+        "type": "object"
+       },
+       "assigned": {
+        "properties": {
+         "asked": {
+          "type": "boolean"
+         },
+         "asking": {
+          "type": "string"
+         },
+         "at": {
+          "type": "number"
+         },
+         "cancelled": {
+          "type": "boolean"
+         },
+         "fields": {
+          "items": {
+           "properties": {
+            "choices": {
+             "items": {
+              "type": "string"
+             },
+             "type": "array"
+            },
+            "name": {
+             "type": "string"
+            },
+            "title": {
+             "type": "string"
+            },
+            "type": {
+             "enum": [
+              "text",
+              "number",
+              "boolean",
+              "choice"
+             ],
+             "type": "string"
+            }
+           },
+           "required": [
+            "name",
+            "title",
+            "type"
+           ],
+           "type": "object"
+          },
+          "maxItems": 20,
+          "type": "array"
+         },
+         "question": {
+          "type": "string"
+         },
+         "quiet": {
+          "type": "number"
+         },
+         "reported": {
+          "type": "number"
+         },
+         "wrong": {
+          "type": "number"
+         }
+        },
+        "required": [
+         "fields",
+         "at"
+        ],
+        "type": "object"
+       },
+       "create": {
+        "properties": {
+         "children": {
+          "maximum": 8,
+          "minimum": 0,
+          "type": "integer"
+         },
+         "depth": {
+          "maximum": 3,
+          "minimum": 0,
+          "type": "integer"
+         },
+         "enabled": {
+          "type": "boolean"
+         },
+         "environments": {
+          "items": {
+           "maxLength": 64,
+           "type": "string"
+          },
+          "maxItems": 16,
+          "type": "array"
+         },
+         "runtimes": {
+          "items": {
+           "enum": [
+            "claude",
+            "codex",
+            "antigravity"
+           ],
+           "type": "string"
+          },
+          "maxItems": 3,
+          "type": "array"
+         }
+        },
+        "required": [
+         "enabled",
+         "depth",
+         "children",
+         "runtimes",
+         "environments"
+        ],
+        "type": "object"
+       },
+       "environment": {
+        "maxLength": 64,
+        "type": "string"
+       },
+       "forkOf": {
+        "format": "uuid",
+        "type": "string"
+       },
+       "heard": {
+        "type": "boolean"
+       },
+       "id": {
+        "format": "uuid",
+        "type": "string"
+       },
+       "job": {
+        "type": "boolean"
+       },
+       "lost": {
+        "maximum": 9007199254740991,
+        "minimum": -9007199254740991,
+        "type": "integer"
+       },
+       "origin": {
+        "enum": [
+         "user",
+         "agent",
+         "automation"
+        ],
+        "type": "string"
+       },
+       "over": {
+        "type": "boolean"
+       },
+       "parent": {
+        "format": "uuid",
+        "type": "string"
+       },
+       "peers": {
+        "items": {
+         "format": "uuid",
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "phase": {
+        "enum": [
+         "open",
+         "running",
+         "completed",
+         "failed",
+         "cancelling",
+         "cancelled",
+         "unknown"
+        ],
+        "type": "string"
+       },
+       "place": {
+        "properties": {
+         "checkout": {
+          "format": "uuid",
+          "type": "string"
+         },
+         "checkouts": {
+          "items": {
+           "format": "uuid",
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "folder": {
+          "type": "string"
+         },
+         "profile": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "prompted": {
+        "type": "number"
+       },
+       "provider": {
+        "enum": [
+         "claude",
+         "codex",
+         "antigravity"
+        ],
+        "type": "string"
+       },
+       "question": {
+        "maxLength": 64,
+        "type": "string"
+       },
+       "reads": {
+        "type": "boolean"
        },
        "removed": {
         "type": "boolean"

@@ -26,6 +26,7 @@ import { mount as mountReviews } from "./reviews";
 import { mount as mountTodo } from "./todo";
 import { mountWork } from "./work";
 import { bare } from "../ui/atoms/bare";
+import { isComposed } from "../ui/composing";
 
 type Mount = (root: HTMLElement, app: App, scope: Parameters<PanelModule["mount"]>[2], tell: Tell) => Panel;
 /** One tile on screen. `key` says what it was made from, so it is made anew only when that changed. */
@@ -290,7 +291,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             draw();
         }
     }
-    page.addEventListener("keydown",event => { if (event.key === "Escape" && opened && !event.defaultPrevented && !event.isComposing) open(""); });
+    page.addEventListener("keydown",event => { if (event.key === "Escape" && opened && !event.defaultPrevented && !isComposed(event)) open(""); });
     homes.editor(() => void edit());
     homes.offer(additions);
     draw();

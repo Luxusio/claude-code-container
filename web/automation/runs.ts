@@ -4,6 +4,7 @@ import { RequestError, type App } from "../app/contract";
 import { explain, register } from "../app/errors";
 import { badge, button, details, empty, h, input, notice, section, setButton, timeText, type ButtonOptions, type Child, type Tone } from "../ui";
 import { unsendable } from "../ui/atoms/input";
+import { isComposed } from "../ui/composing";
 import type { Activity, RunDetail, RunSummary } from "./model";
 import { runBadge, runRow } from "./parts/run";
 
@@ -71,7 +72,7 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}:
             if (v) replies.set(key,v); else replies.delete(key);
             setButton(send,{blocked:unsendable(v,8192,missing)});
         }});
-        text.addEventListener("keydown",event => { if (event.key === "Enter" && !event.isComposing) send.click(); });
+        text.addEventListener("keydown",event => { if (event.key === "Enter" && !isComposed(event)) send.click(); });
         return [choices.length > 0 && h("div",{class:"ui-actions"},...choices),h("div",{class:"ui-actions auto-reply"},text,send)];
     }
     /** What the user can do about it, and a way not to wait for the next look. */

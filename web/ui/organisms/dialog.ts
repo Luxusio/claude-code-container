@@ -1,3 +1,4 @@
+import { isComposed } from "../composing";
 import { button, setButton } from "../atoms/button";
 import { showTip } from "../atoms/tip";
 import { h, newId, type Child } from "../element";
@@ -77,7 +78,7 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
         const box = h("dialog",{class:"ui-dialog" + (wide ? " wide" : ""),attrs:{"aria-labelledby":heading.id}},heading);
         for (const child of body(result => { value = result; box.close(); })) if (child) box.append(child);
         // Enter and Escape belong to the input method while a syllable is being composed. Nothing behind the dialog gets a key.
-        box.addEventListener("keydown",event => { if (event.isComposing && event.key === "Escape") event.preventDefault(); event.stopPropagation(); });
+        box.addEventListener("keydown",event => { if (isComposed(event) && event.key === "Escape") event.preventDefault(); event.stopPropagation(); });
         signal?.addEventListener("abort",() => { if (!held(box)) box.close(); },{once:true});
         const draft = drafted?.(title,box);
         openBox(box,left => {

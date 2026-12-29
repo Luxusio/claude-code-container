@@ -3,6 +3,7 @@ import { CleanupResponsibilityIncomplete, encodeSessionClaim, sessionClaimName, 
 import { canTransferSessionClaimObligation, currentSessionClaimAuthority, sessionClaimPeerVetoes } from "../domain/session-claim-observation.js";
 import type { SessionClaimRuntimeEquality } from "../domain/session-claim-observation.js";
 import { isUnfinishedClaim, sessionLockOwner, type SessionLockLiveness, type SessionLockOwner } from "../domain/session-lock.js";
+import { withoutProxyLogins } from "../../runtime/domain/index.js";
 import type { NativeRuntimeInvocation } from "../../runtime/ports/index.js";
 import type { SessionClaimObservationSnapshot } from "../ports/session-claim-observation.js";
 import type { LeftDuty, SessionClaimsPorts, SessionClaimResponsibilityPorts } from "../ports/session-claims.js";
@@ -20,7 +21,7 @@ function sameRuntime(left: NativeRuntimeInvocation, right: NativeRuntimeInvocati
     if (left.version !== right.version || left.runtime !== right.runtime || left.executable !== right.executable
         || JSON.stringify(left.transport) !== JSON.stringify(right.transport)) return false;
     return left.runtime === "docker" && left.transport.kind === "docker" && /^(?:unix|npipe):/i.test(left.transport.host)
-        || JSON.stringify(left.selectors) === JSON.stringify(right.selectors);
+        || JSON.stringify(withoutProxyLogins(left.selectors)) === JSON.stringify(withoutProxyLogins(right.selectors));
 }
 
 interface ObservedClaim {

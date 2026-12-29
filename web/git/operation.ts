@@ -1,7 +1,8 @@
-import type { Operation as Running, Request, Status } from "../../src/git/domain/model";
+import type { Operation as Running, Request, RequestKind, Status } from "../../src/git/domain/model";
 import { button, h } from "../ui";
+import type { ServerEvent } from "../app/contract";
 import type { Git } from "./git";
-import { joined, operations, short } from "./words";
+import { joined, operations, requests, short } from "./words";
 import { workComputer } from "../app/within";
 
 /** Where a merge, rebase or series of commits stands. */
@@ -13,9 +14,20 @@ function progress(o: Running) {
 /** The line for what is unfinished in the folder: an operation, conflicts, a Git that still works, or commands that nobody allowed yet. */
 export class Operation {
     readonly root = h("div",{class:"git-op git-line",hidden:true});
+    /** How far Git is with a change that takes long. */
+    private far: {checkout: unknown; title: string; text: string} | undefined;
     constructor(private readonly git: Git) {}
+    progress({checkout,kind,done,total}: NonNullable<ServerEvent["data"]>) {
+        this.far = {checkout,title:requests[kind as RequestKind] + " 중",text:`파일 ${Number(total).toLocaleString("ko-KR")}개 중 ${Number(done).toLocaleString("ko-KR")}개를 처리했습니다.`};
+        this.draw();
+    }
     draw() {
-        const {status} = this.git.folder, o = status?.operation;
+        const {folder} = this.git, {status} = folder, o = status?.operation;
+        if (!folder.busy && !status?.running) this.far = undefined;
+        if (this.far && this.far.checkout === folder.checkout) {
+            this.root.hidden = false;
+            return this.show(this.far.title,this.far.text);
+        }
         this.root.hidden = !o && !status?.conflicts && !status?.running && !status?.untrusted && !status?.kept;
         if (!status || this.root.hidden) return;
         if (status.untrusted) return this.show("확인 필요",

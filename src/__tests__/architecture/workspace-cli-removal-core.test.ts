@@ -217,7 +217,7 @@ describe("complete workspace removal application", () => {
             expect(outcome.kind).toBe("removed");
             expect(f.removeWorkspace).toHaveBeenCalledExactlyOnceWith("source", "branch", { force: true });
         } else {
-            expect(outcome).toMatchObject({ kind: "failed", result: null, error: expect.objectContaining({ message: expect.stringContaining("ownership claim") }) });
+            expect(outcome).toMatchObject({ kind: "failed", result: null, error: expect.objectContaining({ message: expect.stringContaining("still open in another terminal") }) });
             expect(f.ownership).not.toHaveBeenCalled();
             expect(f.readiness).not.toHaveBeenCalled();
             expect(f.runtime.listNames).not.toHaveBeenCalled();

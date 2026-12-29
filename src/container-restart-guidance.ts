@@ -75,6 +75,8 @@ export function formatContainerStartupError(failed: unknown, debug = false, plat
     const error = debug ? failed : startupCause(failed);
     if (!debug && !(error instanceof ContainerRestartRequiredError) && error instanceof Error && (error instanceof CccError || refusals.includes(error.name))) {
         const damaged = error instanceof CccError && error.code === "state-unreadable";
+        const command = damaged ? (error.details as {command?: string} | undefined)?.command : undefined;
+        if (command) return `[ccc] ${error.message}\nNothing is lost. Copying or restoring the home folder changed who may read it. Leave it where it is, make it private again, and start CCC once more:\n  ${command}`;
         return `[ccc] ${error.message}${damaged ? "\nRepair this file, or move it to another place. Without it, CCC starts with none of the settings it holds." : ""}`;
     }
     if (debug) return error;

@@ -327,6 +327,17 @@ it("asks again by itself until a drive is back, and brings back also those whose
         expect(vi.getTimerCount(),"nobody is asked any more").toBe(0);
     } finally { vi.useRealTimers(); }
 });
+it("tells when a folder was moved away and when it is back, and nothing while it stays as it is", async () => {
+    let there = true;
+    const report = placed("/home/report","1"), changed = vi.fn();
+    const watch = driveWatch(() => there ? Promise.resolve({dev:1n}) : Promise.reject(Object.assign(new Error("gone"),{code:"ENOENT"}))), look = async () => { await watch.look([report]); await watch.look([report]); return changed.mock.calls.length; };
+    watch.onChange(changed);
+    expect(await look()).toBe(0);
+    there = false;
+    expect([await look(),watch.isAway(report.path)]).toEqual([1,false]);
+    there = true;
+    expect(await look()).toBe(2);
+});
 it("leaves threads for others however many drives hang, also the one of CCC", async () => {
     vi.useFakeTimers();
     try {

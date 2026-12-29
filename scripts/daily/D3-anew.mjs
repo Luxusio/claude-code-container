@@ -18,6 +18,37 @@ await task("D3","컨테이너 다시 만들기",async t => {
             await until(() => one().state !== "running","the container stops",20000);
         });
         const old = one().id;
+        /** The shell in the container has ended, and CCC still stops the container. */
+        const leaves = async () => {
+            terminal.enter("clear; ccc shell"); await prompt();
+            terminal.enter("exit");
+            await until(() => /[$#] exit\n+exit/.test(terminal.screen()),"the shell ends",20000);
+            // Until its docker client has ended too, the line belongs to that, as without CCC.
+            await new Promise(next => setTimeout(next,100));
+        };
+        await t.step("what is typed while the container stops is for the user's own shell",async () => {
+            let meanwhile = 0;
+            for (const word of ["first","second","third","fourth"]) {
+                await leaves();
+                terminal.enter(`echo "${word}"-line`);
+                await terminal.sees(word + "-line",40000);
+                // Typed before the own shell was back, so without its prompt in front.
+                if (terminal.screen().split("\n").includes(`echo "${word}"-line`)) meanwhile++;
+                assert.notEqual(one().state,"running");
+            }
+            assert(meanwhile > 0,"the own shell was back before every line, so this proved nothing");
+        });
+        await t.step("Ctrl+C meanwhile gives the terminal back, and the container stops all the same",async () => {
+            await leaves();
+            terminal.interrupt();
+            const {text,code} = await terminal.run("echo back",5000); assert.equal(code,0); assert.match(text,/^back$/m);
+            await until(() => one().state !== "running","the container stops",40000);
+            await until(() => {
+                const {sessions} = JSON.parse(readFileSync(join(t.home,".ccc","server","pty","sessions.json"),"utf8"));
+                return sessions.length === 6 && sessions.every(s => s.state === "exited" && s.exitCode === 0);
+            },"every session is listed as ended by itself",20000);
+            assert.equal(one().id,old);
+        });
         newImage();
         await t.step("after an update the next start goes on with it, without a question",async () => {
             terminal.enter("clear; ccc shell"); await prompt();

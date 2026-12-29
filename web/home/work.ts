@@ -1,6 +1,9 @@
 import type { Wait } from "../../src/automation/domain/run.js";
 import type { Unread } from "../../src/dashboard/domain/index.js";
+import { sessionWords } from "../../src/agent/domain/index.js";
 import type { App, Panel } from "../app/contract";
+import type { Computer } from "../app/computers";
+import { page } from "../app/page";
 import { nameOf, runtimes, sessionState, workTexts, type Helper, type ShownSession, type Work } from "../app/labels";
 import { hasAutomation } from "../app/offered";
 import { createReading } from "../app/reading";
@@ -29,7 +32,7 @@ export interface Job {
     steps?: {done: number; all: number};
     /** Its session, or one below it, waits for an answer of the user. */
     asks?: true;
-    session?: {project: string; session: string}; project?: string; task?: string; run?: string; at: number;
+    session?: {project: string; session: string}; /** Where it is on the page of another computer. */ there?: {computer: string; at: string}; project?: string; task?: string; run?: string; at: number;
 }
 
 const works = (s: RunningSession) => (s.state === "running" || s.state === "unknown") && !archived(s);
@@ -73,6 +76,13 @@ export function jobs(sessions: RunningSession[], tasks: TaskRow[], runs: OpenRun
     const first = (j: Job) => Number(j.tone === "wait" || j.tone === "bad");
     return result.sort((a,b) => first(b) - first(a) || b.at - a.at);
 }
+/** What other computers of the user do, as they say it themselves: which project works or waits, not more. */
+export const jobsThere = (computers: Computer[]): Job[] => computers.filter(c => c.state === "connected").flatMap(c => [
+    ...c.projects.map(p => ({id:p.id,title:p.name,mark:p.mark,at:"p/" + p.id})),...c.recent.map(s => ({id:s.id,title:s.title,mark:s.mark,at:"p/" + s.project + "/" + s.id}))]
+    .flatMap(({id,title,mark,at}) => { if (!mark) return []; const {label} = sessionWords({state:"running",activity:mark});
+        return [{id:c.id + ":" + id,title,tone:mark === "waiting" ? "wait" as const : "good" as const,state:c.name + " · " + label,there:{computer:c.id,at},...(mark === "waiting" ? {asks:true as const} : {}),at:0}]; }));
+/** Whoever waits for the user stands first. */
+const together = (here: Job[], there: Job[]) => { const isFirst = (j: Job) => j.tone === "wait" || j.tone === "bad", all = [...here,...there]; return [...all.filter(isFirst),...all.filter(j => !isFirst(j))]; };
 export async function readJobs(app: App, signal: AbortSignal) {
     const [{rows,unread = []},{runs},{tasks},{projects}] = await Promise.all([app.request<{rows: RunningSession[]; unread?: Unread[]}>("dashboardQuery",{query:"running"},signal),
         hasAutomation() ? app.request<{runs: OpenRun[]}>("automationRuns",{open:true,limit:50},signal) : {runs:[]},app.request("taskList",{},signal),
@@ -80,7 +90,7 @@ export async function readJobs(app: App, signal: AbortSignal) {
     return {jobs:jobs(rows,tasks,runs,new Map(projects.map(p => [p.id,p.name]))),unread};
 }
 function card(j: Job, app: App) {
-    const open = () => j.run ? app.open("automation",{run:j.run}) : j.task ? app.open("tasks",{task:j.task}) : j.session && app.select(j.session);
+    const open = () => j.there ? page().store.show({page:"computer",...j.there}) : j.run ? app.open("automation",{run:j.run}) : j.task ? app.open("tasks",{task:j.task}) : j.session && app.select(j.session);
     return bare({class:"ui-group home-job",data:{job:j.id,tone:j.tone},onclick:open},h("strong",{class:"ui-clip",tip:j.title},j.title),
         j.steps && (hasAutomation() ? ring(j.steps.done / j.steps.all,{label:`${j.steps.all}단계 중 ${j.steps.done}단계 끝남`}) : meter(j.steps.done,{max:j.steps.all,label:"끝낸 단계"})),j.detail && h("span",{class:"ui-quiet"},j.detail),
         h("span",{class:"home-state ui-quiet"},dot(j.tone),h("span",{class:"ui-clip"},j.state)));
@@ -91,20 +101,23 @@ export function mountWork(root: HTMLElement, app: App, covered: () => ReadonlySe
     const homes = shared();
     const count = h("span",{class:"home-count"}), problem = h("div"), list = h("div",{class:"home-jobs"}), missing = unreadLine(app), reading = createReading(app);
     root.replaceChildren(h("header",{},h("h2",{},"진행 중"),count,button("작업 모두 보기",() => app.open("tasks",{}),{kind:"quiet"})),problem,missing.root,list);
+    let last: Awaited<ReturnType<typeof readJobs>> | undefined;
     reading.reader({of:() => [homes.key(),[...covered()]],place:problem,events:["session.*","project.*","agent.*","automation.run","task.changed","inbox.changed"],every:15000,
         async read(_all,signal) {
             const {jobs,unread} = await readJobs(app,signal);
             return {jobs:jobs.filter(j => homes.shows(j.project) && !(j.session && covered().has(j.session.session))),unread:unread.filter(p => homes.shows(p.id))};
         },
-        draw(read) {
-            const now = read?.jobs, unread = read?.unread;
-            missing.show(unread);
-            root.toggleAttribute("data-none",!!now && !now.length && !unread?.length && covered().size > 0);
-            count.textContent = now?.length ? String(now.length) : "";
-            tell?.(now && {value:String(now.length),caption:partly("진행 중인 일",unread)});
-            const focused = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement.dataset.job : undefined;
-            list.replaceChildren(...(!now ? [] : now.length ? now.map(j => card(j,app)) : [h("p",{class:"ui-quiet"},unread?.length ? "읽은 프로젝트에는 진행 중인 일이 없습니다." : "진행 중인 일이 없습니다.")]));
-            if (focused) list.querySelector<HTMLElement>(`[data-job="${CSS.escape(focused)}"]`)?.focus();
-        }});
-    return reading.panel({dispose() { root.replaceChildren(); }});
+        draw(read) { last = read; draw(); }});
+    function draw() {
+        const read = last, now = read && together(read.jobs,jobsThere(page().computers.all())), unread = read?.unread;
+        missing.show(unread);
+        root.toggleAttribute("data-none",!!now && !now.length && !unread?.length && covered().size > 0);
+        count.textContent = now?.length ? String(now.length) : "";
+        tell?.(now && {value:String(now.length),caption:partly("진행 중인 일",unread)});
+        const focused = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement.dataset.job : undefined;
+        list.replaceChildren(...(!now ? [] : now.length ? now.map(j => card(j,app)) : [h("p",{class:"ui-quiet"},unread?.length ? "읽은 프로젝트에는 진행 중인 일이 없습니다." : "진행 중인 일이 없습니다.")]));
+        if (focused) list.querySelector<HTMLElement>(`[data-job="${CSS.escape(focused)}"]`)?.focus();
+    }
+    const off = page().computers.on(draw);
+    return reading.panel({dispose() { off(); root.replaceChildren(); }});
 }

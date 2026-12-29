@@ -30,7 +30,8 @@ const site = "http://127.0.0.1:" + shop.address().port;
 const pass = name => console.log("PASS " + name);
 await sandbox(async ({serve,home,env}) => {
     const chrome = join(home,"bin/google-chrome");
-    writeFileSync(chrome,`#!/bin/sh\nexec ${process.env.BIN} ${process.getuid() === 0 ? "--no-sandbox " : ""}"$@"\n`);
+    const works = `#!/bin/sh\nexec ${process.env.BIN} ${process.getuid() === 0 ? "--no-sandbox " : ""}"$@"\n`;
+    writeFileSync(chrome,works);
     chmodSync(chrome,0o755);
     env.DISPLAY = process.env.DISPLAY;
     let server = await serve();
@@ -58,6 +59,12 @@ await sandbox(async ({serve,home,env}) => {
         await ui.getByRole("button",{name:"로그인 창 열기"}).click();
         await ui.getByRole("dialog").getByText("웹사이트 주소를 쓰세요").waitFor();
         await ui.getByLabel("테스트할 사이트 주소").fill(site);
+        // One that the system does not let start, such as an unpacked Chromium.
+        writeFileSync(chrome,"#!/bin/sh\nexit 1\n");
+        await ui.getByRole("button",{name:"로그인 창 열기"}).click();
+        await ui.getByRole("dialog").getByText("브라우저가 켜지지 못했습니다").waitFor();
+        await shot("2b-not-started");
+        writeFileSync(chrome,works);
         await shot("2-add");
         await ui.getByRole("button",{name:"로그인 창 열기"}).click();
         await ui.getByRole("button",{name:"로그인 마침"}).waitFor();

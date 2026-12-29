@@ -12,18 +12,24 @@ import { createSaid, type SavedSaid } from "../agent/application/said.js";
 import { transcript } from "../talk/adapters/transcript.js";
 import { claudeLine } from "../talk/domain/claude.js";
 import { codexLine } from "../talk/domain/codex.js";
-import { isUnanswered, talk } from "../talk/domain/entry.js";
+import { isUnanswered, talk, type TalkEntry } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
 import { asWords, isCommand, saidWords } from "../slash/domain/index.js";
 import { filesIn, plainName, spoken, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
-import { beganOtherwise, cutOff, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
+import { awaited, awaitedWords, beganOtherwise, cutOff, doingNow, failureOf, parts, pending, summary, verbOf } from "../../web/talk/model.js";
 
 const at = "2026-12-24T01:00:00.000Z", folders: string[] = [];
 afterEach(() => { for (const f of folders.splice(0)) rmSync(f,{recursive:true,force:true}); });
 const claude = (type: string, content: unknown, more = {}) => claudeLine({type,uuid:"u1",timestamp:at,message:{content},...more});
 
 describe("a line of a conversation file", () => {
+    it("names those whose answers a conversation waits for, and how long already",() => {
+        const job = (id: string, runtime: string, more = {}) => ({id,parent:"a",state:"running",createdAt:1000,refs:{runtime},agent:{job:true},...more});
+        const jobs = awaited([job("1","codex"),job("2","antigravity",{createdAt:90_000}),job("3","claude",{state:"exited"}),job("4","claude",{parent:"b"}),job("5","claude",{agent:{}})],"a");
+        expect([awaitedWords(jobs,30_000),awaitedWords(jobs,125_000)]).toEqual(["Codex, Antigravity의 답을 기다리는 중","Codex, Antigravity의 답을 기다리는 중 · 2분"]);
+        expect(verbOf("mcp__ccc_agent__ask_agents")).toBe("다른 AI에게 묻기");
+    });
     it("tells no number of a thread as what the agent does now", () => {
         const step = (about: string) => doingNow({id:"s",at:1,kind:"step",tool:"mcp__ccc_agent__thread_message",about,state:"running"});
         expect(step(randomUUID())).toBe("스레드에 맡기기"); expect(step("영수증")).toBe("스레드에 맡기기 · 영수증");
@@ -43,6 +49,18 @@ describe("a line of a conversation file", () => {
         const own = (more = {}) => claudeLine({type:"assistant",uuid:"u1",timestamp:at,message:{model:"<synthetic>",content:[{type:"text",text:"No response requested."}]},...more});
         expect(own()).toEqual([]); expect(own({isApiErrorMessage:true})).toMatchObject([{kind:"answer",failed:"other"}]);
         expect(["rate_limit","authentication_failed"].flatMap(error => own({isApiErrorMessage:true,error}))).toMatchObject([{failed:"limit"},{failed:"login"}]);
+    });
+    // The words of Claude Code 2.1.358.
+    it("of Claude tells whether it goes on by itself after a limit, and the page then does not ask to say the same again", () => {
+        const failed = (error: string, text = "You've hit your 5-hour limit") => claudeLine({type:"assistant",uuid:"a",timestamp:at,isApiErrorMessage:true,error,message:{model:"<synthetic>",content:[{type:"text",text}]}}) as TalkEntry[];
+        const says = (content: string) => claudeLine({type:"system",subtype:"informational",uuid:"n",timestamp:at,content}) as TalkEntry[], goesOn = says("Usage limit reached · set to continue automatically at 11:21pm"), stopped = says("Automatic continue stopped · the usage limit now resets more than 24 hours out");
+        const whys = (...entries: TalkEntry[]) => parts(entries).map(p => p.kind === "failed" ? p.why : p.kind), limit = failed("rate_limit");
+        expect(whys(...limit,...goesOn)).toEqual(["answer","resumes"]); expect(whys(...limit,...goesOn,...stopped)).toEqual(["answer","limit"]); expect(whys(...stopped,...limit)).toEqual(["answer","limit"]);
+        expect(says("Usage limit reset · Continuing automatically")).toEqual([]); expect(whys(...failed("model_not_found"))).toEqual(["answer","model"]);
+        const all = (...told: TalkEntry[]) => { const known = talk(); told.forEach((e,i) => { known.take({...e,id:String(i)}); }); return whys(...known.read().entries); }, more = {id:"m",at:1,kind:"user",text:"하나 더"} as const, answer = {id:"o",at:1,kind:"answer",text:"네"} as const;
+        expect(all(...limit,...goesOn,more,...limit)).toEqual(["answer","resumes","user","answer","resumes"]); expect(all(...limit,...goesOn,answer,...limit).at(-1)).toBe("limit"); expect(all(...limit,...goesOn,more,...stopped,...limit).at(-1)).toBe("limit");
+        expect(codexLine({type:"event_msg",timestamp:at,payload:{type:"task_complete",error:{message:"The model is not supported",codex_error_info:"model_not_found"}}},1)).toMatchObject([{kind:"failed",why:"model"}]);
+        expect(failureOf("resumes","Claude",true)).toMatch(/스스로 이어서/); expect(failureOf("resumes","Claude",false)).toBe(failureOf("limit","Claude",true));
     });
     it("shows where work was cut off that began before the session was opened again", () => {
         const user = {id:"a",at:1,kind:"user",text:"해 줘"} as const, step = {id:"b",at:2,kind:"step",tool:"Read",about:"",state:"running"} as const, answer = {id:"c",at:3,kind:"answer",text:"네"} as const, stopped = {id:"d",at:3,kind:"note",what:"stopped"} as const;
@@ -310,6 +328,15 @@ describe("files of the project after an @", () => {
     it("come by their own name first", () => {
         expect(matching(["cart/index.ts","src/my-cart.ts","src/deep/cart.ts","src/cart.ts","x.ts"],"cart")).toEqual(["src/cart.ts","src/deep/cart.ts","src/my-cart.ts","cart/index.ts"]);
     });
+});
+
+it("takes words while the question of its CLI is open, also right after the computer slept for hours", () => {
+    let now = 100_000; const said = createSaid(() => now,() => {}); said.asked("s",false); const release = said.holds("s"), hours = 4 * 3_600_000;
+    now += hours; expect(said.read("s").listens).toBe(true); said.say("s","1","a");
+    // It asks again in a moment.
+    release(); expect(said.read("s").listens).toBe(true); now += hours; expect(said.read("s").listens).toBe(false);
+    // An end counts more than a question that nobody has closed yet.
+    said.asked("s",true); const late = said.holds("s"); said.end("s"); late(); expect(said.read("s").listens).toBe(false);
 });
 
 describe("what was said, over a restart of the server", () => {

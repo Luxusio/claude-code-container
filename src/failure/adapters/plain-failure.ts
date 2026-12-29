@@ -29,11 +29,14 @@ export function plainReason(error: unknown): string {
     return !reason || said.includes(reason) ? said : `${said.replace(/[.:]$/, "")}: ${reason}`;
 }
 
+/** A program may name the whole address of a proxy or a repository. */
+const withoutLogins = (said: string) => said.replace(/\b((?:https?|socks\w*):\/\/)[^\s/"'<>]*@/gi, "$1");
+
 /** Everything about a failure, for whoever looks for its cause. False if it could not be written down. */
 export function keepFailure(file: string, work: string, error: unknown, now = new Date()): boolean {
     try {
         turnLog(file);
-        appendFileSync(file, `${now.toISOString()} ${work}\n${inspect(error, { depth: 6 })}\n\n`, { mode: 0o600 });
+        appendFileSync(file, `${now.toISOString()} ${work}\n${withoutLogins(inspect(error, { depth: 6 }))}\n\n`, { mode: 0o600 });
         return true;
     } catch { return false; }
 }

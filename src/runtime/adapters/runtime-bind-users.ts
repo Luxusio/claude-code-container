@@ -2,7 +2,7 @@ import { lstatSync, realpathSync } from "fs";
 import { dirname, isAbsolute, normalize, relative, sep } from "path";
 import { bindNativeRuntimeInvocation, peekRuntimeInvocation } from "../../container-runtime.js";
 import type { RuntimeBindAuthorityFacts, RuntimeBindGuard, RuntimeBindUsers } from "../ports/runtime-bind-authority.js";
-import { validateNativeRuntimeInvocation } from "./container-runtime-invocation.js";
+import { storedNativeRuntimeInvocation, validateNativeRuntimeInvocation } from "./container-runtime-invocation.js";
 import { assertRuntimeBindAuthorityCurrent, readRuntimeBindAuthority } from "./runtime-bind-authority.js";
 
 const SCAN_MS = 10_000;
@@ -57,8 +57,10 @@ export function collectRuntimeBindUsers(paths: readonly string[], guard: Runtime
         }
         const current = peekRuntimeInvocation();
         if (!current) return { history, users: "unknown" };
+        // The history has the present engine without the login of its proxy. It is asked once.
+        const kept = JSON.stringify(storedNativeRuntimeInvocation(current));
         const authorities = new Map(
-            [current, ...history.authorities].map(value => {
+            [current, ...history.authorities.filter(value => JSON.stringify(value) !== kept)].map(value => {
                 const invocation = validateNativeRuntimeInvocation(value);
                 return [JSON.stringify(invocation), invocation] as const;
             }),

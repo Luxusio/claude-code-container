@@ -1,5 +1,6 @@
 import { button, h, row, textarea } from "../ui";
 import { examples, type Example } from "./wish";
+import { isComposed } from "../ui/composing";
 
 export interface StartPorts {
     /** Where the user can go back to a list. */
@@ -23,7 +24,7 @@ export function startView(ports: StartPorts) {
     const make = () => { if (text.value.trim()) ports.said(text.value); else text.focus(); };
     text.addEventListener("keydown",event => {
         // Enter that ends a Korean syllable is no request.
-        if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+        if (event.key !== "Enter" || event.shiftKey || isComposed(event)) return;
         event.preventDefault();
         make();
     });

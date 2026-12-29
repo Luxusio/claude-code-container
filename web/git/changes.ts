@@ -218,7 +218,8 @@ export class Changes {
         event.preventDefault();
     }
     /** All of these files, also those that the list has no room for: they move up as soon as the ones before them are done. */
-    private async stageAll(wanted: (row: Row) => boolean) {
+    private stageAll(wanted: (row: Row) => boolean) { return this.git.folder.hold(() => this.stageParts(wanted)); }
+    private async stageParts(wanted: (row: Row) => boolean) {
         const here = this.git.choices.now("folder"), done = new Set<string>();
         for (let more = true; more;) {
             // The panel can be hidden by now, and then it reads nothing for itself.

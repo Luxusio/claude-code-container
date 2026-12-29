@@ -82,7 +82,7 @@ async function server() {
     const accounts = () => ({conversation:(session: string, id: string) => void conversations.set(session,id),conversationsOf:() => conversations}) as unknown as AccountService;
     const sessions = createSessions({projects,owner,entry,accounts,hosted:() => host,host:async () => host!});
     const jobs = delegatedJobs(owner,project,client);
-    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,automations:() => automations,started() { /* not needed */ },report:e => { throw e; }});
+    const work = delegation({projects,events,entry,sessions:() => sessions,accounts,automations:() => automations,started() { /* not needed */ },report:e => { throw e; }});
     let port = 0;
     const saved = readCoordinator(project), coordinator = work.coordinate(project,jobs,saved,() => port);
     coordinator.server.listen(saved?.port ?? 0,"127.0.0.1");
@@ -94,7 +94,7 @@ async function server() {
     for (const s of coordinator.registry.saved()) if (s.phase === "open") watch(s.id);
     const own = {stop() { coordinator.detach(); owner.close(); coordinator.server.closeAllConnections(); coordinator.server.close(); }};
     servers.push(own);
-    return {service:work.service(() => host,async () => host!),sessions,registry:coordinator.registry,changes:() => changes,
+    return {owner,service:work.service(() => host,async () => host!),sessions,registry:coordinator.registry,changes:() => changes,
         async stop() { servers.splice(servers.indexOf(own),1); own.stop(); await once(coordinator.server,"close").catch(() => undefined); }};
 }
 type Server = Awaited<ReturnType<typeof server>>;
@@ -140,6 +140,12 @@ local("tells the user when reports keep failing, and lets them decide what the a
     await s.service.decide(project,session,"fixable",false);
     await s.service.decide(project,session,"level",false);
     expect((await s.service.outcome(project,session)).fields).toEqual({fixable:true,level:"low"});
+});
+
+local("leaves the input to the first window that shows the session, also right after the start", async () => {
+    const s = await server(), {session:id} = await s.service.start(work("silent")), claim = (client: string, open: string[]) => s.owner.call("claim",{project,id,client,open}), first = randomUUID();
+    await expect(claim(first,[])).resolves.toMatchObject({lease:expect.any(Number)});
+    await expect(claim(randomUUID(),[first]),"a second window only looks").rejects.toMatchObject({code:"not-owner"});
 });
 
 local("asks an agent once that stops without a result, and then the user", async () => {
@@ -246,7 +252,7 @@ it("adds the report to the commands of a task only, without a question to the us
     const url = "http://127.0.0.1:1", prompt = {text:"x",mode:"terminal" as const};
     const claude = (reports?: boolean) => { const args = nativeArguments("claude",url,undefined,{...prompt,reports}); return JSON.parse(args[args.indexOf("--settings") + 1]) as {hooks: {Stop: unknown[]}; permissions?: unknown}; };
     const list = ["task_list","task_add","task_update","automation_guide","automation_show","automation_try","automation_save",
-        "thread_list","thread_read","thread_start","thread_message","thread_done","decision_list","decision_add","file_show","folder_request","device_borrow","borrowed_see","borrowed_act","borrowed_log","borrowed_install","borrowed_run","borrowed_return","ask_agents","get_agent_result","list_child_agents","read_agent_inbox","report_agent_message","notify_operator","ask_user"].map(t => "mcp__ccc_agent__" + t);
+        "thread_list","thread_read","thread_start","thread_message","thread_done","decision_list","decision_add","file_show","folder_request","device_borrow","borrowed_see","borrowed_act","borrowed_log","borrowed_install","borrowed_run","borrowed_return","ask_agents","get_agent_result","list_child_agents","cancel_agent","read_agent_inbox","report_agent_message","notify_operator","ask_user"].map(t => "mcp__ccc_agent__" + t);
     expect([claude().hooks.Stop.length,claude().permissions]).toEqual([1,{allow:list}]);
     expect([claude(true).hooks.Stop.length,claude(true).permissions]).toEqual([2,{allow:[...list,"mcp__ccc_agent__finish_task","mcp__ccc_agent__task_input"]}]);
     const codex = (reports?: boolean) => nativeArguments("codex",url,undefined,{...prompt,reports}).join("\n");

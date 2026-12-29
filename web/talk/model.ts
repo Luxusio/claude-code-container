@@ -4,7 +4,8 @@ import type { Next } from "../app/errors";
 import type { Ask } from "../../src/agent/application/asks.js";
 import { wakingWords } from "../../src/agent/domain/message.js";
 import type { ShownNow } from "../../src/talk/application/shown.js";
-import { finder, isUnanswered, saidIn, type TalkEntry, type Why } from "../../src/talk/domain/entry.js";
+import { toolName } from "../sessions/parts/state";
+import { finder, isUnanswered, saidIn, whyNow, type TalkEntry, type Why } from "../../src/talk/domain/entry.js";
 
 export type { Said, TalkEntry };
 /** `entries` is missing if the page has them already. */
@@ -16,7 +17,10 @@ export function parts(entries: readonly TalkEntry[]): Part[] {
     const out: Part[] = [];
     for (const e of entries) {
         const last = out.at(-1);
+        // Of failures in a row the last one tells how it stands. Claude says in words of its own that it failed, and beside them whether it goes on.
+        if (last?.kind === "failed" && (e.kind === "failed" || e.kind === "answer" && e.failed)) out.pop();
         if (e.kind === "user" && e.text === wakingWords) out.push({id:e.id,at:e.at,kind:"note",what:"woken"});
+        else if (e.kind === "answer" && e.failed) out.push(e,{id:"why:" + e.id,at:e.at,kind:"failed",why:e.failed});
         else if (e.kind !== "step") out.push(e);
         else if (last?.kind === "steps") last.steps.push(e);
         else out.push({kind:"steps",id:"steps:" + e.id,at:e.at,steps:[e]});
@@ -31,12 +35,21 @@ const verbs: [RegExp,string][] = [[/^(Read|NotebookRead|view_image)$/,"파일 �
     [/^(Task|Agent|spawn_agent)$/,"일 나누기"],[/^(TodoWrite|TaskCreate|TaskUpdate|update_plan)$/,"할 일 정리"],[/^(AskUserQuestion|request_user_input)$/,"질문"],
     [/^ToolSearch$/,"도구 찾기"],[/^EnterPlanMode$/,"계획 세우기"],[/^ExitPlanMode$/,"계획 보여 주기"],[/^Skill$/,"스킬 쓰기"]];
 const ownVerbs: [RegExp,string][] = [[/^thread_(list|read)$/,"스레드 보기"],[/^thread_(start|message)$/,"스레드에 맡기기"],[/^thread_done$/,"스레드 정리"],[/^decision_(add|list)$/,"결정 사항"],[/^task_(add|update|list)$/,"할 일 정리"],
+    [/^ask_agents$/,"다른 AI에게 묻기"],[/^get_agent_result$/,"답 읽기"],[/^cancel_agent$/,"맡긴 일 취소"],[/^spawn_agent$/,"일 나누기"],[/^list_child_agents$/,"맡긴 일 보기"],[/^(send_agent_message|get_message_states)$/,"메시지 보내기"],[/^(ask_user|notify_operator)$/,"질문"],
     [/^file_show$/,"파일 보여 주기"],[/^folder_request$/,"폴더 요청"],[/^(read_agent_inbox|report_agent_message)$/,"메시지 읽기"]];
 /** The name of a tool of CCC itself. Another server can have one that is called the same. */
 export const ownTool = (tool: string) => /^mcp__ccc_agent__(\w+)$/.exec(tool)?.[1];
 export const verbOf = (tool: string) => (ownTool(tool) === undefined ? verbs : ownVerbs).find(([names]) => names.test(ownTool(tool) ?? tool))?.[1] ?? tool.replace(/^mcp__/,"").replaceAll("__"," · ");
 /** What the agent does now. `last`: of the conversation. The number of a thread or task says nothing to the user. */
 export const doingNow = (last: TalkEntry | undefined) => last?.kind === "step" && last.state === "running" ? [verbOf(last.tool),/^[0-9a-f-]{36}$/.test(last.about) ? "" : last.about].filter(Boolean).join(" · ") : "생각하는 중";
+interface Given { id: string; parent?: string; state: string; createdAt?: number; refs: {runtime: string}; agent?: {job?: boolean; reads?: true} }
+/** The jobs that a conversation has given away and that still run. */
+export const awaited = <S extends Given>(sessions: readonly S[], id: string) => sessions.filter(s => s.parent === id && s.agent?.job === true && s.state === "running");
+/** "Codex, Antigravity의 답을 기다리는 중 · 2분" */
+export function awaitedWords(jobs: readonly Given[], now = Date.now()) {
+    const since = Math.min(...jobs.map(s => s.createdAt ?? now)), minutes = Math.floor((now - since) / 60_000);
+    return [...new Set(jobs.map(s => toolName(s.refs.runtime)))].join(", ") + "의 답을 기다리는 중" + (minutes > 0 ? " · " + minutes + "분" : "");
+}
 /** "파일 읽기 3 · 명령 실행 2", in the order in which each came first. */
 export function summary(steps: readonly Step[]) {
     const counts = new Map<string,number>();
@@ -45,15 +58,19 @@ export function summary(steps: readonly Step[]) {
 }
 
 /** Why the AI gave no answer, and what helps. */
-export const failureOf = (why: Why, tool: string) => ({
+export const failureOf = (why: Why, tool: string, runs: boolean) => ({
+    resumes:tool + "의 사용량 한도에 도달해 멈췄습니다. 한도가 풀리면 스스로 이어서 하니 같은 말을 다시 보내지 않아도 됩니다.",
+    model:tool + "에서 고른 모델을 쓸 수 없어 답하지 못했습니다. 터미널에서 /model로 다른 모델을 고른 뒤 다시 보내세요.",
     limit:tool + "의 사용량 한도에 도달해 답하지 못했습니다. 한도가 풀린 뒤 다시 보내세요.",
     login:tool + "의 로그인이 풀려 답하지 못했습니다. 계정 및 설정에서 로그인한 뒤 다시 보내세요.",
     connection:"AI 서버와 연결이 끊겨 답하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 보내세요.",
-    other:tool + "가 답하지 못했습니다. 다시 보내고, 계속되면 까닭을 확인하세요."})[why];
+    other:tool + "가 답하지 못했습니다. 다시 보내고, 계속되면 까닭을 확인하세요."})[whyNow(why,runs)];
 
 /** A message that the user wrote here. `lost`: neither the server nor the conversation knows it any more. */
 export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** Where the user can do something about the failure. */ next?: Next; /** A session was opened for it, so its CLI begins with it, unless the user says something else there first. */ opens?: true;
     /** The one that the user had chosen for it, where a new session gets it. */ tool?: string;
+    /** The page was loaded anew while it was on its way, so this page goes on with it. */ goesOn?: true;
+    /** The user chose this computer for it instead of the container. */ here?: true;
     /** The server has taken it. */ arrived?: true; /** The session that was opened for it, or goes on with it. */ session?: string;
     /** The user wants it sent again, and it is being taken back for that. If the answer to that is lost, the text must not go with it. */ again?: true;
     /** An earlier page left it behind, so nobody waits for an answer to it any more. */ left?: true }

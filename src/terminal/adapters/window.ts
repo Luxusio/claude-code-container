@@ -1,5 +1,6 @@
 import { StringDecoder } from "node:string_decoder";
 import type { Outcome, Window } from "../application/attached.js";
+import { endFinder } from "../../program-end.js";
 
 /** Whether this process has a terminal of its own, for everything it reads and writes. */
 export const hasWindow = () => process.stdin.isTTY === true && process.stdout.isTTY === true && process.stderr.isTTY === true;
@@ -21,13 +22,19 @@ interface Endings {
     /** Somebody told this process to end. */
     told(): Promise<void>;
 }
-/** Gives the terminal of this process to a session until that ends, and leaves it as it was. */
-export async function inWindow(follow: (window: Window) => Followed, endings: (followed: Followed) => Endings): Promise<Outcome & {signal?: number}> {
-    const {stdin,stdout} = process, decoder = new StringDecoder("utf8");
-    let second = false, tail = "", gone = false, signal: number | undefined;
+/** Gives the terminal of this process to a session until that ends, and leaves it as it was.
+ *  `word`: see `endVariable`. The keyboard is given back as soon as the program has ended, so that the system keeps what is typed for the shell of the user. */
+export async function inWindow(follow: (window: Window) => Followed, endings: (followed: Followed) => Endings, word: string): Promise<Outcome & {signal?: number}> {
+    const {stdin,stdout} = process, decoder = new StringDecoder("utf8"), find = endFinder(word);
+    let second = false, tail = "", gone = false, over = false, signal: number | undefined;
     const followed = follow({
         size:windowSize,
-        write(output) {
+        write(raw) {
+            const {text:output,ended} = find(raw);
+            if (ended) {
+                over = true;
+                release();
+            }
             tail = (tail + output).slice(-32768);
             for (const [,state] of tail.matchAll(switches)) second = state === "h";
             if (gone || stdout.write(output)) return Promise.resolve();
@@ -38,6 +45,11 @@ export async function inWindow(follow: (window: Window) => Followed, endings: (f
         },
         pause:milliseconds => new Promise(done => { setTimeout(done,milliseconds); }),
     });
+    function release() {
+        stdin.off("data",typed);
+        try { stdin.setRawMode(false); } catch { /* The window is gone. */ }
+        stdin.pause();
+    }
     const typed = (chunk: Buffer) => followed.type(decoder.write(chunk)), resized = () => followed.resized();
     // Writing to a window that is gone fails, and that is no failure of the session.
     const failed = () => { gone = true; };
@@ -47,6 +59,8 @@ export async function inWindow(follow: (window: Window) => Followed, endings: (f
             if (signal !== undefined) return;
             signal = number;
             gone ||= name === "SIGHUP";
+            // Only CCC still works there, and stops the container. That goes on without this window.
+            if (over) return followed.leave();
             void act().catch(() => undefined).finally(() => followed.leave());
         };
         process.on(name,listener);
@@ -62,9 +76,7 @@ export async function inWindow(follow: (window: Window) => Followed, endings: (f
         return {...outcome,...(signal === undefined ? {} : {signal})};
     } finally {
         signals.forEach(stop => stop());
-        stdin.off("data",typed);
         stdout.off("resize",resized);
-        try { stdin.setRawMode(false); } catch { /* The window is gone. */ }
-        stdin.pause();
+        release();
     }
 }

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { createAwake } from "../../computer/adapters/awake.js";
 import { newIdentity, type Identity } from "../../computer/adapters/certificate.js";
 import { createDoor, type Door, type Seen } from "../../computer/adapters/door.js";
-import { connectHost, type Host } from "../../computer/adapters/host.js";
+import { connectHost, leaveHost, type Host } from "../../computer/adapters/host.js";
 import { beFound, lookAround, ownAddress } from "../../computer/adapters/nearby.js";
 import { isProof, proofOf, slowKey } from "../../computer/adapters/proof.js";
 import { ask, NotReached, ProvenAgent, reach } from "../../computer/adapters/reach.js";
@@ -14,7 +14,7 @@ import { openPort, type OpenPort } from "../../computer/adapters/ports.js";
 import { machineName, usualName, type SavedHost } from "../../computer/adapters/records.js";
 import { openTunnel, type Tunnel } from "../../computer/adapters/tunnel.js";
 import { createLink, createPairing, type Link } from "../../computer/application/index.js";
-import { localPage, nameOfPage, nameOfPrograms, readAddress, readCode, showAddress, shownCode, type Overview } from "../../computer/domain/index.js";
+import { localPage, nameOfPage, nameOfPrograms, readAddress, readCode, showAddress, shownCode, type Address, type Overview } from "../../computer/domain/index.js";
 import { ServerError } from "../adapters/errors.js";
 import { action, here, reading, typed, type FeatureFactory } from "../presentation/feature.js";
 import { computerOverview } from "./computer-overview.js";
@@ -31,6 +31,10 @@ const unknown = () => new ServerError("not-found","연결된 컴퓨터가 아닙
 const unknownName = async (name: string) => process.platform === "darwin" && !await lookup(name).then(() => true,() => false) ? {unknown:true} : {};
 /** How many ports are tried if another program has the one that was used last. */
 const portTries = 10;
+/** So long a computer that is away is asked to forget this one. */
+const leavingMs = 30 * 86_400_000;
+const unread = () => new ServerError("invalid","이 이름이나 주소로는 찾지 못했습니다. 그 컴퓨터에 보이는 주소를 그대로 입력하세요. 예: 10.20.3.15",{field:"address"});
+const sameName = (a: string, b: string) => a.trim().normalize().toLowerCase() === b.trim().normalize().toLowerCase();
 const id = z.string().regex(/^[a-f0-9]{64}$/);
 const name = typed(z.string().trim().min(1).max(100),"이름은 1자부터 100자까지 쓸 수 있습니다.");
 const addressText = typed(z.string().trim().min(1).max(300),"컴퓨터의 이름이나 주소를 입력하세요.");
@@ -126,24 +130,42 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
         const connected = connectHost({own:key,look,saved:() => savedHost(host),moved:address => change(host,saved => { saved.address = address; })});
         const link: Link = createLink({ask:connected.overview,pause:(ms,signal) => delay(ms,undefined,{signal,ref:false}).catch(() => undefined),changed() {
             const said = link.overview()?.name.slice(0,100), before = savedHost(host);
-            if (link.state() !== "connecting" && before) change(host,saved => { if (link.state() === "connected") saved.seen = Date.now(); if (said) saved.name = said; });
+            if (link.state() !== "connecting" && before) change(host,saved => {
+                if (link.state() === "connected") { saved.seen = Date.now(); saved.projects = link.overview()?.projects.slice(0,1000).map(({id,name}) => ({id:String(id),name:String(name)})); }
+                if (said) saved.name = said;
+            });
             changed();
         }});
         shown.set(host,{host:connected,link,number:randomUUID(),ended:false,ports:new Map()});
     }
-    /** `left`: where the other computer is that should forget this one. */
-    async function hide(host: string, left?: SavedHost) {
+    async function hide(host: string) {
         const one = shown.get(host);
         shown.delete(host);
         if (!one) return;
         one.ended = true;
         one.link.end();
-        // So that it does not keep one in its list that will never come again. It can also be removed there, so nobody waits for this.
-        if (left) void one.host.leave(left).catch(() => undefined);
         one.host.close();
         for (const port of one.ports.values()) void port.then(p => p.close(),() => undefined);
         await (await one.tunnel?.catch(() => undefined))?.close();
     }
+    /** Those that do not know yet that this computer has given them up. Else it would stay in their lists, with a right that nobody uses. */
+    const leaving = new Map<string,AbortController>();
+    let isOver = false;
+    function goOnLeaving() {
+        for (const one of isOver ? [] : keys.leaving()) if (!leaving.has(one.key)) {
+            const end = new AbortController(), {signal} = end;
+            leaving.set(one.key,end);
+            void (async () => {
+                for (let rest = 1000; !signal.aborted; rest = Math.min(rest * 1.6,60_000)) {
+                    const isTold = await leaveHost(one,signal,look).then(() => true,() => false);
+                    if (isTold || Date.now() - one.since > leavingMs) return keys.left(one.key);
+                    await delay(rest,undefined,{signal,ref:false}).catch(() => undefined);
+                }
+            })().catch(report).finally(() => leaving.delete(one.key));
+        }
+    }
+    /** From now on this computer has no key for it. */
+    function giveUp(host: string, at: Pick<SavedHost,"address" | "machine">) { keys.leave(host,at); goOnLeaving(); }
     const tunnelOf = (host: string, one: Shown) => one.tunnel ??= (async () => {
         if (one.ended) throw unknown();
         const saved = savedHost(host), tunnel = await openTunnel({name:nameOfPage(host),ports:{page:saved?.page,views:saved?.views},around:() => context.origins?.() ?? [context.origin()],send:one.host.send});
@@ -170,10 +192,16 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
     }
 
     async function connect(text: string, typedCode: string) {
-        const address = readAddress(text), code = readCode(typedCode);
-        if (!address) throw new ServerError("invalid","컴퓨터의 이름이나 주소를 입력하세요. 예: 10.20.3.15",{field:"address"});
+        const typed = readAddress(text), code = readCode(typedCode);
         if (!code) throw new ServerError("invalid","그 컴퓨터에 보이는 연결 코드 8자리를 입력하세요.",{field:"code"});
-        const mine = newIdentity(), {socket,id:host} = await reach(address,mine).catch((error: unknown) => { throw error instanceof NotReached ? away() : error; });
+        const mine = newIdentity(), at = (address: Address) => reach(address,mine).then(found => ({...found,address}),(error: unknown) => { if (error instanceof NotReached) return undefined; throw error; });
+        // The name that a computer shows is the one that its user gave it. Its network may not know it.
+        const {socket,id:host,address} = typed && await at(typed) || await (async () => {
+            const alike = (await look()).filter(n => n.id !== own().id && sameName(n.name,text));
+            if (alike.length > 1) throw new ServerError("invalid","이름이 같은 컴퓨터가 여러 대입니다. 연결할 컴퓨터에 보이는 주소를 입력하세요.",{field:"address"});
+            if (!alike.length) throw typed ? away() : unread();
+            return await at(alike[0]);
+        })() || (() => { throw away(); })();
         const agent = new ProvenAgent(async () => socket);
         // It may close it while this side works, and then no request would be told.
         socket.on("error",() => undefined);
@@ -191,13 +219,14 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
             if (body.code === "code-busy") throw new ServerError("pair-busy","The other computer still checks another code.",{field:"code"});
             // Whoever does not know the code either is not the computer that shows it.
             if (status !== 200 || !isProof(String(body.proof),proofOf("host",key,ends))) throw wrongCode();
+            // There it still stands in the list under its earlier key.
+            giveUp(host,savedHost(host) ?? {address});
             keys.keep(host,mine);
             store.update(state => {
                 const before = state.hosts.find(h => h.id === host);
                 state.hosts = [...state.hosts.filter(h => h.id !== host),{...before,id:host,name:String(body.name || address.host).slice(0,100),...(body.machine ? {machine:String(body.machine).slice(0,253)} : {}),address,since:Date.now()}];
             });
-            // There it still stands in the list under its earlier key.
-            await hide(host,savedHost(host));
+            await hide(host);
         } finally { agent.destroy(); socket.destroy(); }
         show(host);
         changed();
@@ -235,8 +264,8 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
                     hosts:await hosts};
             })),
             /** For the side bar. */
-            computerList:here(reading(z.strictObject({}),() => ({name:selfName(),computers:store.look().hosts.map(({id,name,address}) => {
-                const {projects,recent}: Pick<Overview,"projects" | "recent"> = shown.get(id)?.link.overview() ?? {projects:[],recent:[]};
+            computerList:here(reading(z.strictObject({}),() => ({name:selfName(),computers:store.look().hosts.map(({id,name,address,projects:known = []}) => {
+                const {projects,recent}: Pick<Overview,"projects" | "recent"> = shown.get(id)?.link.overview() ?? {projects:known,recent:[]};
                 return {id,name,address:showAddress(address),state:stateOf(id),number:shown.get(id)?.number,projects,recent};
             })}))),
             computerAllow:here(action(z.strictObject({on:z.boolean()}),({on}) => allow(on))),
@@ -249,7 +278,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
             /** It moved, and CCC does not find it by itself. */
             computerAddress:here(action(z.strictObject({id,address:addressText}),({id,address:text}) => {
                 const address = readAddress(text);
-                if (!address) throw new ServerError("invalid","컴퓨터의 이름이나 주소를 입력하세요. 예: 10.20.3.15",{field:"address"});
+                if (!address) throw unread();
                 const {link} = one(id);
                 change(id,saved => { saved.address = address; });
                 link.again();
@@ -259,7 +288,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
                 const left = savedHost(id);
                 store.update(state => { state.hosts = state.hosts.filter(h => h.id !== id); });
                 // Before anything is waited for: it may be connected again meanwhile, with a new key.
-                try { keys.keep(id); } finally { await hide(id,left); changed(); }
+                try { if (left) giveUp(id,left); } finally { await hide(id); changed(); }
             })),
             computerDismiss:here(action(z.strictObject({id}),({id}) => { dismiss(id); })),
             /** Where its page can be opened now. */
@@ -285,8 +314,9 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
         async start() {
             const {on,hosts} = store.read();
             for (const {id} of hosts) show(id);
+            goOnLeaving();
             if (on) await inTurn(openDoor);
         },
-        async stop() { await Promise.all([inTurn(closeDoor),...[...shown.keys()].map(host => hide(host))]); },
+        async stop() { isOver = true; for (const end of leaving.values()) end.abort(); await Promise.all([inTurn(closeDoor),...[...shown.keys()].map(host => hide(host))]); },
     };
 };

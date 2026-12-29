@@ -3,6 +3,7 @@
 //   DAILY_TOOLS  folder where tools/package.json was installed: playwright-core, @anthropic-ai/claude-code, @openai/codex and what a team uses for its hooks
 //   DAILY_CCC    prefix into which CCC was installed (see run.mjs)
 //   DAILY_OUT    folder for results and pictures
+//   DAILY_WEB    firefox or webkit (the engine of Safari) instead of Chromium. Its Playwright build has to be installed, PLAYWRIGHT_BROWSERS_PATH says where
 //   DAILY_APP    1: with the packed app instead of a server in a terminal and a browser, see packed-app.mjs
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -22,9 +23,13 @@ if (process.platform === "darwin") chmodSync(join(dirname(require.resolve("node-
 const pty = require("node-pty"), { Terminal } = require("@xterm/headless");
 const tools = process.env.DAILY_TOOLS, prefix = process.env.DAILY_CCC, out = process.env.DAILY_OUT;
 if (!tools || !prefix || !out) throw new Error("Start the tasks with scripts/daily/run.mjs.");
-const { chromium } = createRequire(join(tools,"package.json"))("playwright-core");
+const engines = createRequire(join(tools,"package.json"))("playwright-core");
 
 export { delay, windows };
+/** The browser of this run. */
+export const web = process.env.DAILY_WEB || "chromium";
+/** Whether the Playwright build of this browser is on this computer. */
+export const installed = name => name === "chromium" && !!process.env.DAILY_BROWSER || existsSync(engines[name].executablePath());
 /** The key for copying, pasting and saving: Cmd on a Mac. */
 export const mod = process.platform === "darwin" ? "Meta" : "Control";
 /** 0 would ask about the own group of processes. */
@@ -47,8 +52,8 @@ export function kill(pid) {
     for (const id of all) try { process.kill(id,"SIGKILL"); } catch { /* ended meanwhile */ }
 }
 
-/** Command lines of this computer that name one of the folders. */
-function running(...folders) {
+/** Programs of this computer whose command line names one of these: a folder, or a port that only this run uses. */
+export function running(...folders) {
     const lines = windows
         ? execFileSync("powershell.exe",["-NoProfile","-Command",windowsSystemModulesOnly + "; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"],{encoding:"utf8",windowsHide:true,maxBuffer:32 * 1024 * 1024})
         : execFileSync("ps",["-axwwo","pid=,args="],{encoding:"utf8",maxBuffer:32 * 1024 * 1024});
@@ -193,7 +198,9 @@ export async function task(id, title, run, options = {}) {
                     }
                 },
                 /** The user closes the window: the system tells the programs in it, and nobody kills them. */
-                hangUp() { terminals.delete(own); if (!ended) { if (windows) child.kill(); else child.destroy(); } },
+                hangUp() { terminals.delete(own); if (ended) return; if (!windows) return child.destroy();
+                    // node-pty would kill every program that uses this console.
+                    child._agent._getConsoleProcessList = () => Promise.resolve([]); child.kill(); },
                 resize(cols, rows) { child.resize(cols,rows); screen.resize(cols,rows); },
                 sees: (text, timeout) => until(() => { const s = own.screen(); return text instanceof RegExp ? text.exec(s) : s.includes(text); },"terminal shows " + text,timeout),
                 /** Runs a command and gives what it printed and its exit code. */
@@ -238,16 +245,19 @@ export async function task(id, title, run, options = {}) {
         /** A browser of the user, with a new profile. What goes wrong inside the page fails the task at its end. */
         /** `visible`: a real window, which has the clipboard of this computer. On Linux it needs a display (xvfb-run). */
         /** `args`: more words for its command line, which the packed app does not take. */
-        async browser({width = 1360,height = 900,phone = false,visible = false,other = false,args = []} = {}) {
+        /** `engine`: chromium, firefox or webkit. */
+        async browser({width = 1360,height = 900,phone = false,visible = false,other = false,args = [],engine = web} = {}) {
             // The first one is the window of the app. `other`: a browser beside it.
             if (t.app && !other) return {context:t.app.context,open:async () => {
                 // The screen of a computer on GitHub is so small that the list of threads closes.
                 await t.app.page.setViewportSize({width,height});
                 return t.app.page;
             }};
-            const browser = await chromium.launch({headless:!visible,args,...process.env.DAILY_BROWSER ? {executablePath:process.env.DAILY_BROWSER} : {}});
+            const its = engine === "chromium", browser = await engines[engine].launch({headless:!visible,args,...its && process.env.DAILY_BROWSER ? {executablePath:process.env.DAILY_BROWSER} : {}});
             browsers.add(browser);
-            const context = await browser.newContext({viewport:{width,height},locale:"ko-KR",timezoneId:"Asia/Seoul",...phone ? {isMobile:true,hasTouch:true,deviceScaleFactor:2} : {},permissions:["clipboard-read","clipboard-write"]});
+            const context = await browser.newContext({viewport:{width,height},locale:"ko-KR",timezoneId:"Asia/Seoul",...phone ? {...engine === "firefox" ? {} : {isMobile:true},hasTouch:true,deviceScaleFactor:2} : {},
+                // Only Chromium asks for the right to write, and Firefox knows neither.
+                permissions:its ? ["clipboard-read","clipboard-write"] : engine === "webkit" ? ["clipboard-read"] : []});
             context.setDefaultTimeout(20000);
             return {browser,context,async open(url) {
                 const page = await context.newPage();
@@ -261,7 +271,9 @@ export async function task(id, title, run, options = {}) {
         watch(page) {
             pages.add(page);
             page.on("pageerror",error => t.problems.push(hide(error.stack)));
-            page.on("console",m => { if (m.type() === "error" && !/ERR_CONNECTION|ERR_INTERNET|ERR_EMPTY|ERR_SOCKET|ERR_INCOMPLETE|Failed to fetch|status of (?:400|409|502|504)/.test(m.text())) t.problems.push(hide(m.text())); });
+            // Firefox asks for an icon by itself, which no page can see, and writes down that the rules of the page refuse it. Each browser has its own words
+            // for a server that went away, and Safari has some for a file that is gone before it was read.
+            page.on("console",m => { if (m.type() === "error" && !/ERR_CONNECTION|ERR_INTERNET|ERR_EMPTY|ERR_SOCKET|ERR_INCOMPLETE|Failed to fetch|status of (?:400|409|502|504)|img-src.*\/favicon\.ico|^Failed to load resource: (?:The network connection was lost|Could not connect to|Connection terminated unexpectedly|WebKit encountered an internal error|The Internet connection appears to be offline|.*WebKitBlobResource error 1)|Cross-Origin Request Blocked.*\(null\)|NetworkError when attempting/.test(m.text())) t.problems.push(hide(m.text())); });
         },
         /** How the checks of the page get around in it. */
         moves:require("../real-tests/page-moves.cjs"),

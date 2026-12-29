@@ -4,9 +4,10 @@ import type { Address, Overview } from "../domain/index.js";
 import type { Identity } from "./certificate.js";
 import { lookAround } from "./nearby.js";
 import { ask, connectPort, NotReached, ProvenAgent, reach, send, type Sent } from "./reach.js";
-import type { SavedHost } from "./records.js";
+import { identityOf } from "./certificate.js";
+import type { SavedHost, SavedLeaving } from "./records.js";
 
-export interface HostPorts { /** What this computer is known by there. */ own: Identity; saved(): SavedHost | undefined; /** It was found at another address. */ moved(address: Address): void; look?: typeof lookAround }
+export interface HostPorts { /** What this computer is known by there. */ own: Identity; saved(): Pick<SavedHost,"id" | "machine" | "address"> | undefined; /** It was found at another address. */ moved(address: Address): void; look?: typeof lookAround }
 const sameAddress = (a: Address, b: Address) => a.host === b.host && a.port === b.port;
 
 /** A computer that this one may use, wherever it is now. */
@@ -71,13 +72,20 @@ export function connectHost({own,saved,moved,look = lookAround}: HostPorts) {
             if (way) { programs.add(way); way.once("close",() => programs.delete(way)); }
             return way;
         },
-        /** Gives up the right to use it. On a connection of its own, because all others end now. `at`: where it was, as nothing is saved of it any more. */
-        async leave(at: SavedHost) {
-            const once = new ProvenAgent(async () => (await reach(at.address,own,at.id)).socket);
-            try { await ask(once,"/leave",{},{timeout:3000}); } finally { once.destroy(); }
+        /** Gives up the right to use it, wherever it is now. */
+        async leave(signal: AbortSignal) {
+            await find(signal);
+            const {status} = await ask(agent,"/leave",{},{signal,timeout:3000});
+            // It has forgotten this one already.
+            if (status !== 200 && status !== 403) throw new NotReached("answer");
         },
         send:(what: Sent) => send(agent,what),
         close() { agent.destroy(); drop(); },
     };
 }
 export type Host = ReturnType<typeof connectHost>;
+/** Tells a computer once that this one will not come any more. It fails while that one is away. */
+export async function leaveHost({host:id,machine,address,key,certificate}: SavedLeaving, signal: AbortSignal, look?: typeof lookAround) {
+    const at = {id,machine,address}, host = connectHost({own:identityOf(key,certificate),saved:() => at,moved(address) { at.address = address; },look});
+    try { await host.leave(signal); } finally { host.close(); }
+}

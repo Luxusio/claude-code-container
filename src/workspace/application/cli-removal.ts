@@ -19,7 +19,9 @@ export function withWorkspaceRemovalLifecycleLock<T>(
     return lifecycleLock(projectId, () => {
         const sessions = activeSessions(projectId);
         if (sessions.length > 0 && !force) {
-            throw new Error(`Workspace has ${sessions.length} session ownership claim(s); stop sessions first or use -f to force removal.`);
+            const one = sessions.length === 1, it = one ? "it" : "them";
+            throw new Error(`${one ? "A session" : sessions.length + " sessions"} of this workspace ${one ? "is" : "are"} still open in another terminal or on the CCC page, so nothing was removed. `
+                + `Exit ${it} and try again. With -f the workspace goes now, with everything that runs or is not committed in it.`);
         }
         return operation();
     });

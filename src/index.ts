@@ -64,6 +64,7 @@ import {
 import { liveSessionsOfProfile } from "./profile-sessions.js";
 import { getToolByName, getAllTools, type ToolDefinition } from "./tool-registry.js";
 import { endWhenAsked } from "./terminal/adapters/asked.js";
+import { keepEndWord } from "./program-end.js";
 import { heldVariable, staysOpen } from "./terminal/domain/held.js";
 import { resolveTool, getDefaultToolPreference, setDefaultToolPreference } from "./tool-detect.js";
 import { formatRuntimeSummary, runtimeSpawnSync, getRuntimeInvocation, lacksContainerRuntime, runWithNativeRuntimeInvocation, setRuntimeOverride } from "./container-runtime.js";
@@ -942,6 +943,7 @@ function migrateHostHomeLayout(preparation?: RuntimeBindHomePreparation): void {
 // === Main ===
 export async function main(): Promise<void> {
     endWhenAsked();
+    keepEndWord();
     const args = process.argv.slice(2);
 
     // Any other use of this word is a command of the project, as it was before CCC had agents.

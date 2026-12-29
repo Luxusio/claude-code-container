@@ -58,7 +58,8 @@ await task("E4","설정과 플러그인",async t => {
             await page.waitForTimeout(600);
             await shot("section-" + id);
             const text = await page.locator(".section-panel:visible").innerText();
-            assert(text.length > 30 && !/undefined|\[object|TypeError|ENOENT|EACCES/.test(text),id + ": " + text);
+            // The computers are only a switch and a button as long as there is none.
+            assert(text.split("\n").filter(line => line.trim()).length > 1 && text.length > 20 && !/undefined|\[object|TypeError|ENOENT|EACCES/.test(text),id + ": " + text);
         }
     });
     await t.also("theme and default tool are kept, and can be taken back",async () => {

@@ -221,11 +221,26 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
 
     // xterm reads a completed syllable a moment later from its input field.
     let completed = false;
-    root.addEventListener("compositionend",() => { completed = true; setTimeout(() => { completed = false; },0); },true);
+    root.addEventListener("compositionend",() => { completed = true; },true);
+    root.addEventListener("compositionend",() => { setTimeout(() => { completed = false; },0); });
     // Text that follows without a key, for example from dictation, is in the field by then too. xterm would also send it by itself, and first.
     root.addEventListener("input",event => { if (completed && (event as InputEvent).inputType === "insertText") event.stopPropagation(); },true);
+    // A key of the input method that begins no composition, such as a digit, leaves its text in the field. xterm would read that a moment later too, but on
+    // a busy computer that moment comes after the syllable that the key began: the syllable would be sent from here and once more as completed.
+    let compositions = 0;
+    root.addEventListener("compositionstart",() => { compositions++; },true);
+    function readsLater(event: KeyboardEvent) {
+        if (event.type !== "keydown" || event.keyCode !== 229 || event.isComposing || completed) return false;
+        const field = event.target as HTMLTextAreaElement, before = field.value, count = compositions;
+        setTimeout(() => {
+            if (count !== compositions) return;
+            const after = field.value, text = after.length > before.length ? after.replace(before,"") : after.length < before.length ? "\x7f" : after === before ? "" : after;
+            if (text) term.input(text);
+        },0);
+        return true;
+    }
     // xterm takes a modifier for the end of the composition, sends the syllable, and sends it again when it really ends. It knows Shift, Ctrl and Alt, but not ⌘.
-    term.attachCustomKeyEventHandler(event => !(event.isComposing && event.key === "Meta") && !edits(event));
+    term.attachCustomKeyEventHandler(event => !(event.isComposing && event.key === "Meta") && !edits(event) && !readsLater(event));
     // For any other key xterm sends the syllable at once.
     root.addEventListener("keydown",event => { if (![16,17,18,20,229].includes(event.keyCode)) completed = false; },true);
     // Leaving the terminal completes an open syllable too, but empties the field at once. Put the text back until it was read.
@@ -270,6 +285,19 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         const size = fitted();
         if (size && size.rows !== term.rows) term.resize(term.cols,size.rows);
     }
+    /** In pixels from the top. */
+    const endOf = (rows: number) => rows * (root.querySelector(".xterm-screen")?.clientHeight ?? 0) / term.rows;
+    /** A window that only watches can be lower than the rows of the one that types. Then empty rows at the end go out of sight first, or a short output would
+     *  stand above an empty window. */
+    function place() {
+        const screen = root.querySelector<HTMLElement>(".xterm"), {active} = term.buffer;
+        if (!screen) return;
+        const over = screen.offsetHeight - root.clientHeight;
+        let used = term.rows;
+        if (over > 0 && active.type === "normal") while (used > active.cursorY + 1 && !active.getLine(active.baseY + used - 1)?.translateToString(true).trim()) used--;
+        screen.style.marginBottom = over > 0 && used < term.rows ? -Math.min(over,Math.floor(screen.offsetHeight - endOf(used))) + "px" : "";
+    }
+    term.onRender(place);
     function schedule(delay: number) {
         clearTimeout(timer);
         if (shown() && !drained) timer = window.setTimeout(() => void read(),delay);
@@ -408,6 +436,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             chosen = undefined;
         }
         if (drained) settle();
+        place();
         void resize();
         void read();
     }
@@ -423,8 +452,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         /** What is on the screen now, and where its last line ends, in pixels from the top. */
         screen() {
             const {active} = term.buffer, lines = Array.from({length:term.rows},(_,i) => active.getLine(active.baseY + i)?.translateToString(true) ?? "");
-            const height = (root.querySelector(".xterm-screen")?.clientHeight ?? 0) / term.rows;
-            return {text:lines.join("\n"),end:lines.reduce((last,l,i) => l.trim() ? i + 1 : last,0) * height};
+            return {text:lines.join("\n"),end:endOf(lines.reduce((last,l,i) => l.trim() ? i + 1 : last,0))};
         },
         onStatus(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
         /** Only stops reading and drawing. Hiding the element is up to its owner, because that takes the keyboard focus. */

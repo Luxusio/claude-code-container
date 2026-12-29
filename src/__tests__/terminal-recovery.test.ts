@@ -1,12 +1,15 @@
 // What a start, a list and a stop do when the saved state of the terminals is damaged, or this server ends in between.
 // Real owner processes and shells in a temporary HOME.
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { formatContainerStartupError } from "../container-restart-guidance.js";
 import { readPrivateJson } from "../private-json.js";
 import { nativeProjects } from "../project/composition/native.js";
 import type { Projects } from "../project/application/projects.js";
+import type { ProjectError } from "../project/domain/registry.js";
 import { createEvents } from "../server/application/events.js";
 import { createSessions, type SessionPorts, type StartSession } from "../server/composition/sessions.js";
 import { sessionApi } from "../server/presentation/api.js";
@@ -192,6 +195,20 @@ local("tells a missing, unsafe, damaged and sound private file apart", () => {
     chmodSync(file,0o640);
     expect(readPrivateJson(file)).toEqual({kind:"unsafe"});
     expect(existsSync(file)).toBe(true);
+});
+
+local("says with one command how to go on after a copy of the home folder has other rights", () => {
+    const projects = join(home,".ccc/server/projects.json"), saved = readFileSync(projects,"utf8");
+    chmodSync(projects,0o644);
+    const refused = (() => { try { nativeProjects().list(); } catch (error) { return error as ProjectError & {details: {command: string}}; } throw new Error("read"); })();
+    expect(refused).toMatchObject({code:"state-unreadable",details:{file:projects}});
+    expect(formatContainerStartupError(refused)).toContain("Nothing is lost.");
+    execFileSync("/bin/sh",["-c",refused.details.command]);
+    expect(nativeProjects().list()).toHaveLength(1);
+    expect(readFileSync(projects,"utf8")).toBe(saved);
+    // A damaged file is no matter of rights.
+    writeFileSync(projects,"{");
+    expect(() => nativeProjects().list()).toThrow(expect.objectContaining({details:{file:projects}}));
 });
 
 local("keeps its programs while the home folder is away, and is reachable again when it is back", async () => {

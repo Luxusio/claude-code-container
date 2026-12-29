@@ -1,4 +1,4 @@
-// G41: threads that the user starts by hand with a changed mind about the AI, pictures and files both ways, and questions of several threads at once,
+// G71: threads that the user starts by hand with a changed mind about the AI, pictures and files both ways, and questions of several threads at once,
 // while the user goes on elsewhere. Everything arrives once, at the right one, and is there after a reload and a restart.
 import { strict as assert } from "node:assert";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -60,7 +60,7 @@ function codex({text,request,use}) {
 
 // Without a language that knows Korean, Chromium cannot open a chosen file with a Korean name.
 if (process.platform === "linux") process.env.LC_ALL ||= "C.UTF-8";
-await task("G41","스레드와 주고받기",async t => {
+await task("G71","스레드와 주고받기",async t => {
     const shown = {"claude-screen.png":png(320,180,[230,120,30]),"codex-screen.png":png(330,190,[30,120,230])};
     const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n","claude-report.txt":"클로드의 보고\n둘째 줄\n","codex-report.txt":"코덱스의 보고\n둘째 줄\n"}}), given = join(t.home,"내 파일");
     for (const [name,bytes] of Object.entries(shown)) writeFileSync(join(project,name),bytes);

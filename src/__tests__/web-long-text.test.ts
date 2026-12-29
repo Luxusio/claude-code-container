@@ -5,6 +5,7 @@ import { setPage } from "../../web/app/page.js";
 import type { Rows, Words } from "../../web/app/written-rows.js";
 import { mountAssistant } from "../../web/assistant/panel.js";
 import { runDetail } from "../../web/automation/runs.js";
+import { startView } from "../../web/automation/start.js";
 import { mountNotices } from "../../web/inbox/panel.js";
 import { mount as mountLive } from "../../web/live/panel.js";
 import { mount as mountMessages } from "../../web/messages/panel.js";
@@ -18,7 +19,7 @@ beforeEach(() => {
     standInPage();
     const create = document.createElement.bind(document);
     Object.assign(document,{activeElement:null,removeEventListener() {},createElement:(tag: string) => Object.assign(create(tag),{toggleAttribute() {}})});
-    setPage({store:{on:() => () => undefined}} as never);
+    setPage({store:{on:() => () => undefined,sessions:() => []}} as never);
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 const settle = (ms = 0) => new Promise(done => setTimeout(done,ms));
@@ -38,7 +39,7 @@ function app() {
         change:async ({run}: {run(s: typeof send): unknown}) => ({value:await run(send),told:false})} as unknown as App};
 }
 async function assistant() {
-    const {app:own,sent} = app(), root = inPage(document.createElement("div")), panel = mountAssistant(root as unknown as HTMLElement,own);
+    const {app:own,sent} = app(), root = inPage(document.createElement("div")), panel = mountAssistant(root as unknown as HTMLElement,own,{open() {},back() {}});
     panel.setVisible(true);
     await settle();
     return {root,sent,panel};
@@ -103,7 +104,7 @@ it("says that a text is too long for a session instead of cutting it", async () 
     type(field,long.slice(5));
     labelled(root,"보내기").press();
     await settle();
-    expect(say).toHaveBeenCalledWith(expect.any(String),long.slice(5),expect.any(Function),undefined);
+    expect(say).toHaveBeenCalledWith(expect.any(String),long.slice(5),expect.any(Function),undefined,undefined);
     talk.dispose();
 });
 
@@ -210,6 +211,34 @@ it("keeps saying that the words go with the start while the program looks as if 
     expect(root.textContent).toContain("시작하면 전달합니다"); talk.dispose();
 });
 
+it("goes on sending the user to the terminal when the same wait is noticed once more", async () => {
+    const own = app(), talk = createTalk(own.app,{terminal() {},changed() {}}), root = inPage(talk.root), look = root.all.find(e => e.tag === "button" && e.textContent.includes("터미널에서 답하기"))!;
+    let read = false;
+    own.app.request = (() => read ? new Promise(() => undefined) : (read = true, Promise.resolve({state:"1",entries:[],listens:false,busy:false,said:[],entered:[]}))) as never;
+    const shows = async (state: string, since: number) => { talk.show({id:"first",project:"p",state:"running",createdAt:1,activity:{state,since},refs:{runtime:"claude"}} as never,true); await settle(20); return !look.hidden; };
+    talk.setVisible(true); expect(await shows("waiting",1)).toBe(false);
+    await settle(1600); expect(await shows("waiting",1)).toBe(true);
+    expect(await shows("waiting",2)).toBe(true);
+    // It went on meanwhile, so the next question is a new one.
+    expect(await shows("working",3)).toBe(false); expect(await shows("waiting",4)).toBe(false); talk.dispose();
+});
+
+it("leads to the terminal when a start takes long, and says nothing of that before", async () => {
+    vi.useFakeTimers({toFake:["Date","setTimeout","clearTimeout"]});
+    try {
+        const terminal = vi.fn(), its = opened({key:"slow",say:vi.fn(async () => "first")}), own = app(), talk = createTalk(own.app,{terminal,changed() {}}), root = inPage(talk.root), settled = () => vi.advanceTimersByTimeAsync(20);
+        own.app.change = (async ({run}: {run(send: unknown): Promise<unknown>}) => ({value:await run(async () => ({value:{taken:false}}))})) as never;
+        own.app.request = ((_: string, {wait}: {wait: number}) => wait ? new Promise(() => undefined) : Promise.resolve({state:"1",entries:[],listens:false,busy:false,said:[],entered:[]})) as never;
+        const open = () => [...root.querySelectorAll("button")].find(b => b.textContent.includes("터미널 열기"));
+        talk.setVisible(true); talk.show(undefined,true,false,its);
+        type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settled();
+        talk.show({id:"first",project:"p",state:"running",createdAt:Date.now(),refs:{runtime:"claude"}} as never,true,false,its); await settled();
+        expect(root.textContent).toContain("시작하면 전달합니다"); expect(open()).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(root.textContent).toContain("아직 시작하는 중입니다"); open()!.press(); expect(terminal).toHaveBeenCalledOnce(); talk.dispose();
+    } finally { vi.useRealTimers(); }
+});
+
 it("shows what was written and not sent wherever the same conversation is open", async () => {
     const change = createChange({allow:async () => false,failed() {},say() {},send:(async () => { throw new RequestError("limit","자리가 없습니다."); }) as never,tell() {},projectName:() => undefined});
     const read = {state:"1",entries:[],listens:true,busy:false,said:[],entered:[]};
@@ -238,13 +267,13 @@ function pages(disk = new Map<string,Words>()) {
     return async () => {
         vi.resetModules();
         const written = await import("../../web/app/written.js"), {setPage:set} = await import("../../web/app/page.js"), {createTalk:create} = await import("../../web/talk/view.js");
-        set({store:{on:() => () => undefined}} as never);
+        set({store:{on:() => () => undefined,sessions:() => []}} as never);
         await written.lookForLeft("tab",() => Promise.resolve(rows));
         const talk = create(own,{terminal() {},changed() {}});
         talk.setVisible(true);
         const {continued} = await import("../../web/app/drafts.js");
         return {continued,field:() => labelled(inPage(talk.root),"세션에 할 말"),alone:(id = "s") => { talk.show({...s as object,id} as never,true); },beside:(id = "s") => { talk.show({...s as object,id} as never,true,false,thread); },
-            kept:() => vi.waitFor(() => { expect(written.isSafe()).toBe(true); })};
+            opens:(its: object) => { talk.show(undefined,true,false,its as never); return inPage(talk.root); },kept:() => vi.waitFor(() => { expect(written.isSafe()).toBe(true); })};
     };
 }
 it("shows it there after a reload too, whichever of the two is opened first", async () => {
@@ -261,6 +290,35 @@ it("shows it there after a reload too, whichever of the two is opened first", as
     await page.kept(); page = await load(); page.beside("next"); page.alone(); expect(page.field().value).toBe(""); page.beside("next"); expect(page.field().value).toBe("다음 세션에서");
     // Nothing is left of it once there are no words.
     type(page.field(),""); await page.kept(); expect(disk.size).toBe(0);
+});
+
+it.each(["reload","navigate"])("goes on with words that were on their way when the page ended, if the user only loaded it anew: %s", async how => {
+    vi.spyOn(performance,"getEntriesByType").mockReturnValue([{type:how}] as never);
+    try {
+        const words = (id: string, at: number) => ({id,text:id,at,sent:false,opens:true}), sent: string[] = [];
+        const page = await pages(new Map([["gone",{key:"gone",client:"tab",at:1,text:JSON.stringify(["talk new",JSON.stringify({draft:"",own:[words("둘째",2),words("첫째",1)]})])}]]))();
+        const root = page.opens(opened({key:"new",say:async (_id: string, text: string) => { sent.push(text); return "s"; }})); await settle(20);
+        expect(sent).toEqual(how === "reload" ? ["첫째","둘째"] : []); expect(root.textContent.includes("보내는 중에 페이지가 닫혔습니다")).toBe(how !== "reload");
+    } finally { vi.restoreAllMocks(); }
+});
+
+it("does not ask to send words again that the conversation before had answered", async () => {
+    const words = {id:"u",at:Date.now() + 1000,kind:"user",text:"안녕"}, read = (entries: object[]) => ({state:"1",entries,listens:true,busy:false,said:[],entered:[]});
+    const talk = createTalk({...app().app,request:(_: string, {wait,session}: {wait: number; session: string}) => wait ? new Promise(() => undefined) : Promise.resolve(read(session === "one" ? [words] : []))} as never,{terminal() {},changed() {}}), root = inPage(talk.root), its = opened({key:"main p",say:async () => "one"});
+    const show = async (id: string) => { talk.show({id,project:"p",state:"running",activity:{state:"ready",since:1},refs:{runtime:"claude"}} as never,true,false,its); await settle(20); };
+    talk.setVisible(true); talk.show(undefined,true,false,its); type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
+    await show("one"); expect(root.textContent).toContain("안녕"); await show("two"); expect(root.textContent).not.toContain("안녕"); talk.dispose();
+});
+
+it("ends only questions in passing, and no work that may be changing files", async () => {
+    const job = (more: object) => ({id:"j",parent:"s",project:"p",state:"running",refs:{runtime:"codex"},agent:{job:true,...more}}), read = {state:"1",entries:[],listens:true,busy:false,said:[],entered:[]};
+    const offered = async (more: object) => {
+        setPage({store:{on:() => () => undefined,sessions:() => [job(more)]}} as never);
+        const talk = createTalk({...app().app,request:(_: string, {wait}: {wait: number}) => wait ? new Promise(() => undefined) : Promise.resolve(read)} as never,{terminal() {},changed() {}}), root = inPage(talk.root);
+        talk.setVisible(true); talk.show({id:"s",project:"p",state:"running",activity:{state:"ready",since:1},refs:{runtime:"claude"}} as never,true); await settle();
+        const found = root.querySelectorAll("button").find(b => b.textContent.includes("그만 기다리기"))!; expect(root.textContent).toContain("Codex의 답을 기다리는 중"); talk.dispose(); return !found.hidden;
+    };
+    expect([await offered({}),await offered({reads:true})]).toEqual([false,true]);
 });
 
 it.each([false,true])("shows it on the page of a session that goes on under another id, also if that happens after a reload: %s", async late => {
@@ -298,7 +356,7 @@ it.each([["talk s","talk-of s"],["talk-of s","talk s"]])("shows what closed wind
         claim:(_,all) => new Promise(done => { waiting.set((JSON.parse(all[0].text!) as string[])[0],() => { done([...all]); }); })};
     vi.resetModules();
     const {lookForLeft} = await import("../../web/app/written.js"), {setPage:set} = await import("../../web/app/page.js"), {createTalk:create} = await import("../../web/talk/view.js");
-    set({store:{on:() => () => undefined}} as never);
+    set({store:{on:() => () => undefined,sessions:() => []}} as never);
     await lookForLeft("tab",() => Promise.resolve(rows));
     const talk = create({...app().app,request:() => new Promise(() => undefined)} as unknown as App,{terminal() {},changed() {}});
     talk.setVisible(true); talk.show({id:"s",project:"p",state:"running",refs:{runtime:"claude"}} as never,true);
@@ -338,6 +396,16 @@ it("says at the message why it was not sent, and nowhere else while the user loo
     talk.dispose();
 });
 
+/** Elements that also tell which classes they have. */
+function tellClasses() {
+    const create = document.createElement.bind(document);
+    Object.assign(document,{createElement(tag: string) {
+        const made = inPage(create(tag)), {classList} = made;
+        Object.defineProperties(made,{childNodes:{get:() => made.children},
+            classList:{get:() => ({...classList,contains:(name: string) => made.className.split(" ").includes(name)})}});
+        return made;
+    }});
+}
 /** One session, a task of it, a notice and an open app, as every page asks for them. */
 function everywhere() {
     const session = {id:"s",title:"s",state:"running",refs:{runtime:"claude"},agent:{phase:"open",job:false,queued:0}}, sent: string[] = [];
@@ -367,13 +435,7 @@ it.each<[string,string,string,number,(root: HTMLElement,app: App) => {setVisible
 ])("keeps %s that is too long, and says so at its button",async (_what,label,name,most,open) => {
     vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
     vi.stubGlobal("HTMLElement",StandInElement);
-    const create = document.createElement.bind(document);
-    Object.assign(document,{createElement(tag: string) {
-        const made = inPage(create(tag)), {classList} = made;
-        Object.defineProperties(made,{childNodes:{get:() => made.children},
-            classList:{get:() => ({...classList,contains:(name: string) => made.className.split(" ").includes(name)})}});
-        return made;
-    }});
+    tellClasses();
     vi.stubGlobal("WebSocket",class extends EventTarget { send() {} close() {} });
     const {app:own,sent} = everywhere(), root = inPage(document.createElement("div")), panel = open(root as unknown as HTMLElement,own);
     panel?.setVisible?.(true);
@@ -402,4 +464,82 @@ it("says what to do when Claude does not take the words because something is ope
         await vi.advanceTimersByTimeAsync(1500); expect(root.textContent).toContain("터미널에서 하는 일이 끝나거나 거기 열려 있는 목록이나 창을 닫으면 전달됩니다."); expect(root.textContent).not.toContain("생각하는 중");
         [...root.querySelectorAll("button")].find(b => b.textContent.includes("터미널 열기"))!.press(); expect(terminal).toHaveBeenCalled(); talk.dispose();
     } finally { vi.useRealTimers(); }
+});
+
+// Firefox and Safari move the page in small steps after one turn of the wheel, and every trackpad does.
+it("lets the user leave the end of a conversation in small steps while more is drawn", async () => {
+    const talk = createTalk(app().app,{terminal() {},changed() {}}), root = inPage(talk.root), its = opened({key:"steps"}), draw = () => talk.show(undefined,true,false,its);
+    talk.setVisible(true); draw();
+    const log = Object.assign(root.all.find(e => e.attributes.get("role") === "log")!,{scrollHeight:1000,clientHeight:400,scrollTop:600,childElementCount:1}), to = (top: number, ...events: string[]) => { log.scrollTop = top; for (const e of events) log.dispatchEvent(new Event(e)); };
+    draw(); to(600,"scroll","scrollend");
+    draw(); expect(log.scrollTop,"nothing moves at the end").toBe(600);
+    // Drawn between the movement and its event.
+    to(570); draw(); expect(log.scrollTop).toBe(570); to(600,"scroll","scrollend");
+    to(599,"scroll"); draw(); expect(log.scrollTop).toBe(599); to(600,"scroll","scrollend");
+    to(580,"scroll"); draw(); expect(log.scrollTop).toBe(580);
+    to(300,"scroll","scrollend"); draw(); expect(log.scrollTop).toBe(300);
+    // Back near the end it follows again, and a small nudge does not end that.
+    to(560,"scroll"); draw(); expect(log.scrollTop).toBe(1000);
+    to(600,"scroll"); to(570,"scroll","scrollend"); draw(); expect(log.scrollTop).toBe(1000);
+    talk.dispose();
+});
+
+it("shows the app of the main conversation on the page of a project, and that of a session that the user opens", async () => {
+    tellClasses();
+    vi.stubGlobal("WebSocket",class extends EventTarget { send() {} close() {} });
+    setPage({store:{on:() => () => undefined,sessions:() => []}} as never);
+    let main: {session: string} | undefined;
+    const read: unknown[] = [], heard = new Set<(events: object[], gap: boolean) => void>();
+    const own = {failed:vi.fn(),onEvents:(_types: string[], handle: (events: object[], gap: boolean) => void) => { heard.add(handle); return () => { heard.delete(handle); }; },
+        async request(action: string, params: object) {
+            if (action === "threadRead") return {main,threads:[]};
+            read.push(params);
+            return {screens:[],reason:"local"};
+        }} as unknown as App;
+    const root = inPage(document.createElement("div")), panel = mountLive(root as unknown as HTMLElement,own,{project:"p"});
+    panel.setVisible!(true);
+    // There is no session on this page that one could choose.
+    await vi.waitFor(() => expect(root.textContent).toContain("아직 열린 대화가 없습니다."));
+    expect(root.textContent).not.toContain("세션을 선택하세요.");
+    expect(read).toEqual([]);
+    main = {session:"main"};
+    for (const tell of heard) tell([{type:"thread.changed",project:"p"}],false);
+    await vi.waitFor(() => expect(read).toEqual([{project:"p",session:"main"}]));
+    await vi.waitFor(() => expect(root.textContent).toContain("이 세션은 이 컴퓨터에서 직접 실행됩니다."));
+    panel.setScope!({project:"p",session:"own"});
+    await vi.waitFor(() => expect(read.at(-1)).toEqual({project:"p",session:"own"}));
+    panel.setScope!({project:"p"});
+    await vi.waitFor(() => expect(read.at(-1)).toEqual({project:"p",session:"main"}));
+    panel.dispose!();
+    expect(heard.size).toBe(0);
+});
+
+// Safari on a Mac moves the page apart from what runs in it, and tells of it a moment later.
+const scrolled = (root: StandInElement) => Object.assign(root.all.find(e => e.attributes.get("role") === "log")!,{scrollHeight:1000,clientHeight:400,scrollTop:600,childElementCount:1});
+it("does not take the user back to the end when something is drawn before the browser tells that they left it", async () => {
+    const talk = createTalk(app().app,{terminal() {},changed() {}}), its = opened({key:"early"}), draw = () => talk.show(undefined,true,false,its), {root,panel} = await assistant();
+    talk.setVisible(true); draw();
+    for (const [log,again] of [[scrolled(inPage(talk.root)),draw],[scrolled(root),() => panel.setAside(true)]] as const) {
+        again(); log.scrollTop = 600; log.dispatchEvent(new Event("scroll"));
+        log.scrollTop = 580; again(); expect(log.scrollTop).toBe(580);
+        log.dispatchEvent(new Event("scroll")); again(); expect(log.scrollTop).toBe(580);
+        log.scrollTop = 600; log.dispatchEvent(new Event("scroll")); log.scrollHeight = 1100; again(); expect(log.scrollTop).toBe(1100);
+    }
+    talk.dispose(); panel.dispose();
+});
+
+// Safari ends the composition before it tells of the key that did it.
+it("sends nothing with the Enter that ends a Korean syllable in Safari", async () => {
+    const enter = (keyCode: number) => Object.assign(new Event("keydown",{cancelable:true}),{key:"Enter",shiftKey:false,isComposing:false,keyCode});
+    const said = vi.fn(), {root:start} = startView({said,zone:"Asia/Seoul",has:() => "missing",text:"매일 확인"} as never), act = vi.fn(async () => undefined), run = document.createElement("div"), wait = {id:"w",reason:"answer"};
+    run.append(...[runDetail({id:"r",name:"r",status:"answer",wait,createdAt:1,event:{type:"manual"},steps:[{id:"a",operation:"o",activity:{path:"a",state:"waiting",attempts:[],wait}}]} as never,
+        {app:app().app,title:() => "",startedBy:() => "",act,leave() {},replies:new Map()} as never)].flat().filter(c => !!c));
+    const answer = inPage(run).all.find(e => e.tag === "button" && e.textContent === "답변 보내기")!; Object.assign(answer,{click:() => answer.press()}); type(labelled(inPage(run),"답변"),"네");
+    const {root,panel} = await assistant(), field = labelled(root,"메인 에이전트에게 부탁하기"); type(field,"해 줘");
+    for (const [place,done] of [[labelled(inPage(start as never),"무엇을 자동으로 할까요?"),() => said.mock.calls.length],[labelled(inPage(run),"답변"),() => act.mock.calls.length],[field,() => field.value ? 0 : 1]] as const) {
+        const before = done();
+        place.dispatchEvent(enter(229)); await settle(); expect(done()).toBe(before);
+        place.dispatchEvent(enter(13)); await settle(); expect(done()).toBe(before + 1);
+    }
+    panel.dispose();
 });

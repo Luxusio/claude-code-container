@@ -36,7 +36,9 @@ kbd{font:var(--size-small) system-ui;color:var(--muted);white-space:nowrap}@medi
 /* The page of another computer has a header and a footer of its own. */
 body.far.led>main>header{display:none}body.far.led>main>.content{grid-area:1/1/-1}@media(max-width:830px){body.far.led>footer{display:none}}
 .whose{display:flex;align-items:center;gap:7px;min-width:0;flex:0 3 auto;color:var(--muted)}
-body.within{grid-template-columns:minmax(0,1fr)!important;background:var(--bg)!important}body.within>main{grid-area:1/1!important;border-radius:0!important;box-shadow:none!important}body.within>footer{padding:0 12px;background:none}
+body.within{grid-template-columns:minmax(0,1fr)!important;background:var(--bg)!important}body.within>main{grid-area:1/1!important;border-radius:0!important;box-shadow:none!important}body.within>footer{min-height:0;padding:0 12px;background:none}
+/* The side bar around it has the place for such a line. In here it would be an empty strip, and what comes and goes would move the page. */
+body.within #status{position:fixed;z-index:20;right:12px;bottom:8px;max-width:calc(100% - 24px);padding:4px 10px;border-radius:var(--radius);background:var(--bg-group);pointer-events:none}
 .tree{flex:1;min-height:0;overflow:auto;padding-bottom:10px}
 .project{display:flex;align-items:center}.project>button:first-child{flex:1;overflow:hidden}.project>button:first-child svg{color:var(--muted)}
 .tree .session,.tree .fold{height:var(--target);font-size:var(--size-small);gap:7px}

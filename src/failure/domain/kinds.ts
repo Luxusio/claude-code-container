@@ -31,7 +31,7 @@ export const codes = {
         "target-folder","unavailable","unfinished","unknown-copy","unknown-provider","unknown-session","trust-needed","unpushed","untrusted","up-to-date","used-elsewhere",
             "whole-file","window-open"],
     outside:["abort-failed","account-changed","account-limit","account-login",
-        "activation-failed","activation-timeout","archive-refused","branch-failed","browser-missing",
+        "activation-failed","activation-timeout","archive-refused","branch-failed","browser-missing","browser-start",
         "cancel-ignored","commit-failed","computer-away","computer-refused","crashed","disk",
         "engine-missing","engine-unavailable","engine-unsupported","engine-forbidden","engine-context-missing","engine-remote","engine-colima","environment-unknown",
             "events-dropped","plugin-error","failed","fetch-failed","flood","folder-away","folder-not-attached","folder-not-shown","git-failed",

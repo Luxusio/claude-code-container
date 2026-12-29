@@ -13,13 +13,14 @@ import { usedRequests } from "../../used-requests.js";
 import { endProcess } from "../application/ending.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
-import { askedVariable, ending } from "../domain/asked.js";
+import { askedVariable, ending, errorsVariable } from "../domain/asked.js";
 import { heldVariable } from "../domain/held.js";
 import { headlessScreen } from "./screen.js";
 import { helperFile, preparePrivateDirectory } from "./state.js";
 import { answerConsole, consoleBuild, endLikeOtherTerminals, hasOwnConsole, refusesOwnConsole } from "./windows-console.js";
 
-const graceMs = 1000;
+/** What a program has to save and to end what it started. Claude Code takes 1.5 s if one of its servers does not listen. */
+const graceMs = 5000;
 /** A new attempt to clean up starts at most this long after the first one. The request that waits for it has 15 seconds. */
 const cleaningMs = 4000;
 /** One loader, so that the helper is changed in the same library that opens the terminals. */
@@ -196,7 +197,28 @@ async function foreground(pid: number): Promise<{job?: number} | undefined> {
     return group > 1 && group !== pid ? {job:group} : {};
 }
 
-/** Ends the shell and its foreground job. True only if both are known to be gone.
+/** The programs of this job and what they started, also in groups of its own. Only while they live can anybody tell. */
+async function familyOf(job: number) {
+    const all: {pid: number; parent: number; group: number}[] = [];
+    // Small images have no `ps`.
+    if (process.platform === "linux") for (const name of readdirSync("/proc")) {
+        if (!/^\d+$/.test(name)) continue;
+        try {
+            const [,parent,group] = statFields(readFileSync(`/proc/${name}/stat`,"utf8")).map(Number);
+            all.push({pid:Number(name),parent,group});
+        } catch { /* It ended meanwhile. */ }
+    }
+    else for (const line of (await run("/bin/ps",["-axo","pid=,ppid=,pgid="]) ?? "").split("\n")) {
+        const [pid,parent,group] = line.trim().split(/\s+/).map(Number);
+        all.push({pid,parent,group});
+    }
+    const family = new Set(all.filter(p => p.group === job).map(p => p.pid));
+    // A set also goes through what is added on the way.
+    for (const pid of family) for (const child of all) if (child.parent === pid) family.add(child.pid);
+    return [...family];
+}
+
+/** Ends the shell and its foreground job. A job that has to be killed cannot end what it started, so that goes with it. True only if both are known to be gone.
  *  Jobs the user detached with nohup or setsid survive, as in any terminal. */
 async function hangUp({pid,started}: Pick<SessionRecord,"pid" | "started">, hangup: () => void, exited: () => boolean) {
     const front = windows ? {} : await foreground(pid), job = front?.job;
@@ -207,7 +229,12 @@ async function hangUp({pid,started}: Pick<SessionRecord,"pid" | "started">, hang
         jobGone:() => job === undefined || signal(-job,0) === "gone" || onlyEnded(job) || signal(-job,0) === "gone",
         hangUp:hangup,
         kill:() => { signal(pid,"SIGKILL"); },
-        killJob:() => { if (job !== undefined) signal(-job,"SIGKILL"); },
+        async killJob() {
+            if (job === undefined) return;
+            const family = await familyOf(job);
+            signal(-job,"SIGKILL");
+            for (const pid of family) signal(pid,"SIGKILL");
+        },
         now:() => performance.now(),
         pause:milliseconds => new Promise(next => setTimeout(next,milliseconds)),
     },graceMs);
@@ -233,12 +260,16 @@ const startOf = (pid: number) => windows ? readStableProcessStartAsync(pid).then
 
 function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)=>void): Shell {
     const {file,args} = alone(command.file,command.args), listens = windows && command.env[askedVariable] !== undefined;
-    const child = spawnProcess(file,args,{cwd:command.cwd,env:command.env,shell:false,detached:!windows,
-        windowsHide:true,stdio:["ignore","pipe","ignore",...(listens ? ["ipc" as const] : [])]});
+    const {[errorsVariable]:errors,...env} = command.env, shows = errors !== undefined;
+    const child = spawnProcess(file,args,{cwd:command.cwd,env,shell:false,detached:!windows,
+        windowsHide:true,stdio:["ignore","pipe",shows ? "pipe" : "ignore",...(listens ? ["ipc" as const] : [])]});
     let ended = false;
     const finish = (code?: number) => { if (!ended) { ended = true; exit(code); } };
     child.once("error",() => finish());
-    child.stdout!.setEncoding("utf8").on("data",data);
+    let speaks = false;
+    child.stdout!.setEncoding("utf8").on("data",(chunk: string) => { speaks = true; data(chunk); });
+    // Read to the end, so that the program is never held up by it.
+    child.stderr?.setEncoding("utf8").on("data",(chunk: string) => { if (!speaks) data(chunk); });
     child.once("close",code => finish(code ?? undefined));
     if (!child.pid) throw new TerminalError("invalid","The command could not be started.");
     const pid = child.pid;

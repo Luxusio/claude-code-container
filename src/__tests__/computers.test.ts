@@ -1,21 +1,21 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { createServer, request } from "node:http";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { createConnection, createServer as createTcp, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { connect as tlsConnect, createServer as createTls } from "node:tls";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { newIdentity, type Identity } from "../computer/adapters/certificate.js";
-import { beFound, lookAround } from "../computer/adapters/nearby.js";
+import { beFound, lookAround, type Nearby } from "../computer/adapters/nearby.js";
 import { proofOf, slowKey } from "../computer/adapters/proof.js";
 import { ask, connectPort, NotReached, ProvenAgent, reach, send } from "../computer/adapters/reach.js";
 import { openPort } from "../computer/adapters/ports.js";
 import { openTunnel } from "../computer/adapters/tunnel.js";
-import { noComputers, type Computers } from "../computer/adapters/records.js";
+import { noComputers, type Computers, type SavedLeaving } from "../computer/adapters/records.js";
 import { createPairing } from "../computer/application/index.js";
 import { placeOf } from "../computer/application/pairing.js";
 import { localPage, nameOfPage, nameOfPrograms } from "../computer/domain/index.js";
@@ -23,6 +23,7 @@ import { askedName } from "../computer/adapters/asked-name.js";
 import { readAddress, readCode, shownCode, type Overview } from "../computer/domain/index.js";
 import { createEvents } from "../server/application/events.js";
 import { createComputerFeature } from "../server/composition/computers.js";
+import { computerKeys, computerStore, identityStore } from "../server/composition/computer-store.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { action, type Feature, type FeatureContext } from "../server/presentation/feature.js";
 import { startPage } from "../web/presentation/server.js";
@@ -49,15 +50,18 @@ const assets = {build:"0123456789abcdef",integrity:new Map(),has:() => false} as
 
 interface Row { id: string; name: string; state: string; activity?: {state: string}; completed?: boolean }
 /** One CCC, with its page, its door and its own memory. Everything else of it is made up. */
-async function computer(name: string, port?: number) {
+async function computer(name: string, port?: number, around: () => Nearby[] = () => []) {
     const page = await startPage({assets}), events = createEvents(Date.now,error => { throw error; }), identity = newIdentity(), at = new Map<string,Identity>();
+    let leaving: SavedLeaving[] = [];
     let saved: Computers = {...noComputers(),name,port:port ?? await freePort()};
     let awake = false;
     const store = {read:() => structuredClone(saved),look:() => saved,update<R>(change: (content: Computers) => R) { const next = structuredClone(saved), result = change(next); saved = next; return result; }};
     const project = {id:randomUUID(),name:name + "-api",archived:false,checkouts:[{id:randomUUID(),path:join(home,name),state:"ready" as const}]}, sessions: Row[] = [], reported: unknown[] = [];
     const projects = {shown:() => [project],list:() => [project],look:async () => undefined};
     const context = {events,projects,sessions:{list:async () => ({sessions})},origin:() => page.origin,origins:() => page.origins,report:(error: unknown) => reported.push(error)} as unknown as FeatureContext;
-    const feature = createComputerFeature({page,look:async () => [],nearby:false,awake:{set:on => { awake = on; }},kept:{store,keys:{own:() => identity,at:host => at.get(host),keep(host,one) { if (one) at.set(host,one); else at.delete(host); }}}})(context);
+    const feature = createComputerFeature({page,look:async () => around(),nearby:false,awake:{set:on => { awake = on; }},kept:{store,keys:{own:() => identity,at:host => at.get(host),keep(host,one) { at.set(host,one); },
+        leave(host,where) { const own = at.get(host); at.delete(host); if (own) leaving = [...leaving,{key:own.key,certificate:own.certificate,host,address:where.address,since:Date.now()}]; },
+        leaving:() => leaving,left(key) { leaving = leaving.filter(l => l.key !== key); }}}})(context);
     const typed: unknown[] = [], other: Feature = {actions:{testType:action(z.strictObject({text:z.string()}),({text}) => { typed.push(text); return {got:text}; })}};
     const api = sessionApi({projects,sessions:context.sessions,events,features:[feature,other],changed:async () => undefined} as never);
     const outside = vi.fn(async (_req: unknown, res: {writeHead(status: number): {end(): void}}) => { res.writeHead(200).end(); });
@@ -71,7 +75,7 @@ async function computer(name: string, port?: number) {
     let ended = false;
     const end = async () => { if (ended) return; ended = true; await feature.stop?.(); await Promise.all([page.close(),page.views.close()]); };
     open.push(end);
-    return {awake:() => awake,at,page,events,identity,run,sessions,typed,project,reported,outside,end,port:() => saved.port,saved:() => saved};
+    return {start:async () => { await feature.start?.(); },stop:async () => { await feature.stop?.(); },awake:() => awake,at,leaving:() => leaving,page,events,identity,run,sessions,typed,project,reported,outside,end,port:() => saved.port,saved:() => saved};
 }
 type Computer = Awaited<ReturnType<typeof computer>>;
 interface Shown { state: string; name: string; projects: Overview["projects"] }
@@ -104,7 +108,7 @@ it("reads what a user types as code and address",() => {
     expect(readAddress("dev-pc.local:4000")).toEqual({host:"dev-pc.local",port:4000});
     expect(readAddress("[fe80::1%eth0]:4000")).toEqual({host:"fe80::1%eth0",port:4000});
     expect(readAddress("fe80::1")).toEqual({host:"fe80::1",port:28620});
-    for (const wrong of ["","a b","http://x","x:0","x:70000","user@x","a/b"]) expect(readAddress(wrong),wrong).toBeUndefined();
+    for (const wrong of ["","a b","http://x","x:0","x:70000","user@x","a/b","10.1.0","10,1,0,10","10.1.0.300","10.1.0.1.2"]) expect(readAddress(wrong),wrong).toBeUndefined();
 });
 it("ends a code after its time and after one use, but not because somebody else tries",async () => {
     let now = 0;
@@ -230,6 +234,47 @@ it("cuts what is open at once when a computer is removed",async context => {
     await vi.waitFor(async () => expect(await guests(strong)).toEqual([]));
     expect(await shown(weak)).toEqual([]);
     await weak.run("computerConnect",{address:"127.0.0.1:" + strong.port(),code:next});
+},20_000);
+it("is forgotten by a computer that was away when it was given up, as soon as that one is back",async context => {
+    await pagesArriveOrSkip(context);
+    const {strong,weak,id} = await connected(), address = "127.0.0.1:" + strong.port(), away = async () => {
+        await strong.run("computerAllow",{on:false});
+        await vi.waitFor(async () => expect((await shown(weak))[0].state).toBe("away"),5000);
+    };
+    await away();
+    await weak.run("computerRemove",{id});
+    expect([await shown(weak),weak.at.size,weak.leaving().length,(await guests(strong)).length]).toEqual([[],0,1,1]);
+    await strong.run("computerAllow",{on:true});
+    await vi.waitFor(async () => expect([await guests(strong),weak.leaving()]).toEqual([[],[]]),8000);
+    // Connected again, it stands there once, and what is said late is not about the new connection.
+    await weak.run("computerConnect",{address,code:await allow(strong)});
+    await vi.waitFor(async () => expect((await shown(weak))[0].state).toBe("connected"),5000);
+    await away();
+    await weak.run("computerRemove",{id});
+    await weak.run("computerConnect",{address,code:await allow(strong)});
+    await vi.waitFor(async () => expect([(await guests(strong)).length,weak.leaving()]).toEqual([1,[]]),8000);
+    await vi.waitFor(async () => expect((await shown(weak))[0]).toMatchObject({state:"connected",projects:[{name:"strong-api"}]}),5000);
+},40_000);
+it("connects a computer by the name that it shows, and says when an address cannot be one",async context => {
+    await pagesArriveOrSkip(context);
+    let around: Nearby[] = [];
+    const strong = await computer("회사 컴퓨터"), weak = await computer("weak",undefined,() => around), code = await allow(strong), at = {id:strong.identity.id,name:"회사 컴퓨터",host:"127.0.0.1",port:strong.port()};
+    for (const address of ["10.1.0.300","회사 컴퓨터"]) await expect(weak.run("computerConnect",{address,code}),address).rejects.toMatchObject({code:"invalid",details:{field:"address"}});
+    around = [at,{...at,id:"b".repeat(64)}];
+    await expect(weak.run("computerConnect",{address:"회사 컴퓨터",code})).rejects.toThrow("여러 대");
+    around = [at];
+    await weak.run("computerConnect",{address:" 회사 컴퓨터 ",code});
+    await vi.waitFor(async () => expect((await shown(weak))[0]).toMatchObject({state:"connected",name:"회사 컴퓨터"}),5000);
+},20_000);
+it("still knows the projects of a computer that is away when CCC starts",async context => {
+    await pagesArriveOrSkip(context);
+    const {strong,weak} = await connected();
+    await strong.end();
+    await vi.waitFor(async () => expect((await shown(weak))[0].state).toBe("away"),5000);
+    expect(weak.saved().hosts[0].projects).toEqual([{id:strong.project.id,name:"strong-api"}]);
+    await weak.stop();
+    await weak.start();
+    expect((await shown(weak))[0].projects).toEqual([{id:strong.project.id,name:"strong-api"}]);
 },20_000);
 it("lets nobody in without the code, whoever stands in between",async context => {
     await pagesArriveOrSkip(context);
@@ -479,4 +524,21 @@ it("keeps cookies and the key of the page on their own side",async context => {
     const many = {Cookie:Array.from({length:60},(_,n) => "c" + n + "=" + "x".repeat(3900)).join("; ")};
     expect((await raw(url,{headers:many})).status).toBe(200);
     expect((await raw(weak.page.url,{headers:many})).status).toBe(200);
+});
+it("keeps its connections when it reads what an earlier version saved, and a key only until the other computer has forgotten it",() => {
+    const {key,certificate} = newIdentity(), host = "a".repeat(64), address = {host:"10.0.0.2",port:28620}, write = (path: string, content: unknown) => {
+        mkdirSync(dirname(path),{recursive:true,mode:0o700});
+        writeFileSync(path,JSON.stringify({version:1,content}),{mode:0o600});
+    };
+    const file = identityStore().path();
+    write(file,{own:{key,certificate},at:{[host]:{key,certificate}}});
+    write(computerStore().path(),{...noComputers(),hosts:[{id:host,name:"strong",address,since:1}]});
+    expect(computerStore().read().hosts).toEqual([{id:host,name:"strong",address,since:1}]);
+    const keys = computerKeys();
+    expect([keys.at(host)?.key,keys.leaving()]).toEqual([key,[]]);
+    keys.leave(host,{address});
+    expect([keys.at(host),keys.leaving()]).toEqual([undefined,[expect.objectContaining({key,certificate,host,address})]]);
+    keys.left(key);
+    expect(keys.leaving()).toEqual([]);
+    expect(JSON.parse(readFileSync(file,"utf8"))).toMatchObject({version:2,content:{at:{},leaving:[]}});
 });

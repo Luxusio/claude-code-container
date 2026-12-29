@@ -1,6 +1,6 @@
 import { lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { isHeld } from "./files.js";
+import { isHeld, isShut } from "./files.js";
 import { blocked, names } from "./plan.js";
 import { entries, hiddenEdits, type Read } from "./reading.js";
 import type { Repository, Snapshot } from "./repository.js";
@@ -87,18 +87,21 @@ async function replaced(repo: Repository, all: Target[]) {
     for (const folder of folders) for (const path of split(await text(repo,["ls-files","--others","-z","--",folder],large))) found.add(path);
     return [...found].sort();
 }
-export async function held(repo: Repository, all: Target[]) {
+async function those(repo: Repository, paths: string[], is: (path: string) => Promise<boolean>) {
     if (process.platform !== "win32") return [];
-    const open = [...new Set(all.filter(target => !target.link).map(target => target.path))], found: string[] = [];
-    await Promise.all(Array.from({length:16},async () => { for (let path; (path = open.pop()) !== undefined;) if (await isHeld(join(repo.cwd,path))) found.push(path); }));
+    const open = [...new Set(paths)], found: string[] = [];
+    await Promise.all(Array.from({length:16},async () => { for (let path; (path = open.pop()) !== undefined;) if (await is(join(repo.cwd,path))) found.push(path); }));
     return found.sort();
 }
-/** Stops a change that would destroy the only copy of a file. `kept`: this change stores that file itself. */
-export async function protect(repo: Repository, all: Target[], kept?: (path: string) => boolean) {
+export const held = (repo: Repository, all: Target[]) => those(repo,all.filter(target => !target.link).map(target => target.path),isHeld);
+const inUse = (busy: string[], what: string) => busy.length ? blocked("files-open",`다른 프로그램이 열고 있어 ${what} 수 없는 파일이 있습니다. 그 프로그램에서 닫은 뒤 다시 시도하세요: ` + names(busy)) : undefined;
+/** Why Git could not take in these files, if other programs let nobody read them. Git itself only speaks of a missing permission. */
+export const shut = async (repo: Repository, paths: string[]) => inUse(await those(repo,paths,isShut),"읽을");
+/** Stops a change that would destroy the only copy of a file. `kept`: this change stores that file itself. `direct`: see `Context`. */
+export async function protect(repo: Repository, all: Target[], kept?: (path: string) => boolean, direct = false) {
     const files = (await replaced(repo,all)).filter(path => !kept?.(path));
     if (files.length) return blocked("overwrites","Git에 저장되지 않은 파일을 덮어쓰게 됩니다. 먼저 다른 곳으로 옮기거나 이름을 바꾸세요: " + names(files));
-    const busy = await held(repo,all);
-    return busy.length ? blocked("files-open","다른 프로그램이 열고 있어 바꿀 수 없는 파일이 있습니다. 그 프로그램에서 닫은 뒤 다시 시도하세요: " + names(busy)) : undefined;
+    return inUse(direct ? [] : await held(repo,all),"바꿀");
 }
 
 export async function hidden(repo: Repository, by?: "all" | "reset") {

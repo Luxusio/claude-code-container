@@ -158,7 +158,9 @@ await task("G37","어디서나 한글로 쓰기",async t => {
         await t.step("a shell",async () => { await t.session(page,name,"shell"); await until(async () => /[$#%>]\s*$/.test((await t.screen(page)).trimEnd()),"a prompt",15000); await screen.click(); await typeIn("PS1='$ '; clear"); await delay(300); shell = await session(); });
         await t.also("keys while a syllable is open in the terminal",async () => {
             await typeIn("python3 keys.py"); await shows("KEYS");
-            const gets = async (what, wanted, work) => { await k.type("@"); await until(async () => (await t.screen(page)).trimEnd().endsWith("@>"),"the mark",3000); const old = (await t.screen(page)).replaceAll("\n","").length; await work(); await delay(350); const got = (await t.screen(page)).replaceAll("\n","").slice(old).replace(/></g,""); assert.equal(got,"<" + wanted + ">",what); };
+            const gets = async (what, wanted, work) => { await k.type("@"); await until(async () => (await t.screen(page)).trimEnd().endsWith("@>"),"the mark",3000); const old = (await t.screen(page)).replaceAll("\n","").length; await work(); const got = async () => (await t.screen(page)).replaceAll("\n","").slice(old).replace(/></g,"");
+                // Python on a busy Mac may take longer than a moment. What comes twice comes right behind.
+                await until(async () => await got() === "<" + wanted + ">",what,2000).catch(() => undefined); await delay(250); assert.equal(await got(),"<" + wanted + ">",what); };
             for (const [what,wanted,work] of [
                 ["Enter as on Windows","값CR",() => enter("값")],["Enter as on a Mac","값CR",() => enter("값","mac")],
                 ["an arrow as on Windows","값ESC[D",async () => { await write("값"); await ends.windows("값","ArrowLeft"); }],["an arrow as on a Mac","값ESC[D",async () => { await write("값"); await ends.mac("값","ArrowLeft"); }],

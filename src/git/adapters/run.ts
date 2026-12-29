@@ -14,12 +14,14 @@ import { unstarted, type Place } from "./question.js";
 export { redact, type WriteOptions, type Written } from "./process.js";
 export { maybe, read, text, type Place, type ReadOptions, type Result } from "./question.js";
 
-const changes = new AsyncLocalStorage<{begun: boolean; skipped: Set<string>}>();
+/** How far a change is that Git needs long for. */
+type Tell = (done: number, total: number) => void;
+const changes = new AsyncLocalStorage<{begun: boolean; skipped: Set<string>; tell?: Tell}>();
 /** They say that the repository could not be read, and nothing about a change that ran before. */
 const unread = new Set(["git-slow","git-failed","git-missing","not-readable","too-large"]);
 /** Runs a change with the questions that belong to it. If one after the change gets no answer, the outcome is unknown and not a refusal. */
-export async function changing(work: () => Promise<Outcome>): Promise<Outcome> {
-    const state = {begun:false,skipped:new Set<string>()};
+export async function changing(work: () => Promise<Outcome>, tell?: Tell): Promise<Outcome> {
+    const state = {begun:false,skipped:new Set<string>(),tell};
     try {
         const outcome = await changes.run(state,work), {skipped} = state;
         // The page knows this one as a whole.
@@ -35,6 +37,21 @@ export async function changing(work: () => Promise<Outcome>): Promise<Outcome> {
         if (!unknown) throw error;
         throw new ServerError("unconfirmed","변경을 실행한 뒤 Git이 저장소를 읽지 못했습니다. 이미 적용됐을 수 있으니 현재 상태를 확인하세요.",undefined,{cause:error});
     }
+}
+
+/** Tells how many of `total` files are done, by the lines that Git prints for each of them. */
+export function counting(total: number): Pick<WriteOptions,"heard"> {
+    const tell = changes.getStore()?.tell;
+    let done = 0;
+    return tell ? {heard(words) { tell(Math.min(total,done += words.match(/^(?:add|remove) '/gm)?.length ?? 0),total); }} : {};
+}
+/** Tells how many files are written, as `--progress` says it: `Updating files:  45% (6829/15177)`. */
+export function updating(): Pick<WriteOptions,"heard"> {
+    const tell = changes.getStore()?.tell;
+    return tell ? {heard(words) {
+        const last = [...words.matchAll(/Updating files: +\d+% \((\d+)\/(\d+)\)/g)].at(-1);
+        if (last) tell(Number(last[1]),Number(last[2]));
+    }} : {};
 }
 
 /** What a change needs to know of a repository, all from one moment. */

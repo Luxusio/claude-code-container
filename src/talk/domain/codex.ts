@@ -6,7 +6,7 @@ function about(input: string) {
     try { given = record(JSON.parse(input)); } catch { /* a free text */ }
     const command = given.command ?? given.cmd, first = Array.isArray(command) ? command.at(-1) : command;
     const patch = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/m.exec(input)?.[1];
-    return cut((patch ?? (word(first) || word(given.path) || word(given.query) || word(given.title) || word(given.thread) || word(record(list(given.questions)[0]).question) || (Object.keys(given).length ? "" : input))).trim().split("\n")[0],longest.about);
+    return cut((patch ?? (word(first) || word(given.path) || word(given.query) || word(given.question) || word(given.title) || word(given.thread) || word(record(list(given.questions)[0]).question) || (Object.keys(given).length ? "" : input))).trim().split("\n")[0],longest.about);
 }
 /** What Codex keeps for itself or says a second time. */
 const quiet = new Set(["reasoning","agent_message","configuration_update","additional_tools","ghost_snapshot","compaction","context_compaction","tool_search_output"]);
@@ -33,6 +33,7 @@ function done(item: Record<string,unknown>, at: number): Told[] {
 function whyFailed({message,codex_error_info:info}: Record<string,unknown>): Extract<TalkEntry,{kind: "failed"}>["why"] {
     const [name,{http_status_code:status}] = typeof info === "string" ? [info,{} as Record<string,unknown>] : Object.entries(record(info)).map(([key,value]) => [key,record(value)] as const)[0] ?? ["",{}];
     if (name === "unauthorized" || status === 401) return "login";
+    if (name === "model_not_found") return "model";
     if (/limit_exceeded$/.test(name) || status === 429) return "limit";
     return /connection_failed$|stream_disconnected$/.test(name) && !status || /^stream disconnected/.test(word(message)) ? "connection" : "other";
 }

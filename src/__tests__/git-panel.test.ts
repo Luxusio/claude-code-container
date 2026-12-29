@@ -10,6 +10,7 @@ import { Folder } from "../../web/git/folder.js";
 import type { Git } from "../../web/git/git.js";
 import { History } from "../../web/git/history.js";
 import { Message } from "../../web/git/message.js";
+import { Operation } from "../../web/git/operation.js";
 import { Remotes } from "../../web/git/remotes.js";
 import { runDirectly, type SheetHost, type SheetOptions } from "../../web/git/sheet.js";
 import { gitSandbox } from "./helpers/git-repository.js";
@@ -70,6 +71,7 @@ it("does not go back to an older state whose answer arrives late", async () => {
 
 it("looks at the folder again as soon as the history shows another commit in use than the state, and only then", async () => {
     vi.stubGlobal("ResizeObserver",class { observe() { /* nothing has a size here */ } });
+    vi.stubGlobal("requestAnimationFrame",vi.fn());
     const poll = vi.fn(async () => undefined), choices = new Choices(() => undefined);
     let head = "one";
     const folder = {poll,signal:new AbortController().signal,status:state("s",{head:"one"}),read:async () => ({graph:"g" + head,total:0,capped:false,from:0,rows:[],head})};
@@ -349,4 +351,14 @@ it("adds a file to the one that is open with Ctrl or the command key, and picks 
     // Staging the picked ones would take the open one out.
     rows[0].layer = "staged";
     expect(pick("b")).toEqual(["b"]);
+});
+
+it("shows how far Git is until the change is over, and only for the folder that is shown", () => {
+    const folder = {checkout:"c",busy:true,status:state("1")}, line = new Operation({folder} as unknown as Git), told = {kind:"switch",done:6829,total:15177};
+    line.progress({...told,checkout:"other"});
+    expect(line.root.hidden).toBe(true);
+    line.progress({...told,checkout:"c"});
+    expect([line.root.hidden,inPage(line.root).textContent]).toEqual([false,"브랜치 전환 중파일 15,177개 중 6,829개를 처리했습니다."]);
+    folder.busy = false; line.draw();
+    expect(line.root.hidden).toBe(true);
 });

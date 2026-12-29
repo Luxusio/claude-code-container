@@ -6,9 +6,9 @@ function script(who, text, given, call, others, run) {
     if (text.includes("Delegated task:")) {
         asked.push(who);
         // It may look at the project, and what it tries to write there does not arrive.
-        return who === "claude" ? "브라우저에 저장하는 편이 간단합니다." : run("cat *.md; touch made-by-the-asked");
+        return who === "claude" ? "브라우저에 저장하는 편이 간단합니다." : run(process.platform === "win32" ? "Get-Content *.md; Set-Content made-by-the-asked x" : "cat *.md; touch made-by-the-asked");
     }
-    if (given.some(g => g.includes("# 가게"))) return "서버에 저장하세요. 기기를 바꿔도 남습니다.";
+    if (given.some(g => /# .*shop/.test(g))) return "서버에 저장하세요. 기기를 바꿔도 남습니다.";
     if (text.includes(words)) return call("ask_agents",{agents:others,question:words + " 의견을 주세요.",request_id:crypto.randomUUID()});
     const results = given.flatMap(g => { const found = /\{"(?:asked|id)":.*\}/s.exec(g); try { return [JSON.parse(found[0])]; } catch { return []; } });
     const sent = results.find(r => r.asked);

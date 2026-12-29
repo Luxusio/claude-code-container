@@ -13,7 +13,7 @@ interface Host { id: string; name: string; address: string; since: number; seen?
 interface State { /** The number of the last code that no longer counts. */ codeOver?: number; name: string; on: boolean; address?: string; problem?: string; guests: Guest[]; hosts: Host[]; awake?: boolean }
 const minutes = (left: number) => { const seconds = Math.max(0,Math.ceil(left / 1000)); return Math.floor(seconds / 60) + "분 " + seconds % 60 + "초 남음"; };
 /** What stands below the name of a computer. */
-const seenText = (seen: number | undefined) => seen === undefined ? "아직 연결되지 않음" : timeText(seen) + "에 연결";
+const seenText = (seen: number | undefined) => seen === undefined ? "아직 연결되지 않음" : "마지막 연결 " + timeText(seen);
 const hostText = ({state,seen}: Host) => state === "connected" ? "연결됨" : state === "removed" ? "그 컴퓨터에서 연결을 해제함" : state === "away" ? "연결할 수 없음" + (seen === undefined ? "" : " · " + seenText(seen)) : "연결하는 중";
 
 /** Who may use this computer, and which ones this one uses. */
@@ -31,7 +31,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
     const first = h("div",{class:"controls"},allow,wrong,nameLine,addressLine,codeLine,add), second = h("div",{class:"controls"},awake);
     body.append(first,second);
 
-    let state: State | undefined, visible = false, until = 0, number = 0, asked = false, timer = 0;
+    let state: State | undefined, visible = false, until = 0, isLate = false, number = 0, asked = false, timer = 0;
     const reading = createReading(app), all = reading.reader({of:() => "all",place:problem,events:["computer.changed"],read:(_all,signal) => app.request<State>("computerState",{},signal),draw});
     const read = () => { void all.refresh(); };
     const change = (action: string, params: object) => all.during(() => app.change({about:"컴퓨터 연결",done:() => undefined,run:send => send(action,params)}));
@@ -47,6 +47,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
             const given = await app.request<{code: string; left: number; number?: number}>("computerCode");
             code.textContent = given.code;
             until = Date.now() + given.left;
+            isLate = false;
             number = given.number ?? 0;
             tick();
         } catch (error) { app.failed(error); }
@@ -55,15 +56,18 @@ export const mount: PanelModule["mount"] = (root,app) => {
     function tick() {
         clearTimeout(timer);
         const rest = until - Date.now(), shown = until > 0 && rest > 0 && !!state?.on;
-        left.hidden = codeCopy.hidden = !shown;
+        // It has run out in front of the user, who would only see it vanish.
+        isLate ||= until > 0 && rest <= 0;
+        codeCopy.hidden = !shown;
         more.hidden = shown;
-        left.textContent = shown ? minutes(rest) : "";
+        left.hidden = !shown && !isLate;
+        left.textContent = shown ? minutes(rest) : isLate ? "시간이 지나 더 쓸 수 없습니다." : "";
         if (!shown) { until = 0; code.textContent = ""; }
-        setButton(more,{label:"코드 보기"});
+        setButton(more,{label:isLate ? "새 코드 보기" : "코드 보기"});
         if (shown && visible) timer = window.setTimeout(tick,1000);
     }
-    async function part({id,name}: {id: string; name: string}, action: string, text: string) {
-        if (await app.confirm({title:name + "의 연결을 해제할까요?",text,action:"연결 해제",danger:true})) await change(action,{id}).catch(app.failed);
+    async function part({id,name,state}: {id: string; name: string; state?: LinkState}, action: string, text: string) {
+        if (state === "removed" || await app.confirm({title:name + "의 연결을 해제할까요?",text,action:"연결 해제",danger:true})) await change(action,{id}).catch(app.failed);
     }
     const entry = (sign: string, {id,name}: {id: string; name: string}, text: string, ...actions: HTMLElement[]) =>
         h("div",{class:"computer-line",data:{computer:id}},icon(sign),h("div",{},h("span",{class:"ui-clip"},name),h("small",{class:"ui-quiet"},text)),...actions);
@@ -85,13 +89,14 @@ export const mount: PanelModule["mount"] = (root,app) => {
         const rows = [...value.guests.map(g => entry("laptop",g,g.connected ? "연결됨" : seenText(g.seen),
                 button("연결 해제",() => part(g,"computerDismiss",g.name + "에서 이 컴퓨터를 더 볼 수 없습니다. 열려 있는 화면도 바로 닫힙니다. 다시 연결하려면 새 연결 코드가 필요합니다."),{data:{key:"dismiss:" + g.id}}))),
             ...value.hosts.map(o => entry("monitor",o,hostText(o),...(o.state === "away" ? [button("연결 주소 수정",() => askAddress(app,o).then(() => undefined),{kind:"quiet"})] : []),...(o.state === "removed" ? [button("다시 연결",() => askComputer(app,o.address).then(() => undefined))] : []),
-                button("연결 해제",() => part(o,"computerRemove","왼쪽 목록에서 " + o.name + "의 프로젝트가 사라집니다. 그 컴퓨터의 프로젝트와 대화는 그대로 남습니다."),{data:{key:"remove:" + o.id}}))),
+                button(o.state === "removed" ? "목록에서 지우기" : "연결 해제",() => part(o,"computerRemove","왼쪽 목록에서 " + o.name + "의 프로젝트가 사라집니다. 그 컴퓨터의 프로젝트와 대화는 그대로 남습니다."
+                    + (o.state === "away" ? " 지금은 연결할 수 없어, 다시 연결할 수 있을 때 그쪽 목록에서도 지웁니다. 바로 지우려면 그 컴퓨터에서 연결을 해제하세요." : "")),{data:{key:"remove:" + o.id}}))),
             ...value.hosts.flatMap(o => (o.ports ?? []).map(p => entry("link",{id:o.id,name:o.name + "의 " + p.there + "번 포트"},nameOfPrograms(o.id) + ":" + p.here + " 주소로 열어 둠",
                 button("닫기",() => change("computerPortClose",{id:o.id,port:p.there}).catch(app.failed),{data:{key:"port:" + o.id + ":" + p.there}}))))];
         for (const old of first.querySelectorAll("[data-computer]")) old.remove();
         add.before(...rows);
         // The code was used, or the door was closed.
-        if (!value.on || number && (value.codeOver ?? 0) >= number) until = 0;
+        if (!value.on || number && (value.codeOver ?? 0) >= number) { until = 0; isLate = false; }
         tick();
         // Nobody is connected yet, so this is what the user came for.
         if (value.on && !value.problem && !value.guests.length && !until) void showCode();

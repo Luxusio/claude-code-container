@@ -31,7 +31,7 @@ Object.assign(common,{
     "host-unknown":"이 컴퓨터에서 처음 접속하는 서버입니다. 터미널에서 ssh로 한 번 접속해 서버 키를 확인하세요.",
     "login-required":"터미널에서 평소 쓰는 방법으로 Git에 로그인한 뒤 다시 시도하세요.",
     login:"로그인이 필요합니다. 연결 설정에서 다시 로그인한 뒤 시도하세요.",
-    "computer-away":"그 컴퓨터에 연결하지 못했습니다. 켜져 있는지, 그 컴퓨터의 CCC에서 ‘다른 컴퓨터의 연결 허용’이 켜져 있는지, 방화벽이 CCC를 막지 않는지 확인하세요.",
+    "computer-away":"그 컴퓨터에 연결하지 못했습니다. 주소가 맞는지, 켜져 있는지, 그 컴퓨터의 CCC에서 ‘다른 컴퓨터의 연결 허용’이 켜져 있는지, 방화벽이 CCC를 막지 않는지 확인하세요.",
     "computer-itself":"이 컴퓨터의 주소입니다. 연결할 다른 컴퓨터의 주소를 입력하세요. 이 컴퓨터를 복제한 컴퓨터라면 그 컴퓨터에서 CCC를 종료하고 홈 폴더의 .ccc/server/computer 폴더를 지운 뒤 다시 켜세요.",
     "computer-refused":({name,port}: Record<string,unknown>) => `${typeof name === "string" ? name : "그 컴퓨터"}의 ${String(port)}번 포트에서 응답하는 프로그램이 없습니다. 그 프로그램이 실행 중인지 확인하세요.`,
     "pair-busy":"그 컴퓨터가 다른 연결 코드를 확인하고 있습니다. 잠시 후 다시 시도하세요.",
@@ -117,7 +117,9 @@ Object.assign(common,{
     closing:"서버가 종료되는 중입니다. 다시 연결된 뒤 시도하세요.",
     undelivered:"터미널 프로세스에 연결하지 못했습니다. 실행되지 않았으니 다시 시도하세요.",
     unsupported:"선택한 도구, 실행 위치, 프로필, 폴더 조합은 지원하지 않습니다. 다른 조합을 고르세요. 이 컴퓨터에서 직접 실행하면 컴퓨터의 로그인을 사용하고, CCC 프로필은 Docker에서만 쓸 수 있습니다.",
-    "state-unreadable":({file}: Record<string,unknown>) => "CCC가 저장한 상태를 읽을 수 없습니다. 파일은 바꾸지 않았습니다. 파일을 지우지 말고 다른 폴더로 옮긴 뒤 CCC를 다시 시작하세요. 그러면 비어 있는 상태로 시작합니다."
+    "state-unreadable":({file,command}: Record<string,unknown>) => typeof command === "string"
+        ? "CCC가 저장한 기록은 그대로 있지만, 홈 폴더를 복사하거나 복원하면서 권한이 바뀌어 읽지 않았습니다. 파일을 옮기거나 지우지 마세요. 터미널에서 아래 명령을 실행한 뒤 CCC를 다시 시작하세요.\n" + command
+        : "CCC가 저장한 상태를 읽을 수 없습니다. 파일은 바꾸지 않았습니다. 파일을 지우지 말고 다른 폴더로 옮긴 뒤 CCC를 다시 시작하세요. 그러면 비어 있는 상태로 시작합니다."
         + (typeof file === "string" ? "\n파일: " + file : ""),
     "not-responding":"실행 중인 CCC 서버가 응답하지 않습니다. 잠시 뒤 다시 시도하고, 계속되면 CCC를 다시 시작하세요.",
     changed:"그 사이 내용이 바뀌었습니다. 현재 상태를 확인한 뒤 다시 시도하세요.",

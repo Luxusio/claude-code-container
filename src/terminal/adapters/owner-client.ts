@@ -101,7 +101,7 @@ export async function ownerStatus(directory: string): Promise<Status> {
         if (hello.id === owner.id) return {kind:"live",owner};
     } catch { /* Decide from the process below. */ }
     // A silent owner may still hold running shells. Only a dead one is replaced.
-    const status = ownerProcess(owner);
+    const status = await ownerProcess(owner);
     if (status === "exited" || status === "mismatch") return {kind:"absent"};
     return {kind:process.platform !== "win32" && !existsSync(owner.socket) ? "hidden" : "unresponsive"};
 }

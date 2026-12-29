@@ -79,6 +79,7 @@ export class GitPanel implements Panel, Git {
     private readonly rowMenu: ReturnType<typeof createMenu>;
     private sheet: {close(): void} | undefined;
     private readonly stopEvents: () => void;
+    private readonly stopProgress: () => void;
     /** How often each thing was read. */
     private readonly turns = new Map<string,number>();
     /** A branch that the user wants to merge here. The question needs the state of the folder. */
@@ -164,6 +165,7 @@ export class GitPanel implements Panel, Git {
             const touching = events.filter(e => e.type === "git.changed" && e.data?.repository === common);
             this.folder.news(gap || events.some(e => e.type !== "git.changed"),gap || touching.length > 0,gap ? "look" : askedBy(touching,this.folder.checkout));
         });
+        this.stopProgress = app.onEvents(["git.progress"],events => { for (const {project,data} of events) if (project === this.folder.scope.project && data) this.operation.progress(data); });
         this.draw();
     }
     private readonly enter = () => { if (!this.folder.busy) void this.folder.poll(); };
@@ -293,8 +295,8 @@ export class GitPanel implements Panel, Git {
         const host: SheetHost = {
             about:project + " " + checkout,
             // Not bound to what the panel reads: the dialog stays open while the panel is hidden.
-            preview:(request,signal) => {
-                const ask = (requestId?: string) => app.request<Preview>("gitPreview",{project,checkout,request,...(requestId ? {requestId} : {})},signal);
+            preview:(request,signal,direct) => {
+                const ask = (requestId?: string) => app.request<Preview>("gitPreview",{project,checkout,request,...(requestId ? {requestId} : {}),...(direct ? {direct} : {})},signal);
                 if (!signal) return ask();
                 return createIntent().run("",requestId => {
                     // Else Git would still wait for the remote, perhaps with a question to sign in.
@@ -489,6 +491,7 @@ export class GitPanel implements Panel, Git {
         this.folder.leave();
         this.sheet?.close();
         this.stopEvents();
+        this.stopProgress();
         this.root.removeEventListener("pointerenter",this.enter);
         this.commit.end();
         this.review.end();

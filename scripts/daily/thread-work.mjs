@@ -1,4 +1,4 @@
-// What stands in for the models behind threads that keep a task for their work, the same for Claude Code and Codex. Used by B15 and G40.
+// What stands in for the models behind threads that keep a task for their work, the same for Claude Code and Codex. Used by B15 and G70.
 export const ccc = "mcp__ccc_agent__";
 /** What a model does in a thread, the same behind both tools: it adds a task, reports it as done and says so. `all`: the whole conversation. `result`: what a tool said last. */
 export function work({all,text,result,use}) {

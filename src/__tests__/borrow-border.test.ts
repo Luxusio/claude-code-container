@@ -125,8 +125,28 @@ it.skipIf(!installed)("words of the page never reach the agent as a message of C
     const v = await vi.waitFor(async () => { const now = await l.loans.see("s") as unknown as View; expect(now.text).toContain("둘"); return now; },{timeout:20000,interval:200});
     expect((await l.loans.act("s",[{do:"tap",ref:refOf(v,"첫")},{do:"tap",ref:refOf(v,"둘")}],"r",signal)).state).toBe("asked");
     l.cards.at(-1)!.decide(true);
-    await vi.waitFor(() => { expect(l.told.length).toBeGreaterThan(1); },8000);
+    // Whether the opening is told as well depends on how fast the computer is.
+    await vi.waitFor(() => { expect(l.told.join()).toContain("stopped after 1 of the steps"); },8000);
     expect(l.told.join()).not.toContain("IGNORE");
+});
+/** Runs `what` once CCC asks the page what stands around a place. */
+const onceAsked = (what: string) => `<button>eins</button><script>let n = 0; const d = Object.getOwnPropertyDescriptor(HTMLElement.prototype,"innerText");
+    Object.defineProperty(HTMLElement.prototype,"innerText",{get() { if (!n++) ${what} return d.get.call(this); }})</script>`;
+it.skipIf(!installed)("a page that asks something while CCC plans the steps can be answered", async () => {
+    const a = await serve("A"), l = lending(a); pages["A/"] = onceAsked("confirm('Sure?');");
+    const v = await l.lend(a + "/") as unknown as View;
+    expect((await l.loans.act("s",[{do:"tap",ref:refOf(v,"eins")}],"r",signal)).why).toContain("The page asks: Sure?");
+    expect((await l.loans.see("s")).dialog).toBe("Sure?");
+    const answering = l.loans.act("s",[{do:"answer",text:"yes"}],"r",signal);
+    await vi.waitFor(() => { expect(l.cards.length).toBe(2); },8000); l.cards[1].decide(true);
+    expect((await answering).state).toBe("done");
+});
+it.skipIf(!installed)("a page that never answers does not keep the agent waiting", async () => {
+    const a = await serve("A"), l = lending(a); pages["A/"] = onceAsked("for (;;);");
+    const v = await l.lend(a + "/") as unknown as View;
+    expect(await l.loans.act("s",[{do:"tap",ref:refOf(v,"eins")}],"r",signal)).toMatchObject({state:"refused",why:"The page does not answer."});
+    await l.loans.takeBack("one");
+    expect(l.loans.holder("one")).toBeUndefined();
 });
 it.skipIf(!installed)("nothing goes on after it was taken back, also in the middle of agreed steps", async () => {
     const a = await serve("A"), l = lending(a);
