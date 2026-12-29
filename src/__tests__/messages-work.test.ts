@@ -66,7 +66,7 @@ async function server(accounts?: Pick<AccountService,"assign">, change: (owner: 
         events.publish({type:"session.started",project,session:id,data:{runtime,checkouts,...(requestId ? {requestId} : {}),...(parent ? {parent} : {})}});
     const sessions = createSessions({projects,owner:used,entry:join(home,"entry.cjs"),hosted:() => host,host:hosting,container,claim,started:published});
     const jobs = delegatedJobs(used,project,client);
-    const work = delegation({projects,events,entry:join(home,"entry.cjs"),client,sessions:() => sessions,accounts:() => accounts as AccountService | undefined,container,usualProfile:() => "usual",
+    const work = delegation({projects,events,entry:join(home,"entry.cjs"),sessions:() => sessions,accounts:() => accounts as AccountService | undefined,container,usualProfile:() => "usual",
         started(session) {
             published(session);
             void sessionEnd(used,project,session.id).then(end => { if (end) events.publish({type:"session.ended",project,session:session.id}); });

@@ -55,10 +55,15 @@ export function driveWatch(ask: (path: string) => Promise<{dev: bigint}> = path 
         const {path} = folder;
         let answered = false;
         asking.set(path,folder);
-        const answer = ask(path).then(({dev}) => { found.set(path,String(dev)); return true; },(error: NodeJS.ErrnoException) => {
+        /** Nobody else says that a folder was moved away or came back, and open pages would go on showing what it was. */
+        const place = (device?: string) => {
+            if (found.has(path) && (found.get(path) === undefined) !== (device === undefined)) changed = true;
+            found.set(path,device);
+        };
+        const answer = ask(path).then(({dev}) => { place(String(dev)); return true; },(error: NodeJS.ErrnoException) => {
             // After the limit the system gave up, whatever it says then.
             const there = !late.has(path) && aboutFolder.has(error.code ?? "");
-            if (there) found.set(path,undefined); else found.delete(path);
+            if (there) place(); else found.delete(path);
             return there;
         }).then(there => {
             answered = true;
