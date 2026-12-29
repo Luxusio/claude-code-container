@@ -261,4 +261,28 @@ export const parts = {
         assert.match(text,/Docker 컨테이너/);
         assert.doesNotMatch(text,/\(remains\)|\(environment-unknown\)/);
     },
+    async "closing service select popover flushes deferred non-empty repositoryProviders while focus remains inside search (Step 4 P2C-14)"(t) {
+        await t.on("repositoryList",{answer:{folders:[],repositories:[],others:[]}});
+        await t.on("repositoryProviders",{answer:{providers:[{id:"gh",title:"GitHub"}]}});
+        await t.panel("repositories",{project:"p"});
+        await t.settle();
+        await t.page.getByRole("button",{name:"저장소 추가"}).click();
+        const service = t.page.locator(".repos-search .ui-select");
+        await service.waitFor();
+        await service.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        // While dropdown is open, repositoryProviders updates with a new non-empty list.
+        const beforeCount = (await t.calls("repositoryProviders")).length;
+        await t.on("repositoryProviders",{answer:{providers:[{id:"gh",title:"GitHub"},{id:"gl",title:"GitLab"}]}});
+        await t.tell("repository.changed",{project:"p"});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "repositoryProviders").length > n,beforeCount);
+        await t.settle();
+        // Close dropdown with Escape (focus stays on service inside .repos-search!).
+        await t.page.keyboard.press("Escape");
+        await t.page.locator(".ui-menu:popover-open").waitFor({state:"hidden"});
+        await t.settle();
+        // Reopen dropdown -> GitLab MUST be present immediately!
+        await service.click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"GitLab"}).waitFor();
+    },
 };

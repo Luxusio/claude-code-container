@@ -382,4 +382,14 @@ describe("atomic profile creation (Step 4 D#11)", () => {
         }, "default");
         expect(catalog.ensure("local-llm")).toBe(false);
     });
+
+    it("reserves profile name mac on creation while still allowing validation and legacy removal (Step 4 P2C-7)", () => {
+        expect(validateProfileName("mac")).toBe(true);
+        expect(() => createProfile("mac")).toThrow(/reserved/i);
+        // A legacy ~/.ccc/profiles/mac folder created earlier can still be removed cleanly.
+        mkdirSync(join(mockProfilesDir, "mac"), { recursive: true, mode: 0o700 });
+        expect(profileExists("mac")).toBe(true);
+        removeProfile("mac");
+        expect(profileExists("mac")).toBe(false);
+    });
 });

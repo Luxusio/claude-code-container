@@ -96,7 +96,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         const hint = schema.description, whole = typeof value === "string" ? wholeReference(value) : undefined;
         const named = schema["x-ccc-choices"], known = schema.enum ? schema.enum.map(v => ({value:String(v),label:fixedNames[name]?.[String(v)] ?? String(v)}))
             : named && !isPluginList(named) ? optionsOf(ports.choices[named]) : undefined;
-        let wide = false, content: HTMLElement;
+        let wide = false, content: HTMLElement, area: HTMLTextAreaElement | undefined;
         if (whole) {
             const source = from.find(s => s.path === whole);
             content = group(label,[h("div",{class:"auto-link"},h("span",{},"← " + (source?.label ?? whole)),
@@ -130,13 +130,13 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
             content = field(label,input({type:"number",value:written(value),oninput:v => type(v === "" ? undefined : Number(v))}),{hint}).root;
         } else {
             wide = (schema.maxLength as number | undefined ?? 0) > 1000;
-            content = field(label,textarea({rows:wide ? 3 : 1,value:wordsOf(from).shown(written(value)),oninput:v => type(v === "" ? undefined : wordsOf(from).stored(v))}),{hint}).root;
+            area = textarea({rows:wide ? 3 : 1,value:wordsOf(from).shown(written(value)),oninput:v => type(v === "" ? undefined : wordsOf(from).stored(v))});
+            content = field(label,area,{hint}).root;
         }
         const fitting = whole ? [] : compatible(from,schema);
         return h("div",{class:"auto-value" + (wide ? " wide" : "")},content,fitting.length > 0 && connector(label,fitting,path => {
-            const text = content.querySelector("textarea");
             // Text may contain several values. Each one goes where the user writes. Other types take the connected value as it is.
-            if (text?.value) return insertAt(text,"〔" + wordsOf(from).name(path) + "〕");
+            if (area?.value) return insertAt(area,"〔" + wordsOf(from).name(path) + "〕");
             set((kind === "string" && !known ? written(value) : "") + "{{" + path + "}}");
             redraw();
         }));

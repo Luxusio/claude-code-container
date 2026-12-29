@@ -337,4 +337,28 @@ export const parts = {
         await t.settle();
         assert.equal((await t.calls("pluginSettings")).at(-1)?.params?.values?.label,"updated","Enter inside setting input submits pluginSettings immediately");
     },
+    async "number setting badInput and inline validation error survive background plugin.changed redraws until fixed (Step 4 P2C-15)"(t) {
+        const numList = (name = "메모") => list([plugin({name,settings:[{key:"port",title:"포트",type:"number",value:8080}]})]);
+        const {card,news} = await begin(t,numList("메모"));
+        const portInput = card("notes").locator('input[name="notes/port"]');
+        await portInput.waitFor();
+        await portInput.focus();
+        await portInput.fill("");
+        await t.page.keyboard.type("1e");
+        // Focus moves off input onto 저장 button when clicking 설정 저장:
+        await card("notes").getByRole("button",{name:"설정 저장"}).click();
+        await card("notes").getByText("입력할 수 있는 숫자를 입력하세요.").waitFor();
+        // Emit background plugin.changed renaming plugin -> card MUST NOT redraw while badInput is active!
+        await news(numList("메모 2"));
+        await t.page.waitForTimeout(300);
+        await t.settle();
+        assert.equal(await portInput.evaluate(el => el.validity.badInput),true,"badInput must survive background plugin.changed");
+        assert.equal(await card("notes").getByText("입력할 수 있는 숫자를 입력하세요.").count(),1,"inline validation error must survive background plugin.changed");
+        assert.equal(await card("notes").locator("h3").innerText(),"메모","card redraw stays deferred while badInput is present");
+        // Fix input to valid number and blur -> deferred update flushes!
+        await portInput.focus();
+        await portInput.fill("80");
+        await t.page.getByRole("button",{name:"플러그인 추가"}).focus();
+        await t.page.waitForFunction(() => document.querySelector('.plugin-card[data-id="notes"] h3')?.textContent === "메모 2");
+    },
 };

@@ -11,7 +11,7 @@ export function choicesFrom(app: App) {
     let known = false;
     return {
         async of(project?: string): Promise<Choices> {
-            const found = project ? await app.request<Choices>("automationChoices",{project}).catch(() => noChoices) : noChoices;
+            const found = await app.request<Choices>("automationChoices",project ? {project} : {}).catch(() => noChoices);
             return {...found,accounts};
         },
         forgetAccounts() { known = false; },

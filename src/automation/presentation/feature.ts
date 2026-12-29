@@ -86,9 +86,9 @@ export const createAutomationFeature: FeatureFactory = context => {
                 })};
             })),
             automationCatalog:reading(z.strictObject({}),guarded(() => automations.describe())),
-            automationChoices:reading(z.strictObject({project:z.uuid()}),guarded(input => ({
-                checkouts:(context.projects.list(true).find(p => p.id === input.project)?.checkouts ?? []).map(c => ({id:c.id,label:c.path})),
-                repositories:(context.services.repositories?.list(input.project) ?? []).map(r => ({id:r.id,label:r.name})),
+            automationChoices:reading(z.strictObject({project:z.uuid().optional()}),guarded(input => ({
+                checkouts:input.project ? (context.projects.list(true).find(p => p.id === input.project)?.checkouts ?? []).map(c => ({id:c.id,label:c.path})) : [],
+                repositories:input.project ? (context.services.repositories?.list(input.project) ?? []).map(r => ({id:r.id,label:r.name})) : [],
                 profiles:(context.services.accounts?.profiles() ?? [{id:"default",name:"default"}]).map(p => ({id:p.id,label:p.name})),
             }))),
             automationRead:reading(z.strictObject(rule),guarded(input => detail(rules.read(input.rule)))),

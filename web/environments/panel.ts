@@ -289,7 +289,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         update(opened,[openedNow,target(),now?.state === "running"],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(openedFolder)] : []));
         const choice = docker.querySelector("input")!;
         if (state && choice.getAttribute("aria-busy") !== "true") { choice.checked = state.newSocket; choice.disabled = state.socketAlways; }
-        keep.hidden = !(now?.state === "running" && !now.kept && !now.empty);
+        keep.hidden = !(now?.state === "running" && !now.kept && !now.empty && !refused(state!));
         stop.hidden = now?.state !== "running";
         replace.hidden = !now?.id;
         const work = running(), blocked = work ? "컨테이너 " + containerActions[work.action] + " 작업이 끝난 뒤 누를 수 있습니다." : "";

@@ -1569,4 +1569,22 @@ export const parts = {
         await t.page.waitForTimeout(250);
         assert.equal((await t.calls("gitStatus")).length,statusBefore,"must not poll disconnected checkout");
     },
+    async "narrow branch click followed by typing in 브랜치 찾기 cancels delayed jump to History tab (Step 4 P2C-11)"(t) {
+        const {now} = await begin(t);
+        await t.page.setViewportSize({width:500,height:800});
+        await t.on("gitReferences",{answer:{branches:[{name:"main",ref:"refs/heads/main",sha:"1".repeat(40),subject:"m",current:true},{name:"feat",ref:"refs/heads/feat",sha:"f".repeat(40),subject:"f",current:false}],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}});
+        await now({one:status("one",{refs:"r-p2c11"})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.getByRole("tab",{name:"브랜치"}).click();
+        const featRow = t.page.locator(".git-refs [role='option']",{hasText:"feat"});
+        await featRow.waitFor();
+        const detailBefore = (await t.calls("gitCommitDetail")).length;
+        await featRow.click();
+        const search = t.page.getByLabel("브랜치 찾기");
+        await search.click();
+        await search.fill("feat");
+        await t.page.waitForTimeout(400);
+        assert.equal(await t.page.locator(".git-main").getAttribute("data-tab"),"refs","must stay on refs tab while searching branches");
+        assert.equal((await t.calls("gitCommitDetail")).length,detailBefore,"must not jump to history commit detail");
+    },
 };

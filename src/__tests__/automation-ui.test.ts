@@ -466,4 +466,97 @@ describe("automation UI regressions (Batch 6)",() => {
             vi.resetModules();
         }
     });
+
+    it("connects object/array parent fields without mutating child textareas, updates flowView actions/crew on trigger change, and keeps deleted profile offered (Step 4 P2C-1, P2C-3, P2C-5)", () => {
+        // P2C-1: connecting parent object & array fields sets {{event.data}} without mutating prefilled child textarea!
+        const root = new StandInElement("div");
+        const catalog: Catalog = {
+            triggers:[
+                {id:"manual",title:"직접",settings:[],output:{}},
+                {id:"schedule",title:"일정",settings:[],output:{}},
+                {id:"issue.assigned",title:"이슈 배정",settings:[],output:{type:"object",properties:{title:{type:"string",title:"제목"}}}},
+            ],
+            events:[],
+            operations:[{
+                id:"session.delegate",title:"에이전트 실행",effect:"write",
+                input:{
+                    type:"object",
+                    properties:{
+                        skill:{type:"object",title:"스킬",properties:{name:{type:"string",title:"스킬 이름"}}},
+                        items:{type:"array",title:"받을 값",items:{type:"string",title:"이름"}},
+                        runtime:{type:"string",title:"AI"},
+                        environment:{type:"string",title:"실행할 곳"},
+                    },
+                },
+                output:{},
+            }],
+            codeError:null,
+        };
+        const d: Definition = {
+            trigger:{type:"manual",settings:{}},
+            steps:[{id:"s1",type:"session.delegate",input:{skill:{name:"kept-obj"},items:["kept-arr"],runtime:"claude",environment:"docker"}} as StepDefinition],
+            limit:1,
+        };
+        const ed = visualEditor(root as unknown as HTMLElement,d,{catalog,choices:{checkouts:[],repositories:[],profiles:[],accounts:[]},problems:[],formats:new Map(),changed:vi.fn()});
+        const labelOf = (el: StandInElement) => (el as unknown as {ariaLabel?: string}).ariaLabel ?? el.getAttribute("aria-label") ?? "";
+        const connectors = root.querySelectorAll("button").filter(b => b.className.includes("auto-connect")) as unknown as (StandInElement & {value: string; offered: readonly {value: string; label: string}[]; onchange?: (ev: Event) => void})[];
+        const skillConn = connectors.find(c => labelOf(c) === "스킬 연결")!;
+        const itemsConn = connectors.find(c => labelOf(c) === "받을 값 연결")!;
+        expect(skillConn).toBeDefined();
+        expect(itemsConn).toBeDefined();
+        skillConn.value = "event.data";
+        skillConn.onchange?.(new Event("change"));
+        expect((d.steps[0].input as Record<string,unknown>).skill).toBe("{{event.data}}");
+        const itemsConn2 = root.querySelectorAll("button").filter(b => b.className.includes("auto-connect")).find(c => labelOf(c) === "받을 값 연결") as unknown as StandInElement & {value: string; onchange?: (ev: Event) => void};
+        itemsConn2.value = "event.data";
+        itemsConn2.onchange?.(new Event("change"));
+        expect((d.steps[0].input as Record<string,unknown>).items).toBe("{{event.data}}");
+        ed.dispose();
+
+        // P2C-3 & P2C-5: flowView trigger change updates crew face & top bar actions immediately, and stale profile stays offered even with 1 profile!
+        const dFlow: Definition = {
+            trigger:{type:"issue.assigned",settings:{}},
+            steps:[{id:"s1",type:"session.delegate",input:{runtime:"claude",environment:"docker"}} as StepDefinition],
+            profile:"deleted-prof",
+            limit:1,
+        };
+        const w = begin({name:"r",draft:dFlow});
+        const barEl = new StandInElement("div");
+        const flow = flowView(w,barEl as unknown as HTMLElement,{
+            catalog,
+            choices:() => ({checkouts:[],repositories:[],profiles:[{id:"default",label:"default"}],accounts:[]}),
+            projects:[{id:"p1",name:"가게"}],
+            crew:() => ({runtime:"claude",environment:"docker"}),
+            title:t => t,lacks:() => undefined,ran:() => false,
+            skills:async () => [],moved:() => undefined,open:() => undefined,advanced:() => undefined,
+            history:() => undefined,preview:() => undefined,keep:() => undefined,apply:async () => undefined,
+            attempt:async () => undefined,calm:fn => fn(),ask:() => new AbortController().signal,failed:() => undefined,
+        });
+        const rootEl = flow.root as unknown as StandInElement;
+        const blockFace = (name: string) => rootEl.all.find(e => e.dataset.block === name)?.all.find(e => e.className.split(" ").includes("auto-face")) ?? null;
+        for (const el of [rootEl,...rootEl.all]) {
+            const orig = el.querySelector.bind(el);
+            el.querySelector = (sel: string) => {
+                const m = /^\[data-block="([^"]+)"\] \.auto-face$/.exec(sel);
+                return m ? blockFace(m[1]) : orig(sel);
+            };
+        }
+        const crewFace = rootEl.querySelectorAll("button").find(b => labelOf(b).startsWith("맡길 AI와 프로젝트"))!;
+        expect(crewFace).toBeDefined();
+        crewFace.press();
+        const profSelect = rootEl.querySelectorAll("button").find(b => b.className.includes("ui-select") && (b as unknown as {value: string}).value === "deleted-prof");
+        expect(profSelect).toBeDefined();
+        const whenFace = rootEl.querySelectorAll("button").find(b => b.className.includes("auto-face") && b.textContent.includes("이슈"))!;
+        whenFace.press();
+        const trigSelect = rootEl.querySelectorAll("button").find(b => b.className.includes("ui-select") && (b as unknown as {value: string}).value === "issue.assigned") as unknown as StandInElement & {value: string; onchange?: (ev: Event) => void};
+        expect(trigSelect).toBeDefined();
+        trigSelect.value = "schedule";
+        trigSelect.onchange?.(new Event("change"));
+        const crewFaceNow = rootEl.querySelectorAll("button").find(b => labelOf(b).startsWith("맡길 AI와 프로젝트"))!;
+        expect(crewFaceNow.textContent).toContain("프로젝트를 고르세요");
+        expect(barEl.textContent).toContain("한 번 실행해 보기");
+        const onBtn = barEl.querySelectorAll("button").find(b => b.textContent === "켜기")!;
+        expect(onBtn.getAttribute("aria-disabled")).toBe("true");
+        flow.dispose();
+    });
 });

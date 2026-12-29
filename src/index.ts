@@ -1234,6 +1234,10 @@ export async function main(): Promise<void> {
                         console.error(`Error: "${DEFAULT_PROFILE_NAME}" is the account used without CCC_PROFILE; it always exists.`);
                         process.exit(1);
                     }
+                    if (name === "mac") {
+                        console.error('Error: Profile "mac" is reserved for this computer\'s own logins.');
+                        process.exit(1);
+                    }
                     if (profileExists(name)) {
                         console.error(`Error: Profile "${name}" already exists.`);
                         process.exit(1);

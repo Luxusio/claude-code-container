@@ -540,4 +540,75 @@ export const parts = {
         await t.page.locator("dialog[open]").waitFor({state:"detached"});
         await t.visible(true);
     },
+    async "automation shows refresh errors in data-alone/narrow views with focus preservation on repeat failure, loads global profiles for all-projects, updates flow on trigger change, and keeps picked project on AI 없이 만들기 (Step 4 P2C-2..P2C-6)"(t) {
+        // P2C-2: Refresh error after initial list load is visible in blocks (data-alone), startView (data-alone), and narrow 380px view, preserving focus on repeat failure and recovery.
+        await begin(t,{answers:{automationCatalog:{...catalog,triggers:[...catalog.triggers,{id:"event",title:"CCC 이벤트",output:{}}]}}});
+        await t.on("automationList",{failure:{code:"offline",kind:"outside",text:"연결 끊김"}});
+        await changed(t);
+        const unreadNotice = t.page.locator(".auto-unread .ui-notice");
+        await unreadNotice.waitFor();
+        assert.equal(await unreadNotice.isVisible(),true,"unread notice must be visible in data-alone blocks view");
+        await t.page.setViewportSize({width:380,height:600});
+        await t.settle();
+        assert.equal(await unreadNotice.isVisible(),true,"unread notice must stay visible on narrow 380px view");
+        // Repeat refresh failure while keyboard focus is on 다시 시도 must NOT drop focus to BODY!
+        const retryBtn = unreadNotice.getByRole("button",{name:"다시 시도"});
+        await retryBtn.focus();
+        await retryBtn.click();
+        await t.settle();
+        assert.equal(await unreadNotice.isVisible(),true,"unread notice remains visible on repeat failure");
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","repeat refresh failure must not drop focus to BODY");
+        // Also verify unread notice stays visible in startView (data-alone):
+        await t.page.setViewportSize({width:1280,height:800});
+        await t.scope({create:true});
+        await t.page.locator(".auto-start textarea").waitFor();
+        assert.equal(await unreadNotice.isVisible(),true,"unread notice must stay visible in data-alone startView");
+        await t.on("automationList",{answer:{rules:[line()]}});
+        await unreadNotice.getByRole("button",{name:"다시 시도"}).click();
+        await unreadNotice.waitFor({state:"detached"});
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","clearing unread notice must not drop focus to BODY");
+
+        // P2C-4 & P2C-5 & P2C-3: All-projects rule loads global profiles via automationChoices({}), preserves deleted profile in crew card, and trigger change updates crew & top bar immediately!
+        const allProjRule = rule({
+            id:"r-all",project:undefined,enabled:false,active:0,
+            definition:{
+                trigger:{type:"event",settings:{event:"session.ended"}},
+                steps:[{id:"s1",type:"session.delegate",input:{runtime:"claude",environment:"docker",prompt:"확인"}}],
+                profile:"gone-prof",limit:1,
+            },
+        });
+        await t.on("automationRead",{answer:allProjRule});
+        await t.on("automationChoices",{answer:{checkouts:[],repositories:[],profiles:[{id:"default",label:"default"},{id:"work",label:"work"}]}});
+        await t.scope({automation:"r-all"});
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "automationChoices" && Object.keys(c.params).length === 0));
+        const crewFace = t.page.locator('[data-block="crew"] .auto-face');
+        await crewFace.waitFor();
+        await crewFace.click();
+        await t.page.locator('[data-block="crew"]').getByText("gone-prof").waitFor();
+        await t.page.locator('[data-block="when"] .auto-face').click();
+        const trigSelect = t.page.locator('[data-block="when"] .ui-select').first();
+        await trigSelect.click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"정한 시각"}).click();
+        await t.settle();
+        assert.match(await crewFace.innerText(),/프로젝트를 고르세요/,"switching trigger to schedule must immediately mark missing project on crew card");
+        assert.equal(await t.page.getByRole("button",{name:"켜기",exact:true}).getAttribute("aria-disabled"),"true","켜기 must block immediately without clicking 확인");
+
+        // P2C-6: setupView disambiguation picks project "q" ("창고") -> failing automationSetup -> clicking "AI 없이 만들기" passes project "q" to automationCreate!
+        await t.on("environmentList",{answer:{effective:{environment:"docker",profile:"default"}}});
+        await t.on("automationSetup",{failure:{code:"engine-unavailable",kind:"outside",text:"Docker off"}});
+        await t.on("automationCreate",{answer:rule({id:"r-made",project:"q"})});
+        await t.scope({create:true});
+        await t.page.locator(".auto-start textarea").waitFor();
+        await t.page.locator(".auto-start textarea").fill("매일 아침 요약해 줘");
+        await t.page.locator(".auto-start").getByRole("button",{name:"만들기",exact:true}).click();
+        await t.page.getByText("어느 프로젝트의 일인가요?").waitFor();
+        await t.page.locator(".auto-body .ui-select").first().click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"창고"}).click();
+        await t.page.getByRole("button",{name:"계속",exact:true}).click();
+        await t.page.getByRole("button",{name:"AI 없이 만들기"}).waitFor();
+        await t.page.getByRole("button",{name:"AI 없이 만들기"}).click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "automationCreate"));
+        const created = (await t.calls("automationCreate")).at(-1);
+        assert.equal(created.params.project,"q","AI 없이 만들기 must carry the project picked in disambiguation");
+    },
 };

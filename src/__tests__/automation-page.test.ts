@@ -89,3 +89,15 @@ it("names every value that a condition or a text can use in the language of the 
     for (const {id,type,output} of [...body.operations,...body.triggers,...body.events]) look(output,id ?? type!);
     expect(unnamed).toEqual([]);
 });
+
+it("automationChoices returns global profiles even when project is omitted (Step 4 P2C-4)", async () => {
+    expect(await call("automationChoices",{})).toEqual({
+        status:200,
+        body:{checkouts:[],repositories:[],profiles:[{id:"default",label:"default"}]},
+    });
+    const {choicesFrom} = await import("../../web/automation/choices.js");
+    const req = vi.fn(async () => ({checkouts:[],repositories:[],profiles:[{id:"default",label:"default"},{id:"work",label:"work"}]}));
+    const got = await choicesFrom({request:req} as never).of(undefined);
+    expect(req).toHaveBeenCalledWith("automationChoices",{});
+    expect(got.profiles).toEqual([{id:"default",label:"default"},{id:"work",label:"work"}]);
+});

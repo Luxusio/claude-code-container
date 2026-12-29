@@ -378,4 +378,26 @@ export const parts = {
         await t.page.locator("dialog[open]").getByRole("button",{name:"계속",exact:true}).click();
         await t.page.locator("dialog[open] .ui-problem").getByText(/예약어/).waitFor();
     },
+    async "logged-out and changed connected accounts omit stale usage meters and first-answer placeholder while rate-limited keeps meters (Step 4 P2C-8)"(t) {
+        const aLogin = {id:"a1",runtime:"claude",alias:"만료계정",places:["default"],blocked:{reason:"login"}};
+        const aChanged = {id:"a2",runtime:"codex",alias:"바뀐계정",places:["work"],blocked:{reason:"changed"}};
+        const aLimit = {id:"a3",runtime:"claude",alias:"한도계정",places:["other"],blocked:{reason:"limit"}};
+        await begin(t,{
+            real:[
+                {key:"a1",runtime:"claude",account:"a1",places:["default"],identified:true,usage:{state:"ready",windows:[{label:"5시간",remaining:55}]}},
+                {key:"a2",runtime:"codex",account:"a2",places:["work"],identified:true,usage:{state:"waiting",windows:[]}},
+                {key:"a3",runtime:"claude",account:"a3",places:["other"],identified:true,usage:{state:"ready",windows:[{label:"5시간",remaining:0}]}},
+            ],
+            accounts:[aLogin,aChanged,aLimit],
+            logins:[],
+            profiles:[profile("default",["a1"]),profile("work",["a2"]),profile("other",["a3"])],
+        },"docker");
+        const rowOf = name => t.page.locator(".account-row",{hasText:name});
+        await rowOf("만료계정").waitFor();
+        assert.equal(await rowOf("만료계정").locator(".ui-meter").count(),0,"logged-out account must hide stale usage meter");
+        assert.equal(await rowOf("만료계정").getByText("첫 답 뒤에 표시").count(),0);
+        assert.equal(await rowOf("바뀐계정").locator(".ui-meter").count(),0);
+        assert.equal(await rowOf("바뀐계정").getByText("첫 답 뒤에 표시").count(),0,"changed account must hide 첫 답 뒤에 표시");
+        assert.equal(await rowOf("한도계정").locator(".ui-meter").count(),1,"rate-limited account must keep usage meter");
+    },
 };

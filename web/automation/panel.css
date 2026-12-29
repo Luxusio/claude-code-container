@@ -1,5 +1,6 @@
-.auto{height:100%;container:auto/inline-size}
-.auto-split{display:grid;grid-template-columns:minmax(190px,264px) minmax(0,1fr);height:100%}
+.auto{display:flex;flex-direction:column;height:100%;container:auto/inline-size}
+.auto-unread{flex:none;padding:8px 16px 0}.auto-unread:empty{display:none}
+.auto-split{flex:1;min-height:0;display:grid;grid-template-columns:minmax(190px,264px) minmax(0,1fr)}
 .auto-list{overflow:auto;padding:10px 8px;display:grid;align-content:start;gap:2px}
 .auto-list .ui-row-main{padding-block:6px}.auto-none{padding:8px;line-height:1.6}
 .auto-main{display:flex;flex-direction:column;min-width:0;min-height:0}
@@ -57,5 +58,5 @@
 @container auto (max-width:640px){
 .auto-under{margin-left:10px;padding-left:10px}.auto-face{gap:12px;padding-inline:12px}
 .auto-split{grid-template-columns:minmax(0,1fr)}.auto-list{border:0}.auto-split[data-show=main]>.auto-list,.auto-split[data-show=list]>.auto-main{display:none}
-.auto-top>.auto-back{display:inline-flex}.auto-top,.auto-split[data-alone] .auto-top{padding:8px 12px 0}.auto-body{padding:10px 12px 20px}.auto-actions{margin-left:0;justify-content:flex-start}.auto-names>.ui-select{flex-grow:1;max-width:none}
+.auto-top>.auto-back{display:inline-flex}.auto-unread{padding:8px 12px 0}.auto-top,.auto-split[data-alone] .auto-top{padding:8px 12px 0}.auto-body{padding:10px 12px 20px}.auto-actions{margin-left:0;justify-content:flex-start}.auto-names>.ui-select{flex-grow:1;max-width:none}
 }

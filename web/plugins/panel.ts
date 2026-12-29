@@ -29,7 +29,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
     const ending = new AbortController();
     const busy = new Set<string>();
     /** Typed but not saved, by `<plugin>/<key>`, with what it was typed for. Kept while the list is drawn again. */
-    const drafts = createDrafts<{value: string | boolean; meant: string} | undefined>({fresh:() => undefined,written:Boolean,join:a => a});
+    const drafts = createDrafts<{value: string | boolean; meant: string; error?: string} | undefined>({fresh:() => undefined,written:Boolean,join:a => a});
     /** Chosen for a plugin that is not on yet. */
     const wanted = new Map<string,Projects>();
     const cards = new Map<string,{key: string; element: HTMLElement}>();
@@ -43,6 +43,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
     const working = (late: boolean) => {
         if (composing || pressed() || !!cardList.querySelector(".ui-menu:popover-open")) return true;
         if (!late) return false;
+        if ([...cardList.querySelectorAll<HTMLInputElement>('input[type="number"]')].some(el => el.validity.badInput)) return true;
         const at = document.activeElement;
         return at instanceof HTMLElement && cardList.contains(at)
             && (at.matches("input:not([type=checkbox],[type=radio],[type=file]),textarea,select") || at.isContentEditable);
@@ -147,9 +148,10 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
 
     function settingControl(id: string, setting: Setting, changed: () => void) {
         const name = id + "/" + setting.key, {type,title,choices = [],saved} = setting, original = type === "secret" ? "" : setting.value;
-        const value = drafts.known(name)?.value ?? original ?? "";
-        let isBad = () => false;
+        const draft = drafts.known(name), value = draft?.value ?? original ?? "";
+        let isBad = () => false, clearError: () => void = () => undefined;
         const keep = (next: string | boolean) => {
+            clearError();
             if (!isBad() && next === (type === "boolean" ? !!original : String(original ?? ""))) drafts.forget(name);
             else drafts.set(name,{value:next,meant:meanings(list!).get(name)!});
             changed();
@@ -170,7 +172,10 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             if (type === "number") control.step = "any";
             if (type === "secret") control.autocomplete = "new-password";
         }
-        return {...field(title,control,{hint:setting.description}),bad:isBad};
+        const shown = field(title,control,{hint:setting.description});
+        if (draft?.error) shown.error(draft.error);
+        clearError = () => shown.error();
+        return {...shown,bad:isBad};
     }
     function settings(id: string, items: Setting[]) {
         const name = (s: Setting) => id + "/" + s.key;
@@ -186,17 +191,20 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             const values: Record<string,unknown> = {}, secrets: Record<string,string> = {}, sent = new Map<string,string | boolean>();
             let wrong = false;
             for (const {setting,part} of controls) {
-                const draft = drafts.known(name(setting))?.value;
+                const key = name(setting), entry = drafts.known(key), draft = entry?.value;
                 part.error();
+                if (entry?.error) drafts.set(key,{value:entry.value,meant:entry.meant});
                 if (draft === undefined) continue;
-                sent.set(name(setting),draft);
+                sent.set(key,draft);
                 if (setting.type === "secret") secrets[setting.key] = draft as string;
                 else if (setting.type !== "number") values[setting.key] = draft;
                 else {
                     const text = String(draft).trim(), parsed = text ? Number(text) : NaN;
                     if (!part.bad() && Number.isFinite(parsed)) values[setting.key] = parsed;
                     else {
-                        part.error(text || part.bad() ? "입력할 수 있는 숫자를 입력하세요." : "숫자를 입력하세요.");
+                        const msg = text || part.bad() ? "입력할 수 있는 숫자를 입력하세요." : "숫자를 입력하세요.";
+                        part.error(msg);
+                        if (entry) drafts.set(key,{...entry,error:msg});
                         wrong = true;
                     }
                 }

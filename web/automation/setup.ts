@@ -21,16 +21,16 @@ export interface SetupPorts {
     /** Leads to the other automations. The agent goes on. */
     back(): void;
     /** Makes a first version without an agent. */
-    alone(text: string): void;
+    alone(text: string, project?: string): void;
     /** Draws for a late answer once the user presses nothing. */
     calm(draw: () => void): void;
 }
 /** An agent sets up what the user asked for in one sentence. It works in an ordinary session, so leaving this view ends nothing. */
 export function setupView({text,project,likely,runtime}: Asked, {app,starting,projects,made,again,back,alone,calm}: SetupPorts) {
     const title = h("h2"), body = h("div",{attrs:{role:"status"}});
-    let session: string | undefined, gone = false, reading = false, stale = false, startingNow = false, shown = "";
+    let session: string | undefined, picked: string | undefined, gone = false, reading = false, stale = false, startingNow = false, shown = "";
     const seeSession = () => session !== undefined && button("세션 보기",() => app.select({project,session}));
-    const offers = () => h("div",{class:"auto-actions"},button("문장 고치기",() => again(text)),button("AI 없이 만들기",() => alone(text),{kind:"quiet"}),seeSession());
+    const offers = () => h("div",{class:"auto-actions"},button("문장 고치기",() => again(text)),button("AI 없이 만들기",() => alone(text,picked),{kind:"quiet"}),seeSession());
     function put(name: string, ...content: Child[]) {
         const back = keepPlace(body,() => title);
         title.textContent = name;
@@ -41,7 +41,7 @@ export function setupView({text,project,likely,runtime}: Asked, {app,starting,pr
     /** Only the user knows it, and one answer is enough. */
     function ask() {
         const chosen = select(projects.map(p => ({value:p.id,label:p.name})),{label:"프로젝트",...(likely ? {value:likely} : {})});
-        put("새 자동화",h("p",{},"어느 프로젝트의 일인가요?"),h("div",{class:"auto-actions"},chosen,button("계속",() => { project = chosen.value; return start(); },{kind:"main"}),
+        put("새 자동화",h("p",{},"어느 프로젝트의 일인가요?"),h("div",{class:"auto-actions"},chosen,button("계속",() => { project = picked = chosen.value; return start(); },{kind:"main"}),
             button("문장 고치기",() => again(text),{kind:"quiet"})));
     }
     function draw(s: State) {

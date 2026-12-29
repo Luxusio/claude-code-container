@@ -62,7 +62,7 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
         try {
             const name = chosen.doc.title ?? chosen.id;
             if (!await app.confirm({title:"홈을 삭제할까요?",text:"‘" + name + "’의 배치와 위젯 설정을 삭제합니다. 프로젝트, 세션, 작업, 자동화는 그대로 있습니다. 되돌릴 수 없습니다.",action:"삭제",danger:true,signal:outer}) || closed) return;
-            await app.change({about:"홈 ‘" + name + "’",done:() => "삭제했습니다.",run:send => homes.remove(send,chosen)});
+            await app.change({about:"홈 ‘" + name + "’",done:() => "삭제했습니다.",run:send => homes.remove(send,{id:chosen.id,revision:savedBase})});
             teardown();
         } catch (error) { if (!closed) app.failed(error); }
         finally { if (!closed) setBusy(false); }

@@ -27,7 +27,7 @@ export function createProfileCatalog(ports: ProfileCatalogPorts, defaultProfileN
 
     function create(name: string, settings?: ProfileSettings): void {
         if (!validateProfileName(name)) throw new Error(`Invalid profile name "${name}".`);
-        if (name === defaultProfileName) throw new Error(`Profile "${defaultProfileName}" is reserved.`);
+        if (name === defaultProfileName || name === "mac") throw new Error(`Profile "${name}" is reserved.`);
         ports.writeProfile(name, settings);
     }
 

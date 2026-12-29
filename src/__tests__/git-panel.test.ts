@@ -1293,3 +1293,64 @@ it("covers Batch 7 git UI fixes: plain facts, partial stage protection, IME 229,
         expect(git.ask).toHaveBeenCalledWith(expect.objectContaining({title:"되돌린 변경 다시 가져오기",plain:true}));
     }
 });
+
+it("Branches cancels narrow-mode delayed jump on filter focus/input, and stageAll pages past behind submodules (Step 4 P2C-11 & P2C-12)", async () => {
+    // P2C-11: filter focus and input cancel the 250ms narrow-mode history.locate timer.
+    vi.useFakeTimers();
+    vi.stubGlobal("ResizeObserver",class { observe() {} disconnect() {} });
+    vi.stubGlobal("requestAnimationFrame",(cb: () => void) => { cb(); return 1; });
+    vi.stubGlobal("cancelAnimationFrame",vi.fn());
+    try {
+        const locate = vi.fn();
+        const refs = {branches:[{name:"feat",ref:"refs/heads/feat",sha:"abc",at:1,subject:"s",current:false}],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:[]};
+        const git = {
+            narrow:true,
+            folder:{visible:true,status:state("1"),refs},
+            main:{dataset:{tab:"refs"}},
+            choices:{now:() => () => true},
+            history:{locate},
+            drag:{join:vi.fn()},
+            menu:vi.fn(),
+        };
+        const {Branches} = await import("../../web/git/branches.js");
+        const branches = new Branches(git as unknown as Git);
+        const origBody = inPage(branches.body);
+        Object.assign(branches.body,{clientHeight:300,scrollTop:0});
+        branches.draw();
+        const rowBtn = origBody.all.find(e => e.className.includes("git-row"))!;
+        expect(rowBtn).toBeDefined();
+        rowBtn.dispatchEvent(new Event("click"));
+        const filterEl = inPage(branches.root).all.find(e => e.tag === "input")!;
+        filterEl.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(locate).not.toHaveBeenCalled();
+
+        // Also cancels on oninput:
+        rowBtn.dispatchEvent(new Event("click"));
+        (filterEl as unknown as {value: string; oninput?: (ev: Event) => void}).value = "fe";
+        (filterEl as unknown as {oninput?: (ev: Event) => void}).oninput?.({target:filterEl} as unknown as Event);
+        await vi.advanceTimersByTimeAsync(300);
+        expect(locate).not.toHaveBeenCalled();
+        branches.dispose();
+    } finally { vi.useRealTimers(); }
+
+    // P2C-12: stageAll continues to next batch when 1 behind submodule + 999 unstaged rows fill rowLimit (1000).
+    const behindSub = {id:"u-sub",path:"sub",layer:"unstaged",code:"M",seen:"ss",behind:true} as Row;
+    const batch1 = [behindSub,...Array.from({length:999},(_,i) => ({id:"u" + i,path:"f" + i,layer:"unstaged",code:"M",seen:"s" + i}) as Row)];
+    const batch2 = [behindSub,...Array.from({length:50},(_,i) => ({id:"u2-" + i,path:"g" + i,layer:"unstaged",code:"M",seen:"s2-" + i}) as Row)];
+    const status1 = state("1",{changes:batch1}), status2 = state("2",{changes:batch2});
+    const stagedCounts: number[] = [];
+    const folder = {
+        status:status1,visible:false,isShown:() => true,isAt:() => true,locked:() => false,
+        target:() => ({project:"p",checkout:"c"}),now:async () => status2,
+    };
+    const git2 = {
+        full:true,folder,choices:{now:() => () => true,change:() => undefined},
+        runAll:async (steps: {request: {files?: string[]}}[]) => { stagedCounts.push(steps[0].request.files?.length ?? 0); return true; },
+        failed:vi.fn(),compare:{openRow:vi.fn()},stashes:{takeBack:vi.fn()},
+    };
+    const changes = new Changes(git2 as unknown as Git);
+    await (changes as unknown as {stageAll(w: (r: Row) => boolean): Promise<void>}).stageAll(r => r.layer !== "staged" && !r.behind);
+    expect(stagedCounts).toEqual([999,50]);
+    changes.dispose();
+});

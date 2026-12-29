@@ -42,8 +42,9 @@ export interface RealAccount {
 export function createAccounts(ports: AccountPorts) {
     const {connections,bindings,conversations,profiles,logins,usage,refuse} = ports;
 
+    const profileNames = () => profiles.list().filter(name => name !== "mac");
     function known(profile: string) {
-        if (!profiles.valid(profile) || !profiles.list().includes(profile)) throw refuse("unknown-profile","Select an existing profile.");
+        if (!profiles.valid(profile) || !profileNames().includes(profile)) throw refuse("unknown-profile","Select an existing profile.");
     }
     /** Whose Claude login this is. The others tell nobody, so there is nothing to compare. */
     function claudeAccount(runtime: Runtime, profile?: string): string | undefined {
@@ -52,7 +53,7 @@ export function createAccounts(ports: AccountPorts) {
     }
     const oneEach = (state: Connections) => oneLoginEach(state,(runtime,profile) => runtime === "claude" ? claudeAccount(runtime,profile) : logins.placeOf(runtime,profile));
     /** Removed profiles count no more, whoever removed them. */
-    const connected = () => existing(oneEach(connections.read()),profiles.list());
+    const connected = () => existing(oneEach(connections.read()),profileNames());
     /** A login that was used up stays so until its reset. */
     function limitOf(measured: Usage): Blocked | undefined {
         const used = exhausted(measured.windows,ports.now(),measured.checkedAt);
@@ -75,7 +76,7 @@ export function createAccounts(ports: AccountPorts) {
 
     /** Every login on this computer. */
     function places() {
-        const all = ["mac",...profiles.list().filter(name => name !== "mac")];
+        const all = ["mac",...profileNames()];
         return runtimes.flatMap(runtime => all.flatMap(source => {
             const login = logins.find(runtime,source === "mac" ? undefined : source);
             return login ? [{runtime,source,login}] : [];
@@ -83,25 +84,31 @@ export function createAccounts(ports: AccountPorts) {
     }
     function list() {
         const state = connected();
+        const usageFor = (runtime: Runtime, identity: string, blocked?: Blocked) => {
+            const measured = usage.known(runtime,identity);
+            return blocked?.reason === "login" || blocked?.reason === "changed" ? {...measured,state:"login" as const} : measured;
+        };
+        const blockedBy = new Map<string,Blocked | undefined>();
         const accounts = state.accounts.map(account => {
             const blocked = blockedAnywhere(state,account);
-            return {id:account.id,runtime:account.runtime,alias:account.alias,places:placesOf(state,account),...(blocked ? {blocked} : {}),usage:usage.known(account.runtime,account.identity)};
+            blockedBy.set(account.id,blocked);
+            return {id:account.id,runtime:account.runtime,alias:account.alias,places:placesOf(state,account),...(blocked ? {blocked} : {}),usage:usageFor(account.runtime,account.identity,blocked)};
         });
         const real = new Map<string,RealAccount>();
         const nameOf = (runtime: Runtime, identity: string) => runtime + ":" + identity;
         for (const {id,runtime,identity} of state.accounts) real.set(nameOf(runtime,identity),
-            {key:id,runtime,account:id,places:[],identified:true,usage:usage.known(runtime,identity)});
+            {key:id,runtime,account:id,places:[],identified:true,usage:usageFor(runtime,identity,blockedBy.get(id))});
         const found = places().map(({runtime,source,login}: {runtime: Runtime; source: string; login: FoundLogin}) => {
             const name = nameOf(runtime,login.identity), measured = usage.known(runtime,login.identity);
             if (!real.has(name)) real.set(name,{key:runtime + ":" + source,runtime,places:[],identified:login.stable,usage:measured});
             const of = real.get(name)!, account = state.accounts.find(a => a.runtime === runtime && a.identity === login.identity);
             of.places.push(source);
             of.email ??= login.email;
-            return {runtime,source,stable:login.stable,account:account?.id,connected:account !== undefined && profileOf(state,source).accounts.includes(account.id),
+            return {runtime,source,stable:login.stable,account:account?.id,connected:source !== "mac" && account !== undefined && profileOf(state,source).accounts.includes(account.id),
                 ...(login.email === undefined ? {} : {email:login.email}),usage:measured};
         });
         return {accounts,logins:found,real:[...real.values()],
-            profiles:profiles.list().map(name => {
+            profiles:profileNames().map(name => {
                 const connected = runtimes.filter(r => accountOf(state,name,r));
                 // An account that another profile can use may still be refused in this one.
                 const blocked = connected.flatMap(r => { const why = blockedAt(r,name,accountOf(state,name,r)); return why ? [[r,why] as const] : []; });
@@ -172,7 +179,7 @@ export function createAccounts(ports: AccountPorts) {
             }
         }
         connections.update(saved => {
-            if (change.kind !== "create" && JSON.stringify(existing(oneEach(saved),profiles.list())) !== before) throw stale();
+            if (change.kind !== "create" && JSON.stringify(existing(oneEach(saved),profileNames())) !== before) throw stale();
             if (change.kind === "separate" && change.separate) profiles.dropHomeServers(change.profile);
             // A profile without a folder keeps its connections here. The folder can be on a disk that is not connected, and only
             // removing the profile says that it is gone.
@@ -280,6 +287,6 @@ export function createAccounts(ports: AccountPorts) {
         const blocked = blockedAt(runtime,profile,accountOf(connected(),profile,runtime));
         return blocked ? {available:false,...blocked} : {available:true};
     }
-    return {profiles:profiles.list,list,usageRows,usageById,preview,apply,assign,checkComputer,binding,conversation,conversationsOf,reported,usageAt,capacity,returnEarlier:logins.returnEarlier};
+    return {profiles:profileNames,list,usageRows,usageById,preview,apply,assign,checkComputer,binding,conversation,conversationsOf,reported,usageAt,capacity,returnEarlier:logins.returnEarlier};
 }
 export type Accounts = ReturnType<typeof createAccounts>;

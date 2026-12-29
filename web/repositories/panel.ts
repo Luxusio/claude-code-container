@@ -366,13 +366,17 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         },{repeat:typed ? {form:addForm,asks} : true,at:() => typed && asks() ? url.field : undefined});
     }
     let pendingProviders: Provider[] | undefined;
-    search.addEventListener("focusout",() => setTimeout(() => {
+    const flushProviders = () => {
         const at = document.activeElement;
-        if (disposed || !pendingProviders || service.getAttribute("aria-expanded") === "true" || at && search.contains(at)) return;
+        if (disposed || !pendingProviders || service.getAttribute("aria-expanded") === "true" || !pendingProviders.length && at && search.contains(at)) return;
         const next = pendingProviders;
         pendingProviders = undefined;
         offerProviders(next);
-    }));
+    };
+    search.addEventListener("focusout",() => setTimeout(flushProviders));
+    service.popoverTargetElement?.addEventListener("toggle",event => {
+        if ((event as ToggleEvent).newState === "closed") setTimeout(flushProviders);
+    });
     function offerProviders(providers: Provider[]) {
         const at = document.activeElement;
         if (service.getAttribute("aria-expanded") === "true" || !providers.length && at && search.contains(at)) {

@@ -498,3 +498,34 @@ it("rejects Windows reserved and trailing-dot profile names with Korean guidance
     expect(readFileSync(claudeJson,"utf8")).toBe('{"winner":true}');
     expect(await profileOf("race-prof")).toMatchObject({separate:true});
 });
+
+it("excludes legacy mac profile from account lists/connections while preserving name-taken on create, and marks login/changed usage as login (Step 4 P2C-7 & P2C-8)", async () => {
+    // P2C-7: pre-existing legacy ~/.ccc/profiles/mac must not collide with host "mac" logins.
+    const {mkdirSync} = await import("node:fs");
+    mkdirSync(join(home,".ccc/profiles/mac/codex"),{recursive:true});
+    mkdirSync(join(home,".codex"),{recursive:true});
+    writeFileSync(join(home,".ccc/profiles/mac/codex/auth.json"),JSON.stringify({auth_mode:"chatgpt",tokens:{account_id:"legacy-mac-id",id_token:"tok"}}));
+    writeFileSync(join(home,".codex/auth.json"),JSON.stringify({auth_mode:"chatgpt",tokens:{account_id:"host-id",id_token:"tok"}}));
+    const listed = (await request("accountList")).body as {profiles: {name: string}[]; logins: {source: string; connected: boolean}[]};
+    expect(listed.profiles.map(p => p.name)).not.toContain("mac");
+    expect(listed.logins.find(l => l.source === "mac")).toMatchObject({source:"mac",connected:false});
+    expect(await request("accountPreview",{change:{kind:"connect",profile:"mac",runtime:"codex",alias:"x"}}))
+        .toMatchObject({status:409,body:{code:"unknown-profile"}});
+    expect(await request("accountPreview",{change:{kind:"create",profile:"mac"}}))
+        .toMatchObject({status:400,body:{code:"name-taken"}});
+
+    // P2C-8: logged-out accounts report usage.state === "login" in both accounts & real (rate-limited meter retention is covered in accounts.mjs).
+    mkdirSync(join(home,".ccc/profiles/default/codex"),{recursive:true});
+    const authFile = join(home,".ccc/profiles/default/codex/auth.json");
+    writeFileSync(authFile,JSON.stringify({auth_mode:"chatgpt",tokens:{account_id:"u1",id_token:"tok"}}));
+    const connect = {kind:"connect" as const,profile:"default",runtime:"codex" as const,alias:"업무"};
+    const {stamp} = (await request("accountPreview",{change:connect})).body;
+    await request("accountApply",{change:connect,stamp,requestId:randomUUID()});
+    // Now remove auth.json -> account becomes blocked {reason:"login"} -> usage.state must be "login" in both accounts & real!
+    rmSync(authFile);
+    const afterLogout = (await request("accountList")).body as {accounts: {alias: string; blocked?: {reason: string}; usage: {state: string}}[]; real: {account?: string; usage: {state: string}}[]};
+    const acc = afterLogout.accounts.find(a => a.alias === "업무")!;
+    expect(acc.blocked).toMatchObject({reason:"login"});
+    expect(acc.usage.state).toBe("login");
+    expect(afterLogout.real.find(r => r.account)?.usage.state).toBe("login");
+});

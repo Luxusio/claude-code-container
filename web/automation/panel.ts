@@ -61,8 +61,9 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     const origin = h("div",{class:"auto-origin"}), main = h("div",{class:"auto-main"},head.root,origin,body);
     for (const type of ["pointerdown","keydown","input"]) main.addEventListener(type,() => { used++; },true);
     /** Where there is no room for both, only one of the list and the opened thing is shown. */
+    const unreadHost = h("div",{class:"auto-unread"});
     const split = h("div",{class:"auto-split",data:{show:"list"}},side,main);
-    root.replaceChildren(h("div",{class:"auto"},split));
+    root.replaceChildren(h("div",{class:"auto"},unreadHost,split));
     /** Drawings for an answer that came while the user presses something or holds a menu open. What is drawn anew under a press never gets the click. */
     const waits: (() => void)[] = [];
     const openMenu = () => !!split.querySelector(".ui-menu:popover-open");
@@ -176,13 +177,11 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         // The first time everything else must be there too: with no rules the start takes the place of the list.
         if (catalog) calm(() => { if (!disposed) drawList(); });
     }
-    /** Why the last reading failed, above what was known. It goes with the next one that works. */
-    let unread: HTMLElement | undefined;
     function drawList() {
         head.drawTrouble();
         editor?.follow?.();
         const back = keepPlace(side);
-        side.replaceChildren(...(unread ? [unread] : []),...ruleList({rules,listed,projects,opened:work ? {rule:work.rule?.id} : importing ? {} : undefined},{
+        side.replaceChildren(...ruleList({rules,listed,projects,opened:work ? {rule:work.rule?.id} : importing ? {} : undefined},{
             create,
             importing:() => leave(openImport),
             everyRun:() => leave(() => { close(); show("main"); void draw(); }),
@@ -220,7 +219,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const wish = readWish(text,projects,zone), {mentions} = wish, isOpen = mentions !== undefined && mentions !== project;
         // A name that may be an ordinary word starts nothing in another project without a question.
         alone(setupView({text,...(isOpen ? {likely:project ?? mentions} : {}),project:wish.project ?? (isOpen ? undefined : project) ?? only(),runtime:wish.tool ?? (ground.tool === "codex" ? "codex" : "claude")},
-            {app,calm,starting:settingUp,projects,made(rule) { wished = ""; close(); void open(rule); },again:openStart,back:toList,alone:text => { wished = ""; void make(wish,text); }}));
+            {app,calm,starting:settingUp,projects,made(rule) { wished = ""; close(); void open(rule); },again:openStart,back:toList,alone:(text,chosen) => { wished = ""; void make(chosen ? {...wish,project:chosen} : wish,text); }}));
     }
     /** Keeps the current history entry in sync with the open rule or run without pushing new entries. */
     function syncPlace() {
@@ -486,6 +485,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     function refresh() { return reading = read(); }
     async function read() {
         stale = false;
+        const keepUnread = () => keepPlace(unreadHost,() => asking ? body.querySelector("h2") ?? body : head.root.checkVisibility() ? head.root : side);
         void loadAccounts();
         void loadGround();
         try {
@@ -500,10 +500,12 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             await loadChoices();
             await released();
             if (disposed) return;
+            const backUnread = keepUnread();
+            unreadHost.replaceChildren();
+            backUnread();
             const back = keepPlace(main,() => head.root);
             drawOrigin();
             back();
-            unread = undefined;
             drawList();
             void reread();
             // Never replace a form that somebody is typing in. Only one that waited for its contents is drawn.
@@ -517,12 +519,12 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             const shown = !disposed && explain(error);
             if (!shown) return;
             const told = notice(shown,{again:refresh,check:refresh});
-            if (listed) {
-                unread = told;
-                return drawList();
+            if (listed || asking) {
+                const backUnread = keepUnread();
+                unreadHost.replaceChildren(told);
+                backUnread();
+                return;
             }
-            // Where a question stands alone, the list is away and what is written there stays.
-            if (asking) return origin.replaceChildren(told);
             side.replaceChildren(told);
             body.replaceChildren();
         }

@@ -230,5 +230,15 @@ export const parts = {
         await t.on("environmentState",{answer:{container:{state:"stopped",id:"c".repeat(64),socket:true},sessions:[],mise:null,newSocket:true,socketAlways:false,folders:[],operation:{...op1,message:"바뀐 메시지"}}});
         await t.tell("environment.changed",{project:"p"});
         await t.page.getByText(/바뀐 메시지/).waitFor();
+
+        // P2C-13: keep ("세션이 끝나도 계속 실행") is hidden while running container holds disallowed Docker socket, and appears when newSocket becomes true.
+        const keepBtn = t.page.locator('[data-key="keep"]');
+        await t.on("environmentState",{answer:{container:{state:"running",id:"c".repeat(64),kept:false,socket:true},sessions:[],mise:null,newSocket:false,socketAlways:false,folders:[],operation:null}});
+        await t.tell("environment.changed",{project:"p"});
+        await t.settle();
+        assert.equal(await keepBtn.isVisible(),false,"keep button must be hidden when container holds disallowed Docker socket");
+        await t.on("environmentState",{answer:{container:{state:"running",id:"c".repeat(64),kept:false,socket:true},sessions:[],mise:null,newSocket:true,socketAlways:false,folders:[],operation:null}});
+        await t.tell("environment.changed",{project:"p"});
+        await keepBtn.waitFor({state:"visible"});
     },
 };

@@ -34,11 +34,13 @@ export class Branches {
     /** On the way to the history. */
     private leaving = 0;
     private readonly closed = new Set(["remote","tag"]);
-    private readonly filter = input({type:"search",label:"브랜치 찾기",placeholder:"브랜치 찾기",oninput:() => this.draw()});
+    private readonly filter = input({type:"search",label:"브랜치 찾기",placeholder:"브랜치 찾기",oninput:() => { this.leave(); this.draw(); }});
     readonly body = h("div",{tabIndex:0,attrs:{role:"listbox","aria-label":"브랜치와 작업 사본"},onkeydown:event => this.key(event)});
     private readonly list = new VirtualList(this.body,28,i => this.drawItem(i));
     readonly root = h("section",{class:"git-refs",ariaLabel:"브랜치"},h("div",{class:"git-head git-line"},this.filter),this.body);
-    constructor(private readonly git: Git) {}
+    constructor(private readonly git: Git) {
+        this.filter.addEventListener("focus",() => this.leave());
+    }
     focus() { this.filter.focus(); }
     /** The one that a label in the graph stands for. */
     find(kind: GraphRow["refs"][number]["kind"], name: string): Reference | undefined {
@@ -140,7 +142,7 @@ export class Branches {
     private key(event: KeyboardEvent) {
         if (event.target !== this.body) return;
         const next = this.list.target(event.key), at = this.list.current ?? -1, item: Item | undefined = this.items[at], line = this.list.row(at);
-        if (next !== undefined) this.list.go(next);
+        if (next !== undefined) { this.leave(); this.list.go(next); }
         else if (item && "group" in item && event.key === "Enter") this.toggle(item.key);
         else if (item && line && !("group" in item) && (event.key === "Enter" || wantsMenu(event))) this.menu(item,line);
         else return;

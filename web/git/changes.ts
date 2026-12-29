@@ -240,7 +240,8 @@ export class Changes {
             prev = now;
             if (!rows.length || !await this.stage(rows,target,now,here)) return;
             for (const {id} of rows) done.add(id);
-            more = (["staged","unstaged","untracked"] as const).some(layer => rows.filter(r => r.layer === layer).length >= rowLimit);
+            const layers = new Set(rows.map(r => r.layer));
+            more = [...layers].some(layer => now!.changes.filter(r => r.layer === layer).length >= rowLimit);
         }
     }
     /** Whether it was done. */

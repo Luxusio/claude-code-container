@@ -13,6 +13,7 @@ import { job, titleOf, type Catalog, type Choices, type Definition, type JsonObj
 import { placeName, placeOptions } from "./places";
 import { whenText } from "./simple";
 import { askSkill, skillName, type ChosenSkill, type Skill } from "./skills";
+import { offered } from "./values";
 import { edited, type Work } from "./work";
 
 export interface FlowPorts {
@@ -316,6 +317,13 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
                 if (next !== old) blocks.followStart(d(),old,next,blocks.crew(d()) ?? ports.crew());
                 old = next;
                 root.querySelector('[data-block="when"] .auto-face')?.replaceChildren(...shown(ports.lacks() ?? ""));
+                const crewFace = root.querySelector<HTMLElement>('[data-block="crew"] .auto-face');
+                if (crewFace) {
+                    const {said,lack} = crewSummary();
+                    crewFace.setAttribute("aria-label","맡길 AI와 프로젝트: " + said);
+                    crewFace.replaceChildren(h("span",{class:lack ? "auto-lack" : "ui-quiet"},said));
+                }
+                actions();
             }});
             return [host,only && h("p",{class:"ui-quiet"},"이 조건에 맞을 때만 시작합니다: " + only),h("div",{class:"ui-actions"},button(only ? "조건 고치기" : "조건 추가",async () => {
                 // Another start may have been chosen since this was drawn, and it brings other values.
@@ -325,11 +333,15 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
             },{kind:"quiet",icon:only ? "edit" : "plus"}),only && button("조건 없애기",() => { delete d().when; kept(); before = now(); draw(); },{kind:"quiet"}))];
         }),room(p => !p.step && p.text !== noSteps));
     }
+    function crewSummary() {
+        const using = blocks.crew(d()), place = w.project && placeName(ports.projects,w.project), lack = missingPlace();
+        const said = [using && (runtimes[using.runtime] ?? using.runtime),place ?? (lack ? "프로젝트를 고르세요" : "모든 프로젝트"),using && placeText(using.environment),d().notify && "끝나면 알림"].filter(Boolean).join(" · ");
+        return {using,said,lack};
+    }
     /** Who does it and where. One answer for the whole automation. */
     function crew() {
-        const using = blocks.crew(d()), place = w.project && placeName(ports.projects,w.project);
-        const said = [using && (runtimes[using.runtime] ?? using.runtime),place ?? (missingPlace() ? "프로젝트를 고르세요" : "모든 프로젝트"),using && placeText(using.environment),d().notify && "끝나면 알림"].filter(Boolean).join(" · ");
-        const made = card("crew",[h("span",{class:missingPlace() ? "auto-lack" : "ui-quiet"},said)],() => {
+        const {using,said,lack} = crewSummary();
+        const made = card("crew",[h("span",{class:lack ? "auto-lack" : "ui-quiet"},said)],() => {
             const tool = using && choice("맡길 AI",["claude","codex",...(["claude","codex"].includes(using.runtime) ? [] : [using.runtime])].map(id => ({value:id,label:runtimes[id] ?? id,logo:id})),{name:newId(),value:using.runtime});
             tool?.root.addEventListener("change",() => blocks.setCrew(d(),{runtime:tool.value}));
             const {profiles} = ports.choices();
@@ -337,7 +349,8 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
                 field("프로젝트",select(placeOptions(ports.projects,w.project),{value:w.project ?? "",onchange(v) { w.project = v || undefined; ports.moved(w); }})).root,
                 using && field("실행할 곳",select([{value:"local",label:"이 컴퓨터"},{value:"docker",label:"Docker 컨테이너"}],{value:using.environment,onchange(v) { blocks.setCrew(d(),{environment:v}); if (v !== "docker") delete d().profile; draw(); }}),
                     {hint:using.environment === "docker" ? undefined : "내 권한 전체로 실행합니다."}).root,
-                using?.environment === "docker" && profiles.length > 1 && field("계정(프로필)",select([{value:"",label:"기본값"},...profiles.map(p => ({value:p.id,label:p.label}))],{value:d().profile ?? "",
+                using?.environment === "docker" && (profiles.length > 1 || !!d().profile && !profiles.some(p => p.id === d().profile))
+                    && field("계정(프로필)",select(offered([{value:"",label:"기본값"},...profiles.map(p => ({value:p.id,label:p.label}))],d().profile ?? ""),{value:d().profile ?? "",
                     onchange(v) { if (v) d().profile = v; else delete d().profile; }})).root),
                 toggle("끝나면 알리기",{checked:!!d().notify,onchange(on) { if (on) d().notify = true; else delete d().notify; }}),h("p",{class:"ui-quiet"},"실패와 질문은 항상 알립니다.")];
         },[],"맡길 AI와 프로젝트: " + said);

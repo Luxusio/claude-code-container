@@ -5,9 +5,9 @@ const doc = (id,more = {}) => ({schemaVersion:1,id,title:"홈 " + id,columns:12,
 const home = (id,more = {}) => ({id,revision:1,builtin:false,doc:doc(id),...more});
 const rule = {id:"r",name:"아침 정리",enabled:true,trigger:"schedule",active:1,changed:false,open:0,failed:0};
 const catalog = projects => ({widgets:[],automations:[],projects});
-async function begin(t,{homes = [home("one")],applets = [applet],widgets = [],held = false} = {}) {
+async function begin(t,{homes = [home("one")],applets = [applet],widgets = [],held = false,answers:extra = {}} = {}) {
     const answers = {dashboardList:{items:homes,selected:homes[0]?.id ?? ""},appletList:{applets},dashboardCatalog:{...catalog([]),widgets},assistantRead:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[],more:false,work:{},rules:{}},
-        projectList:{projects:[]},inboxList:{notices:[]},dashboardQuery:{rows:[]},automationRuns:{runs:[]},taskList:{tasks:[]},automationList:{rules:[rule]},boardReviews:{services:[]}};
+        projectList:{projects:[]},inboxList:{notices:[]},dashboardQuery:{rows:[]},automationRuns:{runs:[]},taskList:{tasks:[]},automationList:{rules:[rule]},boardReviews:{services:[]},...extra};
     for (const [action,answer] of Object.entries(answers)) await t.on(action,{answer});
     if (held) await t.on("dashboardCatalog",{held});
     // It is ready only when it has read everything.
@@ -1011,5 +1011,57 @@ export const parts = {
         await t.page.waitForFunction(() => document.querySelector(".assistant .talk-send")?.getAttribute("aria-disabled") === null);
         await field.press("Enter");
         await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "assistantSay"));
+    },
+    async "home edit delete uses savedBase after in-edit save and small usage tile highlights blocked accounts (Step 4 P2C-9 & P2C-10)"(t) {
+        // P2C-10: small ccc.usage tile shows blocked count & warning caption instead of stale quota ring.
+        const usageDoc = doc("one",{widgets:[{id:"w-use",type:"ccc.usage",rect:[0,0,3,2],settings:{}}],home:{order:[],hidden:[],sizes:{"widget:w-use":"small"}}});
+        await begin(t,{
+            homes:[home("one",{revision:1,doc:usageDoc})],
+            applets:[],
+            widgets:[{id:"ccc.usage",title:"사용량",minimum:[3,2],settings:[],source:{query:"usage"},available:true}],
+            answers:{dashboardQuery:{rows:[{provider:"claude",profile:"업무",state:"login",blocked:{reason:"login"},windows:[{label:"5시간",remaining:80}]}]}},
+        });
+        const figure = t.page.locator('[data-part="widget:w-use"] .tile-figure');
+        await figure.waitFor();
+        const figText = await figure.innerText();
+        assert.match(figText,/1/);
+        assert.match(figText,/Claude · 로그인 필요/);
+        assert.doesNotMatch(figText,/80%/,"blocked account must not show stale 80% ring in small tile");
+
+        // P2C-9 (tiles edit / arrange.ts): save advances savedBase 1 -> 2 while concurrent edit keeps editor open; clicking 삭제 sends base: 2!
+        await t.agrees(true);
+        await t.on("dashboardSave",{held:true});
+        await t.on("dashboardRemove",{answer:{}});
+        await t.edit();
+        await t.page.locator(".tiles-editing").waitFor();
+        await t.page.locator('[data-hide="notices"]').click();
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        const save1 = await t.open("dashboardSave");
+        // Make another edit while save1 is in flight so editor stays open with savedBase = 2!
+        await t.page.locator('[data-hide="todo"]').click();
+        await t.answer(save1.number,{revision:2});
+        await t.settle();
+        await t.page.getByRole("button",{name:"삭제",exact:true}).click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "dashboardRemove"));
+        assert.equal((await t.calls("dashboardRemove")).at(-1).params.base,2,"arrange.ts delete must send updated savedBase revision");
+
+        // P2C-9 (automation="off" / edit.ts): same in-edit save -> delete sends base: 2!
+        await t.close();
+        await t.page.evaluate(() => { document.documentElement.dataset.automation = "off"; });
+        await begin(t,{homes:[home("two",{revision:1,doc:doc("two",{widgets:[]})})],applets:[]});
+        await t.on("dashboardSave",{held:true});
+        await t.on("dashboardRemove",{answer:{}});
+        await t.edit();
+        await t.page.locator(".home-editing").waitFor();
+        await t.page.locator('.home-editing .home-tools button[data-hide]:not([aria-disabled="true"])').first().click();
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        const save2 = await t.open("dashboardSave");
+        await t.page.locator('.home-editing .home-tools button[data-hide="todo"]').click();
+        await t.answer(save2.number,{revision:2});
+        await t.settle();
+        const remBefore = (await t.calls("dashboardRemove")).length;
+        await t.page.getByRole("button",{name:"삭제",exact:true}).click();
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "dashboardRemove").length > n,remBefore);
+        assert.equal((await t.calls("dashboardRemove")).at(-1).params.base,2,"edit.ts delete must send updated savedBase revision");
     },
 };

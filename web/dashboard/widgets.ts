@@ -38,8 +38,9 @@ const list = (rows: HTMLElement[], none: string) => rows.length ? rows : [empty(
 /** Leads out of the widget. It stays in view below long content, away from the border. */
 const further = (label: string, open: () => void) => h("div",{class:"dash-further"},button(label,open,{kind:"quiet",data:{key:"further"}}));
 
+const providerName = (provider: string) => provider === "agy" ? runtimes.antigravity : runtimes[provider] ?? "플러그인";
 function usageOf({provider,profile,state,blocked,windows}: Quota, warning: number) {
-    const name = provider === "agy" ? runtimes.antigravity : runtimes[provider] ?? "플러그인";
+    const name = providerName(provider);
     const meters = windows.map(w => h("div",{class:"dash-meter",tip:w.reset ? timeText(w.reset) + " 초기화" : ""},h("span",{class:"ui-clip"},w.label),
         meter(w.remaining,{low:w.remaining < warning,label:w.label + " 잔여량"}),h("span",{},w.remaining + "%")));
     // The numbers can be older than what is known about the login, so they never stand alone then.
@@ -102,8 +103,16 @@ const figures: Record<string,(answer: Answer) => {value: string; caption: string
     attention:({notices = []}) => ({value:String(notices.filter(n => n.attention).length),caption:"확인할 알림"}),
     changedRepositories:({rows = [],total = rows.length}) => ({value:String(total),caption:"변경이 있는 저장소"}),
     usage({rows = []}) {
-        const least = (rows as unknown as Quota[]).flatMap(r => r.windows.map(w => ({...w,provider:r.provider}))).sort((a,b) => a.remaining - b.remaining)[0];
-        return least && {value:least.remaining + "%",caption:joined(runtimes[least.provider === "agy" ? "antigravity" : least.provider] ?? "플러그인",least.label),part:least.remaining / 100};
+        const list = rows as unknown as Quota[], blocked = list.filter(r => r.blocked);
+        if (blocked.length) {
+            const badges = new Set(blocked.map(r => accountProblem(r.blocked!).badge));
+            const caption = blocked.length === 1
+                ? joined(providerName(blocked[0].provider),accountProblem(blocked[0].blocked!).badge)
+                : badges.size === 1 ? [...badges][0] : "확인할 계정";
+            return {value:String(blocked.length),caption};
+        }
+        const least = list.flatMap(r => r.windows.map(w => ({...w,provider:r.provider}))).sort((a,b) => a.remaining - b.remaining)[0];
+        return least && {value:least.remaining + "%",caption:joined(providerName(least.provider),least.label),part:least.remaining / 100};
     },
 };
 /** Shown while editing and in previews. No request is sent for them. */
