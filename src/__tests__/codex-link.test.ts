@@ -104,6 +104,26 @@ it("gives a message to the conversation that the user opened last in the termina
     expect(await arrivesIn([status("t","idle"),status("other","idle"),status("t","active"),status("t","idle")])).toMatchObject({turns:"t",told:["other","t"]});
 },90000);
 
+it("tells CCC of a first prompt that fails at once, before CCC follows that conversation", async () => {
+    const root = temporaryHome(), program = join(root,"codex.cjs"), told: unknown[] = [];
+    // The end of such a turn is only told to whoever has subscribed. The second one is told both ways.
+    const started = {method:"thread/started",params:{thread:{id:"new",status:{type:"idle"}}}}, ended = {method:"turn/completed",params:{threadId:"new",turn:{id:"x",status:"failed"}}};
+    writeFileSync(program,codex([],[started,status("new","active"),status("new","systemError"),ended,status("new","active"),status("new","systemError"),ended]));
+    const server = createServer((req,res) => {
+        let body = "";
+        req.on("data",(part: Buffer) => { body += part.toString(); }).on("end",() => {
+            if (req.url === "/activity") told.push(JSON.parse(body));
+            if (req.url !== "/link/next") res.end("{}");
+        });
+    }).listen(0,"127.0.0.1");
+    await once(server,"listening");
+    const child = spawn(process.execPath,[resolve("scripts/codex-link/run.mjs"),program],{cwd:root,stdio:"ignore",env:{...process.env,CCC_AGENT_URL:"http://127.0.0.1:" + (server.address() as AddressInfo).port,CCC_AGENT_KEY:"k"}});
+    try {
+        const failure = {event:"StopFailure",type:""};
+        await vi.waitFor(() => { expect(told).toEqual([failure,failure]); },{timeout:20000});
+    } finally { child.kill(); await once(child,"exit"); server.closeAllConnections(); server.close(); rmSync(root,{recursive:true,force:true}); }
+},30000);
+
 it("still counts as busy when the end of the turn before is told late", async () => {
     const root = temporaryHome(), program = join(root,"codex.cjs"), asked: boolean[] = []; let isGiven = false;
     // As Codex 0.180 does: "idle" first, and a moment later that the turn is completed.

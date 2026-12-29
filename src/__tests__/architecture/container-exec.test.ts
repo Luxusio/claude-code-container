@@ -1210,8 +1210,8 @@ describe("container exec semantic workflow", () => {
         vi.mocked(f.ports.launchCommand).mockResolvedValue(code);
         // The container stops with the session, so it is asked before.
         vi.mocked(f.ports.hasProgram).mockImplementation(() => { expect(f.events).not.toContain("cleanup"); return there; });
-        await expect(f.exec("/repo", ["stauts", "now"])).resolves.toBe(code);
-        const report = {kind: "program-missing", name: "stauts"};
+        await expect(f.exec("/repo", ["stauts", "now"], {shell: "ccc @a shell"})).resolves.toBe(code);
+        const report = {kind: "program-missing", name: "stauts", shell: "ccc @a shell"};
         if (told) expect(f.ports.report).toHaveBeenCalledWith(report); else expect(f.ports.report).not.toHaveBeenCalledWith(report);
         if (code === 127) expect(f.ports.hasProgram).toHaveBeenCalledExactlyOnceWith("final-id", "/project/repo-id", "stauts");
     });

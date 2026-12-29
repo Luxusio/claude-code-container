@@ -48,7 +48,6 @@ function logicalNativeCall(call: unknown[]): unknown[] {
     return [runtime, (argv as string[]).slice(prefix.length), logicalOptions];
 }
 
-import { apart } from "./helpers/native-runtime-fixture.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { SpawnSyncReturns } from "child_process";
 
@@ -593,7 +592,7 @@ describe("container-setup.ts module", () => {
             expect(spawnSyncMock).toHaveBeenLastCalledWith(
                 "docker",
                 ["exec", container, "test", "-x", "/home/ccc/.local/bin/codex"],
-                { ...apart, stdio: "ignore", timeout: CONTAINER_TOOL_PROBE_TIMEOUT_MS, windowsHide: true },
+                { stdio: "ignore", timeout: CONTAINER_TOOL_PROBE_TIMEOUT_MS, windowsHide: true },
             );
         });
     });

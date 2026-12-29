@@ -1,4 +1,3 @@
-import { apart } from "./helpers/native-runtime-fixture.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mkdtempSync } from "fs";
 import { tmpdir } from "os";
@@ -2094,7 +2093,7 @@ describe("session.ts", () => {
             expect(mockUnlinkSync).toHaveBeenCalledWith(join(fixtureLocks, current));
             expect(mockUnlinkSync).toHaveBeenCalledWith(expect.stringContaining(stale));
             expect(mockReadFileSync).toHaveBeenCalledWith(expect.stringContaining(stale), "utf-8");
-            expect(mockSpawnSync).toHaveBeenCalledWith(fixtureInvocation.executable, stopArgs(PINNED_ID), { ...apart, stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", windowsHide: true, shell: false, env: expect.any(Object) });
+            expect(mockSpawnSync).toHaveBeenCalledWith(fixtureInvocation.executable, stopArgs(PINNED_ID), { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", windowsHide: true, shell: false, env: expect.any(Object) });
             expect(mockCleanupOwnerDevices).toHaveBeenCalledTimes(1);
         });
 
@@ -2190,7 +2189,7 @@ describe("session.ts", () => {
 
             expect(order).toEqual(["critical-start", "session-check", "session-check", "stop", "unlink", "critical-end"]);
             expect(mockSpawnSync).toHaveBeenCalledWith(fixtureInvocation.executable, stopArgs(PINNED_ID),
-                { ...apart, stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", windowsHide: true, shell: false, env: expect.any(Object) });
+                { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", windowsHide: true, shell: false, env: expect.any(Object) });
             expect(mockUnlinkSync).toHaveBeenCalledWith(join(fixtureLocks, current));
         });
 

@@ -414,7 +414,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                     // Asked before the end of this session stops the container itself. One that is just ending is still listed as running.
                     lostContainer = resultStatus === KILLED && !ports.containerAnswers(containerName);
                     // 127 can also come from inside the command, as from a script that misses something.
-                    if (resultStatus === 127 && !commandTool && !ports.hasProgram(containerName, projectMountPath, cmd[0])) ports.report({ kind: "program-missing", name: cmd[0] });
+                    if (resultStatus === 127 && !commandTool && !ports.hasProgram(containerName, projectMountPath, cmd[0])) ports.report({ kind: "program-missing", name: cmd[0], shell: options.shell ?? "ccc shell" });
                 } else {
                     resultStatus = preparationStatus;
                 }

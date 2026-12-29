@@ -136,7 +136,7 @@ export function presentContainerExecReport(report: ContainerExecReport): void {
         case "environment-skipped": console.error(`Skipped ${report.keys.length} host env var(s) to keep exec size bounded; use --env KEY=VALUE for required overrides.`); return;
         case "environment-multiline": console.warn(`[ccc] Not passed on, because the value has several lines: ${report.keys.join(", ")}. Put such a value into a file of the project and pass the path of the file instead.`); return;
         case "clipboard-unavailable": console.warn(`[ccc] Copy and paste between this computer and the container does not work in this session (${report.cause instanceof Error ? report.cause.message : String(report.cause)}). Everything else does. To try it again, start another session.`); return;
-        case "program-missing": console.error(`[ccc] ${terminalSafe(report.name)} is neither a command of ccc nor a program in the container. To see the commands: ccc --help. To look around in the container: ccc shell`); return;
+        case "program-missing": console.error(`[ccc] ${terminalSafe(report.name)} is neither a command of ccc nor a program in the container. To see the commands: ccc --help. To look around in the container: ${report.shell}`); return;
         case "codex-preparation": {
             const preparation = presentCodexLaunchPreparation({ ...report.result, command: [] });
             if (!preparation.ok) console.error(`[ccc] ${preparation.error}`);

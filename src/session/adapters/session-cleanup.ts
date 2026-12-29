@@ -145,11 +145,12 @@ export function setupNativeSessionCleanupSignals(cleanupSession: () => void | Pr
             process.once(signal, handlers.get(signal)!);
             return;
         }
+        // Pressed once more, it must not cut off what ends the session, such as the stop of the container.
+        process.once(signal, handlers.get(signal)!);
         let result: void | Promise<void>;
         try { result = cleanupSession(); }
         catch (error) { return fail(error); }
         if (!result) return exit();
-        if (!disposed) process.once(signal, handlers.get(signal)!);
         completion = result.then(exit, fail);
     };
 
