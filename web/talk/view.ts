@@ -28,7 +28,7 @@ import { details } from "../ui/molecules/layout";
 import { borrowedPicture } from "../borrow/picture";
 import { answerAsk, askCard } from "./ask";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
-import { parts, beganOtherwise, cutOff, doingNow, failureOf, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
+import { backWords, isOutdated, parts, beganOtherwise, cutOff, doingNow, failureOf, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
 import { wrapped } from "./wrapped";
 import "../assistant/panel.css";
 import "./view.css";
@@ -130,6 +130,8 @@ export interface Opening {
     placeholder: string;
     /** Shown while nothing was said yet. */
     empty: string;
+    /** What its tool calls it, if that is known. */
+    conversation?: string;
     /** What is known of it while no session shows it. Missing: it is being read. */
     entries?: Answer["entries"];
     more?: boolean;
@@ -427,7 +429,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (part.kind === "user") return h("div",{class:"talk-own"},...words(part.text,part.files));
         if (part.kind === "wrapped") return h("div",{class:"talk-wrapped"},...wrapped(part.raw,part.proof,words),!!part.files && h("span",{class:"talk-file"},"사진 " + part.files + "장"));
         if (part.kind === "answer") return h("div",{class:"talk-answer"},...markdown(part.text));
-        if (part.kind === "note") return h("div",{class:"talk-mark"},part.what === "woken" ? "다른 대화의 소식을 읽었습니다" : part.what === "summary" ? "앞의 대화를 요약했습니다" : part.what === "left" ? "그 앞의 작업 일부는 터미널에 있습니다" : "멈췄습니다");
+        if (part.kind === "note") return h("div",{class:"talk-mark"},part.what === "woken" ? "다른 대화의 소식을 읽었습니다" : part.what === "summary" ? "앞의 대화를 요약했습니다" : part.what === "left" ? "그 앞의 작업 일부는 터미널에 있습니다" : part.what === "back" ? backWords(part.to) : "멈췄습니다");
         if (part.kind === "failed") return h("div",{class:"talk-mark"},failureOf(part.why,runtimes[session?.refs.runtime ?? opening?.tool ?? ""] ?? "AI",session?.state === "running") + " ",button("까닭 보기",acts.terminal,{kind:"quiet"}));
         const failed = part.steps.filter(s => s.state === "failed").length;
         return details(summary(part.steps) + (failed ? ` · 실패 ${failed}` : ""),[h("ul",{class:"talk-steps"},...part.steps.map(s =>
@@ -472,7 +474,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     function draw(toEnd = false) {
         if (!session && !opening || root.hidden) return;
         const mine = room(), wanted: HTMLElement[] = [], used = new Set<string>();
-        // What a session showed stays while no session does.
+        // What a session showed stays while no session does, as long as it is still so.
+        if (!session && opening && mine.answer && isOutdated(mine.answer,opening)) delete mine.answer;
         const now = mine.answer ?? (opening?.entries && {state:"",entries:opening.entries,more:opening.more,shown:opening.shown,listens:false,busy:false,said:[],entered:[]});
         if (!now) { shutTo(false); if (!log.querySelector(".ui-loading")) { log.replaceChildren(loading("대화를 불러오는 중","talk")); setText(status,""); } look.hidden = stop.hidden = true; return; }
         const put = (id: string, key: string, build: () => HTMLElement) => {

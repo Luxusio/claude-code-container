@@ -33,7 +33,7 @@ it("takes words for Antigravity only while no terminal has its conversation", ()
     expect([of({}),of({runs:true,asked:true}),of({runs:true})]).toEqual([[true,true],[true,true],[false,false]]);
 });
 
-async function projectPage(threads: ShownThread[], more: {session?: object; send?(action: string): Promise<unknown>} = {}) {
+async function projectPage(threads: ShownThread[], more: {session?: object; answers?: Record<string,() => unknown>; send?(action: string): Promise<unknown>} = {}) {
     standInPage();
     vi.stubGlobal("Node",StandInElement);
     vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
@@ -44,7 +44,7 @@ async function projectPage(threads: ShownThread[], more: {session?: object; send
     setPage({store:{on:() => () => undefined,projects:() => [project],project:(id: string) => id === "other" ? undefined : project,session:(_project: string, id?: string) => id === undefined ? undefined : more.session,sessions:() => [],rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]})}} as never);
     const failed = vi.fn(), asked: string[] = [], change = createChange({allow:async () => false,failed,say() {},send:more.send as never,tell() {},projectName:() => undefined});
     const app = {select,failed,change:(wanted: Change<unknown>) => change({...wanted,shown:() => view.root.isConnected && (wanted.shown?.() ?? true)}),onEvents:(_types: string[],react: typeof changed) => { changed = react; return () => undefined; },
-        request:async (action: string) => { asked.push(action); return action === "threadRead" ? structuredClone(answer) : {entries:[],more:false,readable:true}; }} as unknown as App;
+        request:async (action: string) => { asked.push(action); if (more.answers?.[action]) return more.answers[action](); return action === "threadRead" ? structuredClone(answer) : {entries:[],more:false,readable:true}; }} as unknown as App;
     const view = createProjectTalk(app,() => document.createElement("div")), root = view.root as unknown as StandInElement;
     view.show(project as never,false); view.setVisible(true);
     const row = await vi.waitFor(() => { const found = root.all.find(e => e.dataset.thread === "t" && e.className.includes("thread-main-button")); expect(found).toBeDefined(); return found!; });
@@ -105,6 +105,21 @@ it("asks nothing of the terminal to which an open Antigravity conversation moved
     expect(asked).not.toContain("talkRead");
     expect(asked).toContain("threadTalk");
     view.dispose();
+});
+it("shows a conversation as it is, not what its session showed after it went on to another one or before this one went on elsewhere", async () => {
+    const says = (text: string, at: number) => [{id:text,at,kind:"answer",text}], session = {id:"s",project:"p",source:"ccc",state:"running",refs:{runtime:"claude",cwdRef:"c",environment:"local"}};
+    for (const [conversation,at,now,seen] of [["new",9,5,"지금의 답"],["t",5,9,"지금의 답"],["t",5,5,"세션의 답"]] as const) {
+        const {root,row,view,answer,read} = await projectPage([thread({runs:true,session:"s"})],{session,answers:{threadTalk:() => ({entries:says("지금의 답",now),more:false,readable:true}),
+            talkRead:vi.fn().mockReturnValue(new Promise(() => undefined)).mockReturnValueOnce({state:"1",conversation,entries:says("세션의 답",at),listens:true,busy:false,said:[],entered:[]})}});
+        row.press();
+        const open = root.querySelector(".thread-open")!;
+        await vi.waitFor(() => { expect(open.textContent).toContain("세션의 답"); });
+        answer.threads = [thread({talk:kept})]; read();
+        await vi.waitFor(() => { expect(open.textContent).toContain("이어갈 수 있음"); });
+        await new Promise(done => setTimeout(done,20));
+        expect(["지금의 답","세션의 답"].filter(text => open.textContent.includes(text)),conversation + at).toEqual([seen]);
+        view.dispose();
+    }
 });
 it("says only what the wrapper of a message proves", () => {
     expect(senderOf({who:"coordinator"},true)).toBe("총괄 대화의 메시지");

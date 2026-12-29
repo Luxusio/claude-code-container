@@ -5,7 +5,7 @@ import { openFile, UnsafeFile } from "@ccc/safe-files";
 import { separateFolder } from "../../account/adapters/profile-settings.js";
 import { ownToolFolder } from "../../home-layout.js";
 import { antigravityLine } from "../domain/antigravity.js";
-import { claudeLine } from "../domain/claude.js";
+import { claudeLines } from "../domain/claude.js";
 import { owesAnswer, talk, type KeptPlace, type KeptTalk, type TalkEntry, type Told } from "../domain/entry.js";
 import { codexFiles } from "./codex-files.js";
 import { boundOf, claudeFile, folderOf, isGone } from "./files.js";
@@ -28,7 +28,7 @@ async function follow(path: string, part: number, meaning: (line: unknown, numbe
         // What the agent did in between would only push the words out.
         for (const told of meaning(value,number,path)) if ("unsaid" in told) known.take(told); else if ("kind" in told) {
             end(told);
-            if (told.kind === "user" || told.kind === "wrapped" || told.kind === "answer" || told.kind === "failed") known.take({...told,id:part + ":" + told.id});
+            if (told.kind === "user" || told.kind === "wrapped" || told.kind === "answer" || told.kind === "failed" || told.kind === "note" && told.what === "back") known.take({...told,id:part + ":" + told.id});
         }
     }
     for await (const piece of pieces(handle,from,size,packed)) {
@@ -45,7 +45,7 @@ export function keptTalks(now = Date.now) {
     const codex = codexFiles(now);
     async function filesOf(place: KeptPlace, id: string): Promise<{paths: string[]; meaning: (line: unknown, number: number, path: string) => Told[]; root?: string} | undefined> {
         const {runtime} = place;
-        if (runtime === "claude") { const path = await claudeFile(folderOf({...place,runtime}),id); return path ? {paths:[path],meaning:claudeLine,root:boundOf({...place,runtime})} : undefined; }
+        if (runtime === "claude") { const path = await claudeFile(folderOf({...place,runtime}),id); return path ? {paths:[path],meaning:claudeLines(),root:boundOf({...place,runtime})} : undefined; }
         if (runtime === "codex") { const root = boundOf({...place,runtime}); return {...await codex.all(folderOf({...place,runtime}),id,root),root}; }
         if (runtime !== "antigravity") return undefined;
         const shared = join(homedir(),".gemini"), separate = place.environment === "docker" ? separateFolder(".gemini",place.profile) : undefined;
