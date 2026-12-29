@@ -18,7 +18,7 @@ beforeEach(() => {
     standInPage();
     const create = document.createElement.bind(document);
     Object.assign(document,{activeElement:null,removeEventListener() {},createElement:(tag: string) => Object.assign(create(tag),{toggleAttribute() {}})});
-    setPage({store:{on:() => () => undefined}} as never);
+    setPage({store:{on:() => () => undefined,sessions:() => []}} as never);
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 const settle = (ms = 0) => new Promise(done => setTimeout(done,ms));
@@ -190,7 +190,7 @@ function pages(disk = new Map<string,Words>()) {
     return async () => {
         vi.resetModules();
         const written = await import("../../web/app/written.js"), {setPage:set} = await import("../../web/app/page.js"), {createTalk:create} = await import("../../web/talk/view.js");
-        set({store:{on:() => () => undefined}} as never);
+        set({store:{on:() => () => undefined,sessions:() => []}} as never);
         await written.lookForLeft("tab",() => Promise.resolve(rows));
         const talk = create(own,{terminal() {},changed() {}});
         talk.setVisible(true);
@@ -250,7 +250,7 @@ it.each([["talk s","talk-of s"],["talk-of s","talk s"]])("shows what closed wind
         claim:(_,all) => new Promise(done => { waiting.set((JSON.parse(all[0].text!) as string[])[0],() => { done([...all]); }); })};
     vi.resetModules();
     const {lookForLeft} = await import("../../web/app/written.js"), {setPage:set} = await import("../../web/app/page.js"), {createTalk:create} = await import("../../web/talk/view.js");
-    set({store:{on:() => () => undefined}} as never);
+    set({store:{on:() => () => undefined,sessions:() => []}} as never);
     await lookForLeft("tab",() => Promise.resolve(rows));
     const talk = create({...app().app,request:() => new Promise(() => undefined)} as unknown as App,{terminal() {},changed() {}});
     talk.setVisible(true); talk.show({id:"s",project:"p",state:"running",refs:{runtime:"claude"}} as never,true);
