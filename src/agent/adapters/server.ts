@@ -322,7 +322,6 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     });
     /** A run without a terminal has no status line, and CCC types nothing into a terminal that it does not hold. */
     const isTyped = (id: string) => terminals !== undefined && !external.has(id) && registry.list().some(s => s.id === id && s.provider === "antigravity" && s.mode === "terminal" && s.phase === "open");
-    for (const {id} of registry.saved()) if (isTyped(id)) typist.begin(id);
     function close(id: string, end?: "closed" | "never" | "unknown") {
         typist.end(id);
         const {environment, profile} = registry.place(id) ?? {}, key = keyOf(id);
@@ -629,6 +628,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         server.close();
         server.closeAllConnections();
     }
+    // Only now is all there that this asks.
+    for (const {id} of registry.saved()) if (isTyped(id)) typist.begin(id);
     return {server, admin, registry, /** What the user writes to a session outside of its terminal. */ said, asks, external: () => Array.from(external), close, save,
         /** Terminals of the user whose `ccc agent open` does not listen now. It may be reconnecting, or it was ended without saying so. */
         silent: () => Array.from(external).filter(([id]) => !signals.has(id)),

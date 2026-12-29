@@ -67,7 +67,7 @@ await task("B17","어떤 AI든 스레드로",async t => {
         });
     }
     await t.step("after a restart of the server the conversations go on in the same programs",async () => {
-        const before = started().length; await server.stop(); server = await t.serve(project); const again = await open(server.url); await again.getByRole("button",{name:/안녕 하나/}).last().click();
+        const before = started().length; await server.stop(); server = await t.serve(project); const again = await open(server.url); await again.getByText("가게 shop").first().click(); await again.locator(".thread-main-button").filter({hasText:"안녕 하나"}).last().click();
         const last = again.getByPlaceholder("안녕 하나에 말하기"); await last.click(); await again.keyboard.insertText("안녕 여섯"); await again.keyboard.press("Enter");
         await again.getByText("agy의 답: 안녕 여섯").waitFor(); assert.equal(started().length,before); await t.picture(again,"after-restart");
     });

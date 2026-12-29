@@ -30,7 +30,7 @@ export interface TypistPorts {
     interrupt(id: string): Promise<void>;
     report(error: unknown): void;
 }
-interface One { told?: Told; doing: Doing; /** When its last turn began, by the clock of this computer. */ since: number; opened: number; over: boolean; changed: Set<() => void>; own?: {asUser: boolean}; stopped: number }
+interface One { told?: Told; doing: Doing; /** When its last turn began or its last question was answered, by the clock of this computer. What the user typed before that is no draft. */ since: number; opened: number; over: boolean; changed: Set<() => void>; own?: {asUser: boolean}; stopped: number }
 
 /** How long a CLI may take to begin with what was typed, and how often its last words are looked at. */
 const patience = 10_000, look = 3000;
@@ -53,6 +53,11 @@ export function createTypist(ports: TypistPorts) {
         const was = one.doing;
         if (was === doing) return;
         one.doing = doing;
+        if (was === "asks") {
+            one.since = one.told?.at ?? ports.now();
+            // Told at once, because the next server does not know this time. An earlier version of the program that holds the terminals knows no drafts at all.
+            void ports.type(id,undefined,one.since).catch(() => undefined);
+        }
         if (isBusy(doing) && !isBusy(was)) {
             one.since = ports.now();
             ports.heard(id,"UserPromptSubmit",one.own?.asUser ?? true);

@@ -304,10 +304,12 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             return {};
         },
         /** Says something to the program as if the user had typed it, whoever has the input: at once and whole, so that nothing the user types comes between.
-         *  `since`: when its last turn began. Not free: the user has begun to write or choose something there after that, so nothing was typed. Without a text it only looks. */
+         *  `since`: when its last turn began, or when the user last answered it. Not free: the user has begun to write or choose something there after that, so nothing was typed. Without a text it only looks. */
         async say(project: string, id: string, text: string | undefined, since: number): Promise<{free: boolean}> {
             const s = get(project,id), shell = active(s);
-            if (s.waiting || s.composer.holds && s.composer.at >= since) return {free:false};
+            // Remembered, because a later server may not know that time any more.
+            if (s.composer.at < since) s.composer.clear();
+            if (s.waiting || s.composer.holds) return {free:false};
             if (text === undefined) return {free:true};
             s.composer.clear();
             const waiting: (() => void)[] = s.waiting = [];
