@@ -98,6 +98,33 @@ it.skipIf(isWindows)("has the name of the Sandbox before Windows starts it", asy
     await first;
     expect(running()).toEqual([id]);
 });
+it.skipIf(isWindows)("tries again by itself to turn one off", async () => {
+    const own = await start();
+    writeFileSync(at("stuck"),"");
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
+    try {
+        await expect(own.close()).rejects.toThrow("busy");
+        rmSync(at("stuck"));
+        await vi.advanceTimersByTimeAsync(30_000);
+    } finally { vi.useRealTimers(); }
+    await vi.waitFor(() => { expect([running(),kept()]).toEqual([[],[]]); },5000);
+});
+it.skipIf(isWindows)("looks for what is left once, also when it is asked twice in the same moment", async () => {
+    const root = join(home,".ccc","server","borrow","windows");
+    for (let i = 0; i < 6; i++) { mkdirSync(join(root,"a" + i),{recursive:true}); writeFileSync(join(root,"a" + i,"id"),"0e0e0e0e-0000-4000-8000-00000000000" + i); utimesSync(join(root,"a" + i,"id"),1,1); }
+    expect(await Promise.all([windows.sweep(),windows.sweep()])).toEqual([0,0]);
+    expect(kept()).toEqual([]);
+});
+it.skipIf(isWindows)("leaves somebody who turns it off if CCC ends while it still starts", async () => {
+    writeFileSync(at("slow"),"");
+    const first = start();
+    await vi.waitFor(() => { expect(existsSync(at("asked"))).toBe(true); });
+    windows.stop();
+    rmSync(at("slow"));
+    await first;
+    expect(running()).toHaveLength(1);
+    await vi.waitFor(() => { expect(running()).toEqual([]); },15_000);
+},20_000);
 it.skipIf(isWindows)("does not touch a Sandbox of the user", async () => {
     writeFileSync(at("run/0a0a0a0a-0000-4000-8000-000000000000"),"");
     await expect(start()).rejects.toThrow("Ask the user to close it");

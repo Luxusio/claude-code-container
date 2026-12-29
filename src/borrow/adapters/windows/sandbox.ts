@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -45,7 +45,20 @@ async function turnOff(folder: string): Promise<boolean> {
     return true;
 }
 /** What belongs to one that may still come stays, so that somebody can turn it off then. */
-async function end(folder: string) { if (await turnOff(folder)) await leave(folder); else later(); }
+async function end(folder: string) {
+    let isOff = false;
+    try { isOff = await turnOff(folder); } finally { if (!isOff) later(); }
+    if (isOff) await leave(folder);
+}
+/** Goes on when CCC ends, because Windows then still starts what nobody could turn off yet. It ends with it, or once somebody else did that. */
+const cleaner = `const [program,id,mark,until] = process.argv.slice(1), {execFileSync} = require("node:child_process"), {existsSync} = require("node:fs");
+const ask = (...args) => { try { return execFileSync(program,args,{encoding:"utf8",timeout:60000,windowsHide:true,stdio:["ignore","pipe","ignore"]}); } catch { return ""; } };
+setInterval(() => {
+    if (Date.now() > Number(until) || !existsSync(mark)) process.exit();
+    if (!ask("list","--raw").toLowerCase().includes(id)) return;
+    ask("stop","--id",id,"--raw");
+    if (!ask("list","--raw").toLowerCase().includes(id)) process.exit();
+},2000);`;
 let again: ReturnType<typeof setTimeout> | undefined;
 /** Looks again for one that nobody waits for. */
 function later() {
@@ -53,6 +66,21 @@ function later() {
 }
 /** Of the one that CCC has now, from before its start to after its end. There can be only one on a computer. */
 let own: string | undefined;
+let sweeping: Promise<number> | undefined;
+async function sweep(): Promise<number> {
+    if (!existsSync(home())) return 0;
+    const failed: unknown[] = [];
+    let coming = 0;
+    for (const name of readdirSync(home())) {
+        const folder = join(home(),name);
+        if (folder === own) continue;
+        // A folder that is still held for a moment is left to the next time.
+        try { if (await turnOff(folder)) await leave(folder).catch(() => undefined); else coming++; } catch (error) { failed.push(error); }
+    }
+    if (coming) later();
+    if (failed.length) throw new AggregateError(failed,"A Windows Sandbox of CCC could not be turned off.");
+    return coming;
+}
 
 /** A Windows that begins new each time, from the Sandbox that belongs to Windows. */
 export const windows = {
@@ -60,7 +88,7 @@ export const windows = {
         if (!isThere()) throw new ServerError("windows-missing",process.platform === "win32" ? "This computer has no Windows Sandbox yet." : "Only a computer with Windows can start a new Windows.");
         if (own) throw new Unfit("CCC has a new Windows for another session, or one that is just ending. There can be only one on a computer. Try again when it is gone.");
         const folder = own = join(home(),randomUUID());
-        let id = randomUUID() as string, over = false, stopped: Promise<void> | undefined;
+        let id: string = randomUUID(), over = false, stopped: Promise<void> | undefined;
         const stop = () => stopped ??= (async () => { over = true; try { await end(folder); } finally { own = undefined; } })();
         const goOn = () => { if (left?.aborted) throw new Unfit("Nobody wants this Windows any more."); };
         const leaves = new Promise<never>((_done,failed) => { left?.addEventListener("abort",() => { failed(new Unfit("Nobody wants this Windows any more.")); },{once:true}); });
@@ -98,19 +126,11 @@ export const windows = {
     /** Whether this computer could have one at all. */
     canBe:process.platform === "win32",
     /** Turns off what did not end, also what a server left that ended suddenly. One that cannot be turned off keeps no other. Says how many may still come. */
-    async sweep(): Promise<number> {
-        if (!existsSync(home())) return 0;
-        const failed: unknown[] = [];
-        let coming = 0;
-        for (const name of readdirSync(home())) {
-            const folder = join(home(),name);
-            if (folder === own) continue;
-            // A folder that is still held for a moment is left to the next time.
-            try { if (await turnOff(folder)) await leave(folder).catch(() => undefined); else coming++; } catch (error) { failed.push(error); }
-        }
-        if (coming) later();
-        if (failed.length) throw new AggregateError(failed,"A Windows Sandbox of CCC could not be turned off.");
-        return coming;
+    sweep(): Promise<number> { return sweeping ??= sweep().finally(() => { sweeping = undefined; }); },
+    /** The server ends. It does not wait for a start as long as Windows may take for it. */
+    stop() {
+        if (!own || !existsSync(idAt(own)) || existsSync(settledAt(own))) return;
+        spawn(process.execPath,["-e",cleaner,program(),readFileSync(idAt(own),"utf8"),idAt(own),String(Date.now() + lateMs)],{detached:true,stdio:"ignore",windowsHide:true}).on("error",() => undefined).unref();
     },
 };
 export type Windows = typeof windows;

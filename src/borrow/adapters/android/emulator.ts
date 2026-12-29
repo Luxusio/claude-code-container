@@ -106,12 +106,12 @@ function prepare(sdk: Sdk) {
         mkdirSync(folder(),{recursive:true,mode:0o700});
         writeFileSync(join(home(),name + ".ini"),"avd.ini.encoding=UTF-8\npath=" + folder() + "\n");
         writeFileSync(join(folder(),"config.ini"),describe(sdk));
-        const own = await run(sdk,["-no-snapshot-load","-no-snapshot-save"],firstBootMs,() => undefined,unwanted.signal);
+        const {signal} = unwanted, own = await run(sdk,["-no-snapshot-load","-no-snapshot-save"],firstBootMs,() => undefined,signal);
         // Android has just started and can be too busy for an answer. Doing one of these twice does no harm.
         const settle = async (...args: string[]) => {
             for (let left = 5;; left--) try { await own.link.shell(args.join(" ")); return; } catch (error) { if (!left) throw error; await wait(2000); }
         };
-        try {
+        try { await unlessLeft((async () => {
             for (const scale of ["window_animation_scale","transition_animation_scale","animator_duration_scale"]) await settle("settings","put","global",scale,"0");
             // What Android does right after its first start would slow down each of the copies.
             await settle("settings","put","system","screen_off_timeout","2147483647");
@@ -120,7 +120,10 @@ function prepare(sdk: Sdk) {
             await wait(15_000);
             await own.link.close();
             await ask(own.port,"avd snapshot save " + saved(sdk),120_000);
-        } finally { await own.close(); }
+        })(),signal); }
+        // A state that was not saved to its end is none.
+        catch (error) { rmSync(join(folder(),"config.ini"),{force:true}); throw error; }
+        finally { await own.close(); }
     })().finally(() => { preparing = undefined; });
 }
 export const emulator = {

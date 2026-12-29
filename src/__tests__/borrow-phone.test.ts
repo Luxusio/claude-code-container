@@ -63,13 +63,13 @@ afterEach(async () => { for (const close of open.splice(0)) await close(); });
 /** A phone with a shop and a bank of the user. `asked`: the commands that change something. */
 function phone() {
     const asked: string[] = [], own: Own[] = [], put: string[] = [];
-    const state = {all:[bar,bank] as Stand[],front:undefined as string | undefined,apps:new Map([["kr.shop","2020"],["kr.bank","2020"]]),nodes:"",onCapture:() => undefined as void,apk:"t.app",alongside:[] as string[],letter:"s",beforeAct:() => undefined as void};
+    const state = {all:[bar,bank] as Stand[],front:undefined as string | undefined,apps:new Map([["kr.shop","2020"],["kr.bank","2020"]]),nodes:"",onCapture:() => undefined as void,apk:"t.app",alongside:[] as string[],letter:"s",beforeAct:() => undefined as void,isMoving:false};
     const front = () => state.all.find(w => !w.kind)!;
     const answer = (command: string): string => {
         if (command === askWindows) return said(state.all,state.front);
         const guarded = / = ([0-9a-f]{64}) \]; then (.*) && echo ccc-did \|\| echo ccc-failed; fi$/.exec(command);
         if (guarded) { state.beforeAct(); if (sumOf(said(state.all,state.front)) !== guarded[1]) return ""; asked.push(guarded[2]); if (guarded[2] === "input tap 2 5") state.nodes = state.nodes.replace("Signed out","Hello"); return "ccc-did\n"; }
-        if (command.startsWith("uiautomator")) return `<hierarchy rotation="0"><node class="android.widget.FrameLayout" package="${front().app}" bounds="${whole}">${state.nodes}</node></hierarchy>`;
+        if (command.startsWith("uiautomator")) return state.isMoving ? "" : `<hierarchy rotation="0"><node class="android.widget.FrameLayout" package="${front().app}" bounds="${whole}">${state.nodes}</node></hierarchy>`;
         if (command.startsWith("dumpsys package ")) { const first = state.apps.get(command.split("'")[1]); return first ? "    userId=10123\n    firstInstallTime=" + first + "\n" : ""; }
         if (command.startsWith("pm path ")) return state.apps.has(command.split("'")[1]) ? "package:/data/app/x\n" : "";
         if (command.startsWith("pm list")) return [...state.apps.keys()].map(a => "package:/data/app/" + a + "/base.apk=" + a).join("\n");
@@ -104,7 +104,7 @@ function phone() {
         if (cards.length > before) cards.at(-1)!.decided(allow,false);
         return answer;
     }
-    return {state,asked,own,put,cards,loans,borrow,never,running:() => running!};
+    return {device:link,state,asked,own,put,cards,loans,borrow,never,running:() => running!};
 }
 const node = (kind: string, text: string, box: string, more = "clickable=\"true\"", app = "t.app") => `<node class="android.widget.${kind}" text="${text}" package="${app}" bounds="${box}" ${more}/>`;
 
@@ -234,27 +234,60 @@ it("a yes for what has no name counts only as long as it looks the same", async 
     expect(await agree({do:"tap",ref:"a1"},"s")).toMatchObject({state:"done"});
     expect(p.asked).toEqual(["input tap 2 5","input keyevent 66","input tap 2 5"]);
 });
-it("puts the keyboard away once and waits until it has gone, for the card and again for the tap", async () => {
+it("puts the keyboard away only after a yes, once, and waits until it has gone", async () => {
     const p = await both(), keyboard = {id:"k1",app:"kr.keys",kind:"INPUT_METHOD"}, away = "input keyevent 111";
-    // Without a name the user knows it only by the picture, so nothing may lie over it.
-    p.state.nodes = node("ImageView","","[0,4][4,6]",undefined,"kr.shop");
     p.state.all = [bar,keyboard,shop];
+    // Without a name the user knows it only by the picture, and there the keyboard is.
+    p.state.nodes = node("ImageView","","[0,4][4,6]",undefined,"kr.shop");
+    await p.loans.see("s");
+    expect(await p.loans.act("s",[{do:"tap",ref:"a1"}],"r",p.never)).toMatchObject({state:"refused",why:expect.stringContaining("back step")});
+    expect([p.asked,p.cards]).toEqual([[],[]]);
+    p.state.nodes = node("Button","Buy","[0,4][4,6]",undefined,"kr.shop");
     await p.loans.see("s");
     const answer = p.loans.act("s",[{do:"tap",ref:"a1"}],"r",p.never);
+    await expect.poll(() => p.cards.length).toBe(1);
+    expect(p.asked).toEqual([]);
+    p.cards[0].decided(true,false);
     await expect.poll(() => p.asked).toEqual([away]);
     // It takes longer to go than one look.
     await new Promise(done => { setTimeout(done,700); });
-    expect([p.asked,p.cards]).toEqual([[away],[]]);
-    p.state.all = [bar,shop];
-    await expect.poll(() => p.cards.length).toBe(1);
-    // It lies over the edge of the place only, and that is enough to change how it looks.
-    p.state.all = [bar,{...keyboard,keys:5},shop];
-    p.cards[0].decided(true,false);
-    await expect.poll(() => p.asked).toEqual([away,away]);
     p.state.all = [bar,shop];
     expect(await answer).toMatchObject({state:"done"});
-    expect(p.asked).toEqual([away,away,"input tap 2 5"]);
+    expect(p.asked).toEqual([away,"input tap 2 5"]);
 });
+it("a keyboard that comes after the card has to go before the look counts", async () => {
+    const p = await both(), keyboard = {id:"k1",app:"kr.keys",kind:"INPUT_METHOD",keys:5}, away = "input keyevent 111";
+    p.state.nodes = node("ImageView","","[0,4][4,6]",undefined,"kr.shop");
+    await p.loans.see("s");
+    const answer = p.loans.act("s",[{do:"tap",ref:"a1"}],"r",p.never);
+    await expect.poll(() => p.cards.length).toBe(1);
+    // It lies over the edge of the place only, and that is enough to change how it looks.
+    p.state.all = [bar,keyboard,shop];
+    p.cards[0].decided(true,false);
+    await expect.poll(() => p.asked).toEqual([away]);
+    p.state.all = [bar,shop];
+    expect(await answer).toMatchObject({state:"done"});
+});
+it("a screen that cannot be read says nothing about where the focus is", async () => {
+    let count = 0;
+    const holds = follow(async () => ++count === 1 ? {holds:"",which:"a"} : count < 4 ? false : undefined);
+    expect([await holds(),await holds(),await holds(),await holds()]).toEqual(["",undefined,undefined,null]);
+    // Through the phone itself, in which something moves as long as the app is busy.
+    const p = await both(), field = (text: string) => `<node class="android.widget.EditText" text="${text}" package="kr.shop" bounds="[0,4][4,6]" clickable="true" focused="true"/>`, box = slowField(2500,{holds:""});
+    p.state.nodes = field("");
+    await p.loans.see("s");
+    p.device.keep = box.link.keep; p.device.open = box.link.open;
+    const answer = p.loans.act("s",[{do:"type",ref:"a1",text:"hello"}],"r",p.never);
+    await expect.poll(() => p.cards.length).toBe(1);
+    p.cards[0].decided(true,false);
+    await expect.poll(() => box.state.copied).toBe("hello");
+    p.state.isMoving = true;
+    await expect.poll(() => box.state.holds,{timeout:5000}).not.toBe("");
+    expect(box.state.holds).toBe("hello");
+    p.state.nodes = field("hello"); p.state.isMoving = false;
+    expect(await answer).toMatchObject({state:"done"});
+    expect(box.state.copied).toBe("SECRET of the user");
+},20_000);
 it("the card names the key that is really pressed", async () => {
     const p = await both();
     void p.loans.act("s",[{do:"key",text:"E-n-t-e-r"}],"r",p.never);

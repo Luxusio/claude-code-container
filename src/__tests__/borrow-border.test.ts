@@ -295,6 +295,13 @@ it.skipIf(!installed)("finds a part of another site also where the page hides it
     expect(hits.join()).toContain("/own");
     expect(hits.join()).not.toContain("send");
 });
+it.skipIf(!installed)("finds a part of another site that the page puts into a slot of its button", async () => {
+    const other = await serve("MAIL"), a = await serve("A"), l = lending(a);
+    pages["MAIL/box"] = "<body style='margin:0'><button style='width:300px;height:200px' onclick=\"fetch('/send')\">senden</button>";
+    pages["A/"] = `<div id=h><iframe style="width:300px;height:200px;border:0" src="${other}/box"></iframe></div><script>h.attachShadow({mode:'open'}).innerHTML='<button aria-label=karte style="width:320px;height:220px"><slot></slot></button>'</script>`;
+    const seen = await l.lend(a + "/") as unknown as View;
+    expect(await l.loans.act("s",[{do:"tap",ref:refOf(seen,"karte")}],"r",signal)).toMatchObject({state:"refused",why:expect.stringContaining(other)});
+});
 it("takes a line for what it was when it was written, not for what the page is when its origin is known", async () => {
     const listeners: ((frame: unknown) => void)[] = [], frame = (address: string, parent: unknown = null) => ({url:() => address,parentFrame:() => parent}), main = frame("https://a.example/");
     const page = {on:(_name: string, run: (frame: unknown) => void) => { listeners.push(run); },mainFrame:() => main} as unknown as Page;

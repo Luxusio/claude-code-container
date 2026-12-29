@@ -40,7 +40,7 @@ async function arrived(text: string, before: string | number | undefined, holds:
         if (is === null) left ||= Date.now(); else if (is !== undefined) { now = is; left = 0; }
         if (!isBlind && had(now)) return;
         // The app has handed on the focus or gone on by itself, as with one box for each digit. So it has come to the text.
-        if (left) { if (Date.now() - left >= leftMs) return; await new Promise(done => { setTimeout(done,100); }); continue; }
+        if (left) { if (is === null && Date.now() - left >= leftMs) return; await new Promise(done => { setTimeout(done,100); }); continue; }
         const took = Date.now() - began, isUntouched = !isBlind && !!text && typeof before === "string" && now === before;
         // Some fields write it in another way, such as with dashes, so this does not wait for ever.
         if (took > (isUntouched ? slowMs : arriveMs)) { if (isUntouched) throw new Unfit("The field did not take the text."); return; }

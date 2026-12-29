@@ -43,9 +43,9 @@ function met(element: Element): Element {
     const button = way.find(e => e.matches(press));
     return button ?? (element.matches(press) ? element : way.find(e => (e as HTMLElement).innerText?.trim() || e.getAttribute("aria-label") || e.getAttribute("alt")) ?? element);
 }
-/** Runs in the page. From the inside also a closed part of the page tells what it is in. */
+/** Runs in the page. From the inside also a closed part of the page tells what it is in, and what is put into a slot is where that is. */
 function isIn(inner: Element, outer: Element): boolean {
-    for (let e: Node | null = inner; e; e = e.parentNode ?? (e instanceof ShadowRoot ? e.host : null)) if (e === outer) return true;
+    for (let e: Node | null = inner; e; e = (e as Element).assignedSlot ?? e.parentNode ?? (e instanceof ShadowRoot ? e.host : null)) if (e === outer) return true;
     return false;
 }
 /** Runs in the page. In a closed part of it only that part itself knows what has the focus. */

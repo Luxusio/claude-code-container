@@ -149,7 +149,7 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
             if (all.app === now.app && own && sortOf(own) === sortOf(place!)) { field = all.id; break; }
             if (Date.now() > until) throw new Unfit("That place takes no text.");
         }
-        await type(link,text,follow(async () => { const all = await read(); return all.id === field ? fieldIn(all.places) : undefined; }),async () => {
+        await type(link,text,follow(async () => { const all = await read(); return all.text === undefined ? false : all.id === field ? fieldIn(all.places) : undefined; }),async () => {
             const found = await windows(), at = lookAt(found);
             if (isOver || found.front!.id !== field || !isStill(at)) throw new Unfit("Another window came in front.");
         });
@@ -159,29 +159,21 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
             if (action === "choose" || action === "answer") throw new Unfit("A phone knows tap, type, key, scroll and back.");
             if (action === "key" && !allowed.has(nameOf(text))) throw new Unfit("Keys are: " + [...allowed].join(", ") + ".");
         }
-        let now = await read();
+        const now = await read();
         const last = places, asks = !isFreeAt(now) && !isLooking(steps), find = () => steps.map(({do:action,ref}): Target | undefined => {
             if (ref === undefined) return undefined;
             const was = placeOf(ref,{...now,places:last}), is = again(was,now,isFreeAt(now) || action === "scroll");
             if (!is) throw new Unfit("The screen changed. Look again with borrowed_see.");
             return {...is,ref};
         });
-        let targets = find();
-        const isUnder = () => now.over.some(o => isKeyboard(o) && targets.some(t => t && meet(o,t.body)));
-        // The user has to see all of what they agree to.
-        if (asks && isUnder()) {
-            for (let until = Date.now() + settleMs, isHidden = false; now.over.some(isKeyboard); now = await read()) {
-                if (Date.now() > until) throw new Unfit("The keyboard lies over that place and does not go away.");
-                isHidden ||= await into(now,away);
-                await pause(pauseMs);
-            }
-            targets = find();
-        }
+        const targets = find(), needsLooks = (t: Target, i: number) => isNameless(t) || isPoint(t) && !(steps[i].do === "type" && isField(t));
+        // A key that puts the keyboard away can also reach the app, so that is a step to ask for like any other.
+        if (asks && now.over.some(o => isKeyboard(o) && targets.some((t,i) => t && needsLooks(t,i) && meet(o,t.body)))) throw new Unfit("The keyboard lies over that place, so the user could not see on the card what is there. Put the keyboard away first, with a back step alone, and look again.");
         const isFree = isFreeAt(now), {app} = now;
         // The user has to see what a tap means.
         const seen = isFree || !asks ? undefined : await capture(), {width,height} = seen ?? {width:1,height:1}, picture = await seen?.picture();
         // What has no name they know only by that picture, and so what is at a point of a map. In a field that is written into only the cursor blinks.
-        for (const [i,target] of targets.entries()) if (target && seen && (isNameless(target) || isPoint(target) && !(steps[i].do === "type" && isField(target)))) target.looks = seen.looksAt(target.body);
+        for (const [i,target] of targets.entries()) if (target && seen && needsLooks(target,i)) target.looks = seen.looksAt(target.body);
         const planned = steps.map(({do:action,text: given},i): Planned => {
             const place = targets[i], text = action === "key" ? nameOf(given!) : given, name = place?.name || place?.id || (action === "key" ? focused(now.places)?.name : undefined);
             return {do:action,...(text === undefined ? {} : {text}),...(name ? {name} : {}),
