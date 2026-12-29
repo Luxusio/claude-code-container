@@ -15,8 +15,12 @@ export function answers({text,results,request,use}) {
         if (known.includes('"state":"asked"')) return "허락을 기다립니다.";
         if (known.includes('"state":"sent')) return "스레드에 전했습니다.";
         if (known.includes('"thread"')) return "스레드에 맡겼습니다. 끝나면 알려 드리겠습니다.";
-        if (text.includes("CCC") && /The user (allowed|does not want)/.test(all.slice(all.lastIndexOf("Messages delivered by CCC")))) return "답을 들었습니다.";
-        if (text.includes("CCC")) { reports.push(text); return "보고를 받았습니다. 잘 끝났습니다."; }
+        if (text.includes("CCC")) {
+            // On a busy computer the answer of the user and the report of the thread come together.
+            const news = all.slice(all.lastIndexOf("Messages delivered by CCC")), isAnswer = /The user (allowed|does not want)/.test(news), isReport = !isAnswer || /The thread \\*"[^"]*" \(id /.test(news);
+            if (isReport) reports.push(text);
+            return [isAnswer && "답을 들었습니다.",isReport && "보고를 받았습니다. 잘 끝났습니다."].filter(Boolean).join(" ");
+        }
         return undefined;
     }
     // A thread that is open already gets its work beside the words that wake it.
