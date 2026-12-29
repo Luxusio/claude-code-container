@@ -47,7 +47,7 @@ export interface Source { title: string; say(id: string, text: string): Promise<
 interface Target { mine: () => Room; of: {project: string; session?: string}; open?: Opening }
 const stateOf = ({own,answer}: Room) => pending(own.values(),answer ?? {said:[],entered:[]});
 /** Something of the user is only here: it was never sent, or never arrived. */
-const isLeft = (r: Room) => isWritten(r) || stateOf(r).some(o => o.state === "failed");
+const isLeft = (r: Room) => isWritten(r) || stateOf(r).some(o => r.own.has(o.id) && o.state !== "waiting" && o.state !== "handed" && o.state !== "entered");
 const waitMs = 15_000;
 /** What tells a file from all others, in the path of any of its copies. */
 const keyOf = (path: string) => path.split(/[/\\]/).slice(-2).join("/");

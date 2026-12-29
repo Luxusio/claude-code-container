@@ -42,10 +42,10 @@ async function projectPage(threads: ShownThread[], more: {session?: object; send
     Object.assign(document,{activeElement:null,removeEventListener() {},createElement:(tag: string) => Object.assign(create(tag),{toggleAttribute() {}})});
     const project = {id:"p",name:"p",checkouts:[{id:"c",path:"/p",state:"ready"}]}, answer = {threads,turns:1,stopped:false,most:3,decisions:[]}, select = vi.fn();
     let changed: (events: object[]) => void = () => undefined;
-    setPage({store:{on:() => () => undefined,projects:() => [project],project:(id: string) => id === "other" ? undefined : project,session:(_project: string, id?: string) => id === undefined ? undefined : more.session,sessions:() => [],rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]})}} as never);
+    setPage({store:{on:() => () => undefined,projects:() => [project],project:(id: string) => id === "other" ? undefined : project,session:(_project: string, id?: string) => id === undefined ? undefined : more.session,sessions:() => [],rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]})},connection:{onChange:() => () => undefined}} as never);
     const failed = vi.fn(), asked: string[] = [], change = createChange({allow:async () => false,failed,say() {},send:more.send as never,tell() {},projectName:() => undefined});
     const app = {select,failed,change:(wanted: Change<unknown>) => change({...wanted,shown:() => view.root.isConnected && (wanted.shown?.() ?? true)}),onEvents:(_types: string[],react: typeof changed) => { changed = react; return () => undefined; },
-        request:async (action: string) => { asked.push(action); return action === "threadRead" ? structuredClone(answer) : action === "threadTalk" && more.talk ? more.talk() : {entries:[],more:false,readable:true}; }} as unknown as App;
+        request:async (action: string, _params?: object, signal?: AbortSignal) => { asked.push(action); if (action === "talkRead") return new Promise((_,reject) => { signal?.addEventListener("abort",() => reject(new RequestError("aborted","aborted"))); }); return action === "threadRead" ? structuredClone(answer) : action === "threadTalk" && more.talk ? more.talk() : {entries:[],more:false,readable:true}; }} as unknown as App;
     const view = createProjectTalk(app,() => document.createElement("div")), root = view.root as unknown as StandInElement;
     view.show(project as never,false); view.setVisible(true);
     const row = await vi.waitFor(() => { const found = root.all.find(e => e.dataset.thread === "t" && e.className.includes("thread-main-button")); expect(found).toBeDefined(); return found!; });
@@ -120,4 +120,26 @@ it("says only what the wrapper of a message proves", () => {
     expect(senderOf({who:"검색"},false)).toBe("‘검색’의 메시지 · 확인 안 됨");
     expect(senderOf({who:"uds:\\\\.\\pipe\\x"},true)).toBe("다른 대화의 메시지");
     expect(senderOf({who:"a1",agent:true},true)).toBe("하위 에이전트 ‘a1’의 보고");
+});
+it("categorizes empty exited threads as lost with terminal guidance and matches delegated cards (H1 & M2)", async () => {
+    const emptyThread = thread({id:"e1",session:"e1",byMain:true,startedAs:"위임",empty:true});
+    expect(wordOf(emptyThread)).toBe("이어갈 수 없음");
+    expect(groups([emptyThread]).map(g => g.state)).toEqual(["lost"]);
+    expect(lineOf(emptyThread)).toContain("대화가 시작되기 전에 종료되었습니다");
+    const step = {kind:"step" as const,id:"1",at:1,tool:"mcp__ccc_agent__thread_start",about:"위임",state:"done" as const};
+    expect(madeBy([step],[emptyThread])[0].thread?.id).toBe("e1");
+    // In-flight sending message keeps a thread open if removed from list (H1).
+    const {root,row,view,answer,read} = await projectPage([thread({talk:kept})],{session:{id:"s-dead",project:"p",source:"ccc",state:"exited",refs:{runtime:"claude",cwdRef:"c",environment:"local"}},send:() => new Promise(() => undefined)});
+    row.press();
+    const open = write(root,"보내는 중인 말");
+    await vi.waitFor(() => { expect(open.textContent).toContain("보내는 중인 말"); });
+    answer.threads = []; read();
+    await vi.waitFor(() => { expect(open.textContent).toContain("닫혔거나 보관되었습니다"); });
+    expect([open.hidden,open.textContent.includes("보내는 중인 말")]).toEqual([false,true]);
+    // Empty exited thread stays open with program-ended guidance and terminal button (NOT closed/archived).
+    answer.threads = [thread({id:"t",session:"s-dead",empty:true})]; read();
+    await vi.waitFor(() => { expect(open.textContent).toContain("대화가 시작되기 전에 프로그램이 종료되어"); });
+    expect(open.textContent).not.toContain("닫혔거나 보관되었습니다");
+    expect(open.textContent).toContain("터미널로 보기");
+    view.dispose();
 });

@@ -322,4 +322,31 @@ export const parts = {
         await t.settle();
         assert.equal(await goesOn.isChecked(),false,"saved toggle does not revert when follow-up threadRead fails");
     },
+    async "empty exited thread stays listed under 이어갈 수 없음 with terminal guidance and enables delegated card (H1 & M2)"(t) {
+        const running = thread("d1",{title:"위임 스레드",session:"d1",byMain:true,startedAs:"위임 스레드",runs:true});
+        const empty = thread("d1",{title:"위임 스레드",session:"d1",byMain:true,startedAs:"위임 스레드",empty:true});
+        await t.state({projects:[project("p")],sessions:[{id:"m",project:"p",source:"ccc",title:"메인 대화",state:"running",refs:{runtime:"claude"}},{id:"d1",project:"p",source:"ccc",title:"위임 스레드",state:"running",refs:{runtime:"claude"}}],options:{defaultTool:"claude",missing:[]}});
+        await t.on("threadRead",{answer:read([running],{main:{session:"m",tool:"claude",runs:true}})});
+        await t.on("talkRead",{held:true});
+        await t.threads("p");
+        const mainTalk = await t.open("talkRead");
+        await t.answer(mainTalk.number,{state:"1",entries:[{id:"e1",at:1,kind:"step",tool:"mcp__ccc_agent__thread_start",about:"위임 스레드",state:"done"}],listens:true,busy:false,said:[],entered:[]});
+        const side = t.page.locator(".thread-side"), card = t.page.locator(".thread-card");
+        await card.waitFor();
+        assert.match(await card.innerText(),/실행 중/);
+        // Transition from running (state:"resting") to empty exited (still state:"resting"): card must re-render to 이어갈 수 없음.
+        await t.state({projects:[project("p")],sessions:[{id:"m",project:"p",source:"ccc",title:"메인 대화",state:"running",refs:{runtime:"claude"}},{id:"d1",project:"p",source:"ccc",title:"위임 스레드",state:"exited",refs:{runtime:"claude"}}],options:{defaultTool:"claude",missing:[]}});
+        await t.on("threadRead",{answer:read([empty],{main:{session:"m",tool:"claude",runs:true}})});
+        await t.tell("thread.changed",{project:"p"});
+        await t.page.waitForTimeout(300);
+        await t.settle();
+        await side.getByText("이어갈 수 없음").waitFor();
+        assert.equal(await card.isDisabled(),false,"delegated empty thread card is clickable");
+        assert.match(await card.innerText(),/이어갈 수 없음/);
+        await card.click();
+        const subTalk = await t.open("talkRead",1);
+        await t.answer(subTalk.number,{state:"1",entries:[],listens:false,busy:false,said:[],entered:[]});
+        await side.getByText("대화가 시작되기 전에 프로그램이 종료되어 여기서 이어갈 수 없습니다.").waitFor();
+        await side.getByRole("button",{name:"터미널로 보기"}).waitFor();
+    },
 };

@@ -8,7 +8,7 @@ import { ownTool, type TalkEntry } from "../talk/model";
 export interface ShownThread extends Thread { /** Why it waits. */ why?: string; /** What its CLI wants to know now. */ asks?: Ask[] }
 export interface Read {
     /** `talk`: no session shows the main conversation now. The next words open it again. `empty`: ended before a conversation began. */
-    main?: {session?: string; talk?: Thread["talk"] & {id: string; at: number}; tool: string; runs: boolean; empty?: true};
+    main?: {session?: string; conversation?: string; talk?: Thread["talk"] & {id: string; at: number}; tool: string; runs: boolean; empty?: true};
     turns: number;
     stopped: boolean;
     most: number;
@@ -30,7 +30,7 @@ export const stateWords: Record<Place,string> = {elsewhere:"다른 곳에서 열
 /** Another program has it open, so nothing can be said to it from here. */
 export const isElsewhere = ({open,runs}: Pick<ShownThread,"open" | "runs">) => !!open && !runs;
 /** What the user is told about a thread, the same wherever it stands. */
-export const placeOfThread = (t: ShownThread): Place => isElsewhere(t) ? "elsewhere" : t.state === "resting" ? t.runs ? "running" : t.unopenable ? "lost" : "resting" : t.state;
+export const placeOfThread = (t: ShownThread): Place => isElsewhere(t) ? "elsewhere" : t.state === "resting" ? t.runs ? "running" : t.unopenable || t.empty ? "lost" : "resting" : t.state;
 export const wordOf = (t: ShownThread) => stateWords[placeOfThread(t)];
 /** What needs the user comes first. A group without threads is left out. */
 export const groups = (threads: readonly ShownThread[]) => (["waiting","working","running","resting","elsewhere","lost","done"] as const).flatMap(state => {
@@ -38,7 +38,7 @@ export const groups = (threads: readonly ShownThread[]) => (["waiting","working"
     return own.length ? [{state,threads:own}] : [];
 });
 /** One line below the title. */
-export function lineOf({state,text,why,asks,words,app,unopenable,failed,cut}: ShownThread) {
+export function lineOf({state,text,why,asks,words,app,unopenable,empty,failed,cut}: ShownThread) {
     if (state === "waiting") return text ?? (asks?.length ? asks[0].choices?.[0]?.question ?? "허락을 기다립니다" : why === "stuck" ? "막혔습니다" : "답을 기다립니다");
     if (state === "working") return text ?? "일하는 중";
     if (text) return text;
@@ -46,6 +46,7 @@ export function lineOf({state,text,why,asks,words,app,unopenable,failed,cut}: Sh
     if (cut) return "프로그램이 꺼져 하던 일이 끊겼습니다. 이어서 해 달라고 말하면 계속합니다.";
     if (app) return "앱에서 나눈 대화";
     if (unopenable) return "지금 컨테이너의 도구에 없는 대화";
+    if (empty) return "대화가 시작되기 전에 종료되었습니다. 터미널에서 까닭을 확인할 수 있습니다.";
     return words?.answer ? "마지막 답: " + words.answer : words?.said ? "내 마지막 말: " + words.said : "";
 }
 /** Only these take what the user writes here. The others open in their terminal or their app. */

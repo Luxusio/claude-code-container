@@ -57,6 +57,8 @@ export interface Thread {
     app?: true;
     /** Nothing opens it any more. */
     unopenable?: true;
+    /** Its program ended before any conversation began, so nothing can continue from it. */
+    empty?: true;
     open?: true;
     /** The user closed it. It goes on only if they want that. */
     closed?: true;
@@ -99,7 +101,7 @@ const quoted = (text: string) => JSON.stringify(text);
 const states: Record<ThreadState,string> = {waiting:"waits for the user",working:"works now",resting:"can go on",done:"finished"};
 export const inWords = (t: Thread, time: (at: number) => string) => ({id:t.id,title:t.title,tool:t.tool,state:states[t.state],last_active:time(t.at),
     ...(t.byMain ? {started_by:"you"} : {}),...(t.text ? {about:t.text} : {}),...(t.cut ? {interrupted:"its program ended in the middle of the work"} : {}),...(t.steps ? {steps:t.steps.done + "/" + t.steps.all} : {}),
-    ...(t.app ? {only_in_its_app:true} : {}),...(t.unopenable ? {cannot_go_on:true} : {}),...(t.open ? {open_in_another_program:true} : {}),...(t.closed ? {closed_by_user:true} : {}),
+    ...(t.app ? {only_in_its_app:true} : {}),...(t.unopenable || t.empty ? {cannot_go_on:true} : {}),...(t.open ? {open_in_another_program:true} : {}),...(t.closed ? {closed_by_user:true} : {}),
     ...(t.words?.said ? {user_said_last:t.words.said} : {}),...(t.words?.answer ? {last_answer:t.words.answer} : {})});
 
 const mainRule = "This is the main conversation of a project in CCC. The other conversations of the project are its threads: full sessions with their own memory, which the user can open and talk to as well. "

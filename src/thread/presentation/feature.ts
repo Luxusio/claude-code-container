@@ -107,10 +107,14 @@ export const createThreadFeature: FeatureFactory = context => {
         catch (error) { if ((error as {code?: unknown}).code !== "limit" || !await threads.makeRoom(project,place)) throw error; }
     }
     /** Goes on in an earlier conversation, in a new session. */
-    async function again(project: string, {session,talk}: {session?: ListedSession; talk?: PastTalk}, requestId: string, more: Partial<Pick<StartSession,"title" | "prompt">> = {}) {
-        const {project:own} = placeOf(project,{session,talk}), at = talk ? {checkout:talk.checkout,environment:talk.environment,profile:talk.profile,conversation:talk.id}
-            : {checkout:session!.refs.cwdRef,environment:session!.refs.environment as "local" | "docker",profile:session!.refs.profile,folder:session!.refs.folder,checkouts:session!.refs.checkouts?.filter(c => c !== session!.refs.cwdRef),resumeOf:session!.id};
-        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",...size,requestId,linked:true,...more}));
+    async function again(project: string, {session,talk,conversation}: {session?: ListedSession; talk?: PastTalk; conversation?: string}, requestId: string, more: Partial<Pick<StartSession,"title" | "prompt">> = {}) {
+        const {project:own} = placeOf(project,{session,talk});
+        const hasSessionTalk = session !== undefined && services.accounts?.conversationsOf?.([session.id]).has(session.id) === true;
+        const extra = session?.refs.checkouts?.filter(c => c !== session.refs.cwdRef);
+        const at = talk ? {checkout:talk.checkout,environment:talk.environment,profile:talk.profile,conversation:talk.id}
+            : {checkout:session!.refs.cwdRef,environment:session!.refs.environment as "local" | "docker",profile:session!.refs.profile,folder:session!.refs.folder,...(extra?.length ? {checkouts:extra} : {}),
+                ...(!hasSessionTalk && conversation !== undefined ? {conversation} : {resumeOf:session!.id})};
+        const {id} = await opening(project,own,() => sessions.start({project:own,...at,runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",...size,requestId,linked:true,...more}));
         return id;
     }
     /** One turn of Antigravity in its conversation. */
@@ -123,7 +127,7 @@ export const createThreadFeature: FeatureFactory = context => {
     const given = (text: string) => fitsCommand(text) ? {prompt:{text,mode:"terminal" as const}} : {};
     /** Opens the main session with the words of the user: the earlier conversation where that is possible, else a new one. */
     async function begin(project: string, tool: "claude" | "codex", words: string, requestId: string, earlier: Awaited<ReturnType<typeof threads.earlier>>, here: boolean) {
-        const conversation = earlier?.tool !== tool ? undefined : earlier.talk?.id ?? services.accounts?.conversationsOf?.([earlier.session!.id]).get(earlier.session!.id);
+        const conversation = earlier?.tool !== tool ? undefined : earlier.talk?.id ?? earlier.conversation ?? services.accounts?.conversationsOf?.([earlier.session!.id]).get(earlier.session!.id);
         const goesOn = earlier && conversation !== undefined ? earlier : undefined, {environment,profile} = here ? {environment:"local",profile:"default"} : usual(project);
         const at = goesOn ? placeOf(project,goesOn) : {project,environment,profile};
         const text = await handover(project,at,words), more = {title:mainTitle,...given(text)};
@@ -149,6 +153,7 @@ export const createThreadFeature: FeatureFactory = context => {
             return {session:await asked(project,found.from,await handover(project,at,words),requestId),project:at.project};
         }
         if (found.app || found.tool !== "claude" && found.tool !== "codex") throw new ServerError("unsupported","이 스레드에는 여기서 말을 보낼 수 없습니다. 그 도구에서 이어가세요.");
+        if (found.empty) throw new ServerError("conversation-unknown","이 세션에서 대화가 시작되기 전에 종료되어 이어갈 수 없습니다. 새 스레드를 열어 다시 말하세요.");
         noCommand(found.tool,words);
         // Two programs would write to it, and the new one would take no words.
         if (found.open && !found.runs) throw new ServerError("conversation-open","이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요.");

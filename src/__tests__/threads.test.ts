@@ -577,8 +577,9 @@ it("shows the user what a thread was asked, without what CCC adds for the agent"
     expect(wordsOf({entries:[said("user",withFiles("고쳐 줘" + howToReport.main,[]))],unanswered:true}).said).toBe("고쳐 줘");
 });
 
-it("marks an exited main session without a conversation as empty and hides empty exited non-main threads while still reporting delegated ends", async () => {
+it("keeps empty exited non-main and delegated threads marked empty while hiding abandoned empty main sessions and still reporting delegated ends", async () => {
     const t = withMain();
+    session("empty-main-abandoned",{title:"메인 대화",state:"exited"});
     session("empty-thread",{title:"신뢰 질문에서 끝남",state:"exited"});
     session("spoken-thread",{title:"말한 스레드",state:"exited"}); talks.set("spoken-thread","t-spoken");
     await t.start(project,"main",{title:"위임 스레드",task:"일",tool:"claude",requestId:"r-empty"});
@@ -586,7 +587,11 @@ it("marks an exited main session without a conversation as empty and hides empty
     sessions.find(s => s.id === "new1")!.state = "exited";
     const before = await t.read(project);
     expect(before.main?.empty).toBeUndefined();
-    expect(before.threads.map(th => th.id)).toEqual(["t-spoken"]);
+    expect(before.threads.map(th => [th.id,th.empty ?? false]).sort((a,b) => String(a[0]).localeCompare(String(b[0]))))
+        .toEqual([["empty-thread",true],["new1",true],["t-spoken",false]]);
+    const indexed = await t.index(project,{});
+    expect(indexed.threads.find(th => th.id === "empty-thread")).toMatchObject({cannot_go_on:true});
+    await expect(t.message(project,"main","empty-thread","이어서","m-empty")).rejects.toMatchObject({code:"unsupported"});
     // Delegated empty thread still reports to main that it ended without a report.
     await news(t);
     expect(told).toHaveBeenCalledOnce();
@@ -595,6 +600,61 @@ it("marks an exited main session without a conversation as empty and hides empty
     sessions[0].state = "exited";
     const after = await t.read(project);
     expect(after.main).toMatchObject({session:"main",runs:false,empty:true});
+    // threadSay on an empty thread rejects cleanly with conversation-unknown.
+    const {made} = feature({sessions,begins:[]});
+    await expect(made.actions!.threadSay.run({project,thread:"empty-thread",text:"다시",requestId:randomUUID()} as never))
+        .rejects.toMatchObject({code:"conversation-unknown"});
+});
+
+it("preserves a recorded Codex main conversation when its reopened session exits before its first turn (H2)", async () => {
+    const makeCtx = (list: ListedSession[], pastFolders: unknown[], started: unknown[]) => {
+        const ctx = {
+            projects:{list:() => [{id:project,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}],shown:() => ctx.projects.list()},
+            report,
+            services:{
+                accounts:{conversationsOf:(ids: string[]) => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : []))},
+                tasks:{work:async (of: string, ids: string[]) => ids.map(id => ({session:id,project:of,runs:true,asks:false,tasks:[]}))},
+                environments:{standard:() => ({environment:"local",profile:"default"})},
+                delegation:{registry:() => ports().registry(project),asks:() => undefined,said:() => ({read:() => ({listens:true}),say:() => undefined})},
+            },
+            events:{publish() {},subscribe:() => () => undefined},
+            sessions:{list:async () => ({sessions:list}),pastFolders:async () => ({incomplete:false,folders:pastFolders}),start:async (req: unknown) => { started.push(req); return {id:"s-next"}; }},
+        } as unknown as FeatureContext;
+        return createThreadFeature(ctx);
+    };
+
+    // Case (a): s1 (with X) still listed, newer s2 exited without conversation -> rolls back to s1, drops s2, resumes X with Codex.
+    const s1 = {id:"s1",title:"메인 대화",state:"exited",source:"ccc",createdAt:100,refs:{runtime:"codex",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    const s2 = {id:"s2",title:"메인 대화",state:"exited",source:"ccc",createdAt:200,refs:{runtime:"codex",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    talks.set("s1","conv-X");
+    threadStore(project).update(state => { state.main = {session:"s2",tool:"codex",conversation:"conv-X",since:200}; });
+    const startedA: unknown[] = [], featA = makeCtx([s1,s2],[],startedA);
+    const readA = await featA.actions!.threadRead.run({project} as never) as {main?: Record<string,unknown>; threads: {id: string}[]};
+    expect(readA.main).toMatchObject({session:"s1",conversation:"conv-X",tool:"codex",runs:false});
+    expect(readA.main?.empty).toBeUndefined();
+    expect(readA.threads.map(th => th.id)).toEqual([]);
+    await featA.actions!.threadSay.run({project,text:"이어서",requestId:randomUUID()} as never);
+    expect(startedA[0]).toMatchObject({runtime:"codex",resumeOf:"s1"});
+
+    // Case (b): s1 gone, s2 exited without conversation, conv-X in past.talks -> returns main.talk, resumes X with Codex.
+    talks.clear();
+    threadStore(project).update(state => { state.main = {session:"s2",tool:"codex",conversation:"conv-X",since:200}; });
+    const startedB: unknown[] = [], featB = makeCtx([s2],[{path:"/w/p",project,checkout:"c1",talks:[{id:"conv-X",at:100,runtime:"codex",environment:"local",profile:"default"}]}],startedB);
+    const readB = await featB.actions!.threadRead.run({project} as never) as {main?: Record<string,unknown>};
+    expect(readB.main).toMatchObject({talk:{id:"conv-X",runtime:"codex"},tool:"codex",runs:false});
+    expect(readB.main?.empty).toBeUndefined();
+    await featB.actions!.threadSay.run({project,text:"이어서",requestId:randomUUID()} as never);
+    expect(startedB[0]).toMatchObject({runtime:"codex",conversation:"conv-X"});
+
+    // Case (c): s1 gone, s2 exited without conversation, past.talks empty (Docker stopped) -> keeps conversation X, NOT empty, starts with conversation: "conv-X" (NOT resumeOf: "s2").
+    threadStore(project).update(state => { state.main = {session:"s2",tool:"codex",conversation:"conv-X",since:200}; });
+    const startedC: unknown[] = [], featC = makeCtx([s2],[],startedC);
+    const readC = await featC.actions!.threadRead.run({project} as never) as {main?: Record<string,unknown>};
+    expect(readC.main).toMatchObject({session:"s2",conversation:"conv-X",tool:"codex",runs:false});
+    expect(readC.main?.empty).toBeUndefined();
+    await featC.actions!.threadSay.run({project,text:"이어서",requestId:randomUUID()} as never);
+    expect(startedC[0]).toMatchObject({runtime:"codex",conversation:"conv-X"});
+    expect((startedC[0] as Record<string,unknown>).resumeOf).toBeUndefined();
 });
 
 it("uses the existing Codex main conversation when threadSay omits tool, and allows Codex slash prompts", async () => {
