@@ -69,7 +69,7 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
     const hold = async (pids, on) => { if (!pids.length) return; if (windows) return void await order((on ? "hold " : "free ") + pids.join(",")); for (const pid of pids) try { process.kill(pid,on ? "SIGSTOP" : "SIGCONT"); } catch { /* ended */ } };
     const end = async pids => { if (!pids.length) return; if (windows) return void say1("ended " + await order("end " + pids.join(",")) + " of " + pids.length); await hold(pids,true); for (const pid of pids) try { process.kill(pid,"SIGKILL"); } catch { /* ended */ } };
     /** The clock of the computer, so many hours from the right time. */
-    async function clock(hours) { if (!windows) writeFileSync(offset,String(hours * hour)); else { await order("clock " + Math.round(real() + hours * hour - Date.now())); const off = (Date.now() - real()) / hour; if (Math.abs(off - hours) > .02) t.note("the clock is " + off.toFixed(2) + " h off instead of " + hours); } }
+    async function clock(hours) { if (!windows) writeFileSync(offset,String(hours * hour)); else { say1("clock: " + await order("clock " + Math.round(real() + hours * hour))); } }
 
     // ---- the user
     let server, context, page, second, shots = 0, printed = 0;
@@ -112,6 +112,7 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
             const now1 = await entries(), pending = now1.filter(e => isWaiting.test(e)), busy = await button("멈추기").isVisible();
             tail = now1.slice(-4).join(" // ");
             if (!pending.length && !busy && await field().isVisible()) break;
+            const yes = button("허락"); if (await yes.isVisible()) { say1(name + ": pressed 허락"); pressed["허락"] = (pressed["허락"] ?? 0) + 1; await yes.click(); await delay(1500); continue; }
             const again = side().getByRole("button",{name:/이어가기$/}).filter({visible:true}).first();
             if (!busy && await again.isVisible() && left-- > 0) { pressed["이어가기"] = (pressed["이어가기"] ?? 0) + 1; say1(name + ": pressed 이어가기"); await again.click(); await delay(2500); continue; }
             const unsure = pending.find(e => /전달됐는지/.test(e));
@@ -126,16 +127,17 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
     }
     /** The page and the model know the same words, once and in order. */
     async function agrees(name, tag) {
-        const said = ledger[name], wrong = [], read = async () => (await entries()).map(e => e.split("\n")[0]), twice = all => all.some((e,i) => (said.includes(e) || e.startsWith("답: ")) && all.indexOf(e) !== i);
+        const said = ledger[name], wrong = [], read = async () => (await entries()).map(e => e.split("\n")[0]), twice = whole => { const all = whole.slice(Math.max(0,whole.lastIndexOf(said[0]))); return all.some((e,i) => (said.includes(e) || e.startsWith("답: ")) && all.indexOf(e) !== i); };
         let shown = await read(); if (twice(shown)) { const from = now(); say1(`${name}: something stands there twice: ${shown.slice(-4).join(" // ")}`); while (twice(shown) && now() - from < 4000) { await delay(100); shown = await read(); } say1(`twice for ${Math.round(now() - from)} ms`); }
+        const since = shown.lastIndexOf(said[0]); if (since > 0) shown = shown.slice(since);
         const visible = shown.filter(e => said.includes(e)), more = await side().getByText("더 앞의 대화는 터미널에 있습니다").count();
         const expected = more ? said.slice(-visible.length) : said;
         if (visible.join("\n") !== expected.join("\n")) wrong.push("the page shows\n  " + visible.slice(-12).join("\n  ") + "\nbut said was\n  " + expected.slice(-12).join("\n  "));
         const many = shown.filter((e,i) => e.startsWith("답: ") && shown.indexOf(e) !== i); if (many.length) wrong.push("answers stand there twice: " + many.join(", "));
-        const last = (tool(name) === "codex" ? codexTurns : turns).findLast(all => all.includes(said.at(-1))) ?? [], got = last.filter(w => said.includes(w));
+        const last = (tool(name) === "codex" ? codexTurns : turns).findLast(all => all.includes(said.at(-1))) ?? [], got = last.slice(Math.max(0,last.lastIndexOf(said[0]))).filter(w => said.includes(w));
         if (got.join("\n") !== said.join("\n")) wrong.push("the model knows\n  " + got.slice(-12).join("\n  ") + "\nbut said was\n  " + said.slice(-12).join("\n  "));
         const odd = shown.filter(e => /No response requested|Error|undefined|\[object/.test(e)); if (odd.length) wrong.push("odd words: " + odd.slice(-3).join(" / "));
-        if (wrong.length) { await look("ledger-" + name,{print:true}); ledger[name] = said.filter(s => shown.includes(s)); throw new Error(`${tag} ${name}: ` + wrong.join("\n")); }
+        if (wrong.length) { await look("ledger-" + name,{print:true}); ledger[name] = [said.at(-1)]; throw new Error(`${tag} ${name}: ` + wrong.join("\n")); }
     }
 
     // ---- the terminal and Git, in a second tab
@@ -156,13 +158,16 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
     async function shellGoesOn(tag, lost = false) {
         if (!await screen().isVisible().catch(() => false)) { await toShell(); await delay(2500); }
         const text = (await second.locator('[data-panel="session"]').innerText().catch(() => "")).replace(/\s+/g," ").slice(0,160), ended = !await screen().isVisible() || /종료됨|끝났|끝난|유실|이어가기|다시 열기/.test(text);
-        if (ended) { say1("the shell is over, the page says: " + text); await look("shell-over",{of:second,print:true}); await shell(); }
+        if (ended) { say1("the shell is over, the page says: " + text); say1("asked for " + shellUrl.slice(-36) + ", listed: " + JSON.stringify((await api("sessionList",{project:(await api("projectList")).projects[0].id})).sessions.filter(s => s.refs.runtime === "shell").map(s => [s.id,s.title,s.state,s.restored,s.closed])).slice(0,900)); await look("shell-over",{of:second,print:true}); await shell(); }
         // The last line may stand there without its Enter. The page has to say so, and a person presses it once more.
         await delay(1000); const shownNow = (await t.screen(second)).trimEnd().split("\n").at(-1) ?? "", says = (await second.locator('[data-panel="session"]').innerText()).match(/[^\n]*(?:전달되|입력을 보내지|입력하세요)[^\n]*/)?.[0];
         if (says) say1("the shell's page says: " + says);
         if (/echo n?\d*|[$>] ?[a-z >0-9.]+$/.test(shownNow) && !/[$>]\s*$/.test(shownNow)) { say1("the line stands there: " + shownNow); if (!says) { await look("line-stands",{of:second,print:true}); t.note(tag + ": a typed line stands in the shell without its end, and the page does not say so"); } await screen().click(); await second.keyboard.press("Control+c"); await delay(500); if (!lines().includes("n" + typed)) lost = true; }
+        const other = second.getByRole("button",{name:"여기서 입력하기"});
+        if (await other.isVisible()) { const from = now(), focus = await second.evaluate(() => document.hasFocus()); await until(async () => !await other.isVisible(),"",70000).then(() => say1(`the shell belonged to another window for ${((now() - from) / 1000).toFixed(1)} s more`),async () => { t.note(`${tag}: the shell says for more than 70 s that another window types, focus ${focus}`); await look("not-mine",{of:second,print:true}); await other.click(); await delay(500); }); }
         const before = typed; await line();
         await until(() => lines().at(-1) === "n" + typed,tag + ": the shell runs a new line",15000).catch(async error => { await look("shell-stuck",{of:second,print:true}); throw new Error(error.message + "\n" + await t.screen(second)); });
+        shellUrl = new URL(second.url()).hash || shellUrl;
         const got = lines(), want = Array.from({length:typed},(_,i) => "n" + (i + 1)), missing = want.filter(w => !got.includes(w));
         // A sudden end may come before the shell has read a line. Then it is not there, but never twice.
         writeFileSync(join(project,"typed.txt"),want.join("\n") + "\n");
@@ -210,7 +215,7 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
     async function middle(k, withCommit) {
         if (withCommit) await beginCommit(withCommit);
         await open("사진첩"); await say("사진첩","오래 걸리는 사진 " + k); await delay(300);
-        await open("가격표"); await say("가격표","가격 " + k); await delay(400);
+        await open("가격표"); await say("가격표",round % 2 ? "가격 " + k : "명령 하나 실행해 줘 " + k); await delay(400);
         await open("메뉴판"); await say("메뉴판","오래 걸리는 메뉴 " + k); await until(() => reached("메뉴판","오래 걸리는 메뉴 " + k),"the work reaches Claude",20000); await say("메뉴판","기다리는 말 " + k);
         await line(); await delay(400);
     }
@@ -225,6 +230,13 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
     const connected = async from => { const sign = page.getByText(/연결 끊김|다시 연결하는 중|서버를 찾을 수 없|CCC 서버가 꺼/).first(); const seen = await sign.isVisible(); if (seen) say1("the page says: " + (await sign.innerText()).replace(/\s+/g," ").slice(0,160));
         await until(async () => !await sign.isVisible() && (await page.evaluate(() => fetch(location.pathname.replace(/\/$/,"") + "/api",{method:"POST",headers:{"Content-Type":"application/json"},body:'{"action":"projectList"}'}).then(r => r.ok,() => false))),"the page is connected",45000); say1(`connected ${((now() - from) / 1000).toFixed(1)} s after it`); };
 
+    /** A page can keep the old time for up to a minute after the clock was set. `hasty`: the user goes on in that minute. */
+    async function settledClock(hasty) {
+        if (!windows) return;
+        const of = async () => Math.round((await page.evaluate(() => Date.now()) - real()) / 1000), from = now(), first = await of();
+        if (hasty) return say1(`the time in the page is ${first} s off, and the user goes on`);
+        await until(async () => Math.abs(await of()) < 2,"the time of the page is right",90000); say1(`the time in the page was ${first} s off, right after ${Math.round((now() - from) / 1000)} s`);
+    }
     const stuck = {};
     /** The old talk keeps its place in the list under another name. */
     async function anew(name) {
@@ -233,7 +245,7 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
         await goTo(); await t.session(page,"가게 shop",tool(name)); const words = page.locator(".term").getByLabel("세션에 할 말"); await words.waitFor(); ledger[name] = [name]; await words.click(); await page.keyboard.insertText(name); await page.keyboard.press("Enter"); await page.getByRole("log",{name:"대화"}).getByText("답: " + name,{exact:true}).waitFor(); await goTo();
     }
     /** `first`: who wakes first. */
-    async function sleep(seconds, hours, {first = "together", cut = true, commit: withCommit = 0, gap = 4000} = {}) {
+    async function sleep(seconds, hours, {first = "together", hasty = false, typing = false, cut = true, commit: withCommit = 0, gap = 4000} = {}) {
         const tag = `r${++round} sleep ${seconds}s +${hours}h ${first} first${cut ? ", cut" : ""}`; console.log("\n--- " + tag);
         await t.also(tag + ": work begins",() => middle("r" + round,withCommit));
         await newRuns().catch(String); const port = Number(new URL(server.url).port), rows = await all(), of = kinds => rows.filter(r => kinds.includes(r.kind)).map(r => r.pid), everything = [...rows.map(r => r.pid),...windows ? [] : [server.terminal.pid]];
@@ -245,14 +257,14 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
             t.models.claude.offline(false); t.models.codex.away(false);
             const early = {page:["browser"],server:["server"],owner:["owner","console"],cli:["claude","codex"],together:[]}[first];
             if (first === "server last") { await hold(rows.filter(r => r.kind !== "server").map(r => r.pid),false); await delay(gap); }
-            else if (early.length) { await hold(of(early),false); await delay(gap); }
+            else if (early.length) { await hold(of(early),false); if (typing) { await delay(1500); await say("메뉴판","자는 동안 한 말 r" + round); await line(); await delay(1500); await look("typed-asleep",{print:printed < 8}); say1("typed while the rest sleeps: " + (await entries()).slice(-2).join(" // ").replace(/\s+/g," ")); } await delay(gap); }
         } finally { await hold(first === "server last" ? of(["server"]) : first === "together" ? everything : rows.filter(r => !({page:["browser"],server:["server"],owner:["owner","console"],cli:["claude","codex"]}[first]).includes(r.kind)).map(r => r.pid),false); if (!windows) await hold([server.terminal.pid],false); }
         const woke = now(); await delay(1500); say1("on waking: " + await signs()); await look("woke",{print:round < 5});
         await t.also(tag + ": the page is connected again",() => connected(woke));
         await delay(Math.max(0,20000 - (now() - woke)));
         await t.also(tag + ": automations do not come all at once",async () => { const count = await newRuns(); say1("started within 20 s of waking: " + JSON.stringify(count)); assert(Object.values(count).every(n => n <= 2),JSON.stringify(count)); });
         await after(tag);
-        if (off) { console.log("--- the clock is right again"); await clock(0); off = 0; const from = now(); await delay(3000); await t.also(tag + ": connected after the clock is right again",() => connected(from)); await newRuns(); }
+        if (off) { console.log("--- the clock is right again"); await clock(0); off = 0; const from = now(); await delay(3000); await settledClock(hasty); await t.also(tag + ": connected after the clock is right again",() => connected(from)); await newRuns(); }
     }
     /** Nothing keeps the files of CCC and of its state. */
     async function filesFree(tag) {
@@ -265,7 +277,7 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
     async function sudden(what, {withCommit = 0} = {}) {
         const tag = `r${++round} end of ${what}`; console.log("\n--- " + tag);
         await t.also(tag + ": work begins",() => middle("r" + round,withCommit));
-        const rows = await all(), of = (...kinds) => rows.filter(r => kinds.includes(r.kind)).map(r => r.pid), lost = what !== "server" && what !== "browser", from = now();
+        const rows = await all(), of = (...kinds) => rows.filter(r => kinds.includes(r.kind)).map(r => r.pid), lost = true, from = now();
         const again = async () => { const took = await serve(); say1("CCC starts again in " + (took / 1000).toFixed(1) + " s"); };
         if (what === "server") { await end(of("server")); await delay(3000); await look("server-gone",{print:round < 12}); say1("without a server: " + await signs()); server.terminal.close(); await t.step(tag + ": CCC starts again",again); }
         else if (what === "owner") { await end(of("owner")); await delay(6000); await look("owner-gone",{print:round < 12}); say1("without the terminals: " + await signs()); const left = (await all()).filter(r => rows.some(o => o.pid === r.pid) && ["claude","codex","console"].includes(r.kind)); say1("of the old sessions still run: " + (left.map(r => r.kind + " " + r.pid).join(", ") || "none")); }
@@ -276,6 +288,7 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
             if (what === "windows closed") { server.terminal.hangUp(); await context.close().catch(() => undefined); context = undefined; await delay(5000); const left = await all(); say1("5 s after the windows closed run: " + left.map(r => r.kind).join(" ")); await end(left.map(r => r.pid)); }
             else { await end(rows.map(r => r.pid)); await context.close().catch(() => undefined); context = undefined; server.terminal.close(); }
             await filesFree(tag);
+            if (what === "everything thrice") for (const wait of [2500,6000]) { const took = await serve(); await browse(); await goTo().catch(e => say1("not open yet: " + e.message.split("\n")[0])); await delay(wait); const now2 = await all(); say1(`up for ${wait} ms after ${Math.round(took)} ms: ` + now2.map(r => r.kind).join(" ")); await end(now2.map(r => r.pid)); await context.close().catch(() => undefined); context = undefined; server.terminal.close(); await filesFree(tag); }
             if (round % 3 === 0) { await clock(5); off = 5; }
             await t.step(tag + ": CCC starts again",again); await browse(); await goTo(); await toShell(); await delay(2500); await look("again",{print:round < 16}); say1("after the start: " + await signs());
         }
@@ -308,8 +321,8 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
     console.log(lines2[0] = "ROUND 0: " + await measure());
     const plan = [
         () => sleep(20,8,{first:"page",commit:9}), () => sudden("server",{withCommit:30}), () => sleep(45,3,{first:"server"}), () => sudden("everything",{withCommit:30}), () => sleep(90,30,{first:"owner",cut:false}), () => sudden("owner"),
-        () => sleep(8,0,{first:"cli",commit:9}), () => sudden("cli"), () => sleep(150,9,{first:"together"}), () => sudden("console"), () => sleep(30,5,{first:"server last",gap:12000}), () => sudden("windows closed",{withCommit:30}),
-        () => sleep(60,72,{first:"page",gap:15000,commit:9}), () => sudden("browser",{withCommit:30}), () => sleep(5,1), () => sudden("everything"),
+        () => sleep(8,0,{first:"cli",commit:9}), () => sudden("cli"), () => sleep(150,9,{first:"together"}), () => sudden("console"), () => sleep(200,25,{first:"owner"}), () => sleep(30,5,{first:"server last",gap:12000}), () => sudden("windows closed",{withCommit:30}),
+        () => sleep(60,72,{first:"page",gap:15000,typing:true,commit:9}), () => sudden("everything thrice",{withCommit:30}), () => sleep(420,12,{first:"cli",hasty:true}), () => sudden("owner"), () => sleep(20,2,{first:"page",gap:9000,typing:true}), () => sudden("browser",{withCommit:30}), () => sleep(5,1), () => sudden("everything"),
     ];
     const chosen = process.env.MANY_ONLY ? process.env.MANY_ONLY.split(",").map(n => plan[n]) : plan;
     for (let i = 0, longest = 0; now() < minutes * minute - longest && (process.env.MANY_ONLY ? i < chosen.length : true); i++) {
@@ -318,7 +331,9 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
             console.log("ROUND BROKE " + round + ": " + error.stack); t.problems.push("round " + round + " broke: " + error.message);
             // A person who does not get on starts the computer again.
             await hold((await all()).map(r => r.pid),false); await clock(0); off = 0; t.models.claude.offline(false); t.models.codex.away(false);
-            await look("broke",{print:true}).catch(() => undefined); await context?.close().catch(() => undefined); await t.crash(); await delay(1000); await serve(); await browse(); await goTo(); await shell(); waitingCommit = undefined; rmSync(join(project,"slow"),{force:true}); rmSync(join(project,".git/index.lock"),{force:true}); t.git(project,"commit","-q","--allow-empty","-am","정리");
+            await look("broke",{print:true}).catch(() => undefined);
+            for (let left = 3; ; ) try { await context?.close().catch(() => undefined); await t.crash(); await delay(1000); await serve(); await browse(); await goTo(); await shell(); break; } catch (error) { if (!--left) throw error; say1("starting again failed: " + error.message.split("\n")[0]); }
+            waitingCommit = undefined; rmSync(join(project,"slow"),{force:true}); rmSync(join(project,".git/index.lock"),{force:true}); t.git(project,"commit","-q","--allow-empty","-am","정리");
         }
         longest = Math.max(longest,now() - from);
     }

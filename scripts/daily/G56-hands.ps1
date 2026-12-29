@@ -36,7 +36,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     switch ($w[0]) {
       "table" { $answer = (@(Get-CimInstance Win32_Process | ForEach-Object { @{pid=$_.ProcessId;parent=$_.ParentProcessId;name=$_.Name;command="$($_.CommandLine)";memory=[math]::Round($_.PrivatePageCount/1MB);handles=$_.HandleCount} }) | ConvertTo-Json -Compress) }
       "cut" { $answer = [Hands]::Cut([int]$w[1]) }
-      "clock" { Set-Date -Adjust ([TimeSpan]::FromMilliseconds([double]$w[1])) | Out-Null; $answer = "moved" }
+      "clock" { $to = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$w[1]).UtcDateTime; $by = $to - [DateTime]::UtcNow; Set-Date -Adjust $by | Out-Null; $answer = "moved by {0:n3} h, now {1:n1} s off" -f $by.TotalHours, ([DateTime]::UtcNow - $to).TotalSeconds }
       default { $answer = [Hands]::Each($w[0], [int[]]($w[1].Split(","))) }
     }
     [Console]::Out.WriteLine("OK " + $answer)
