@@ -173,7 +173,7 @@ await task("E3","홈과 알림",async t => {
     const two = look(await user.open(server.url)), three = look(await (await t.browser()).open(server.url)), windows = [one,two];
     const waiting = (w, n) => until(async () => (/^\((\d+)\)/.exec(await w.page.title())?.[1] ?? "0") === String(n),n + " wait in the title of a window",10000).catch(async error => { throw new Error(error.message + ". It is " + await w.page.title()); });
     const shown = async () => (await Promise.all(windows.map(w => open(w.page)))).flat().sort();
-    const shows = (wanted, what) => until(async () => JSON.stringify(await shown()) === JSON.stringify(wanted),what,10000).catch(async error => { throw new Error(error.message + ". Shown: " + JSON.stringify(await shown())); });
+    const shows = (wanted, what, limit = 10000) => until(async () => JSON.stringify(await shown()) === JSON.stringify(wanted),what,limit).catch(async error => { throw new Error(error.message + ". Shown: " + JSON.stringify(await shown())); });
     const notice = (p, state) => idle.slice(3) + p + " | " + p + " · " + state;
     const coverAll = async value => { for (const w of windows) await cover(w.page,value); };
     /** Presses a notice, and gives the window that comes to the front with it. */
@@ -214,7 +214,7 @@ await task("E3","홈과 알림",async t => {
         await one.goHome();
         await two.goHome();
         await coverAll(true);
-        await shows([notice("가게 shop","답변 필요"),notice("블로그","답변 필요")].sort(),"one notice for each session");
+        await shows([notice("가게 shop","답변 필요"),notice("블로그","답변 필요")].sort(),"one notice for each session",/* the stand-in thinks for 8 s first */ 20000);
         for (const w of windows) await waiting(w,2);
         const at = await press("블로그");
         await at.log.getByRole("button",{name:/운영 서버/}).click();

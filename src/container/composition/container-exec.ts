@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { fstatSync, type Stats } from "node:fs";
 import { observeContainerSetup } from "../adapters/setup-record.js";
-import { PROGRESS_STDIO } from "../../progress-output.js";
+import { PROGRESS_STDIO, writeProgress } from "../../progress-output.js";
+import { terminalSafe } from "../../typed-command.js";
 import { accountEnvironment } from "../../credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
 import { terminalEnvironment } from "../../tooling/domain/terminal-environment.js";
@@ -21,7 +22,7 @@ import { getToolByName, getDefaultTool } from "../../tool-registry.js";
 import { isWorktreeWorkspace, assertWorkspaceReady, getWorktreeGitMounts } from "../../worktree.js";
 import {
     ensureDockerRunning, inspectSessionContainerOwnership, getManagedProjectContainerIdentity, getContainerName, getContainerStatus,
-    prepareProjectContainerStartup, withProjectContainerStateLockAsync, restoreCodexConfigHostOwnership, isContainerRunning,
+    prepareProjectContainerStartup, withProjectContainerStateLockAsync, restoreCodexConfigHostOwnership, isContainerRunning, canExecContainer,
     prepareCodexConfigForContainer, syncClipboardShims, assertClipboardClientAssetsCurrent, ensureContainerManagerSocketAccess, installDockerNote, isDockerDesktop,
 } from "../../docker.js";
 import {
@@ -110,7 +111,7 @@ export function presentContainerExecReport(report: ContainerExecReport): void {
             const messages = { checking: "Checking container...", starting: "Starting container...", broker: "Preparing device broker...",
                 setup: "Synchronizing container setup...", waiting: "Waiting for another session that prepares this container...", uv: "Ensuring uv...", mcp: "Building MCP config...", proxy: "Setting up localhost proxy...",
                 mise: "Installing project tools (mise)...", tools: "Checking tools...", clipboard: "Syncing clipboard shims..." };
-            process.stderr.write(`\x1b[2m▸ ${messages[report.phase]}\x1b[0m\n`);
+            writeProgress(messages[report.phase]);
             return;
         }
         case "exec-debug":
@@ -129,10 +130,13 @@ export function presentContainerExecReport(report: ContainerExecReport): void {
         case "restore-failed": console.warn(`[ccc] Unable to restore Codex config access after command exit: ${report.cause instanceof Error ? report.cause.message : String(report.cause)}`); return;
         case "ownership-unconfirmed": console.warn("[ccc] Unable to confirm session ownership after setup failure."); return;
         case "restarted": console.error("Container became unavailable during setup, restarting..."); return;
+        // The cut off program left the cursor anywhere.
+        case "container-lost": console.error("\n[ccc] The container of this project was stopped or removed from outside, so this session has ended. Your project files are safe. To go on, run the same command again."); return;
         case "mcp-forwarded": console.error(`MCP forwarded: ${report.names.join(", ")}`); return;
         case "environment-skipped": console.error(`Skipped ${report.keys.length} host env var(s) to keep exec size bounded; use --env KEY=VALUE for required overrides.`); return;
         case "environment-multiline": console.warn(`[ccc] Not passed on, because the value has several lines: ${report.keys.join(", ")}. Put such a value into a file of the project and pass the path of the file instead.`); return;
         case "clipboard-unavailable": console.warn(`[ccc] Copy and paste between this computer and the container does not work in this session (${report.cause instanceof Error ? report.cause.message : String(report.cause)}). Everything else does. To try it again, start another session.`); return;
+        case "program-missing": console.error(`[ccc] ${terminalSafe(report.name)} is neither a command of ccc nor a program in the container. To see the commands: ccc --help. To look around in the container: ${report.shell}`); return;
         case "codex-preparation": {
             const preparation = presentCodexLaunchPreparation({ ...report.result, command: [] });
             if (!preparation.ok) console.error(`[ccc] ${preparation.error}`);
@@ -225,6 +229,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         buildMcpConfig,
         setupProxy: setupLocalhostProxy,
         containerRunning: isContainerRunning,
+        containerAnswers: id => canExecContainer(id),
         installTools: ensureTools,
         ensureClaude: ensureClaudeInContainer,
         prepareCodexConfig: prepareCodexConfigForContainer,
@@ -304,6 +309,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
             if (result.ok) return { ok: true, ...(result.reason ? { reason: result.reason } : {}) };
             return { ok: false, status: result.status, reason: result.reason, ...(result.cause === undefined ? {} : { cause: result.cause }) };
         },
+        hasProgram: (target, workdir, name) => runtimeSpawnSync(["exec", "-w", workdir, target, "which", "--", name], { stdio: "ignore", timeout: 15000 }).status !== 1,
         launchCommand(prepared, interaction) {
             const session = randomUUID();
             return runContainerCommand(prepared.runtime,
@@ -365,6 +371,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         buildMcpConfig: (...args) => inRuntime(() => ports.buildMcpConfig(...args)),
         setupProxy: id => inRuntime(() => ports.setupProxy(id)),
         containerRunning: (...args) => inRuntime(() => ports.containerRunning(...args)),
+        containerAnswers: id => inRuntime(() => ports.containerAnswers(id)),
         installTools: (...args) => inRuntime(() => ports.installTools(...args)),
         ensureClaude: id => inRuntime(() => ports.ensureClaude(id)),
         prepareCodexConfig: (...args) => inRuntime(() => ports.prepareCodexConfig(...args)),

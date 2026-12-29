@@ -16,6 +16,8 @@ export class VirtualList {
     private owed = false;
     /** Lines longer than the list begin at their first letter again. Owed as well. */
     private left = false;
+    /** The width of the list, as it was before its lines were drawn. A line that asks the page for it makes the browser arrange everything again. */
+    across = 0;
     /** The cursor has to come into view: at the nearest edge or in the middle. */
     private wanted: "near" | "middle" | undefined;
     count = 0;
@@ -113,7 +115,8 @@ export class VirtualList {
     }
     draw() {
         if (this.due && this.held) return;
-        const {clientHeight} = this.host;
+        const {clientHeight,clientWidth} = this.host;
+        this.across = clientWidth;
         if (!clientHeight) {
             this.owed = true;
             return;

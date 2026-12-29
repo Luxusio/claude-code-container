@@ -2,6 +2,7 @@ import { mention } from "../../src/talk/domain/find.js";
 import type { ShownNow } from "../../src/talk/application/shown.js";
 import { markedName, pinsIn, withPins, type Pin, type ShownFile } from "../../src/talk/domain/shown.js";
 import { orderIn } from "../../src/board/domain/handed.js";
+import { saidWords } from "../../src/slash/domain/index.js";
 import { isPicture, nameOf, spoken, withFiles, filesIn } from "../../src/talk/domain/files.js";
 import type { App, Send } from "../app/contract";
 import { keepPut, setText } from "../app/dom";
@@ -46,6 +47,12 @@ const stateOf = ({own,answer}: Room) => pending(own.values(),answer ?? {said:[],
 /** Something of the user is only here: it was never sent, or never arrived. */
 const isLeft = (r: Room) => isWritten(r) || stateOf(r).some(o => o.state === "failed");
 const waitMs = 15_000;
+/** Why Codex gave no answer, and what helps. */
+const failures: Record<Extract<Part,{kind: "failed"}>["why"],string> = {
+    limit:"Codex의 사용량 한도에 도달해 답하지 못했습니다. 한도가 풀린 뒤 다시 보내세요.",
+    login:"Codex의 로그인이 풀려 답하지 못했습니다. 계정 및 설정에서 로그인한 뒤 다시 보내세요.",
+    connection:"AI 서버와 연결이 끊겨 답하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 보내세요.",
+    other:"Codex가 답하지 못했습니다. 다시 보내고, 계속되면 까닭을 확인하세요."};
 /** What tells a file from all others, in the path of any of its copies. */
 const keyOf = (path: string) => path.split(/[/\\]/).slice(-2).join("/");
 /** The server finds its copy by the end of a path. */
@@ -413,7 +420,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     function words(said: string, more = 0) {
         const comments = pinsIn(said);
         if (comments) return [h("div",{class:"talk-given"},...inRow([{path:comments.picture,pins:comments.pins}])),h("ol",{class:"talk-bubble talk-said"},...comments.pins.map(p => h("li",{},p.text)))];
-        const {text:all,paths} = filesIn(said), {text,from} = orderIn(all), seen = inRow(paths.filter(isPicture).map(path => ({path,pins:[]})));
+        const {text:all,paths} = filesIn(saidWords(said)), {text,from} = orderIn(all), seen = inRow(paths.filter(isPicture).map(path => ({path,pins:[]})));
         return [(paths.length > 0 || more > 0) && h("div",{class:"talk-given"},...seen,...paths.filter(p => !isPicture(p)).map(p => file(p)),
             !paths.length && h("span",{class:"talk-file"},"사진 " + more + "장")),!!text && h("div",{class:"talk-bubble"},text),from && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},from === "main" ? "메인 대화가 맡긴 일" : "메인 에이전트가 맡긴 일"))];
     }
@@ -424,6 +431,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (part.kind === "wrapped") return h("div",{class:"talk-wrapped"},...wrapped(part.raw,part.proof,words),!!part.files && h("span",{class:"talk-file"},"사진 " + part.files + "장"));
         if (part.kind === "answer") return h("div",{class:"talk-answer"},...markdown(part.text));
         if (part.kind === "note") return h("div",{class:"talk-mark"},part.what === "woken" ? "다른 대화의 소식을 읽었습니다" : part.what === "summary" ? "앞의 대화를 요약했습니다" : part.what === "left" ? "그 앞의 작업 일부는 터미널에 있습니다" : "멈췄습니다");
+        if (part.kind === "failed") return h("div",{class:"talk-mark"},failures[part.why] + " ",button("까닭 보기",acts.terminal,{kind:"quiet"}));
         const failed = part.steps.filter(s => s.state === "failed").length;
         return details(summary(part.steps) + (failed ? ` · 실패 ${failed}` : ""),[h("ul",{class:"talk-steps"},...part.steps.map(s =>
             h("li",{data:{state:s.state}},h("span",{},verbOf(s.tool)),h("code",{class:"clip",tip:s.about},...aboutOf(s.about)),s.state === "failed" && h("small",{class:"warn"},"실패"))))]);
@@ -438,6 +446,13 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (!isUnknown || rest <= 0) return true;
         again = setTimeout(draw,rest);
         return false;
+    }
+    /** Claude takes words only when nothing is open in its terminal, such as the list of `/model`, and nothing works there, such as `/compact` or a `!command`. Nobody says which. Usually that is at once. */
+    let handed: {id: string; at: number} | undefined;
+    function isHeld({id,state}: ReturnType<typeof pending>[number]) {
+        if (state !== "handed" || session?.refs.runtime !== "claude") return false;
+        if (handed?.id !== id) { handed = {id,at:Date.now()}; setTimeout(draw,5000); }
+        return Date.now() - handed.at >= 5000;
     }
     /** The user looks at the end, and stays there while pictures get their height or the box below grows. Only scrolling up ends that. */
     let stuck = true, top = 0;
@@ -501,12 +516,13 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (arrived.length) rooms.save();
         // Its program may end before it says a word, for example because it could not be installed. Then nothing more comes of what was said.
         const isDead = (own: (typeof open)[number]) => (own.state === "sending" || own.state === "unsure") && own.session !== undefined && own.session === session?.id && (session.state === "exited" || session.state === "lost");
-        for (const own of open) put("own:" + own.id,own.state + isDead(own) + canSay + begins + waits + opening?.held + (own.failed ?? ""),() => {
+        for (const own of open) put("own:" + own.id,own.state + isDead(own) + isHeld(own) + canSay + begins + waits + opening?.held + (own.failed ?? ""),() => {
             const drop = button("지우기",async () => { if (await takeBack(own,target(),isDead(own))) draw(); },{kind:"quiet"});
             const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target(),isDead(own)),{kind:"quiet"});
             const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : isDead(own) ? ["답하기 전에 프로그램이 끝났습니다. 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
-                : own.state === "refused" ? ["세션이 이 말을 받지 않았습니다.",again,drop]
+                : own.state === "refused" ? ["세션이 이 말을 받지 않았습니다. 직접 만든 훅이 막았다면 터미널에 까닭이 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop]
                 : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
+                : isHeld(own) ? ["아직 전달되지 않았습니다. 터미널에서 하는 일이 끝나거나 거기 열려 있는 목록이나 창을 닫으면 전달됩니다.",button("터미널 열기",acts.terminal,{kind:"quiet"})]
                 : own.state === "waiting" && now.busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? [opening?.held ? "아직 보내지 않았습니다. 아래에서 고르면 보냅니다." : own.opens ? "대화를 시작하는 중입니다. 처음에는 조금 걸릴 수 있습니다." : "보내는 중"] : [];
             return h("div",{class:"talk-own"},...words(own.text),note.length > 0 && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},note[0]),...note.slice(1)));
         });
@@ -518,7 +534,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         for (const [i,element] of wanted.entries()) if (log.children[i] !== element) keepPut(log,element,log.children[i] ?? null);
         if (back !== undefined) { stuck = false; log.scrollTop = back; back = undefined; } else toLast();
         setText(status,!runs ? !session || opening ? "" : sessionState(session).label : waits ? now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다. 로그인, 폴더 확인, 도구 설정일 수 있습니다" : (now.listens ? now.busy : session!.activity?.state === "working")
-            ? doingNow(now.entries?.at(-1)) : "");
+            && !open.some(isHeld) ? doingNow(now.entries?.at(-1)) : "");
         look.hidden = !waits || !runs || !!now.asks?.length;
         stop.hidden = !now.busy || waits || !runs;
         // What was typed stays in sight, also if it cannot be sent now.
@@ -533,7 +549,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         }
         if (!session || opening) return;
         setText(why,session.refs.runtime === "claude"
-            ? "Claude Code의 플러그인이 꺼져 있거나 이전 버전이라 여기서는 보낼 수 없습니다. 회사 설정이 막았을 수도 있습니다."
+            ? (mine.listened ? "Claude Code의 플러그인이" : "Claude Code가 아직 시작하는 중이거나, 플러그인이") + " 꺼져 있거나 이전 버전이라 여기서는 보낼 수 없습니다. 회사 설정이 막았을 수도 있습니다."
             : session.refs.runtime === "codex" ? "Codex가 아직 준비 중이거나 이전 버전이라 여기서는 보낼 수 없습니다."
             : `이 ${runtimes[session.refs.runtime] ?? "세션"} 세션에는 여기서 말을 보낼 수 없습니다.`);
     }

@@ -1,5 +1,5 @@
 import { execFile, spawn as spawnProcess, spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { closeSync, constants, existsSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -15,8 +15,9 @@ import { TerminalError, type SessionRecord } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
 import { askedVariable, ending } from "../domain/asked.js";
 import { heldVariable } from "../domain/held.js";
-import { consoleBuild, headlessScreen } from "./screen.js";
-import { helperFile, isLibraryFile, libraryFile, preparePrivateDirectory } from "./state.js";
+import { headlessScreen } from "./screen.js";
+import { helperFile, preparePrivateDirectory } from "./state.js";
+import { answerConsole, consoleBuild, endLikeOtherTerminals, hasOwnConsole, refusesOwnConsole } from "./windows-console.js";
 
 const graceMs = 1000;
 /** A new attempt to clean up starts at most this long after the first one. The request that waits for it has 15 seconds. */
@@ -98,44 +99,11 @@ function keepDarwinHelper(directory: string) {
     module.fork = (...args) => fork(...args.map(value => value === original ? runnable() : value));
 }
 
-/** Windows lets nobody delete a native library while a process has it loaded. An owner that loaded the installed one would keep npm
- *  from updating or removing CCC for as long as a session runs. So it loads a private copy, which stays for the next owner,
- *  because this process cannot delete it either. Call this before the first terminal. */
-export function keepWindowsLibrary(directory: string) {
-    if (!windows) return;
-    const utils = load("node-pty/lib/utils.js") as {loadNativeModule(name: string): {dir: string; module: unknown}}, installed = utils.loadNativeModule;
-    // The places where the library itself looks.
-    const root = dirname(dirname(load.resolve("node-pty/lib/utils.js")));
-    const original = ["build/Release","build/Debug","prebuilds/win32-" + process.arch].map(place => join(root,place,"conpty.node")).find(file => existsSync(file));
-    if (!original) throw new Error("This node-pty has no library for this Windows.");
-    const program = readFileSync(original), copy = libraryFile(directory,createHash("sha256").update(program).digest("hex").slice(0,16));
-    preparePrivateDirectory(directory);
-    for (const name of readdirSync(directory)) if (isLibraryFile(name) && join(directory,name) !== copy) {
-        try { rmSync(join(directory,name)); } catch { /* An owner that is ending still has it loaded. */ }
-    }
-    if (!existsSync(copy) || !lstatSync(copy).isFile() || !readFileSync(copy).equals(program)) {
-        rmSync(copy,{force:true});
-        writeFileSync(copy,program,{mode:0o600,flag:"wx"});
-    }
-    const kept = {dir:directory,module:load(copy) as unknown};
-    utils.loadNativeModule = name => name === "conpty" ? kept : installed(name);
-}
-
-/** To end a terminal, node-pty 1.1.0 for Windows asks a further program which processes use its console. That program opens
- *  a visible console window, and if it does not answer, node-pty ends whatever has the number of the shell five seconds
- *  later. Closing the console already ends every process in it, and `hangUp` looks after the shell. So nobody asks. */
-function closeWithoutHelper() {
-    if (!windows) return;
-    const {WindowsPtyAgent} = load("node-pty/lib/windowsPtyAgent.js") as {WindowsPtyAgent: {prototype: {_getConsoleProcessList(): Promise<number[]>}}};
-    if (typeof WindowsPtyAgent.prototype._getConsoleProcessList !== "function") throw new Error("This node-pty ends its terminals in another way.");
-    WindowsPtyAgent.prototype._getConsoleProcessList = () => Promise.resolve([]);
-}
-
 /** node-pty 1.1.0 for Linux and macOS writes and resizes by the number of its terminal, also after that was closed and the system gave the
  *  number to another file or terminal. It writes in a thread of its own and tries again without a pause while the program reads nothing.
  *  So input is written here, and nothing goes to a terminal that is closed. Its number is free only after `destroyed` is set. */
 function whileOpen(pty: IPty): Pick<Shell,"write" | "resize"> {
-    if (windows) return {write:text => { pty.write(text); },resize:(cols,rows) => { pty.resize(cols,rows); }};
+    if (windows) return {write:(text,bytes) => { pty.write(bytes ? Buffer.from(text,"latin1") : text); },resize:(cols,rows) => { pty.resize(cols,rows); }};
     const {fd,_socket:socket} = pty as unknown as {fd: number; _socket: {destroyed: boolean}};
     let left: Buffer[] = [], timer: NodeJS.Timeout | undefined, pause = 1;
     /** How much the terminal took. It never waits for the program. */
@@ -164,8 +132,8 @@ function whileOpen(pty: IPty): Pick<Shell,"write" | "resize"> {
         left = [];
     }
     return {
-        write(text) {
-            if (text) left.push(Buffer.from(text));
+        write(text,bytes) {
+            if (text) left.push(Buffer.from(text,bytes ? "latin1" : "utf8"));
             if (!timer) flush();
         },
         resize(cols,rows) { if (!socket.destroyed) pty.resize(cols,rows); },
@@ -307,23 +275,32 @@ function library() {
     }
 }
 
-/** Loads the native PTY library, so only the terminal owner calls this. `directory` is private to the caller. */
-export function nativeTerminalHost(changed: () => void, directory: string): TerminalHost {
+/** Loads the native PTY library, so only the terminal owner calls this. `directory` is private to the caller.
+ *  `umask`: which rights new files of the programs do not get, if the one of the caller is stricter than that of the user. */
+export function nativeTerminalHost(changed: () => void, directory: string, umask?: number): TerminalHost {
     keepDarwinHelper(directory);
-    closeWithoutHelper();
+    if (windows) endLikeOtherTerminals();
     const {spawn} = library(), reader = join(dirname(load.resolve("node-pty")),"worker","conoutSocketWorker.js");
+    /** A program takes over the umask that this process has at its start, which is one step. */
+    function asUser<T>(open: () => T): T {
+        if (umask === undefined) return open();
+        const own = process.umask(umask);
+        try { return open(); } finally { process.umask(own); }
+    }
     function start({cwd,env,...program}: Command, size: TerminalSize) {
         const {file,args} = alone(program.file,program.args);
         // `ccc` in it finds a terminal that every window can show already.
-        try { return spawn(file,args,{name:"xterm-256color",cwd,env:{...env,[heldVariable]:"1"},...size}); }
+        const open = () => spawn(file,args,{name:"xterm-256color",cwd,env:{...env,[heldVariable]:"1"},...size,...(windows ? {useConptyDll:hasOwnConsole()} : {})});
+        try { return open(); }
         catch (error) {
+            if (refusesOwnConsole(error)) return open();
             if (terminalsLeft()) throw error;
             throw new TerminalError("terminals-exhausted","This computer has no free terminal left. Close terminals of other programs or end sessions.");
         }
     }
     return {
         id:randomUUID,
-        ...(consoleBuild ? {console:consoleBuild} : {}),
+        get console() { return consoleBuild(); },
         now:Date.now,
         changed,
         requests:usedRequests(() => {
@@ -334,12 +311,12 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
             // The folder was checked by the server. It may have been swapped since.
             if (!isAbsolute(command.cwd) || realpathSync(command.cwd) !== command.cwd || !statSync(command.cwd).isDirectory())
                 throw new TerminalError("invalid","The working folder has moved. Reconnect it to the project.");
-            if (command.mode === "pipe") return pipe(command,data,exit);
+            if (command.mode === "pipe") return asUser(() => pipe(command,data,exit));
             // Without the program that reads the console, Windows would wait for it forever, and with it this process and every terminal.
             if (windows && !existsSync(reader)) throw new TerminalError("restart-needed","The files of this terminal owner are gone.");
-            const pty = start(command,{cols,rows}), started = startOf(pty.pid);
+            const pty = asUser(() => start(command,{cols,rows})), started = startOf(pty.pid);
             let ended = false;
-            const stream = pty.onData(data);
+            const stream = pty.onData(windows ? answerConsole(text => pty.write(text),data) : data);
             pty.onExit(({exitCode,signal:ending}) => {
                 ended = true;
                 stream.dispose();

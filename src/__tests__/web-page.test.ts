@@ -78,6 +78,18 @@ it("serves one private address: known files, own origin, strict policy", async c
         // A foreign host name that resolves to this computer.
         const rebound = await new Promise(done => request(page.url + "/api",{method:"POST",headers:{Host:"evil.test",Origin:page.origin}},res => { res.resume(); done(res.statusCode); }).end("{}"));
         expect(rebound).toBe(404);
+        // Another name or port of the same server, as after `ssh -L`: a person learns what to do, and nobody learns the link.
+        const elsewhere = (url: string, headers = {}) => new Promise<{status?: number; text: string; headers: string}>(done => request(page.origin + url,{headers:{Host:"localhost:9000",...headers}},res => {
+            let text = "";
+            res.setEncoding("utf8").on("data",(d: string) => { text += d; }).on("end",() => done({status:res.statusCode,text,headers:JSON.stringify(res.headers)}));
+        }).end());
+        for (const url of ["/",path]) {
+            const told = await elsewhere(url);
+            expect(told.status).toBe(404);
+            expect(told.text).toMatch(new RegExp(`[가-힣].*ssh -N -L ${page.port}:127\\.0\\.0\\.1:${page.port} `,"s"));
+            for (const secret of [path,page.address.key,"<script"]) expect(told.text + told.headers).not.toContain(secret);
+        }
+        for (const answer of [await elsewhere("/assets/app.js"),await elsewhere(path,{Origin:"https://example.com"})]) expect(answer).toMatchObject({status:404,text:""});
         expect(api).not.toHaveBeenCalled();
         expect(image).not.toHaveBeenCalled();
         expect(await (await post(path + "/api")).json()).toEqual({ok:true});

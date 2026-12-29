@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { onlyWords } from "../../slash-words.js";
+import { onlyWords } from "../../slash/domain/index.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import { startWork } from "../../server/presentation/start-work.js";
 import type { Assistant } from "../application/index.js";

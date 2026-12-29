@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { SessionWork } from "../../board/domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { StartSession } from "../../server/composition/sessions.js";
-import { commandWords, isCommand, onlyWords } from "../../slash-words.js";
+import { commandWords, isCommand, onlyWords } from "../../slash/domain/index.js";
 import { AgentError } from "../../agent/domain/session.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { startWork } from "../../server/presentation/start-work.js";

@@ -289,7 +289,7 @@ export class GraphView {
         else this.host.select(sha,undefined,keys);
     }
     private draw(i: number) {
-        const width = Math.min(Math.max(1,this.lanes) * wide + 7,Math.max(60,this.body.clientWidth * 0.3)), data = this.get(i - 1);
+        const width = Math.min(Math.max(1,this.lanes) * wide + 7,Math.max(60,this.list.across * 0.3)), data = this.get(i - 1);
         const space = h("span",{class:"lanes"});
         space.style.width = width + "px";
         const {edited,added,removed,more:isMore} = this.host.changes(), changes = edited + added + removed;

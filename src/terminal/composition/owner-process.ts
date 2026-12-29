@@ -12,12 +12,13 @@ import { noted } from "../../failure/adapters/incidents.js";
 import { terminalSessions, type TerminalSessions } from "../application/sessions.js";
 import { lastingAbsence } from "../domain/absence.js";
 import { recovered, type SessionRecord } from "../domain/session.js";
-import { keepWindowsLibrary, nativeTerminalHost, survivor } from "../adapters/node-pty.js";
+import { nativeTerminalHost, survivor } from "../adapters/node-pty.js";
 import { libraryMissing, ownerStatus } from "../adapters/owner-client.js";
 import { heldPorts } from "../adapters/held-ports.js";
 import { ownerHttp, ownerListener } from "../adapters/owner-server.js";
 import { helperFile, journalFile, journalOwner, lockFile, ownerDirectory, preparePrivateDirectory, publishDescriptor, readDescriptor, readJournal,
     removeStaleSockets, setJournalAside, showLife, endLife, withdrawDescriptor, writeJournal } from "../adapters/state.js";
+import { keepWindowsLibrary } from "../adapters/windows-console.js";
 
 const emptyMs = 5000;           // nothing to keep
 const finishedMs = 30 * 60000;  // only ended sessions, kept for reading
@@ -43,8 +44,8 @@ function earlier(directory: string): SessionRecord[] {
 }
 
 async function main() {
-    process.umask(0o077);
-    const directory = ownerDirectory();
+    // Strict for the files of the owner. What the user makes in a terminal gets the usual rights.
+    const umask = process.umask(0o077), directory = ownerDirectory();
     preparePrivateDirectory(directory);
     const id = randomUUID(), key = randomBytes(32).toString("hex");
     const ports = heldPorts();
@@ -110,7 +111,7 @@ async function main() {
         if ((await ownerStatus(directory)).kind !== "absent") return false;
         removeStaleSockets(directory);
         keepWindowsLibrary(directory);
-        const host = nativeTerminalHost(journal,directory);
+        const host = nativeTerminalHost(journal,directory,umask);
         sessions = terminalSessions(host,earlier(directory));
         await listen(sessions);
         return true;

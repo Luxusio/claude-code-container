@@ -38,7 +38,7 @@ export interface ContainerDestructiveLifecyclePorts {
     cleanupDevices(fullPath: string, timeoutMs: number, profile?: string): ContainerDeviceCleanupObservation;
     stop(id: string): ContainerDestructiveCommandObservation;
     remove(id: string): ContainerDestructiveCommandObservation;
-    reportNotFound(): undefined;
+    reportNotFound(fullPath: string): undefined;
     reportStopping(name: string, fullPath: string): undefined;
     reportStopped(): undefined;
     reportRemoving(name: string, fullPath: string): undefined;

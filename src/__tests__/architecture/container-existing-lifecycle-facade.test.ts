@@ -140,6 +140,9 @@ describe("the container of a project, with the commands of the engine", () => {
             [{ status: 125, stderr: "Mounts denied: /w\nRun 'docker run --help' for more information" }, /Mounts denied: \/w\n.*left as they are\. Put right what is named above/s, true],
             [{ status: 127, stderr: "exec: \"docker-init\": not found" }, /Install catatonit, then try again/, true],
             [{ status: null, error: new Error("timed out") }, /cannot go on \(it may do everything\), and podman cannot start a new one either\. .*Restart podman/, false],
+            // Ctrl+C: while it was made, and before anything was started.
+            [{ status: null, pid: 7, error: Object.assign(new Error("stopped"), { code: "ECANCELED" }) }, /^Stopped\. .*run the same command again/, false],
+            [{ status: null, pid: 0, error: Object.assign(new Error("stopped"), { code: "ECANCELED" }) }, /^Stopped\. /, true],
         ] as const) {
             const f = fixture(true, anew);
             native.spawn.mockImplementation((_cli: string, [command]: string[]) => { expect(command).toBe("run"); return answer; });

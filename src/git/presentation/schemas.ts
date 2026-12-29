@@ -22,7 +22,7 @@ const request: z.ZodType<Request> = z.discriminatedUnion("kind",[
     z.strictObject({kind:z.enum(["stage-lines","unstage-lines"]),file:row,lines:z.array(z.int().min(0).max(40000)).min(1).max(20000)}),
     z.strictObject({kind:z.literal("commit"),message:typed(z.string().trim().min(1).max(60000).refine(m => !m.includes("\0")),"커밋 메시지를 60,000자 안으로 입력하세요."),
         amend:flag,rewrite:flag}),
-    z.strictObject({kind:z.literal("fetch"),remote:name}),
+    z.strictObject({kind:z.literal("fetch"),remote:name,branch:branch.optional()}),
     z.strictObject({kind:z.literal("push"),remote:name,target:branch,upstream:flag,rewrite:flag}),
     z.strictObject({kind:z.literal("branch-create"),name:branch,from:sha,track:ref.optional(),follow:ref.optional(),
         restore:z.strictObject({remote:z.string().max(2000).regex(/^[^-\0-\x1f\x7f][^\0-\x1f\x7f]*$/),merge:z.string().max(500).regex(/^refs\/[^\0-\x20\x7f~^:?*[\\]+$/)}).optional(),switch:flag,loose:flag}),
@@ -50,7 +50,7 @@ const whitespace = flag;
 const person = z.string().trim().min(1).max(200).refine(value => !/[<>\0-\x1f\x7f]/.test(value) && !value.startsWith("-"));
 export const schemas = {
     gitRepositories:z.strictObject({project:z.uuid()}),
-    gitStatus:z.strictObject({...checkout,known:row.optional()}),
+    gitStatus:z.strictObject({...checkout,known:row.optional(),heard:flag}),
     gitDiff:z.strictObject({...checkout,id:z.string().max(100),whitespace}),
     gitGraph:z.strictObject({...checkout,graph:row.optional(),scope:z.enum(["all","head"]).optional(),from:z.int().min(0).max(1000000),count:z.int().min(1).max(400),locate:sha.optional()}),
     gitSearch:z.strictObject({...checkout,words:typed(z.string().trim().min(2).max(200).refine(w => !/[\0\n]/.test(w)),"검색어는 한 줄로 2자부터 200자까지 쓸 수 있습니다.")}),

@@ -10,6 +10,7 @@ import type {
     ContainerDestructiveLifecycleOutcome,
     ContainerDestructiveLifecyclePorts,
 } from "../ports/container-destructive-lifecycle.js";
+import { shownPath } from "../../typed-command.js";
 import { CccError } from "../../failure/domain/index.js";
 
 type NativeDestructivePorts = "stop" | "remove" | "reportNotFound" | "reportStopping"
@@ -67,10 +68,10 @@ export function createNativeContainerDestructiveLifecycle(
                 rescueWork(runtimeSpawnSync, id, invocation!.runtime, force);
                 return settle(id, ["rm", id], containerInspectExplicitlyNotFound);
             }),
-            reportNotFound: () => { console.log("Container not found"); },
-            reportStopping: (name, fullPath) => { console.log(`Stopping container ${JSON.stringify(name)} for workspace ${JSON.stringify(fullPath)}...`); },
+            reportNotFound: (fullPath) => { console.log(`Container not found for ${shownPath(fullPath)}. Every folder has its own. To see all of them: ccc status`); },
+            reportStopping: (name, fullPath) => { console.log(`Stopping container ${JSON.stringify(name)} for workspace ${shownPath(fullPath)}...`); },
             reportStopped: () => { console.log("Container stopped"); },
-            reportRemoving: (name, fullPath) => { console.log(`Removing container ${JSON.stringify(name)} for workspace ${JSON.stringify(fullPath)}...`); },
+            reportRemoving: (name, fullPath) => { console.log(`Removing container ${JSON.stringify(name)} for workspace ${shownPath(fullPath)}...`); },
             reportRemoved: () => { console.log("Container removed"); },
             reportDeviceCleanupFailure: (cleanup) => {
                 console.error(cleanup.kind === "observed"
@@ -83,7 +84,7 @@ export function createNativeContainerDestructiveLifecycle(
                 const again = resolve(process.cwd()) === fullPath && !process.argv.includes("--runtime")
                     ? `: ccc ${operation} --force${operation === "rm" ? " --yes" : ""}`
                     : ` with this command in ${formatContainerLifecycleCommandHint({ workspacePath: fullPath, runtime: invocation!.runtime, profile, operation, force: true })}`;
-                throw new CccError("sessions", `${one ? "A session" : count + " sessions"} of ${JSON.stringify(fullPath)} ${one ? "is" : "are"} still open in another terminal or on the CCC page, so the container was left as it is.\n`
+                throw new CccError("sessions", `${one ? "A session" : count + " sessions"} of ${shownPath(fullPath)} ${one ? "is" : "are"} still open in another terminal or on the CCC page, so the container was left as it is.\n`
                     + `Exit ${it} and try again, or end ${it} now with everything that runs in ${it} and the devices of this project${again}`);
             },
         });

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { z } from "zod";
-import { commandWords } from "../../slash-words.js";
+import { commandWords } from "../../slash/domain/index.js";
 import { AgentError } from "../../agent/domain/session.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";

@@ -1079,10 +1079,8 @@ describe("host ownership acquisition through the facade", () => {
             expect(signals.map(signal => process.listeners(signal))).toEqual(before);
             expect(effects.unlink).toHaveBeenCalledExactlyOnceWith(acquired.lockFile);
             expect(release).toHaveBeenCalledTimes(1);
-            expect(effects.spawn.mock.calls).toEqual([
-                [invocation.executable, stopArgs(exactId("retry-exact-id")), stopOptions],
-                [invocation.executable, stopArgs(exactId("retry-exact-id")), stopOptions],
-            ]);
+            const stop = [invocation.executable, ...stopArgs(exactId("retry-exact-id"))];
+            expect(effects.spawn.mock.calls.map(([program, args]) => [program, ...args].slice(-stop.length))).toEqual([stop, stop]);
         } finally {
             for (const [index, signal] of signals.entries()) {
                 for (const listener of process.listeners(signal)) {

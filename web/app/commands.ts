@@ -80,14 +80,14 @@ function enter(panel = "session") {
         if (moves && moves !== place) hold(moves);
     },{signal});
 }
-/** One field that finds everything the user can go to. The keyboard is enough. */
-export function openCommands(all: Command[], back: Element | null) {
+/** One field that finds everything the user can go to. The keyboard is enough. `old`: conversations of before. They come after all others, whatever their names begin with. */
+export function openCommands(all: Command[], old: Command[], back: Element | null) {
     document.querySelector("dialog.commands")?.remove();
-    let found = all, at = 0;
+    let found = [...all,...old], at = 0;
     const list = h("ul",{id:"command-list",role:"listbox",ariaLabel:"이동과 명령"}), none = h("p",{class:"none",hidden:true},"찾는 항목이 없습니다.");
     none.setAttribute("role","status");
     const field = input({bare:true,label:"이동과 명령",placeholder:"프로젝트, 스레드, 도구 찾기",oninput(words) {
-        found = search(all,words);
+        found = [...search(all,words),...search(old,words)];
         at = 0;
         draw();
     }});

@@ -17,7 +17,7 @@ import { controls, isControl } from "../domain/control.js";
 import { answered, isEmpty, looked, nothingBefore, unasked, type Before } from "../domain/first-look.js";
 import { tooOften } from "../domain/frequency.js";
 import { AutomationError, canonical, type Json, type JsonObject } from "../domain/json.js";
-import { activeVersion, allSteps, type Catalog, type Definition, type Rule, type TriggerInfo, opensWork } from "../domain/rule.js";
+import { activeVersion, allSteps, countsFrom, type Catalog, type Definition, type Rule, type TriggerInfo, opensWork } from "../domain/rule.js";
 import { isUntouched, status, subject, trackedIssue, type Run, type Target } from "../domain/run.js";
 import { dueNow, nextDue, schedule } from "../domain/schedule.js";
 import type { Schema } from "../domain/schema.js";
@@ -182,7 +182,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     }
     /** Turns off a rule that suddenly starts far more often than usual, before it spends the usage of the user. True if it did. */
     function calmed(rule: Rule) {
-        const often = tooOften(runs.list().filter(r => r.rule === rule.id && r.event.type !== "manual" && !r.backlog).map(r => r.createdAt),now(),rule.on ?? 0);
+        const often = tooOften(runs.list().filter(r => r.rule === rule.id && r.event.type !== "manual" && !r.backlog).map(r => r.createdAt),now(),countsFrom(rule,rule.on ?? 0));
         if (!often) return false;
         const why = `한 시간에 ${often.count}번 시작해 멈췄습니다. ` + (often.usual ? `그전에는 많아도 한 시간에 ${often.usual}번이었습니다. ` : "")
             + "이미 시작한 실행은 계속하고, 꺼져 있는 동안 온 이벤트로는 시작하지 않습니다. 이만큼 실행하는 것이 맞으면 다시 켜세요.";
@@ -260,10 +260,12 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         if (feeding) return;
         feeding = true;
         try {
-            for (let next = reported.shift(); next; next = reported.shift()) {
+            while (reported.length) {
+                // Also before the first one: the dates of a whole report tell whether the clock is right.
+                await new Promise(setImmediate);
+                const next = reported.shift()!;
                 // One event that cannot be taken must not keep the others from starting.
                 try { next.take(); } catch (error) { postpone(next,error); }
-                await new Promise(setImmediate);
             }
         } finally { feeding = false; }
     }
@@ -352,7 +354,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             const values = valuesFor(trigger,given.settings);
             // The settings of the plugin changed since the user turned the rule on.
             if (values.secret && values.sent.some(s => s.kept) && rules.unread(rule,active).some(r => r.sent)) values.problems.push(unconfirmed);
-            const key = JSON.stringify([rule.active,trigger.plugin.revision ?? trigger.plugin.version,values]);
+            const key = JSON.stringify([rule.active,rule.on,trigger.plugin.revision ?? trigger.plugin.version,values]);
             wanted.set(rule.id,{key,rule,trigger,type:given.type,values});
         }
         for (const [id,{key,abort}] of watchers) if (wanted.get(id)?.key !== key) {
@@ -382,7 +384,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             return now?.enabled && now.on === rule.on && !rules.resting(now) && active && canonical(active.definition.trigger as unknown as Json) === start ? now : undefined;
         };
         watchers.set(id,{key,abort});
-        let heard = false;
+        let heard = false, newest = 0;
         /** When it last looked at everything. What it reports later was not there then. */
         let complete: number | undefined;
         /** What the first look finds. A trigger that tells its state has looked once when it says that all is well. One of an installed plugin never says it. */
@@ -396,11 +398,12 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             trigger.watch(values.values,event => {
                 const incoming = {id:type + ":" + event.id,type,data:event.data as Json};
                 const there = first !== undefined, since = complete;
+                if (event.at !== undefined) newest = Math.max(newest,event.at);
                 if (first && event.at === undefined) { first.push(incoming); return; }
                 later(failed => {
                     // What was there before the user turned the rule on is not new.
                     const from = meant();
-                    if (!from || event.at !== undefined && event.at < (from.on ?? from.since)) return;
+                    if (!from || event.at !== undefined && rules.isOld(from,event.at,newest)) return;
                     // It was heard before the user changed the rule, and did not start it then. A rule that is on goes on being on with a new version.
                     const changed = Math.max(from.since,activeVersion(from)!.at);
                     if (trigger.plugin.revision && event.at !== undefined && event.at < changed && heardBefore(id,incoming.id,changed)) return;
@@ -450,8 +453,9 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         for (const rule of rules.list()) {
             const trigger = activeVersion(rule)?.definition.trigger;
             if (!rule.enabled || trigger?.type !== "schedule" || rules.resting(rule)) continue;
+            const from = countsFrom(rule,rule.since);
             try {
-                const found = dueNow(schedule(trigger.settings),rule.since,now(),zoned);
+                const found = dueNow(schedule(trigger.settings),from,now(),zoned);
                 const key = found && rule.active + ":" + found.due;
                 if (!found || handled.get(rule.id) === key) continue;
                 // The due time is the event ID. After a restart the same time finds the run it already has.
@@ -459,7 +463,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 handled.set(rule.id,key!);
             } catch (error) {
                 if ((error as {code?: string}).code !== "busy") { report(error); continue; }
-                handled.set(rule.id,rule.active + ":" + dueNow(schedule(trigger.settings),rule.since,now(),zoned)?.due);
+                handled.set(rule.id,rule.active + ":" + dueNow(schedule(trigger.settings),from,now(),zoned)?.due);
             }
         }
     }
@@ -574,7 +578,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         if (!places) return;
         // Nobody noted what happened while no rule followed a folder.
         for (const id of states.keys()) if (!places.some(f => f.checkout === id)) states.delete(id);
-        if (!places.length || now() - lookedAt < gitEvery) return;
+        if (!places.length || Math.abs(now() - lookedAt) < gitEvery) return;
         looking = true;
         await lookAt(places);
         looking = false; lookedAt = now();
@@ -656,8 +660,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             if (watchers.delete(id)) watch();
         }
         for (const trouble of troubles.values()) tell(trouble);
-        if (refusedAt !== undefined && now() - refusedAt >= starts) watch();
-        if (unsure && now() - sessionsAt >= gitEvery) void missedSessions().catch(report);
+        if (refusedAt !== undefined && Math.abs(now() - refusedAt) >= starts) watch();
+        if (unsure && Math.abs(now() - sessionsAt) >= gitEvery) void missedSessions().catch(report);
         void engine.tick();
         const running = new Set(open.read().map(s => s.id));
         runs.trim(r => Object.values(r.activities).some(a => running.has(String((a.output as {session?: unknown} | null | undefined)?.session))));

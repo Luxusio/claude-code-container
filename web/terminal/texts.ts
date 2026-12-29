@@ -16,9 +16,14 @@ const failure = (code: string, kind: Kind, action: string) => new RequestError(c
 /** Why the output cannot be read. A lost answer means only that the server is away: reading changes nothing. */
 export const readProblem = (error: unknown) =>
     explain(error instanceof RequestError && error.code === "unconfirmed" ? failure("offline","outside","sessionRead") : error);
+/** What was typed behind something that could not be sent is not sent either. */
+export const withDropped = (note: NoticeContent): NoticeContent => ({...note,text:note.text + " 그 뒤에 입력한 것도 보내지 않았으니 화면을 확인한 뒤 다시 입력하세요."});
 /** Input that did not arrive for sure. Why the server refused it says less than what happened to the input, and that says it all. */
-export function inputProblem(kind: InputProblem, error?: unknown): NoticeContent | undefined {
-    if (kind === "image") return explain(error);
+export function inputProblem(kind: InputProblem, error?: unknown, behind = false): NoticeContent | undefined {
+    if (kind === "image") {
+        const shown = explain(error);
+        return shown && behind ? withDropped(shown) : shown;
+    }
     const code = kind === "unknown" ? "unconfirmed" : kind === "undecided" ? "uncertain" : kind;
     const shown = explain(failure(code,kindOf(code) ?? "state","sessionInput"));
     return shown && {kind:shown.kind,text:shown.text};

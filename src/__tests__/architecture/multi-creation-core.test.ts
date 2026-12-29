@@ -77,7 +77,7 @@ describe("multi workspace creation application boundaries", () => {
     });
     it("rejects no repositories immediately after scanning", () => {
         const f = fixture(); f.entries.splice(1, 2);
-        expect((thrown(() => createMultiWorkspaceCreation(f.ports)(request)) as Error).message).toBe("No git repositories found in current directory. Nothing to create worktrees for.");
+        expect((thrown(() => createMultiWorkspaceCreation(f.ports)(request)) as Error).message).toBe("No Git repository was found here, so no workspace was created. Go to the top folder of a repository and run the same command there.");
         expect(f.trace).toEqual(["scan"]);
     });
     it.each(["scanSource", "ensureWorkspaceParent", "captureWorkspaceIdentity"] as const)("keeps %s outside repository compensation", name => {

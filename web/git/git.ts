@@ -48,6 +48,8 @@ export interface Git {
     readonly undo: Undo;
     readonly review: Review;
     showTab(tab: Tab): void;
+    /** Shows this part of the panel or takes it away. If the keyboard was in it, the history has that then. */
+    showPart(part: HTMLElement, shown: boolean): void;
     menu(at: HTMLElement, items: MenuItem[]): void;
     /** Shows what a request will do and runs it after the user agreed. With `quick` it asks only if there is something to read.
      *  Answers when it ran, or when the user is asked. */
