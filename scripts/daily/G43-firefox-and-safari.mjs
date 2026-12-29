@@ -115,12 +115,12 @@ await task("G43","Firefox와 Safari로 보내는 하루",async t => {
             const banner = page.getByText(/연결 끊김|다시 연결하는 중/).first(), words = "끊긴 동안 한 말 " + engine; await context.setOffline(true);
             try { await banner.waitFor({timeout:15000}); await say(words); await delay(1500); await shot(page,"offline"); } finally { await context.setOffline(false); }
              await banner.waitFor({state:"hidden",timeout:15000}); await delay(1500); await shot(page,"online");
-            const again = page.getByRole("button",{name:/다시 보내기|다시 시도/}).first(); if (await again.isVisible()) await again.click();
+            const again = page.getByRole("button",{name:/다시 보내기|다시 시도/}).first(); await again.or(log.getByText("답: " + words,{exact:true})).first().waitFor({timeout:10000}); if (await again.isVisible()) await again.click();
             await log.getByText("답: " + words,{exact:true}).waitFor({timeout:15000}); assert.equal(said().filter(s => s === words).length,1);
             await go(shell); await screen.click(); await enter("echo 다시 왔다"); await until(async () => (await lines()).includes("다시 왔다"),"the terminal goes on",10000);
         });
         await also("the server is started again, and the open page finds it",async () => {
-            await server.stop(); await page.getByText("서버 연결이 끊겼습니다").filter({visible:true}).first().waitFor({timeout:15000}); await shot(page,"server-gone"); server = await t.serve(project);
+            await server.stop(); await page.getByText(/서버 연결이 끊겼습니다|서버 연결 끊김/).filter({visible:true}).first().waitFor({timeout:15000}); await shot(page,"server-gone"); server = await t.serve(project);
             await page.goto(server.url); await go(talk); await field.waitFor(); await log.getByText("답: 끊긴 동안 한 말 " + engine,{exact:true}).waitFor(); await shot(page,"server-again");
         });
         await browser.close();
