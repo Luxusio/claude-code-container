@@ -188,4 +188,32 @@ export const parts = {
         await note.waitFor({state:"detached"});
         assert.equal((await t.calls("sessionInput")).length,0);
     },
+    async "in a window that only watches and is too small, a finger moves first the rows of the screen and then the output"(t) {
+        const lines = Array.from({length:200},(_,i) => "line " + (i + 1)).join("\r\n");
+        await t.on("sessionClaim",{failure:{code:"not-owner"}});
+        await t.on("sessionRead",{answer:once(lines).replaceAll('"owner":true','"owner":false').replaceAll('"rows":24','"rows":30')});
+        await t.page.setViewportSize({width:700,height:500});
+        await begin(t,shell("a"));
+        await t.page.locator(".xterm-rows > div").filter({hasText:"line 200"}).waitFor();
+        await t.page.getByRole("button",{name:"여기서 입력하기"}).waitFor();
+        const keys = await t.page.context().newCDPSession(t.page), {x,y} = await t.page.locator(".term-screen").boundingBox();
+        const place = () => t.page.evaluate(() => [Math.round(document.querySelector(".term-screen").scrollTop),Number(document.querySelector(".xterm-rows > div").textContent.slice(5))]);
+        const pull = async (from, to) => {
+            await keys.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:x + 50,y:y + from}]});
+            for (let n = 1; n <= 20; n++) await keys.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x + 50,y:y + from + (to - from) * n / 20}]});
+            await keys.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+            await t.settle();
+        };
+        const [end,row] = await place();
+        assert.equal(end,0);
+        await pull(20,320);
+        const [moved] = await place();
+        assert.ok(moved < -100,"the rows above come into view: " + moved);
+        await pull(20,320);
+        const [,earlier] = await place();
+        assert.ok(earlier < row,"then the earlier output: " + earlier);
+        await pull(320,20);
+        await pull(320,20);
+        assert.deepEqual(await place(),[0,row]);
+    },
 };
