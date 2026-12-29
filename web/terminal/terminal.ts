@@ -10,7 +10,7 @@ import { ask } from "../app/questions";
 import { onTheme } from "../app/theme";
 import { h, type NoticeContent } from "../ui";
 import { automaticAnswer, createInput, droppedPath, isImage, lineAfter, pastedContent, pastedText, type Line } from "./input";
-import { inputProblem, readProblem } from "./texts";
+import { inputProblem, isAway, readProblem } from "./texts";
 import { terminalTheme } from "./theme";
 
 export interface TerminalTarget { project: string; id: string }
@@ -135,12 +135,13 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         cursorAsked = !replaying && about === 6 && !term.options.disableStdin;
         return replaying;
     });
+    const rowHeight = () => (root.querySelector(".xterm-screen")?.clientHeight ?? 0) / term.rows;
     const takes = () => status.owner && status.state === "running";
-    const refused = () => { tell({note:notNow("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.")}); };
+    const refused = () => { tell({note:awaited(status) ? early : notNow("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.")}); };
     /** Pictures reach the program as a path, in the order of the user. Other files have no such way here. */
     function give(files: readonly Blob[]) {
         const images = files.filter(isImage);
-        tell({note:images.length < files.length ? notNow("터미널에는 그림만 넣을 수 있습니다. 다른 파일은 대화로 보기에서 첨부하거나 파일의 경로를 입력하세요.") : undefined});
+        tell({note:images.length < files.length ? notNow("터미널에는 그림만 넣을 수 있습니다. 다른 파일은 파일의 경로를 입력하세요. AI와 하는 대화라면 대화로 보기에서 첨부할 수도 있습니다.") : undefined});
         for (const image of images) input.push(image);
     }
     /** Ctrl+Shift+V, the paste key of terminals, is "paste as plain text" to a browser: the event says nothing of a picture. */
@@ -188,19 +189,44 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         term.options.macOptionClickForcesSelection = taken;
         term.options.altClickMovesCursor = !taken;
     },true);
+    // xterm follows a wheel, but no finger.
+    let finger: {y: number} | undefined;
+    root.addEventListener("touchstart",({touches}) => { finger = touches.length === 1 ? {y:touches[0].clientY} : undefined; },{passive:true});
+    root.addEventListener("touchmove",event => {
+        if (!finger || event.touches.length !== 1) return;
+        const {clientX,clientY} = event.touches[0], back = clientY > finger.y;
+        // A window that only watches can show less than all rows. The browser moves those, and its place counts from the end.
+        const hidden = root.classList.contains("fixed") ? root.scrollHeight - root.clientHeight : 0;
+        if (hidden > 1 && (back ? hidden + root.scrollTop > 1 : root.scrollTop < -1)) { finger.y = clientY; return; }
+        event.preventDefault();
+        const height = rowHeight(), rows = height ? Math.trunc((clientY - finger.y) / height) : 0;
+        if (!rows) return;
+        finger.y += rows * height;
+        if (term.buffer.active.type === "normal" && term.modes.mouseTrackingMode === "none") return term.scrollLines(-rows);
+        // The program scrolls by itself, and xterm tells it as it does for a wheel.
+        for (let n = Math.abs(rows); n > 0; n--) root.querySelector(".xterm-screen")!.dispatchEvent(new WheelEvent("wheel",
+            {deltaY:-Math.sign(rows),deltaMode:WheelEvent.DOM_DELTA_LINE,clientX,clientY,bubbles:true,cancelable:true}));
+    },{passive:false});
     // Every other state in which keys are not taken has its own note.
     root.addEventListener("keydown",event => {
         const types = event.key.length === 1 || event.key === "Enter";
         if (types && awaited(status)) tell({note:early});
     },true);
 
+    // xterm puts selected text into its input field, for the menu of the right mouse button. What an input method writes there replaces that text,
+    // and xterm, which looks behind it, would miss the first syllable or take a digit for Backspace.
+    root.addEventListener("keydown",event => {
+        const field = event.target;
+        if (event.keyCode === 229 && !event.isComposing && field instanceof HTMLTextAreaElement && field.selectionStart !== field.selectionEnd) field.value = "";
+    },true);
     // xterm reads a completed syllable a moment later from its input field.
     let completed = false;
     root.addEventListener("compositionend",() => { completed = true; setTimeout(() => { completed = false; },0); },true);
     // Text that follows without a key, for example from dictation, is in the field by then too. xterm would also send it by itself, and first.
     root.addEventListener("input",event => { if (completed && (event as InputEvent).inputType === "insertText") event.stopPropagation(); },true);
-    // xterm takes a modifier for the end of the composition, sends the syllable, and sends it again when it really ends. It knows Shift, Ctrl and Alt, but not ⌘.
-    term.attachCustomKeyEventHandler(event => !(event.isComposing && event.key === "Meta") && !edits(event));
+    // xterm takes a modifier for the end of the composition, sends the syllable, and sends it again when it really ends. It knows Shift, Ctrl and Alt, but not ⌘,
+    // nor the keys of a Korean keyboard for the language and for Hanja.
+    term.attachCustomKeyEventHandler(event => !(event.isComposing && ["Meta","HangulMode","HanjaMode"].includes(event.key)) && !edits(event));
     // For any other key xterm sends the syllable at once.
     root.addEventListener("keydown",event => { if (![16,17,18,20,229].includes(event.keyCode)) completed = false; },true);
     // Leaving the terminal completes an open syllable too, but empties the field at once. Put the text back until it was read.
@@ -277,6 +303,12 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (from < data.length) await write(data.slice(from));
     }
     const write = (data: string) => new Promise<void>(done => term.write(data,done));
+    function unread(error: unknown) {
+        // The server may answer although the process that holds the terminal does not.
+        const known = isAway(error) ? "offline" : (error as RequestError).code;
+        if (status.connected || known !== failure) tell({connected:false,trouble:readProblem(error)});
+        failure = known;
+    }
     async function read() {
         if (reading || drained || !shown()) return;
         reading = true;
@@ -361,10 +393,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 ports.ended();
                 return;
             }
-            // The server may answer although the process that holds the terminal does not.
-            const known = code === "unconfirmed" ? "offline" : code;
-            if (status.connected || known !== failure) tell({connected:false,trouble:readProblem(error)});
-            failure = known;
+            unread(error);
             delay = 1500;
         } finally {
             reading = false;
@@ -397,8 +426,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         /** What is on the screen now, and where its last line ends, in pixels from the top. */
         screen() {
             const {active} = term.buffer, lines = Array.from({length:term.rows},(_,i) => active.getLine(active.baseY + i)?.translateToString(true) ?? "");
-            const height = (root.querySelector(".xterm-screen")?.clientHeight ?? 0) / term.rows;
-            return {text:lines.join("\n"),end:lines.reduce((last,l,i) => l.trim() ? i + 1 : last,0) * height};
+            return {text:lines.join("\n"),end:lines.reduce((last,l,i) => l.trim() ? i + 1 : last,0) * rowHeight()};
         },
         onStatus(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
         /** Only stops reading and drawing. Hiding the element is up to its owner, because that takes the keyboard focus. */
@@ -416,7 +444,16 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         /** The keyboard follows only a user who is still where they asked for it. */
         async claim() {
             const from = document.activeElement;
-            const {lease} = await ports.request<{lease: number}>("sessionClaim",holder);
+            let lease: number;
+            try { ({lease} = await ports.request<{lease: number}>("sessionClaim",holder)); }
+            catch (error) {
+                if (!isAway(error)) throw error;
+                // The next read tells whether it arrived. Until then the terminal itself says that the server is away.
+                unread(error);
+                abort?.abort();
+                schedule(0);
+                return;
+            }
             input.claimed(lease);
             tell({owner:true,answered:true,note:undefined});
             void resize();
