@@ -34,6 +34,7 @@ import "../assistant/panel.css";
 import "./view.css";
 import { bare } from "../ui/atoms/bare";
 import { files as fileInput } from "../ui/atoms/file";
+import { isComposed } from "../ui/composing";
 
 /** A file that the user gives along. `path`: where the agent finds it, once it is there. */
 interface Given { id: string; name: string; path?: string; failed?: string; next?: Next; url?: string; stop: AbortController }
@@ -556,7 +557,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     root.addEventListener("drop",event => { delete root.dataset.drop; if (compose.hidden || !event.dataTransfer?.files.length) return; event.preventDefault(); give([...event.dataTransfer.files]); });
     // While Korean is composed, Enter ends the composition and sends nothing.
     field.addEventListener("keydown",event => {
-        if (event.isComposing || event.keyCode === 229) return;
+        if (isComposed(event)) return;
         const one = picked();
         if (one && (event.key === "Enter" || event.key === "Tab")) { event.preventDefault(); return take(one.dataset.path!); }
         if (one && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); return drop(); }

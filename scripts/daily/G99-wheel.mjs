@@ -1,6 +1,6 @@
 // Diagnosis only.
 import { delay, task } from "./kit.mjs";
-await task("Z99","wheel",async t => {
+await task("G99","wheel",async t => {
     const {context} = await t.browser({engine:process.env.DAILY_WEB || "webkit"}), page = await context.newPage();
     for (const variant of [0,1,2,3,4,5]) {
         await page.setContent('<style>*{box-sizing:border-box}body{margin:0;height:100vh;display:flex;flex-direction:column}#log{flex:1;overflow:auto;padding:20px}#log div{height:40px}</style><div id="log"></div>');

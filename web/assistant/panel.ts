@@ -11,6 +11,7 @@ import { runtimes } from "../app/labels";
 import { button, iconButton, setButton } from "../ui/atoms/button";
 import { input, textarea, tooLong } from "../ui/atoms/input";
 import { h } from "../ui/element";
+import { isComposed } from "../ui/composing";
 import { draw as drawEntry, result, holdAsked, isAsked, type Acts, type Around } from "./entry";
 import { joined, missedText, statusText, type Conversation, type Entry, type Going, type Page } from "./model";
 
@@ -279,11 +280,11 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     log.addEventListener("scroll",() => { if (log.scrollTop < 60 && !found && !end.isNear()) void loadOlder(); saw(); },{passive:true});
     // While Korean is composed, Enter ends the composition and sends nothing.
     field.addEventListener("keydown",event => {
-        if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+        if (event.key !== "Enter" || event.shiftKey || isComposed(event)) return;
         event.preventDefault();
         void write();
     });
-    words.addEventListener("keydown",event => { if (event.key === "Escape" && !event.isComposing) { event.stopPropagation(); find(false); finder.focus(); } });
+    words.addEventListener("keydown",event => { if (event.key === "Escape" && !isComposed(event)) { event.stopPropagation(); find(false); finder.focus(); } });
     document.addEventListener("visibilitychange",saw);
     changed();
     /** `returns`: there is something to go back to. */

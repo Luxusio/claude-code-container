@@ -5,6 +5,7 @@ import { setPage } from "../../web/app/page.js";
 import type { Rows, Words } from "../../web/app/written-rows.js";
 import { mountAssistant } from "../../web/assistant/panel.js";
 import { runDetail } from "../../web/automation/runs.js";
+import { startView } from "../../web/automation/start.js";
 import { mountNotices } from "../../web/inbox/panel.js";
 import { mount as mountLive } from "../../web/live/panel.js";
 import { mount as mountMessages } from "../../web/messages/panel.js";
@@ -38,7 +39,7 @@ function app() {
         change:async ({run}: {run(s: typeof send): unknown}) => ({value:await run(send),told:false})} as unknown as App};
 }
 async function assistant() {
-    const {app:own,sent} = app(), root = inPage(document.createElement("div")), panel = mountAssistant(root as unknown as HTMLElement,own);
+    const {app:own,sent} = app(), root = inPage(document.createElement("div")), panel = mountAssistant(root as unknown as HTMLElement,own,{open() {},back() {}});
     panel.setVisible(true);
     await settle();
     return {root,sent,panel};
@@ -368,4 +369,34 @@ it("lets the user leave the end of a conversation in small steps while more is d
     to(560,"scroll"); draw(); expect(log.scrollTop).toBe(1000);
     to(600,"scroll"); to(570,"scroll","scrollend"); draw(); expect(log.scrollTop).toBe(1000);
     talk.dispose();
+});
+
+// Safari on a Mac moves the page apart from what runs in it, and tells of it a moment later.
+const scrolled = (root: StandInElement) => Object.assign(root.all.find(e => e.attributes.get("role") === "log")!,{scrollHeight:1000,clientHeight:400,scrollTop:600,childElementCount:1});
+it("does not take the user back to the end when something is drawn before the browser tells that they left it", async () => {
+    const talk = createTalk(app().app,{terminal() {},changed() {}}), its = opened({key:"early"}), draw = () => talk.show(undefined,true,false,its), {root,panel} = await assistant();
+    talk.setVisible(true); draw();
+    for (const [log,again] of [[scrolled(inPage(talk.root)),draw],[scrolled(root),() => panel.setAside(true)]] as const) {
+        again(); log.scrollTop = 600; log.dispatchEvent(new Event("scroll"));
+        log.scrollTop = 580; again(); expect(log.scrollTop).toBe(580);
+        log.dispatchEvent(new Event("scroll")); again(); expect(log.scrollTop).toBe(580);
+        log.scrollTop = 600; log.dispatchEvent(new Event("scroll")); log.scrollHeight = 1100; again(); expect(log.scrollTop).toBe(1100);
+    }
+    talk.dispose(); panel.dispose();
+});
+
+// Safari ends the composition before it tells of the key that did it.
+it("sends nothing with the Enter that ends a Korean syllable in Safari", async () => {
+    const enter = (keyCode: number) => Object.assign(new Event("keydown",{cancelable:true}),{key:"Enter",shiftKey:false,isComposing:false,keyCode});
+    const said = vi.fn(), {root:start} = startView({said,zone:"Asia/Seoul",has:() => "missing",text:"매일 확인"} as never), act = vi.fn(async () => undefined), run = document.createElement("div"), wait = {id:"w",reason:"answer"};
+    run.append(...[runDetail({id:"r",name:"r",status:"answer",wait,createdAt:1,event:{type:"manual"},steps:[{id:"a",operation:"o",activity:{path:"a",state:"waiting",attempts:[],wait}}]} as never,
+        {app:app().app,title:() => "",startedBy:() => "",act,leave() {},replies:new Map()} as never)].flat().filter(c => !!c));
+    const answer = inPage(run).all.find(e => e.tag === "button" && e.textContent === "답변 보내기")!; Object.assign(answer,{click:() => answer.press()}); type(labelled(inPage(run),"답변"),"네");
+    const {root,panel} = await assistant(), field = labelled(root,"메인 에이전트에게 부탁하기"); type(field,"해 줘");
+    for (const [place,done] of [[labelled(inPage(start as never),"무엇을 자동으로 할까요?"),() => said.mock.calls.length],[labelled(inPage(run),"답변"),() => act.mock.calls.length],[field,() => field.value ? 0 : 1]] as const) {
+        const before = done();
+        place.dispatchEvent(enter(229)); await settle(); expect(done()).toBe(before);
+        place.dispatchEvent(enter(13)); await settle(); expect(done()).toBe(before + 1);
+    }
+    panel.dispose();
 });

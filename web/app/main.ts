@@ -36,6 +36,7 @@ import { relations } from "./tree";
 import { isWithin, joinAround, nameWithin } from "./within";
 import { workspacePanels } from "./workspace";
 import { setTip } from "../ui/atoms/tip";
+import { isComposed } from "../ui/composing";
 
 startTheme();
 // Order of life: connection, then events, then state, then panels. Each part only knows the earlier ones.
@@ -391,7 +392,7 @@ document.addEventListener("keydown",event => {
         // At once if it can be. Then the first letters are not lost.
         if (finder) open(finder); else loadFinder().then(open).catch(failed);
     }
-    if (event.key === "Escape" && !typing && !event.isComposing) uncover();
+    if (event.key === "Escape" && !typing && !isComposed(event)) uncover();
 },true);
 document.querySelector(".content")!.addEventListener("pointerdown",uncover);
 // A file that is let go where nothing takes it would be opened by the browser, in a new tab or in place of this page. The code editor takes one.

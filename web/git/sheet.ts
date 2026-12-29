@@ -4,6 +4,7 @@ import { explain } from "../app/errors";
 import { button, checkbox, details, dialog, draftOf, field, h, input, leaveDialog, loading, marked, notice, setButton } from "../ui";
 import { factsOf, fileText, newsOf, tinted, type Seen } from "./facts";
 import { isCancelled, maybeDone } from "./folder";
+import { isComposed } from "../ui/composing";
 
 export interface Said { text: string; next?: {label: string; run(): unknown} }
 export interface SheetOptions {
@@ -145,7 +146,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             }
         }
         const root = h("div",{class:"git-author",onkeydown(event: KeyboardEvent) {
-            if (event.key !== "Enter" || event.isComposing || event.target === save) return;
+            if (event.key !== "Enter" || isComposed(event) || event.target === save) return;
             event.preventDefault();
             void keep();
         }},h("p",{},"Git은 변경을 저장할 때마다 누가 했는지 이름과 이메일을 함께 적습니다. 이 컴퓨터에서 한 번만 입력하면 됩니다."),

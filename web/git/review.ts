@@ -2,6 +2,7 @@ import { alterOption, button, h, iconButton, select, setButton, setOptions, text
 import { createIntent } from "../app/change";
 import { createDrafts } from "../app/drafts";
 import type { Git } from "./git";
+import { isComposed } from "../ui/composing";
 
 /** A line of a file in one version, as the user saw it. */
 export interface Place {
@@ -60,7 +61,7 @@ export class Review {
     readonly root = h("section",{class:"git-review",ariaLabel:"코드 리뷰 의견",hidden:true},this.list,this.editor,this.foot);
     constructor(private readonly git: Git) {
         this.words.addEventListener("keydown",event => {
-            if (event.isComposing) return;
+            if (isComposed(event)) return;
             if (event.key === "Escape") this.leave();
             else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) this.keep();
             else return;
