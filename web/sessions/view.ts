@@ -47,21 +47,23 @@ function overview(app: App, project: Project, shown: () => boolean) {
     const copyOf = (c: Project["checkouts"][number]) => h("div",{class:"checkout"},
         h("div",{},h("b",{},folderName(c.path)),h("code",{},c.path),
             c.origin && h("small",{class:"ui-quiet"},folderName(c.origin) + "의 워크트리" + (c.branch ? " · 브랜치 " + c.branch : "")),c.state !== "ready" && h("small",{class:"warn"},states[c.state])),
-        c.state === "ready" && button(folderLabel,() => showFolder(app,project.id,c.id),{kind:"quiet"}),
-        c.state !== "ready" && button("새 위치 연결",() => void connectFolder(app,project,c.id)),
-        project.checkouts.length > 1 && button("연결 해제",() => void disconnect(c)));
+        c.state === "ready" && button(folderLabel,() => showFolder(app,project.id,c.id),{kind:"quiet",data:{key:"folder " + c.id}}),
+        c.state !== "ready" && button("새 위치 연결",() => void connectFolder(app,project,c.id),{data:{key:"connect " + c.id}}),
+        project.checkouts.length > 1 && button("연결 해제",() => void disconnect(c),{data:{key:"disconnect " + c.id}}));
     const disconnect = async (c: Project["checkouts"][number]) => {
         const sure = await app.confirm({title:"연결을 해제할까요?",text:c.path + " 폴더와 파일은 삭제하지 않습니다.",action:"연결 해제"});
         if (sure) await run(c.path + " 폴더","연결을 해제했습니다.","checkoutDisconnect",{checkout:c.id});
     };
-    const name = button(project.name,() => void renameProject(app,project),{kind:"quiet"});
+    const name = button(project.name,() => void renameProject(app,project),{kind:"quiet",data:{key:"name " + project.id}});
     setTip(name,"이름 변경");
+    const trusts = toggle("이 프로젝트에서 자동화 허용",{checked:!!project.trusted,onchange:trusted =>
+        run("자동화 허용",trusted ? "허용했습니다." : "거두었습니다. 실행 중인 자동화는 다음 AI 블록 앞에서 기다립니다.","projectTrust",{trusted})});
+    trusts.querySelector("input")!.dataset.key = "trust " + project.id;
     return h("div",{class:"overview"},h("div",{class:"overview-head"},h("h1",{},name),
-            project.archived && button("복원",() => void archiveProject(app,project))),
+            project.archived && button("복원",() => void archiveProject(app,project),{data:{key:"restore " + project.id}})),
         h("h2",{},"작업 사본"),...project.checkouts.map(copyOf),
-        button("폴더 연결",() => void connectFolder(app,project),{icon:"plus"}),
-        ...(hasAutomation() ? [h("h2",{},"자동화"),toggle("이 프로젝트에서 자동화 허용",{checked:!!project.trusted,onchange:trusted =>
-            run("자동화 허용",trusted ? "허용했습니다." : "거두었습니다. 실행 중인 자동화는 다음 AI 블록 앞에서 기다립니다.","projectTrust",{trusted})}),
+        button("폴더 연결",() => void connectFolder(app,project),{icon:"plus",data:{key:"connect " + project.id}}),
+        ...(hasAutomation() ? [h("h2",{},"자동화"),trusts,
         h("p",{class:"ui-quiet"},trustMeaning)] : []));
 }
 
