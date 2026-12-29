@@ -695,13 +695,13 @@ function windowsUsers() {
         // A Node.js with more rights does not tell its command line. If the same user started it, it could be CCC.
         const out = execFileSync(trustedWindowsPowerShell(), hiddenWindowsPowerShellArgs(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
             `${windowsSystemModulesOnly}; $ErrorActionPreference = 'Stop'; $S = (Get-Process -Id $PID).SessionId; $L = @(Get-CimInstance Win32_Process | Where-Object { if ($_.CommandLine) { $_.ProcessId -ne $PID -and $_.CommandLine -match 'ccc\\.mjs|launcher\\.cjs|\\\\releases\\\\release-' } else { $_.Name -eq 'node.exe' -and $_.SessionId -eq $S } } `
-            + `| ForEach-Object { @{ command = $_.CommandLine; started = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } }); `
+            + `| ForEach-Object { [string]$_.CommandLine }); `
             + `[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject $L)))`]),
         { encoding: "utf8", windowsHide: true, timeout: 60_000 });
         /** @type {unknown} */
         const found = JSON.parse(Buffer.from(out.trim(), "base64").toString("utf8"));
-        if (!Array.isArray(found) || found.some(user => typeof user?.command !== "string" || typeof user.started !== "number")) return null;
-        return /** @type {{command:string, started:number}[]} */ (found);
+        if (!Array.isArray(found) || found.some(command => typeof command !== "string" || !command)) return null;
+        return /** @type {string[]} */ (found);
     } catch { return null; }
 }
 
@@ -724,9 +724,21 @@ export function materializeUnixInstallPayload(sourceRoot, targetDir) {
 
 /** The command shell reads its files in the code page of the console and replaces %names% in them. So the path of the program
  *  stands in a file for Node.js, as an address of plain letters. `ccc` knows itself by the path that it was started with.
+ *  The file it opens stays open until it ends. Windows does not move a folder with an open file, so the installer cannot remove the version that runs.
  *  @param {string} entryPoint */
 export function windowsEntryContent(entryPoint) {
-    return `import { fileURLToPath } from "node:url";\nconst entry = ${JSON.stringify(pathToFileURL(entryPoint).href)};\nprocess.argv[1] = fileURLToPath(entry);\nawait import(entry);\n`;
+    return `import { openSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+const entry = ${JSON.stringify(pathToFileURL(entryPoint).href)};
+process.argv[1] = fileURLToPath(entry);
+try { openSync(process.argv[1], "r"); }
+catch (cause) {
+    console.error("CCC cannot start: " + (cause.code === "ENOENT" ? "this file of it is missing: " : "this file of it cannot be read: ") + process.argv[1]
+        + "\\nIf CCC is being installed or updated right now, try again in a moment. Otherwise install CCC again.");
+    process.exit(1);
+}
+await import(entry);
+`;
 }
 
 /** An update of Node.js often removes the one that installed CCC. The one of PATH takes over then.
