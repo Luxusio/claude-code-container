@@ -155,6 +155,7 @@ it("never repeats input whose answer was lost, and finds out whether it arrived"
     // The first one arrived, but the second one never will.
     expect(input.settle(input.doubt()!,{lease:2,arrived:true})).toBe(false);
     expect(problem.mock.calls).toEqual([["undelivered"]]);
+    vi.spyOn(performance,"now").mockReturnValueOnce(performance.now() + 1000); // the user has looked at the screen
     input.push("a");
     await idle();
     expect(send).toHaveBeenLastCalledWith("a",2,1);

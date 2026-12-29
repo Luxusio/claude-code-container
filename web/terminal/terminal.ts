@@ -282,7 +282,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         try {
             const {lease} = await ports.request<{lease: number}>("sessionClaim",{...holder,open:await openTabs()});
             if (disposed) return;
-            input.claimed(lease);
+            input.claimed(lease,false);
             // What was not sent before this stays said: the user did not ask for this claim.
             tell({owner:true,answered:true});
             void resize();
