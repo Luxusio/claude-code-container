@@ -11,6 +11,7 @@ export function inputsOf(inputs: AppletInput[], first: Record<string,string> = {
         const common = {value,label:name,placeholder:hint || (inputs.length > 1 ? "" : name),oninput:set};
         const made = kind === "choice" ? select([...(optional ? [{value:"",label:name + " 고르지 않음"}] : []),...choices.map(c => ({value:c,label:c}))],{value,label:name,onchange:set})
             : kind === "long" ? textarea({...common,rows:2}) : input(common);
+        made.dataset.key = "input:" + name;
         values[name] = made.value;
         controls.set(name,made);
         // A field says by its words what it is for. With several of them, or with an example in it, the name stands above.

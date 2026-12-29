@@ -83,6 +83,11 @@ export const parts = {
         await t.on("dashboardCatalog",{answer:catalog([{id:"q",name:"새 프로젝트"}])});
         await t.on("appletList",{answer:{applets:[{...applet,name:"요약 2",revision:2}]}});
         await t.tell("project.changed",{});
+        await t.settle();
+        await t.page.waitForTimeout(400);
+        // Nothing is taken away from who is typing. The change comes when they have left the field.
+        assert.deepEqual([await t.page.getByRole("heading",{name:"요약",exact:true}).count(),await field.evaluate(e => e === document.activeElement)],[1,true]);
+        await t.page.getByRole("button",{name:"할 일 추가"}).focus();
         await t.page.getByRole("heading",{name:"요약 2"}).waitFor();
         assert.equal(await field.inputValue(),"긴 글");
         assert.equal(await t.dirty(),true);
@@ -309,7 +314,8 @@ export const parts = {
         const label = () => t.page.evaluate(() => document.activeElement.ariaLabel);
         await t.settle();
         assert.equal(await label(),"내 세션 설정");
-        await t.page.getByRole("button",{name:"취소"}).click();
+        // The dialog that is just closing has such a button as well.
+        await t.page.getByRole("toolbar",{name:"홈 편집"}).getByRole("button",{name:"취소"}).click();
         await t.settle();
         assert.equal(await label(),"할 일 추가");
     },
@@ -356,7 +362,8 @@ export const parts = {
         await t.page.locator('[data-hide="work"]').click();
         const active = () => t.page.evaluate(() => document.activeElement.dataset.hide ?? document.activeElement.dataset.key ?? document.activeElement.ariaLabel);
         await t.settle();
-        assert.equal(await active(),"todo");
+        // Never on the next button of the same kind, which a second Enter would press.
+        assert.equal(await t.page.evaluate(() => document.activeElement.textContent),"홈 편집");
         await t.page.locator('.dash-edit [data-id="s"]').press("Enter");
         await t.page.locator("dialog input").first().fill("내 세션");
         await t.page.getByRole("button",{name:"적용"}).click();
@@ -418,7 +425,7 @@ export const parts = {
         await t.page.getByRole("button",{name:"저장",exact:true}).click();
         await t.page.getByText("하나: 고를 수 있는 값을 하나 이상 적으세요.").waitFor();
         await away.click();
-        assert.equal(await t.page.evaluate(() => document.activeElement.ariaLabel),"둘 빼기");
+        assert.equal(await t.page.evaluate(() => document.activeElement.textContent),"입력칸");
     },
     async "an app that was not made keeps its sentence until another one is there"(t) {
         const making = {project:"p",session:"s",text:"영수증을 정리해 줘"};
@@ -443,6 +450,63 @@ export const parts = {
         // What an agent wrote for another one is read before the app is added.
         assert.ok(await t.page.locator(".applet-work p").evaluate(e => e.getBoundingClientRect().bottom <= e.closest(".tile").querySelector(".applet-making>.applet-foot").getBoundingClientRect().top));
         assert.ok(await t.page.getByRole("button",{name:"홈에 추가"}).evaluate(e => { const r = e.getBoundingClientRect(), tile = e.closest(".tile").getBoundingClientRect(); return r.bottom <= tile.bottom; }));
+    },
+    async "the keyboard is on no action after the thing in use is gone: a tile, a run, a thing to do"(t) {
+        const task = (id,title) => ({id,title,project:"p",changed:1,steps:[],shown:{state:"todo"}}), run = {id:"run",createdAt:1,endedAt:2,status:"done",sessions:[]};
+        await begin(t);
+        const at = () => t.page.evaluate(() => { const e = document.activeElement; return e.dataset.part ?? e.className + "|" + e.textContent; });
+        await t.on("automationRuns",{answer:{runs:[run]}});
+        await t.on("automationRun",{answer:{...run,event:{},steps:[]}});
+        await t.tell("automation.run",{});
+        const again = t.page.getByRole("button",{name:"다시",exact:true});
+        await again.waitFor();
+        await again.press("Enter");
+        assert.equal(await t.page.evaluate(() => document.activeElement.tagName),"TEXTAREA");
+        await t.on("taskList",{answer:{tasks:[task("a","하나"),task("b","둘")]}});
+        await t.tell("task.changed",{});
+        const give = t.page.locator('[data-give="a"]');
+        await give.focus();
+        await t.on("taskList",{answer:{tasks:[task("a","하나 더"),task("b","둘")]}});
+        await t.tell("task.changed",{});
+        await t.page.getByText("하나 더").waitFor();
+        assert.equal(await give.evaluate(e => e === document.activeElement),true);
+        await t.on("taskList",{answer:{tasks:[task("b","둘")]}});
+        await t.tell("task.changed",{});
+        await t.page.getByText("하나 더").waitFor({state:"detached"});
+        assert.equal(await at(),"|내 할 일");
+        await t.page.getByRole("button",{name:"요약 메뉴"}).focus();
+        await t.on("dashboardList",{answer:{items:[home("one",{revision:2,doc:doc("one",{widgets:[]})})],selected:"one"}});
+        await t.tell("dashboard.changed",{});
+        await t.page.getByRole("heading",{name:"요약"}).waitFor({state:"detached"});
+        await t.settle();
+        assert.ok(["notices","work","todo","plan","reviews","issues"].includes(await at()),await at());
+    },
+    async "a list that is read again does not take the click of a press that has begun"(t) {
+        const task = title => ({id:"a",title,project:"p",changed:1,steps:[],shown:{state:"todo"}});
+        await begin(t);
+        await t.on("taskList",{answer:{tasks:[task("하나")]}});
+        await t.tell("task.changed",{});
+        await t.page.getByRole("button",{name:"하나",exact:true}).hover();
+        await t.page.mouse.down();
+        await t.on("taskList",{answer:{tasks:[task("바뀐 이름")]}});
+        await t.tell("task.changed",{});
+        await t.settle();
+        await t.page.waitForTimeout(400);
+        await t.page.mouse.up();
+        assert.deepEqual((await t.opened()).at(-1),["tasks",{task:"a"}]);
+        await t.page.getByText("바뀐 이름").waitFor();
+    },
+    async "an app that runs elsewhere does not take its field away from who is typing"(t) {
+        await begin(t);
+        const field = t.page.locator(".applet-inputs textarea"), run = {id:"run",createdAt:1,status:"running",sessions:[]};
+        await field.fill("글");
+        await t.on("automationRuns",{answer:{runs:[run]}});
+        await t.tell("automation.run",{});
+        await t.settle();
+        await t.page.waitForTimeout(400);
+        assert.deepEqual([await field.isVisible(),await field.evaluate(e => e === document.activeElement)],[true,true]);
+        await t.page.getByRole("button",{name:"할 일 추가"}).focus();
+        await t.page.getByRole("button",{name:"중지"}).waitFor();
     },
     async "the wish to arrange the page waits until the page is there"(t) {
         await begin(t,{held:true});

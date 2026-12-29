@@ -4,7 +4,7 @@ import { problemOf, maximumInputs } from "../../src/applet/domain/index.js";
 import { RequestError, type App } from "../app/contract";
 import { failure } from "../app/failure";
 import { skillName } from "../automation/skills";
-import { button, checkbox, details, field, form, h, iconButton, input, select, textarea } from "../ui";
+import { button, checkbox, details, field, form, h, iconButton, input, restFocus, select, textarea } from "../ui";
 import { icon } from "../ui/atoms/icon";
 import { inputsOf } from "./inputs";
 import { looks, type Applet, type AppletDraft, type AppletIcon, type AppletInput } from "./model";
@@ -18,7 +18,7 @@ export function picture(draft: AppletDraft) {
 }
 /** Shows an app before it is kept, and lets the user change it. `save` gets the result while the dialog is open. */
 export function editApplet(app: App, given: AppletDraft, {title,about,action,open = false,save}: {title: string; /** ID of the app or of what it is made from. */ about: string; action: string; /** Everything can be changed at once. */ open?: boolean; save(draft: AppletDraft): Promise<unknown>}): Promise<boolean> {
-    const draft: AppletDraft = structuredClone(given), shown = h("div"), list = h("div",{class:"ui-stack"});
+    const draft: AppletDraft = structuredClone(given), shown = h("div"), list = h("div",{class:"ui-stack"}), heading = h("h3",{},"입력칸");
     const redraw = () => shown.replaceChildren(picture(draft));
     function put(key: "action", value: string) { if (value.trim()) draft[key] = value.trim(); else delete draft[key]; redraw(); }
     const more = button("입력칸 추가",() => {
@@ -27,6 +27,7 @@ export function editApplet(app: App, given: AppletDraft, {title,about,action,ope
         for (const i of draft.inputs) delete i.bare;
         draft.inputs.push({name:"입력 " + n,kind:"text"});
         drawInputs();
+        if (more.hidden) restFocus(heading);
     },{kind:"quiet",icon:"plus"});
     function drawInputs() {
         list.replaceChildren(...draft.inputs.map((i,at) => {
@@ -43,8 +44,8 @@ export function editApplet(app: App, given: AppletDraft, {title,about,action,ope
                 }}),iconButton("close",i.name + " 빼기",() => {
                     draft.inputs.splice(at,1);
                     drawInputs();
-                    (list.querySelectorAll<HTMLElement>("[data-away]")[Math.min(at,draft.inputs.length - 1)] ?? more).focus();
-                },{data:{away:""}}),h("div",{class:"applet-more"},choices,optional));
+                    restFocus(heading);
+                }),h("div",{class:"applet-more"},choices,optional));
         }));
         more.hidden = draft.inputs.length >= maximumInputs;
         redraw();
@@ -55,7 +56,7 @@ export function editApplet(app: App, given: AppletDraft, {title,about,action,ope
         h("div",{class:"applet-pair"},field("아이콘",select(Object.entries(looks).map(([value,{title}]) => ({value,label:title})),{value:draft.icon,onchange(value) { draft.icon = value as AppletIcon; redraw(); }})).root,
             field("버튼",input({value:draft.action ?? "",max:20,placeholder:"실행",oninput:value => put("action",value)})).root,
             field("AI",select([{value:"claude",label:"Claude"},{value:"codex",label:"Codex"}],{value:draft.runtime,onchange(value) { draft.runtime = value as AppletDraft["runtime"]; }})).root),
-        h("h3",{},"입력칸"),list,more,
+        heading,list,more,
         "skill" in work ? h("p",{class:"ui-quiet"},"누르면 실행하는 스킬: " + skillName(work.skill)) : field("맡길 일",textarea({rows:7,max:16000,value:work.task,oninput(value) { work.task = value; }})).root];
     return form({title,about,action,body:[shown,...(open ? parts : [details("고치기",parts)])],
         prepare() {

@@ -12,6 +12,7 @@ import { h } from "../ui/element";
 import { field } from "../ui/molecules/field";
 import { form } from "../ui/organisms/form";
 import { row } from "../ui/molecules/layout";
+import { lasting } from "./lasting";
 import type { Tell } from "./order";
 import { homes as shared } from "./homes";
 
@@ -21,9 +22,11 @@ const shown = 8, nowhere = "none";
 const silent = new Error("The field says it.");
 /** What the user wrote down for later. One press gives it to a session. */
 export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
-    const homes = shared(), count = h("span",{class:"home-count"}), problem = h("div"), list = h("div"), reading = createReading(app);
+    const homes = shared(), count = h("span",{class:"home-count"}), problem = h("div"), list = h("div"), heading = h("h2",{},"내 할 일"), reading = createReading(app);
     const add = iconButton("plus","할 일 추가",() => void create());
-    root.replaceChildren(h("header",{},h("h2",{},"내 할 일"),count,add),problem,list);
+    root.replaceChildren(h("header",{},heading,count,add),problem,list);
+    let known: {tasks: TaskRow[]; projects: Named[]} | undefined;
+    const drawn = lasting(list,heading,() => list.replaceChildren(...rows()));
     const found = reading.reader({of:() => homes.key(),place:problem,events:["task.changed","project.*"],every:60000,
         async read(_all,signal) {
             const [{tasks},{projects}] = await Promise.all([app.request("taskList",{},signal),app.request("projectList",{},signal)]);
@@ -34,12 +37,16 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
         draw(now) {
             count.textContent = now?.tasks.length ? String(now.tasks.length) : "";
             tell?.(now && {value:String(now.tasks.length),caption:"적어 둔 일"});
-            if (!now) return list.replaceChildren();
-            const names = new Map(now.projects.map(p => [p.id,p.loose ? "프로젝트 없음" : p.name])), more = now.tasks.length - shown;
-            list.replaceChildren(...(now.tasks.length ? now.tasks.slice(0,shown).map(t => row({title:t.title,tip:t.title,stacked:true,tone:"off",detail:names.get(t.project) ?? "",data:{todo:t.id},
-                open:() => app.open("tasks",{task:t.id}),actions:[button("맡기기",() => give(t),{data:{give:t.id,key:"give:" + t.id}})]})) : [h("p",{class:"ui-quiet"},"적어 둔 일이 없습니다.")]),
-                ...(more > 0 ? [button(`${more}개 더 보기`,() => app.open("tasks",{}),{kind:"quiet"})] : []));
+            known = now;
+            if (now) drawn.late(); else drawn.now();
         }});
+    function rows() {
+        if (!known) return [];
+        const names = new Map(known.projects.map(p => [p.id,p.loose ? "프로젝트 없음" : p.name])), more = known.tasks.length - shown;
+        return [...(known.tasks.length ? known.tasks.slice(0,shown).map(t => row({title:t.title,tip:t.title,stacked:true,tone:"off",detail:names.get(t.project) ?? "",data:{todo:t.id,key:"todo:" + t.id},
+            open:() => app.open("tasks",{task:t.id}),actions:[button("맡기기",() => give(t),{data:{give:t.id,key:"give:" + t.id}})]})) : [h("p",{class:"ui-quiet"},"적어 둔 일이 없습니다.")]),
+            ...(more > 0 ? [button(`${more}개 더 보기`,() => app.open("tasks",{}),{kind:"quiet",data:{key:"more"}})] : [])];
+    }
     const {give} = taskActions(app,found);
     async function create() {
         const projects = (found.value()?.projects ?? []).filter(p => !p.loose), adding = createIntent(), making = createStep<{id: string}>();

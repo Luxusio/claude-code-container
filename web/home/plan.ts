@@ -1,6 +1,7 @@
 import { createIntents, startedText } from "../app/change";
 import type { App, Panel } from "../app/contract";
 import { createReading } from "../app/reading";
+import { lasting } from "./lasting";
 import type { Tell } from "./order";
 import { homes as shared } from "./homes";
 import type { RuleSummary } from "../automation/model";
@@ -23,7 +24,9 @@ export const startText = (r: RuleSummary) => r.next !== undefined ? "다음 " + 
 export const lastText = ({last}: Pick<RuleSummary,"last">) => last && runText(last) + " " + timeText(last.at);
 
 export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
-    const homes = shared(), problem = h("div"), list = h("div"), reading = createReading(app);
+    const homes = shared(), problem = h("div"), list = h("div"), heading = h("h2",{},"자동화"), reading = createReading(app);
+    let shownRows: Node[] = [];
+    const drawn = lasting(list,heading,() => list.replaceChildren(...shownRows));
     const starts = createIntents();
     /** A row stays where it was first shown. Else the next click hits another rule after one was switched off. */
     const places = new Map<string,number>();
@@ -41,13 +44,17 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
         const made = toggle("",{checked:r.enabled,async onchange(on) {
             try {
                 await app.change({about:"자동화 ‘" + r.name + "’",done:() => on ? "켰습니다." : "껐습니다.",run:send => found.during(() => send("automationEnable",{rule:r.id,enabled:on}))});
+                // The row says by its color and its words what the user has just changed.
+                drawn.now();
                 return true;
             } catch (error) { app.failed(error,{check:found.refresh}); return false; }
         }});
-        made.querySelector("input")!.ariaLabel = r.name + " 켜기";
+        const box = made.querySelector("input")!;
+        box.ariaLabel = r.name + " 켜기";
+        box.dataset.key = "enable:" + r.id;
         return made;
     }
-    root.replaceChildren(h("header",{},h("h2",{},"자동화"),button("새 자동화",() => app.open("automation",{create:true}),{kind:"quiet",icon:"plus"}),
+    root.replaceChildren(h("header",{},heading,button("새 자동화",() => app.open("automation",{create:true}),{kind:"quiet",icon:"plus"}),
         button("모두 보기",() => app.open("automation",{list:true}),{kind:"quiet"})),problem,list);
     const found = reading.reader({of:() => homes.key(),place:problem,events:["automation.run","automation.rules","project.*"],every:60000,
         async read(_all,signal) {
@@ -57,16 +64,18 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
         },
         draw(now) {
             tell?.(now && {value:String(now.rules.filter(r => r.enabled).length),caption:"켜진 자동화"});
-            if (!now) return list.replaceChildren();
+            shownRows = [];
+            if (!now) return drawn.now();
             for (const {id} of now.rules) if (!places.has(id)) places.set(id,places.size);
             const rules = [...now.rules].sort((a,b) => places.get(a.id)! - places.get(b.id)!);
             const names = new Map(now.names), more = now.rules.length - shown;
             const rows = rules.slice(0,shown).map(r => row({title:r.name,stacked:true,tone:r.trouble ? "wait" : r.last && ["bad","wait"].includes(runTone(r.last)) ? runTone(r.last) : r.enabled ? "good" : "off",
                 detail:[lastText(r),startText(r),r.project && names.get(r.project),r.trouble && "시작하지 못함"].filter(Boolean).join(" · "),
-                data:{rule:r.id},open:() => app.open("automation",{automation:r.id}),
+                data:{rule:r.id,key:"rule:" + r.id},open:() => app.open("automation",{automation:r.id}),
                 actions:r.trigger === "manual" ? [button("실행",() => start(r),{kind:"quiet",data:{key:"start:" + r.id},blocked:r.enabled ? "" : "꺼져 있는 자동화입니다."})] : [enabling(r)]}));
-            list.replaceChildren(...(rows.length ? rows : [h("p",{class:"ui-quiet"},"아직 자동화가 없습니다.")]),
-                ...(more > 0 ? [h("p",{class:"ui-quiet"},`그 밖에 ${more}개`)] : []));
+            shownRows = [...(rows.length ? rows : [h("p",{class:"ui-quiet"},"아직 자동화가 없습니다.")]),
+                ...(more > 0 ? [h("p",{class:"ui-quiet"},`그 밖에 ${more}개`)] : [])];
+            drawn.late();
         }});
     return reading.panel({dispose() { root.replaceChildren(); }});
 }

@@ -9,6 +9,7 @@ import { runtimes } from "../app/labels";
 import { createReading } from "../app/reading";
 import { partly, unreadLine } from "../app/unread";
 import { runRow } from "../automation/parts/run";
+import { lasting } from "../home/lasting";
 import { issueRow, mountIssues } from "../boards/list";
 import { drawGraph, stateOf } from "../graph/draw";
 import { noticeKinds, noticeTone, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
@@ -21,7 +22,7 @@ export interface Catalog { widgets: CatalogWidget[]; automations: {id: string; t
     /** Views of the plugins that are on. */
     panels?: {id: string; title: string}[] }
 type Row = Record<string,string | number | boolean | undefined>;
-interface Alarm { kind: NoticeKind; state: NoticeState; title: string; at: number; attention: boolean }
+interface Alarm { id?: string; kind: NoticeKind; state: NoticeState; title: string; at: number; attention: boolean }
 interface Quota { provider: string; profile: string; state: UsageState; blocked?: Blocked; windows: {label: string; remaining: number; reset?: number}[] }
 type Answer = {rows?: Row[]; /** Of `rows`, when only some of them are there. */ total?: number; unread?: Unread[]; at?: number; warningPercent?: number; checked?: number; failed?: number; notices?: Alarm[];
     /** Something has to be set up before there is anything to read. No failure. */
@@ -35,7 +36,7 @@ const operations: Record<string,string> = {merge:"병합 중",rebase:"리베이�
 const list = (rows: HTMLElement[], none: string) => rows.length ? rows : [empty(none)];
 
 /** Leads out of the widget. It stays in view below long content, away from the border. */
-const further = (label: string, open: () => void) => h("div",{class:"dash-further"},button(label,open,{kind:"quiet"}));
+const further = (label: string, open: () => void) => h("div",{class:"dash-further"},button(label,open,{kind:"quiet",data:{key:"further"}}));
 
 function usageOf({provider,profile,state,blocked,windows}: Quota, warning: number) {
     const name = provider === "agy" ? runtimes.antigravity : runtimes[provider] ?? provider;
@@ -52,11 +53,11 @@ function usageOf({provider,profile,state,blocked,windows}: Quota, warning: numbe
 const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[]> = {
     recentSessions:({rows = [],unread},app) => list(rows.map(r => {
         const {tone,label} = stateOf(r as never);
-        return row({title:text(r.title),stacked:true,detail:joined(label,r.projectName,r.createdAt && when(Number(r.createdAt))),tone,
+        return row({title:text(r.title),stacked:true,detail:joined(label,r.projectName,r.createdAt && when(Number(r.createdAt))),tone,data:{key:"session:" + text(r.id)},
             open:() => app.select({project:text(r.project),session:text(r.id)})});
     }),unread ? "읽은 프로젝트에는 아직 세션이 없습니다." : "아직 세션이 없습니다."),
     attention:({notices = []},app) => list(notices.filter(n => n.attention).map(n => row({title:n.title,detail:when(n.at),
-        tone:noticeTone(n.kind,n.state),state:noticeKinds[n.kind],open:() => app.open("inbox")})),"확인할 알림이 없습니다."),
+        tone:noticeTone(n.kind,n.state),state:noticeKinds[n.kind],data:{key:"notice:" + text(n.id)},open:() => app.open("inbox")})),"확인할 알림이 없습니다."),
     graph:(answer,app,{projects}) => {
         const names = new Map(projects.map(p => [p.id,p.name]));
         const {svg,drawing,layer} = drawGraph(answer as Graph,{kinds:new Set(["created","talks"]),hideEnded:true,search:"",projects:names});
@@ -64,7 +65,7 @@ const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[
         // As a style: the page gives every svg the size of an icon.
         svg.style.width = drawing.width + "px";
         svg.style.height = drawing.height + "px";
-        for (const e of layer.querySelectorAll(".node")) e.setAttribute("tabindex","0");
+        for (const e of layer.querySelectorAll<SVGGElement>(".node")) { e.setAttribute("tabindex","0"); e.dataset.key = "node:" + e.dataset.id; }
         const open = (event: Event) => {
             const id = (event.target as Element).closest<SVGGElement>(".node")?.dataset.id, s = answer.sessions?.find(v => v.id === id);
             if (s && !s.external) app.select({project:s.project,session:s.id});
@@ -80,14 +81,18 @@ const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[
         const found = rows.map(r => {
             const folder = r.folder && r.folder !== r.name ? " (" + text(r.folder) + ")" : "";
             const operation = r.operation && (operations[text(r.operation)] ?? text(r.operation));
-            return row({title:text(r.name) + folder,detail:joined(r.branch || "분리된 HEAD",operation || "변경 있음"),tone:operation ? "wait" : "off",
+            return row({title:text(r.name) + folder,detail:joined(r.branch || "분리된 HEAD",operation || "변경 있음"),tone:operation ? "wait" : "off",data:{key:"checkout:" + text(r.checkout)},
                 open:() => app.open("git",{project:text(r.project),checkout:text(r.checkout)})});
         });
         const others = total > rows.length ? [h("p",{class:"ui-quiet dash-foot"},"변경이 있는 저장소가 " + (total - rows.length) + "개 더 있습니다.")] : [];
         const unknown = failed ? [h("p",{class:"ui-quiet dash-foot"},"작업 사본 " + failed + "개는 확인하지 못했습니다.")] : [];
         return [...list(found,checked ? "작업 사본 " + checked + "개에 변경이 없습니다." : "확인할 저장소가 없습니다."),...others,...unknown];
     },
-    automationRuns:({rows = []},app) => list(rows.map(r => runRow({title:text(r.title),status:text(r.state),at:Number(r.at),open:() => app.open("automation")})),
+    automationRuns:({rows = []},app) => list(rows.map(r => {
+        const made = runRow({title:text(r.title),status:text(r.state),at:Number(r.at),open:() => app.open("automation")});
+        made.querySelector<HTMLElement>(".ui-row-main")!.dataset.key = "run:" + text(r.id);
+        return made;
+    }),
         "실행한 기록이 없습니다."),
     issues:({rows = []}) => rows.map(r => issueRow({key:text(r.key),title:text(r.title),status:text(r.status),url:""},{label:"개발 시작"})),
 };
@@ -191,6 +196,17 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
         if (query === "attention") return app.request("inboxList",at,signal);
         return app.request<Answer>("dashboardQuery",{query,...at,...(entry.limit ? {limit:entry.limit} : {})},signal);
     }
+    let known: Answer | undefined;
+    // A widget has the focus itself when what the user pressed in it is gone.
+    const drawn = lasting(content,body,() => {
+        if (!known) return content.replaceChildren();
+        const top = body.scrollTop, left = content.querySelector(".graph-canvas")?.scrollLeft, {setup} = known, {action} = setup ?? {};
+        content.replaceChildren(...(setup ? [empty(setup.text,action ? {action:{label:action.label,run:() => app.open(action.panel)}} : {})]
+            : view(known,app,catalog)));
+        body.scrollTop = top;
+        // The drawing of the relations scrolls sideways by itself.
+        if (left) content.querySelector(".graph-canvas")?.scrollTo({left});
+    });
     reading.reader({place:problem,events:events[query],every:intervals[query],read:ask,
         of() {
             const project = typeof entry.project === "string" ? entry.project : entry.scope === "project" ? current.project : undefined;
@@ -199,13 +215,8 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
         draw(answer) {
             hear?.(answer && !answer.setup ? figures[query]?.(answer) : undefined);
             missing.show(answer?.unread);
-            if (!answer) return content.replaceChildren();
-            const top = body.scrollTop, left = content.querySelector(".graph-canvas")?.scrollLeft, {setup} = answer, {action} = setup ?? {};
-            content.replaceChildren(...(setup ? [empty(setup.text,action ? {action:{label:action.label,run:() => app.open(action.panel)}} : {})]
-                : view(answer,app,catalog)));
-            body.scrollTop = top;
-            // The drawing of the relations scrolls sideways by itself.
-            if (left) content.querySelector(".graph-canvas")?.scrollTo({left});
+            known = answer;
+            if (answer) drawn.late(); else drawn.now();
         }});
     body.replaceChildren(problem,missing.root,content);
     return reading.panel({setScope(next) { current = next; },dispose() { body.replaceChildren(); }});

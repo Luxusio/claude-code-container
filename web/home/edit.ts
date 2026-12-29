@@ -5,7 +5,7 @@ import { createGrid } from "../dashboard/live";
 import { askWidget, firstSize } from "../dashboard/widget-form";
 import { askWhose, theirsOf } from "../dashboard/conflict";
 import type { Catalog } from "../dashboard/widgets";
-import { button, h, iconButton, menu, setButton, type MenuItem } from "../ui";
+import { button, h, iconButton, menu, restFocus, setButton, type MenuItem } from "../ui";
 import { glide } from "../ui/motion";
 import "./edit.css";
 import { homes as shared } from "./homes";
@@ -31,9 +31,9 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
 
     const grid = createGrid(app,{mode:"edit",change:next => change(next),settings:id => void settings(id)});
     const board = parts.find(p => p.id === "board")!, own = h("div",{class:"home-grid"},grid.element,grid.status);
-    const live = h("span",{class:"home-said",attrs:{"aria-live":"polite"}});
+    const heading = h("strong",{},"홈 편집"), live = h("span",{class:"home-said",attrs:{"aria-live":"polite"}});
     const done = button("완료",() => finish(true),{kind:"main",data:{action:"done"}}), cancel = button("취소",() => finish(false),{kind:"quiet"});
-    const bar = h("div",{class:"home-bar",attrs:{role:"toolbar","aria-label":"홈 편집"}},h("strong",{},"홈 편집"),live,h("div",{class:"ui-actions"},!chosen.builtin && button("삭제",() => remove(),{kind:"quiet",data:{action:"remove"}}),button("홈 설정",() => setup(),{kind:"quiet",data:{action:"setup"}}),cancel,done));
+    const bar = h("div",{class:"home-bar",attrs:{role:"toolbar","aria-label":"홈 편집"}},heading,live,h("div",{class:"ui-actions"},!chosen.builtin && button("삭제",() => remove(),{kind:"quiet",data:{action:"remove"}}),button("홈 설정",() => setup(),{kind:"quiet",data:{action:"setup"}}),cancel,done));
     const add = button("추가",undefined,{icon:"plus",data:{action:"add"}}), adding = h("div",{class:"home-add"},add);
     menu(add,additions);
 
@@ -120,9 +120,8 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
     const tools = new Map(parts.map(part => {
         const {id,title} = part, up = iconButton("up",title + " 위로",() => step(id,-1)), down = iconButton("down",title + " 아래로",() => step(id,1));
         const hide = button("숨기기",() => {
-            const list = seen(), at = list.indexOf(id), next = list[at + 1] ?? list[at - 1];
             glide(parts.map(p => p.element),() => set({hidden:[...now().hidden,id]}));
-            (tools.get(next)?.hide ?? done).focus();
+            restFocus(heading);
             live.textContent = title + " 숨김. 추가에서 다시 넣을 수 있습니다.";
         },{kind:"quiet",icon:"hide",data:{hide:id}});
         const head = h("div",{class:"home-tools"},h("span",{class:"home-grip",attrs:{"aria-hidden":"true"}},iconButton("grip","끌어서 옮기기",() => undefined)),h("b",{},title),up,down,hide);
@@ -143,7 +142,9 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
             setButton(down,{blocked:fixed(id) ? placed : list.at(-1) === id ? "맨 아래입니다." : ""});
         }
         // A widget with other settings is made anew.
-        keepFocus(own,done,() => { grid.draw(doc,catalog); });
+        const isInside = own.contains(document.activeElement);
+        keepFocus(own,undefined,() => { grid.draw(doc,catalog); },{isLeft:() => false});
+        if (isInside && document.activeElement === document.body) restFocus(heading);
         page.dataset.changed = String(JSON.stringify(doc) !== before);
     }
     let ended!: () => void;
@@ -180,7 +181,7 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
         adding.remove();
         home.classList.remove("home-editing");
         delete page.dataset.changed;
-        if (inside && began instanceof HTMLElement) began.focus({preventScroll:true});
+        if (inside && began instanceof HTMLElement) restFocus(began.isConnected ? began : page);
         ended();
     }
     for (const {id,element} of parts) {
