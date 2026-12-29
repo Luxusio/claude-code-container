@@ -613,6 +613,32 @@ it.each(["while it runs","with a new start of the server while it is wrong","wit
     expect(started()[0]).toBe(1);
 });
 
+it("does not start for an event that an earlier condition refused when the clock is set back",async () => {
+    const plugins = localRegistry(), object = {type:"object"}, {get,list} = plugins;
+    let send!: typeof emit;
+    plugins.registerBuiltin("own","1",{triggers:[{id:"own/news",title:"",settings:[],output:object,watch(_s,e) { send = e; }}]});
+    // As a trigger of an installed plugin.
+    const installed = <T extends {plugin: object}>(found: T) => ({...found,plugin:{...found.plugin,revision:"r"}});
+    plugins.list = kind => list(kind).map(installed);
+    plugins.get = (kind,id,revision) => { const found = get(kind,id,revision); return found && installed(found); };
+    context.services.contributions = plugins as never;
+    const s = await serve(), wanted = (to: string): Definition => ({trigger:{type:"own/news",settings:{}},when:[{value:"{{kind}}",is:"equals",to}],limit:9,steps:[step("t","transform",{})]});
+    clock += 10 * 3600000;
+    const rule = enable(s,wanted("a"));
+    clock += 60000;
+    const event = {id:"1",data:{kind:"b"},at:clock - 1000};
+    send(event);
+    await settled(s);
+    clock += 60000;
+    s.rules.save(rule,s.rules.read(rule).revision,{name:"규칙",project,draft:wanted("b")});
+    s.rules.activate(rule,s.rules.read(rule).revision);
+    s.publishRules();
+    clock -= 90000; s.round();
+    send(event);
+    await settled(s);
+    expect(runsOf(s,rule)).toEqual([]);
+});
+
 it("counts again from when a rule was made, if an earlier CCC had moved that back",async () => {
     let s = await serve();
     clock += 10 * 3600000;
