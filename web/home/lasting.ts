@@ -6,6 +6,6 @@ import { lateDrawing } from "../ui/organisms/late";
  *  same control by its `data-key`. If that is gone, `heading` has it, which stands outside of the list. */
 export const lasting = (list: HTMLElement, heading: HTMLElement, draw: () => void) => lateDrawing(list,() => {
     const isInside = list.contains(document.activeElement);
-    keepFocus(list,undefined,draw,{isLeft:() => false});
+    keepFocus(list,undefined,draw);
     if (isInside && document.activeElement === document.body) restFocus(heading);
 });

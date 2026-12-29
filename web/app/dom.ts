@@ -21,8 +21,8 @@ export function arrange(parent: Element, wanted: Element[]) {
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 /** Draws a list anew and gives the focus back to the same thing in it, by its `data-key`. If that is gone, it rests on `end`, or on the list
  *  itself if `end` is a control: Enter would do to another one what was meant for the first. Without `end` the caller finds a place.
- *  `became`: the new key of a thing that goes on as another one. `isLeft` was for the next one in the list, which never gets the focus now. */
-export function keepFocus(list: HTMLElement, end: HTMLElement | undefined, draw: () => void, {became}: {became?(key: string): string | undefined; isLeft?(key: string): boolean} = {}) {
+ *  `became`: the new key of a thing that goes on as another one. */
+export function keepFocus(list: HTMLElement, end: HTMLElement | undefined, draw: () => void, {became}: {became?(key: string): string | undefined} = {}) {
     const before = document.activeElement as HTMLElement | null, isInside = before !== list && list.contains(before), key = isInside ? before!.dataset.key : undefined;
     draw();
     if (!isInside || key === undefined && before!.isConnected) return;

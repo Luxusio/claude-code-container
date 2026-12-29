@@ -93,7 +93,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     /** Of the inputs and the run on show one can take the place of the other. The focus goes along, so that Tab and Escape still work here. */
     function draw() {
         const active = document.activeElement as HTMLElement | null, typing = form.contains(active), reading = now.contains(active);
-        keepFocus(body,undefined,drawAll,{isLeft:() => false});
+        keepFocus(body,undefined,drawAll);
         if (typing && !form.checkVisibility()) from = active!;
         if (typing && !form.checkVisibility() || reading && now.checkVisibility() && document.activeElement === document.body) restFocus(now);
         else if (reading && !now.checkVisibility()) { restFocus(from ?? heading); from = undefined; }

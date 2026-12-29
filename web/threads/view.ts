@@ -356,7 +356,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const now = JSON.stringify(project), own = project, {element} = settings;
         if (now === drawnAbout) return;
         drawnAbout = now;
-        keepFocus(folder,undefined,() => { put(folder,[about(own),element]); },{isLeft:() => false});
+        keepFocus(folder,undefined,() => { put(folder,[about(own),element]); });
     }
     /** What threads ask, so that the user need not look for them. */
     function drawAsks() {
