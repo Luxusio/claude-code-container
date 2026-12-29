@@ -256,6 +256,7 @@ it("names a tool of CCC only if it is one", () => {
     expect(["mcp__ccc_agent__thread_start","mcp__other__thread_start","mcp__notes__file_show","Read"].map(verbOf)).toEqual(["스레드에 맡기기","other · thread_start","notes · file_show","파일 읽기"]);
     const step = (tool: string) => ({id:tool,kind:"step" as const,at:1,tool,about:"일",state:"done" as const});
     expect(madeBy([step("mcp__other__thread_start"),step("mcp__ccc_agent__thread_start")],[])).toHaveLength(1);
+    expect(madeBy([{...step("mcp__ccc_agent__thread_start"),state:"refused"}],[])).toEqual([]);
 });
 it("reads the waiting messages that an earlier version stored", () => {
     const home = temporaryHome(), id = randomUUID(), folder = join(home,".ccc/server/said"), said = [{id:"1",text:"일",at:1,reach:"waiting"}], report = vi.fn();
