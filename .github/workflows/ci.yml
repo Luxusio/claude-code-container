@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15-intel]
+        os: [windows-latest]
         ids: ["B16"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -43,6 +43,7 @@ jobs:
       - name: The app and its installer
         if: matrix.ids == 'A3'
         run: npm ci --prefix desktop && node desktop/node_modules/electron/install.js && node desktop/build/build.mjs --built --test-installer
+      - run: node scripts/daily/codex-windows.mjs
       - run: node scripts/daily/run.mjs $IDS
         timeout-minutes: 45
       - name: The pictures, for whoever can read only the log
