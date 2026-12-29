@@ -19,13 +19,13 @@ async function begin(t,first = state()) {
 }
 const query = t => t.page.getByRole("textbox",{name:"JQL"});
 
-/** Presses a control by keyboard and tells whether the focus is still at work in the panel, and where. */
+/** Presses a control by keyboard and tells whether the focus is still at work in the panel, and where. "": at something that is no control. */
 const pressed = t => async (name,role = "button") => {
     const control = t.page.getByRole(role,{name,exact:true}).first();
     await control.focus();
     await t.page.keyboard.press(role === "switch" ? " " : "Enter");
     await t.settle();
-    return t.page.evaluate(() => { const e = document.activeElement; return e === document.body ? "nowhere" : e.getAttribute("aria-label") || e.labels?.[0]?.innerText.trim() || e.innerText.trim(); });
+    return t.page.evaluate(() => { const e = document.activeElement; return e === document.body ? "nowhere" : e.tabIndex < 0 ? "" : e.getAttribute("aria-label") || e.labels?.[0]?.innerText.trim() || e.innerText.trim(); });
 };
 
 export const parts = {
@@ -91,25 +91,63 @@ export const parts = {
         assert.equal(await at("다시 확인"),"다시 확인");
         await t.on("integrationIssueCancel",{answer:{...waiting,state:"dismissed"}});
         await t.on("integrationState",{answer:{...first,records:[]}});
-        assert.notEqual(await at("취소"),"nowhere");
+        assert.equal(await at("취소"),"");
     },
-    async "the keyboard goes to what was added to a mapping, and to the next thing after a removal"(t) {
+    async "the keyboard goes to what was added to a mapping, and to no other action after a removal"(t) {
         const {tab} = await begin(t), at = pressed(t);
         await tab("솔루션 매핑");
         await t.settle();
-        for (const name of ["솔루션 추가","저장소 추가","기준 브랜치 추가","저장소 삭제","솔루션 삭제","값 추가","되돌리기"]) assert.notEqual(await at(name),"nowhere",name);
+        for (const name of ["솔루션 추가","저장소 추가","기준 브랜치 추가","값 추가","되돌리기"]) assert.notEqual(await at(name),"nowhere",name);
+        for (const name of ["저장소 추가","기준 브랜치 추가"]) await at(name);
+        for (const name of ["삭제","저장소 삭제","솔루션 삭제"]) assert.equal(await at(name),"",name);
+        await t.page.getByRole("button",{name:"삭제",exact:true}).last().press("Enter");
+        assert.equal(await t.page.evaluate(() => document.activeElement.dataset.key),"samples");
     },
-    async "the keyboard goes into the form of a connection and back to where it was opened"(t) {
+    async "the keyboard goes into the form of a connection and back to the line of the connection"(t) {
         const {tab} = await begin(t), at = pressed(t);
         await tab("연결");
         await t.settle();
         assert.notEqual(await at("연결 추가"),"nowhere");
-        assert.equal(await at("취소"),"연결 추가");
+        assert.equal(await at("취소"),"");
         assert.notEqual(await at("수정"),"nowhere");
-        assert.equal(await at("취소"),"수정");
+        assert.equal(await at("취소"),"");
         await at("수정");
         await t.on("integrationConnectionSave",{answer:{id:"j",baseUrl:"https://j.example"}});
-        assert.equal(await at("저장"),"수정");
+        assert.equal(await at("저장"),"");
+        await t.on("integrationConnectionRemove",{answer:{}});
+        await t.on("integrationState",{answer:state({connections:[]})});
+        assert.equal(await at("연결 삭제"),"");
+    },
+    async "the issues of a new connection come also when its token is stored a moment later"(t) {
+        const {news} = await begin(t,state({connections:[],watches:[]}));
+        await news(state({connections:[connection({token:false})],watches:[]}));
+        assert.equal((await t.calls("integrationIssues")).length,0);
+        await news(state({watches:[]}));
+        assert.equal((await t.calls("integrationIssues")).length,1);
+        await t.page.getByText("조건에 맞는 이슈가 없습니다.").waitFor({state:"attached"});
+    },
+    async "what leads to another tab takes the keyboard along"(t) {
+        const waiting = record({state:"waiting",reason:"mapping",text:"값이 없습니다.",main:undefined,session:undefined});
+        const {tab,news} = await begin(t,state({records:[waiting]})), at = async () => { await t.settle(); return t.page.evaluate(() => document.activeElement.dataset.key ?? document.activeElement.innerText); };
+        await t.page.getByRole("button",{name:"매핑 설정"}).press("Enter");
+        assert.equal(await at(),"samples");
+        await tab("이슈");
+        await news(state({connections:[],watches:[]}));
+        await t.page.getByRole("tabpanel").getByRole("button",{name:"연결 추가"}).first().press("Enter");
+        assert.match(await at(),/^이슈 서비스와 원격 저장소는 선택 사항입니다/);
+    },
+    async "a press on an issue or a connection counts when the list is drawn anew in the middle of it"(t) {
+        const waiting = record({state:"waiting",reason:"environment",text:"컨테이너",main:undefined,session:undefined}), first = state({records:[waiting]});
+        const {tab} = await begin(t,first);
+        await t.on("integrationIssueCancel",{answer:{...waiting,state:"dismissed"}});
+        const news = next => async () => { await t.on("integrationState",{answer:next}); await t.tell("integration.changed"); };
+        await t.slowly(t.page.getByRole("button",{name:"취소",exact:true}),news({...first,records:[{...waiting,text:"아직 컨테이너"}]}),"integrationState");
+        assert.equal((await t.calls("integrationIssueCancel")).length,1);
+        await t.page.getByText("아직 컨테이너").waitFor();
+        await tab("연결");
+        await t.slowly(t.page.getByRole("button",{name:"연결 확인"}),news({...first,connections:[connection({name:"새 이름"})]}),"integrationState");
+        assert.equal((await t.calls("integrationConnectionTest")).length,1);
+        await t.page.locator("b",{hasText:"새 이름"}).waitFor();
     },
     async "the long name of a connection stays inside a narrow panel of mappings"(t) {
         await t.page.setViewportSize({width:380,height:800});

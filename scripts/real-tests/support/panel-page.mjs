@@ -123,6 +123,8 @@ globalThis.t = {calls,said,failures,named,opened,questions:[],agrees:true,
     },
     /** The middle of the session screen, which is no panel that somebody opens. */
     async middle(scope) { host = createHost({id:"session",title:"대화",load:() => import("./web/sessions/view")},root,app,scope); host.setVisible(true); await host.ready; },
+    /** What a session works on, in the heading. */
+    async taskLine(at) { const line = (await import("./web/tasks/line")).createTaskLine(app); root.append(line.root); line.show(at); line.setVisible(true); },
     newSession(id,like) { void createSession(app,id,like); },
     newProject() { void createProject(app); },
     relink(id,checkout) { void connectFolder(app,store.project(id),checkout); },
@@ -167,7 +169,7 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","project","sidebar","go","toast","pluginView","terminal","newSession","middle","relink","row","dock","dockOpen","settings","leaveMenu","bell","beside","projects","newHome","newProject","changed","surface"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","project","sidebar","go","toast","pluginView","terminal","newSession","middle","taskLine","relink","row","dock","dockOpen","settings","leaveMenu","bell","beside","projects","newHome","newProject","changed","surface"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
             /** What the failures were said to be about. */
             named:() => page.evaluate(() => globalThis.t.named),
@@ -176,6 +178,17 @@ export async function openPanels(browser) {
             async open(action,at = 0) {
                 await page.waitForFunction(([wanted,which]) => globalThis.t.calls.filter(c => c.action === wanted && c.open && !c.gone).length > which,[action,at]);
                 return (await calls(action)).filter(c => c.open && !c.gone)[at];
+            },
+            /** Presses with the mouse, and news of the server is drawn in the middle of it. `asked`: what is read then. */
+            async slowly(control,news,asked) {
+                const {x,y,width,height} = await control.boundingBox(), before = (await calls(asked)).length;
+                await page.mouse.move(x + width / 2,y + height / 2);
+                await page.mouse.down();
+                await news();
+                await page.waitForFunction(([wanted,count]) => { const all = globalThis.t.calls.filter(c => c.action === wanted); return all.length > count && all.every(c => !c.open); },[asked,before]);
+                await this.settle();
+                await page.mouse.up();
+                await this.settle();
             },
             /** Until everything that was answered is drawn. */
             settle:() => page.evaluate(() => new Promise(done => { setTimeout(() => requestAnimationFrame(() => done()),30); }))};

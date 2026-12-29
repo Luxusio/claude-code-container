@@ -25,7 +25,7 @@ it.each([false,true])("reads all pages of Jira and finds custom fields by name (
     expect(page.issues[0]).toMatchObject({title:"<img src=x onerror=alert(1)> `rm`",url:s.url + "/browse/AB-1",fields:{fixVersions:["TMF 1"],"Release Cycle":["정기"],assignee:[cloud ? "me-1" : "me"]}});
     expect(await c.search("x",fields,3)).toMatchObject({complete:false});
     expect((await c.get("AB-2",fields)).fields["Release Cycle"]).toEqual(["정기"]);
-    await expect(c.search("broken = 1",fields,10)).rejects.toMatchObject({code:"refused",message:expect.stringContaining("'broken' does not exist")});
+    await expect(c.search("broken = 1",fields,10)).rejects.toMatchObject({code:"refused",message:"테스트에서 요청을 거부했습니다. 조건이나 입력한 내용을 확인하세요: Field 'broken' does not exist."});
     await expect(c.get("AB-99",fields)).rejects.toMatchObject({code:"not-found"});
 });
 it("never takes the fields that Jira shows to a stranger for all of them", async () => {
@@ -405,7 +405,7 @@ it("tells the reason of a refusal in every form in which services give it", asyn
         [{message:"Validation Failed",errors:[{resource:"PullRequest",field:"head",code:"invalid"}]},"Validation Failed 작업 브랜치가 원격 저장소에 없습니다. 브랜치를 먼저 push하세요."],
         [{message:"Validation Failed",errors:[{field:"base",code:"missing"}]},"Validation Failed base: missing"],[{message:"m",errors:[{message:"n"}]},"m n"]] as const) {
         s.faults.push({match:"/myself",status:400,body});
-        await expect(c.me()).rejects.toMatchObject({message:"테스트: " + words});
+        await expect(c.me()).rejects.toMatchObject({message:"테스트에서 요청을 거부했습니다. 조건이나 입력한 내용을 확인하세요: " + words});
     }
 });
 it("takes a plus in a filter of GitLab for a plus", async () => {

@@ -1,8 +1,8 @@
 import { RequestError } from "../app/contract";
 import { explain } from "../app/errors";
-import { badge, button, field, h, input, lateDrawing, select, toggle, type Field, type Tone } from "../ui";
+import { badge, button, field, h, input, lateDrawing, restFocus, select, toggle, type Field, type Tone } from "../ui";
 import { isAdded, kindName, kindNames, withValue, type AddedKind, type BuiltinKind, type Connection, type Kind, type Setting, type State } from "./model";
-import { controlOf, drawAround, keyed } from "./focus";
+import { controlOf, drawAround, keyed, resting } from "./focus";
 import type { Host, View } from "./panel";
 
 type Value = string | number | boolean;
@@ -26,7 +26,7 @@ const turnedOff = "이 연결의 플러그인이 꺼져 있습니다. 설정의 
 const fresh = (): Draft => ({kind:"jira-cloud",name:"Jira",baseUrl:"",email:"",settings:{},saved:[],secret:"",secrets:{}});
 
 export function connectionsView(host: Host): View {
-    const list = h("div"), form = h("div"), problem = h("div",{class:"ig-problem"});
+    const list = resting("list",h("div")), form = resting("form",h("div")), problem = h("div",{class:"ig-problem"});
     let draft: Draft | undefined, touched = false, kinds: AddedKind[] = [];
     /** By the names that the server uses for what it refuses. */
     const fields = new Map<string,Field>();
@@ -50,7 +50,7 @@ export function connectionsView(host: Host): View {
         problem.replaceChildren();
         drawForm();
         if (next) (controlOf(form,to) ?? controlOf(form,"name"))?.focus();
-        else if (isInside) (before?.id && controlOf(list,"edit:" + before.id) || controlOf(form,"add-connection"))?.focus();
+        else if (isInside) restFocus(before?.id && controlOf(list,"connection:" + before.id) || list);
     }
     /** What the plugin asks for. An empty field means its default. */
     function asked({settings,secrets,saved}: Draft, {key,title,type,choices = [],default:initial,description}: Setting) {
@@ -140,7 +140,7 @@ export function connectionsView(host: Host): View {
             h("div",{class:"ig-row"},button("저장",() => host.act(() => save(d),{place:problem,about:() => draft}),{kind:"main",data:{key:"save-connection:" + forms},blocked:builtin || added ? "" : turnedOff}),
                 button("취소",() => edit(undefined),{kind:"quiet"}))));
     }
-    const {now:drawForm,late:drawLater} = lateDrawing(form,() => drawAround(form,makeForm,() => undefined));
+    const {now:drawForm,late:drawLater} = lateDrawing(form,() => drawAround(form,makeForm));
     drawForm();
     function status(c: Connection): [tone: Tone, text: string] {
         if (!isAdded(c.kind)) return c.token ? ["good","토큰 저장됨"] : ["wait","토큰 필요"];
@@ -179,15 +179,16 @@ export function connectionsView(host: Host): View {
         const {id,kind,name,baseUrl} = c;
         const correct = async (to = "name") => { if (touched && !await sure()) return; place.replaceChildren(); edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []},to); };
         checks.set(id,check);
-        return h("div",{class:"ig-item"},
+        return resting("connection:" + id,h("div",{class:"ig-item"},
             h("div",{class:"ig-title"},h("b",{},name),h("span",{class:"ui-quiet"},[kindName(kind,kinds),baseUrl].filter(Boolean).join(" · ")),mark),
             h("div",{class:"ui-actions"},button("연결 확인",check,{data:{key:"test:" + c.id},blocked:c.token ? "" : added ? turnedOff : "토큰을 먼저 저장하세요."}),
                 button("수정",() => correct(),{data:{key:"edit:" + c.id}}),
                 stored && button(what + " 삭제",() => host.act(() => removeToken(c,what),{place}),{kind:"quiet",data:{key:"clear:" + c.id}}),
                 button("연결 삭제",() => host.act(() => remove(c),{place}),{kind:"quiet",data:{key:"remove:" + c.id}})),
-            place);
+            place));
     }
-    let drawn = "";
+    let drawn = "", connected: Connection[] = [];
+    const {late:drawList} = lateDrawing(list,() => drawAround(list,() => { list.replaceChildren(...connected.map(item)); }));
     return {
         element:h("section",{},h("p",{class:"ui-quiet"},"이슈 서비스와 원격 저장소는 선택 사항입니다. 연결하지 않아도 프로젝트와 세션을 그대로 쓸 수 있습니다."),list,form),
         dirty:() => touched,
@@ -200,7 +201,8 @@ export function connectionsView(host: Host): View {
             // An unchanged list keeps the focus and what it says about a failure.
             if (now === drawn) return;
             drawn = now;
-            drawAround(list,() => { list.replaceChildren(...connections.map(item)); },() => controlOf(form,"add-connection"));
+            connected = connections;
+            drawList();
         },
     };
 }

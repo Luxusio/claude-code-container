@@ -181,7 +181,11 @@ export function httpClient(connection: Connection, api: string, headers: () => R
         if (status === 404 || status === 410) throw new IntegrationError("not-found",connection.name + "에서 찾을 수 없거나 볼 권한이 없습니다.");
         // Such an error of one address is no clear answer, but the others may work.
         if (status >= 500 || status === 408) throw write ? new IntegrationError("unconfirmed","서버 오류로 결과를 알 수 없습니다.") : new IntegrationError(status > 501 && status < 505 ? "unreachable" : "failed",connection.name + "에서 오류가 발생했습니다 (" + status + ").");
-        if (!response.ok) throw new IntegrationError(write && (status === 409 || status === 422) ? "exists" : "refused",connection.name + ": " + (reason(content) || "요청을 거부했습니다 (" + status + ")."));
+        if (!response.ok) {
+            const why = reason(content);
+            // Words of ours have to be in it, or the page takes it for a text that no user can read, and says something general instead.
+            throw new IntegrationError(write && (status === 409 || status === 422) ? "exists" : "refused",connection.name + (why ? "에서 요청을 거부했습니다. 조건이나 입력한 내용을 확인하세요: " + why : ": 요청을 거부했습니다 (" + status + ")."));
+        }
         // Some services answer a change with nothing.
         if (write && !content.trim()) return {value:undefined,headers:response.headers};
         try { return {value:JSON.parse(content) as unknown,headers:response.headers}; }

@@ -16,7 +16,10 @@ export function drawPieces(app: App, project: string, pieces: Piece[], kept: Map
             if (signal.aborted) return;
             kept.set(image,URL.createObjectURL(new Blob([Uint8Array.from(atob(data),c => c.charCodeAt(0))],{type})));
             shown.src = kept.get(image)!;
-        }).catch(() => place.replaceChildren(h("p",{class:"ui-quiet"},"그림을 읽지 못했습니다.")));
+        }).catch(() => {
+            place.dataset.failed = "";
+            place.replaceChildren(h("p",{class:"ui-quiet"},"그림을 읽지 못했습니다."));
+        });
         return h("figure",{},place,caption && h("figcaption",{class:"ui-quiet"},caption));
     }
     function content(p: Piece): HTMLElement {

@@ -1,8 +1,8 @@
 import { runtimes } from "../app/labels";
-import { badge, button, details, field, h, input, lateDrawing, select, type Option } from "../ui";
+import { badge, button, details, field, h, input, lateDrawing, restFocus, select, type Option } from "../ui";
 import { fieldsOf, withValue, type Decision, type Found, type Mapping, type Place, type Project,
     type Repositories, type RepositoryRule, type Solution, type State } from "./model";
-import { controlOf, drawAround, keyed } from "./focus";
+import { controlOf, drawAround, keyed, resting } from "./focus";
 import type { Host, View } from "./panel";
 
 const clis = ["claude","codex","antigravity","shell"].map(value => ({value,label:runtimes[value]}));
@@ -14,13 +14,13 @@ interface Sample { solution: string; cycle: string }
 type Choices = Partial<Pick<Mapping,"runtime" | "profile" | "environment" | "prompt">>;
 
 export function mappingView(host: Host): View & {sample(solution: string[], cycle: string[]): void} {
-    const element = h("section"), result = h("div"), sampleList = h("div");
+    const element = resting("mapping",h("section")), result = h("div"), sampleList = resting("samples",h("div"));
     const problem = h("div",{class:"ig-problem"}), previewProblem = h("div",{class:"ig-problem"});
     const connected = new Map<string,Repositories>(), asked = new Set<string>();
     const samples: Sample[] = [{solution:"",cycle:""}];
     let draft: Mapping | undefined, saved = "", revision = 0, state: State | undefined, projectNames = "", behind = false;
-    const {now,late:drawLater} = lateDrawing(element,() => drawAround(element,make,() => undefined));
-    /** `to`: the control that takes the focus, in what was added or beside what is gone. */
+    const {now,late:drawLater} = lateDrawing(element,() => drawAround(element,make));
+    /** `to`: the control that takes the focus, in what was added. */
     function draw(to?: string) {
         now();
         if (to !== undefined) controlOf(element,to)?.focus();
@@ -63,26 +63,26 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
             field("시작 명령 (선택)",input({code:true,max:2000,value:target.prompt,placeholder:usual || "예: /talos:develop {{issue.key}}",oninput:put("prompt")}),
                 {hint:"{{issue.key}}와 {{issue.url}}을 쓸 수 있습니다. Claude와 Codex에 첫 입력으로 전달합니다."}).root);
     }
-    /** `next`: what takes the focus then. */
-    const removal = (label: string, run: () => void, next: string) => button(label,() => { run(); draw(next); },{kind:"quiet"});
+    /** `around`: what it stood in. */
+    const removal = (label: string, run: () => void, around: string) => button(label,() => { run(); now(); restFocus(controlOf(element,around) ?? element); },{kind:"quiet"});
     const without = (list: unknown[], item: unknown) => () => { list.splice(list.indexOf(item),1); };
     function baseRow(rule: RepositoryRule, base: RepositoryRule["bases"][number]) {
         const cycle = input({value:base.cycle,max:200,placeholder:"값 (예: 정기)",label:"주기 값",
             oninput(v) { if (v.trim()) base.cycle = v; else delete base.cycle; }});
         const branch = input({code:true,value:base.branch,max:200,placeholder:"브랜치 (예: develop)",label:"기준 브랜치",oninput(v) { base.branch = v.trim(); }});
-        return h("div",{class:"ig-base"},cycle,keyed("branch:" + tagOf(base),branch),removal("삭제",without(rule.bases,base),"add-base:" + tagOf(rule)));
+        return h("div",{class:"ig-base"},cycle,keyed("branch:" + tagOf(base),branch),removal("삭제",without(rule.bases,base),"card:" + tagOf(rule)));
     }
     function repositoryCard(solution: Solution, rule: RepositoryRule) {
         const at = tagOf(rule), known = connected.get(solution.project), all = (known?.repositories ?? []).map(r => ({value:r.id,label:r.name}));
         const explained = (draft!.cycleField || "주기") + " 값별 기준 브랜치. 값을 비우면 나머지 모든 값에 적용합니다."
             + (rule.mode === "shared" ? " 연결된 폴더의 브랜치는 바꾸지 않고 병합 대상으로만 씁니다." : "");
         const hint = known && !known.fork ? "이 CCC에서는 폴더를 따로 만들 수 없어 연결된 폴더를 그대로 사용합니다." : undefined;
-        return h("div",{class:"ig-card"},h("div",{class:"ig-grid"},
+        return resting("card:" + at,h("div",{class:"ig-card"},h("div",{class:"ig-grid"},
             field("저장소",keyed("repository:" + at,select(withValue([nothing,...all],rule.repository),{value:rule.repository,onchange(v) { rule.repository = v; }}))).root,
             field("작업 폴더",keyed("mode:" + at,select(modes,{value:rule.mode,onchange(v) { rule.mode = v as RepositoryRule["mode"]; draw(); }})),{hint}).root),
         h("small",{class:"ui-quiet"},explained),...rule.bases.map(base => baseRow(rule,base)),
         h("div",{class:"ig-row"},button("기준 브랜치 추가",() => { const base = {branch:""}; rule.bases.push(base); draw("branch:" + tagOf(base)); },{data:{key:"add-base:" + at}}),
-            removal("저장소 삭제",without(solution.repositories,rule),"add-repository:" + solution.id)));
+            removal("저장소 삭제",without(solution.repositories,rule),"card:" + solution.id))));
     }
     function solutionCard(solution: Solution) {
         void repositories(solution.project);
@@ -92,7 +92,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
             solution.repositories.push(rule);
             draw("repository:" + tagOf(rule));
         }
-        return h("div",{class:"ig-card"},h("div",{class:"ig-grid"},
+        return resting("card:" + solution.id,h("div",{class:"ig-card"},h("div",{class:"ig-grid"},
             field("솔루션",keyed("solution:" + solution.id,input({value:solution.name,max:200,oninput(v) { solution.name = v; }}))).root,
             field(draft!.solutionField + " 값",input({value:solution.match.join(", "),placeholder:"예: TMF 5.*, TMF-LTS",
                 oninput(v) { solution.match = split(v); }}),
@@ -102,7 +102,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         solution.repositories.length > 1 && h("small",{class:"ui-quiet"},"메인 세션은 첫 번째 저장소에서 엽니다."),
         details("이 솔루션만 다르게 실행",[choices(solution,true)],[solution.runtime,solution.profile,solution.environment,solution.prompt].some(v => v !== undefined)),
         h("div",{class:"ig-row"},button("저장소 추가",add,{blocked:solution.project ? "" : "프로젝트를 먼저 고르세요.",data:{key:"add-repository:" + solution.id}}),
-            removal("솔루션 삭제",without(draft!.solutions,solution),"add-solution")));
+            removal("솔루션 삭제",without(draft!.solutions,solution),"solutions"))));
     }
     /** Says what is unfinished in the user's words, before the server refuses it. */
     function unfinished(m: Mapping) {
@@ -156,7 +156,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         const rows = own.map(({c,fields}) => h("div",{class:"ig-base"},
             keyed("fields:" + c.id,input({value:fields.solutionField,max:200,label:c.name + " 솔루션 필드",oninput(v) { fields.solutionField = v; }})),
             input({value:fields.cycleField,max:200,label:c.name + " 기준 브랜치 필드",oninput(v) { fields.cycleField = v; }}),
-            removal(c.name + "만의 필드 삭제",() => remove(c.id),"add-fields:" + c.id)));
+            removal(c.name + "만의 필드 삭제",() => remove(c.id),"mapping")));
         if (!rest.length || all.length < 2 && !own.length) return rows;
         return [...rows,h("div",{class:"ig-row"},h("small",{class:"ui-quiet"},"필드 이름이 다른 연결:"),...rest.map(c => button(c.name + " 따로 정하기",() => add(c),{data:{key:"add-fields:" + c.id}})))];
     }
@@ -164,7 +164,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         sampleList.replaceChildren(...samples.map(s => h("div",{class:"ig-base"},
             keyed("sample:" + tagOf(s),input({value:s.solution,max:200,placeholder:draft?.solutionField,label:"솔루션 필드 값",oninput(v) { s.solution = v; }})),
             input({value:s.cycle,max:200,placeholder:draft?.cycleField,label:"주기 필드 값",oninput(v) { s.cycle = v; }}),
-            button("삭제",() => { samples.splice(samples.indexOf(s),1); drawSamples(); controlOf(element,"add-sample")?.focus(); },{kind:"quiet"}))));
+            button("삭제",() => { samples.splice(samples.indexOf(s),1); drawSamples(); restFocus(sampleList); },{kind:"quiet"}))));
     }
     /** What the server has now, also if somebody else changed it meanwhile. */
     function takeOver() {
@@ -200,7 +200,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
             field("기준 브랜치를 정하는 필드",input({value:m.cycleField,max:200,oninput(v) { m.cycleField = v; }}),{hint:"Jira 화면에 보이는 필드 이름"}).root),
             ...connectionFields(m),
             h("h3",{},"기본 실행 방법"),choices(m,false),
-            h("h3",{},"솔루션"),...m.solutions.map(solutionCard),
+            resting("solutions",h("h3",{},"솔루션")),...m.solutions.map(solutionCard),
             h("div",{class:"ig-row"},button("솔루션 추가",() => { const id = crypto.randomUUID(); m.solutions.push({id,name:"",match:[],project:"",repositories:[]}); draw("solution:" + id); },{data:{key:"add-solution"}}),
                 button("매핑 저장",save,{kind:"main",data:{key:"save-mapping"}}),button("되돌리기",() => { takeOver(); draw(); },{kind:"quiet",data:{key:"undo-mapping"}})),problem,
             h("h3",{},"미리보기"),h("p",{class:"ui-quiet"},"저장하기 전의 내용으로 확인합니다. 아무것도 시작하지 않습니다."),sampleList,
@@ -225,8 +225,10 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         },
         sample(solution,cycle) {
             samples.splice(0,samples.length,{solution:solution.join(", "),cycle:cycle.join(", ")});
+            const isInside = element.contains(document.activeElement);
             draw();
             sampleList.scrollIntoView({block:"center"});
+            if (isInside) restFocus(sampleList);
         },
     };
 }
