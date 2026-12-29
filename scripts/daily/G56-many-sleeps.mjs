@@ -111,7 +111,7 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
         for (const until2 = now() + 60000; ; await delay(300)) {
             const now1 = await entries(), pending = now1.filter(e => isWaiting.test(e)), busy = await button("멈추기").isVisible();
             tail = now1.slice(-4).join(" // ");
-            if (!pending.length && !busy && await field().isVisible()) break;
+            if (!pending.length && !busy && await field().isVisible() && !await button("허락").isVisible()) break;
             const yes = button("허락"); if (await yes.isVisible()) { say1(name + ": pressed 허락"); pressed["허락"] = (pressed["허락"] ?? 0) + 1; await yes.click(); await delay(1500); continue; }
             const again = side().getByRole("button",{name:/이어가기$/}).filter({visible:true}).first();
             if (!busy && await again.isVisible() && left-- > 0) { pressed["이어가기"] = (pressed["이어가기"] ?? 0) + 1; say1(name + ": pressed 이어가기"); await again.click(); await delay(2500); continue; }
@@ -121,7 +121,7 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
             if (now() > until2) { await look("stuck-" + name,{print:true}); const from = page.getByRole("button",{name:"터미널로 보기"}); if (await from.isVisible()) { await from.click(); await delay(1000); console.log(await t.screen(page)); } throw new Error(`${tag} ${name} does not get on after 60 s: ${tail}`); }
         }
         const text = `${name} 다시 ${tag.split(" ")[0]}`; await say(name,text);
-        await until(async () => (await entries()).includes("답: " + text),`${tag} ${name}: an answer to new words`,40000).catch(async error => { await look("no-answer-" + name,{print:true}); throw new Error(error.message + "\n" + (await entries()).slice(-5).join("\n")); });
+        await until(async () => { const yes = button("허락"); if (await yes.isVisible()) { say1(name + ": a question came only after the new words"); pressed["허락"] = (pressed["허락"] ?? 0) + 1; await yes.click().catch(() => undefined); } return (await entries()).includes("답: " + text); },`${tag} ${name}: an answer to new words`,40000).catch(async error => { await look("no-answer-" + name,{print:true}); throw new Error(error.message + "\n" + (await entries()).slice(-5).join("\n")); });
         say1(`${name}: as found "${first}"; goes on after ${((now() - from) / 1000).toFixed(1)} s`);
         await agrees(name,tag);
     }
@@ -216,8 +216,10 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
         if (withCommit) await beginCommit(withCommit);
         await open("사진첩"); await say("사진첩","오래 걸리는 사진 " + k); await delay(300);
         await open("가격표"); await say("가격표",round % 2 ? "가격 " + k : "명령 하나 실행해 줘 " + k); await delay(400);
-        await open("메뉴판"); await say("메뉴판","오래 걸리는 메뉴 " + k); await until(() => reached("메뉴판","오래 걸리는 메뉴 " + k),"the work reaches Claude",20000); await say("메뉴판","기다리는 말 " + k);
-        await line(); await delay(400);
+        await line();
+        await open("메뉴판"); await say("메뉴판","오래 걸리는 메뉴 " + k); await until(() => reached("메뉴판","오래 걸리는 메뉴 " + k),"the work reaches Claude",20000); await say("메뉴판","기다리는 말 " + k); if (round % 2 === 0) await say("메뉴판","또 기다리는 말 " + k);
+        // The server has them by then. In the other rounds the end comes right after the words.
+        await delay(round % 2 ? 400 : 3000);
     }
     async function after(tag, {wait = 15000, lost = false} = {}) {
         for (const name of names) await t.also(`${tag}: ${name} goes on, everything once`,async () => { try { await goOn(name,tag); stuck[name] = 0; } catch (error) {
@@ -326,7 +328,7 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
     ];
     /** The page keeps the time of before the clock was set back, as Chromium does on Windows for up to a minute. */
     const late = async () => { await page.evaluate(by => { const real = Date.now; Date.now = () => real() + by; setTimeout(() => { Date.now = real; },50_000); },9 * hour); await sudden("owner"); };
-    const chosen = process.env.MANY_ONLY ? process.env.MANY_ONLY.split(",").map(n => plan[n] ?? late) : plan;
+    const chosen = process.env.MANY_ONLY ? process.env.MANY_ONLY.split(",").map(n => ({late,hasty:() => sleep(30,9,{hasty:true}),owner:() => sudden("owner"),console:() => sudden("console"),cli:() => sudden("cli"),server:() => sudden("server")})[n] ?? plan[n]) : plan;
     for (let i = 0, longest = 0; now() < minutes * minute - longest && (process.env.MANY_ONLY ? i < chosen.length : true); i++) {
         const from = now();
         try { await chosen[i % chosen.length](); } catch (error) {
