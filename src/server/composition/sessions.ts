@@ -381,14 +381,26 @@ export function createSessions(ports: SessionPorts) {
             for (const [key,told] of news) if (!untold.has(key)) told?.known();
         } catch (error) { ports.report?.(error); } // the conversations are listed all the same
     }
+    /** Conversations of Antigravity that were there before a run of CCC began one whose name it tells only at its end. */
+    let before: Set<string> | undefined;
+    /** Adds the new ones to `shown` while such a run goes on: one of them is its own, and soon it says which. */
+    function withhold(kept: readonly Kept[], sessions: readonly Shown[], shown: Set<string>) {
+        const own = kept.filter(k => k.talk.runtime === "antigravity").map(k => k.talk.id), runs = sessions.filter(s => s.source === "ccc" && s.refs.runtime === "antigravity" && s.mode === "pipe" && !hasEnded(s));
+        const named = talks.of(runs);
+        if (!before || runs.every(s => named.has(s.id))) before = new Set(own);
+        else for (const id of own) if (!before.has(id)) shown.add(id);
+    }
     /** Those that no session shows, by folder. */
     async function pastFolders() {
         if (!ports.past) return {folders:[],unplaced:0,incomplete:false};
-        const all = await ports.past.everywhere(), shown = new Set<string>();
+        const all = await ports.past.everywhere(), shown = new Set<string>(), every: Shown[] = [];
         for (const {id} of projects.list()) {
             await follow(id,all.kept);
-            for (const talk of talks.of((await list(id)).sessions).values()) shown.add(talk);
+            const {sessions} = await list(id);
+            every.push(...sessions);
+            for (const talk of talks.of(sessions).values()) shown.add(talk);
         }
+        withhold(all.kept,every,shown);
         return ports.past.folders(all,shown);
     }
     /** The user archived a session, or took it back, or one that was archived has ended. Its CLI hears of the conversation.

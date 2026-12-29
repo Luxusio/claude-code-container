@@ -47,6 +47,8 @@ await task("B16","여러 AI에게 함께 묻기",async t => {
         await main.getByRole("group",{name:"함께 물어볼 AI"}).waitFor();
         assert.equal(await main.locator(".several-pick[aria-pressed=true]").count(),3); await t.picture(page,"1-chosen");
     });
+    // Its own card shows the question. No list shows a run of it as a conversation of the user, not even for a moment.
+    await page.evaluate(() => { globalThis.listed = false; new MutationObserver(() => { globalThis.listed ||= document.body.innerText.includes("이어갈 수 있음"); }).observe(document.body,{subtree:true,childList:true,characterData:true}); });
     await t.step("the question goes to all three, once",async () => {
         await write(field,"장바구니를 어디에 저장할까?");
         await page.getByRole("button",{name:"이 컴퓨터에서 실행"}).click();
@@ -63,6 +65,7 @@ await task("B16","여러 AI에게 함께 묻기",async t => {
     });
     await t.step("their answers are compared",async () => {
         await view.getByRole("tab",{name:"한눈에 비교"}).click(); await view.getByText("서버에 저장하세요.").waitFor(); await t.picture(page,"5-compared");
+        assert.equal(await page.evaluate(() => globalThis.listed),false,"no run is listed as a conversation");
         assert.equal(compared.length,1); assert.ok(!/claude|codex|antigravity/i.test(compared[0].slice(compared[0].indexOf("=== Answer"))),"nobody is named");
     });
     await t.step("more words reach each in its own conversation",async () => {
