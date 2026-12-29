@@ -93,10 +93,10 @@ await task("G31","화면에서 파일 다루기",async t => {
     });
     await t.also("opening and looking changes no byte",async () => {
         for (const [file,[before]] of Object.entries(texts)) {
-            const {mtimeMs,ino} = statSync(join(project,file));
+            const look = () => { const {mtimeMs,ino} = statSync(join(project,file),{bigint:true}); return [mtimeMs,ino]; }, was = look();
             await opens(file); await content.click(); await save();
             assert.equal(bytes(file).toString(),before);
-            assert.deepEqual([statSync(join(project,file)).mtimeMs,statSync(join(project,file)).ino],[mtimeMs,ino]);
+            assert.deepEqual(look(),was);
         }
     });
     for (const [file,[before,after]] of Object.entries(texts)) await t.also("one line more in " + file.slice(0,20),async () => {

@@ -33,6 +33,16 @@ it("says what to do about the lock that a killed Git left behind, and nothing of
     expect((await failure(f.go({kind:"commit",message:"x"})))?.message).not.toContain("잠금 파일");
 });
 
+/** Newer versions of Git end before they note a merge whose index they cannot write, so nothing of it is left to be told apart. */
+const notesFirst = (() => {
+    const box = gitSandbox(), save = (name: string) => { box.put(name,name); box.git("add","-A"); box.git("commit","-qm",name); };
+    try {
+        save("a"); box.git("switch","-qc","side"); save("b"); box.git("switch","-q","-"); save("c");
+        writeFileSync(join(box.root,".git/index.lock"),"");
+        try { box.git("merge","--no-edit","side"); } catch { /* it has to fail */ }
+        return existsSync(join(box.root,".git/MERGE_HEAD"));
+    } finally { box.close(); }
+})();
 describe("a merge while another Git has the index",() => {
     const merge = {kind:"merge",source:"refs/heads/side",mode:"ff"} as const, lock = () => join(box.root,".git/index.lock");
     beforeEach(() => { save("a","1\n"); box.git("switch","-qc","side"); save("b","2\n"); box.git("switch","-q","main"); save("c","3\n"); });
@@ -61,7 +71,7 @@ describe("a merge while another Git has the index",() => {
         return {ended};
     }
     const left = async () => { const now = await f.status(); return [now.operation?.kind,now.changes.map(row => [row.path,row.layer])]; };
-    it("is also ended when that Git has staged something and is gone by the time Git answers",async () => {
+    it.runIf(notesFirst)("is also ended when that Git has staged something and is gone by the time Git answers",async () => {
         box.put("new","4\n");
         const {ids} = await f.preview(merge);
         box.git("add","new");
@@ -73,7 +83,7 @@ describe("a merge while another Git has the index",() => {
     });
     /** A stash of `text` in a, which has other text by now. */
     const stashed = (text: string) => { box.put("a",text); box.git("stash","-q"); save("a","main\n"); };
-    it("is ended when that Git has left conflicts of its own, which stay",async () => {
+    it.runIf(notesFirst)("is ended when that Git has left conflicts of its own, which stay",async () => {
         stashed("stashed\n");
         const {ids} = await f.preview(merge), head = box.git("rev-parse","HEAD");
         expect(() => box.git("stash","pop")).toThrow();
@@ -85,7 +95,7 @@ describe("a merge while another Git has the index",() => {
         expect(await left()).toEqual([undefined,[["a","conflict"]]]);
         expect([box.git("ls-files","-u"),box.get("a"),box.git("rev-parse","HEAD")]).toEqual([unmerged,text,head]);
     });
-    it("is ended when these are the same conflicts, but the rest of the other side is missing",async () => {
+    it.runIf(notesFirst)("is ended when these are the same conflicts, but the rest of the other side is missing",async () => {
         box.git("switch","-q","side"); save("a","same\n"); box.git("switch","-q","main"); stashed("same\n");
         const {ids} = await f.preview(merge);
         expect(() => box.git("stash","pop")).toThrow();
@@ -94,7 +104,7 @@ describe("a merge while another Git has the index",() => {
         expect(await ended).toBe(0);
         expect(await left()).toEqual([undefined,[["a","conflict"]]]);
     });
-    it("leaves the other Git its cherry-pick, with the message",async () => {
+    it.runIf(notesFirst)("leaves the other Git its cherry-pick, with the message",async () => {
         box.git("switch","-qc","third","HEAD~1"); save("a","third\n","the third"); box.git("switch","-q","main"); save("a","main\n");
         const {ids} = await f.preview(merge);
         expect(() => box.git("cherry-pick","third")).toThrow();
