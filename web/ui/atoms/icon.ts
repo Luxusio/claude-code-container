@@ -6,6 +6,8 @@ const paths: Record<string,string[]> = {
     dashboard:["M3 4h8v7H3zM13 4h8v4h-8zM13 10h8v10h-8zM3 13h8v7H3z"],
     automation:["M13 2 5 13h6l-1 9 9-12h-7z"],
     account:["M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 0 1 19 0","M15 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0","M5.5 19a7 7 0 0 1 13 0"],
+    monitor:["M4 5h16v11H4zM9 20h6M12 16v4"],
+    laptop:["M6 6h12v9H6zM3 18h18"],
     folder:["M2 6v13h20V7H11L9 4H2z"],
     git:["M6 3v13m0-2c8 0 12-1 12-6","M8.5 19a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M20.500 5a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0"],
     repositories:["M5 3h14v18H7a2 2 0 0 1-2-2zM5 17h14M9 7h6"],

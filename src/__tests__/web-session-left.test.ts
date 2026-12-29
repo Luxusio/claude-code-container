@@ -18,7 +18,8 @@ beforeEach(() => {
     standInPage();
     [away,sent,toasts,said] = [false,[],[],[]];
     const request = (action: string) => {
-        // The page of a project reads this by itself.
+        // The page reads these by itself.
+        if (action === "borrowList") return Promise.resolve({browsers:[],phones:[]});
         if (action === "threadRead") return Promise.resolve({turns:0,stopped:false,most:3,threads:[],decisions:[]});
         sent.push(action);
         return new Promise((done,failed) => { answer = {done,failed}; });

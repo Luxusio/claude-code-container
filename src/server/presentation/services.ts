@@ -28,6 +28,7 @@ export interface Services {
     applets?: AppletService;
     threads?: ThreadService;
     talk?: TalkService;
+    borrow?: BorrowService;
 }
 
 /** src/applet. The small apps on 홈. */
@@ -36,6 +37,11 @@ export interface AppletService {
     tools(server: McpServer, caller: {session: string; project: string}): void;
 }
 
+/** src/borrow. Browsers of the user that agents borrow. */
+export interface BorrowService {
+    /** The caller has checked who asks. */
+    tools(server: McpServer, project: string, session: string): void;
+}
 /** src/task. The tasks that sessions report and the user follows. */
 export interface TaskService {
     /** Offers a session its tools for tasks. The caller has checked who asks. */
@@ -71,6 +77,8 @@ export interface ThreadService {
     briefing(project: string, session: string, first: boolean, fits?: (text: string) => boolean): string | undefined;
     /** Whether CCC may begin a turn of this idle session for the messages that wait there. */
     wakes(project: string, session: string, waiting: {id: string; from: string}[]): boolean;
+    /** Whether that is possible at all now. */
+    goesOn(project: string, session: string): boolean;
 }
 /** src/integration. Issues of the connected services. `connection`: its name or ID, or "" if there is only one. */
 export interface IssueService {
@@ -288,6 +296,8 @@ export interface NewNotice {
     origin?: string;
 }
 export interface InboxAnswer { notice: string; id: string; choice?: string; text?: string }
+/** The notice that a session ended. There is one, whoever reports it first. */
+export const endKey = (session: string) => "ended:" + session;
 /** src/inbox */
 export interface InboxService {
     raise(notice: NewNotice): string;

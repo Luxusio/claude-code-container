@@ -5,10 +5,10 @@
 import { build } from "esbuild-wasm";
 import { packager } from "@electron/packager";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { list, pack, thin } from "./pack.mjs";
+import { list, load, pack, thin, usbPart } from "./pack.mjs";
 
 const desktop = dirname(import.meta.dirname), root = dirname(desktop), work = join(desktop,".work"), out = join(desktop,"out");
 const node = {version:"24.24.0",files:{
@@ -43,13 +43,6 @@ function installation() {
     }
     return to;
 }
-async function load(url, sum) {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(url + ": HTTP " + response.status);
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (createHash("sha256").update(bytes).digest("hex") !== sum) throw new Error("This is not the expected file: " + url);
-    return bytes;
-}
 async function nodeProgram(target) {
     const [name,sum] = node.files[target], file = `node-v${node.version}-${name}`, archive = join(work,file), folder = join(work,"node-" + node.version + "-" + target);
     if (existsSync(folder)) return folder;
@@ -69,6 +62,14 @@ async function nodeProgram(target) {
     return folder;
 }
 
+/** Only the one that this app can load. */
+async function usbFor(target, ccc) {
+    const {name,url,sum} = usbPart(json(join(root,"package-lock.json")),target), folder = join(ccc,name), archive = join(work,name.split("/").at(-1) + "-" + sum.slice(-12).replace(/\W/g,"") + ".tgz");
+    rmSync(dirname(folder),{recursive:true,force:true});
+    mkdirSync(folder,{recursive:true});
+    await load(url,sum,archive);
+    execFileSync(tar,["-xzf",archive,"-C",folder,"--strip-components=1"]);
+}
 /** The program that makes installers. */
 async function makensis() {
     const folder = join(work,"nsis-" + nsis.version), program = join(folder,"makensis.exe");
@@ -117,6 +118,7 @@ for (const target of targets) {
     const pty = join(runtime,"ccc/node_modules/node-pty");
     for (const name of readdirSync(pty)) if (!["lib","prebuilds","package.json","LICENSE"].includes(name)) rmSync(join(pty,name),{recursive:true});
     for (const name of readdirSync(join(pty,"prebuilds"))) if (name !== target) rmSync(join(pty,"prebuilds",name),{recursive:true});
+    await usbFor(target,join(runtime,"ccc"));
     if (platform === "win32") writeFileSync(join(runtime,"files"),JSON.stringify(list(runtime)));
     const [folder] = await packager({dir:app,out,overwrite:true,platform,arch,electronVersion:json(join(desktop,"node_modules/electron/package.json")).version,
         name:own.productName,executableName:own.productName,appBundleId:"com.github.luxusio.ccc",appCategoryType:"public.app-category.developer-tools",icon:join(desktop,"build/icon"),

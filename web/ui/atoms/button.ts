@@ -3,8 +3,11 @@ import { icon } from "./icon";
 import { described, hideTip, renewTip, setTip, showTip } from "./tip";
 
 type Press = (event: MouseEvent) => unknown;
+type Kind = "main" | "plain" | "danger" | "quiet";
 export interface ButtonState {
     label?: string;
+    /** One `main` button in a view. `quiet` has no border. */
+    kind?: Kind;
     /** Why it cannot be pressed now. It stays reachable with the keyboard and says this. */
     blocked?: string;
     /** Something runs. It keeps its width and cannot be pressed again. A handler that returns a promise does this by itself. */
@@ -13,8 +16,6 @@ export interface ButtonState {
     pressed?: boolean;
 }
 export interface ButtonOptions extends ButtonState {
-    /** One `main` button in a view. `quiet` has no border. */
-    kind?: "main" | "plain" | "danger" | "quiet";
     icon?: string;
     /** What the label does not say, see `setTip`. */
     tip?: string;
@@ -92,6 +93,7 @@ export function setButton(button: HTMLButtonElement, state: ButtonState) {
         if (label) { if (label.textContent !== state.label) label.textContent = state.label; }
         else { button.ariaLabel = state.label; setTip(button,state.label); }
     }
+    if (state.kind !== undefined) button.className = "ui-button " + state.kind;
     if ("blocked" in state) {
         const before = reasonOf(button);
         mark(button,"aria-disabled",state.blocked ? "true" : undefined);

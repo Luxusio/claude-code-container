@@ -151,3 +151,14 @@ it("looks only a few times while the list is cut or the conflicts come and go", 
         expect([looks,now.conflicts]).toEqual(truncated ? [1,1] : [4,0]);
     }
 });
+
+it("looks for renamed files between two commits once, not in the preview of a switch and in the switch again", async () => {
+    save("a","1\n2\n3\n"); box.git("switch","-qc","side"); box.git("mv","a","b"); box.git("commit","-qm","b"); box.git("switch","-q","main");
+    const {read} = asking, searches = () => vi.mocked(read).mock.calls.filter(([,args]) => (args as readonly string[]).includes("-M")).length, before = searches();
+    const there = {kind:"switch" as const,branch:"refs/heads/side"}, {ids,facts} = await f.preview(there);
+    expect(facts.files).toEqual([{code:"R",from:"a",path:"b"}]);
+    expect(await f.run(there,ids)).toMatchObject({state:"done",branch:"side"});
+    expect(searches() - before).toBe(1);
+    // Of other commits it is another question.
+    expect((await f.preview({kind:"switch",branch:"refs/heads/main"})).facts.files).toEqual([{code:"R",from:"b",path:"a"}]);
+});

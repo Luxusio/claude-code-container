@@ -469,4 +469,10 @@ it("limits what it shows, starts no program for it and follows no link", async (
     if (fileSymlinkIfAllowed(join(box.home,"private"),join(box.root,"note"))) expect((await diff(row.id)).lines.join("\n")).not.toContain("SECRET");
     mkdirSync(join(box.root,"nested")); const {openRepository} = await import("../git/adapters/repository.js");
     await expect(openRepository(join(box.root,"nested"))).rejects.toMatchObject({code:"not-a-repository",details:{inside:box.root}});
+    // macOS can take a folder back from a program at any time. That is no folder without a repository.
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+        chmodSync(join(box.root,"nested"),0);
+        await expect(openRepository(join(box.root,"nested"))).rejects.toMatchObject({code:"not-readable"});
+        chmodSync(join(box.root,"nested"),0o755);
+    }
 });

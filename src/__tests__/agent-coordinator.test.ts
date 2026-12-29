@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { once } from "node:events";
 import { coordinator } from "../agent/adapters/server.js";
 import { envelope } from "../agent/adapters/rpc.js";
-import { nativeArguments, finalText } from "../agent/adapters/native.js";
+import { conversationIn, failureIn, finalText, nativeArguments } from "../agent/adapters/native.js";
 import { runHook, type HookCommand } from "./helpers/hook-command.js";
 
 let host: ReturnType<typeof coordinator>;
@@ -25,11 +25,24 @@ function post(path: string, data: object, key = host.admin) {
         Authorization: "Bearer " + key, "Content-Type": "application/json", Accept: "application/json, text/event-stream",
     },body: JSON.stringify(data)});
 }
+const woken = vi.fn((_session: string, waiting: {id: string; from: string}[]) => waiting.some(m => m.id.startsWith("ended:")));
+let goes = true;
+/** Again, in a project whose sessions CCC may wake. */
+async function awake() {
+    host.shutdown();
+    host = coordinator((key, _provider, _text, finish) => { jobs.push({key,finish}); return cancel; }, 100, undefined, {threads:{tools() {},briefing:() => "",wakes:woken,goesOn:() => goes}});
+    host.server.listen(0,"127.0.0.1"); await once(host.server,"listening");
+    url = "http://127.0.0.1:" + (host.server.address() as {port:number}).port;
+    const a = await open();
+    return {a,next:(ms = 300) => nextFor(a.key,ms)};
+}
+const nextFor = (key: string, ms: number) => fetch(url + "/link/next",{method:"POST",headers:{Authorization:"Bearer " + key,"Content-Type":"application/json"},body:JSON.stringify({busy:false}),signal:AbortSignal.timeout(ms)})
+    .then(async r => ((await r.json()) as {op: string}).op,() => "nothing");
 async function open() { return await (await post("open", {provider: "claude"})).json() as {id:string;key:string}; }
 async function tool(key:string,name:string,args:object) {
     const res = await post("mcp",{jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}},key);
     const payload = await res.json() as {result:{content:{text:string}[];isError?:boolean}};
-    if (payload.result.isError) throw new Error("rejected");
+    if (payload.result.isError) throw new Error("rejected: " + payload.result.content[0].text);
     return JSON.parse(payload.result.content[0].text);
 }
 
@@ -95,6 +108,91 @@ it("accepts a caller-bound MCP spawn, feedback and result, with no sibling or ad
     await expect(tool(b.key,"get_agent_result",child)).rejects.toThrow();
     expect((await post("inbox",{},jobs[0].key)).status).toBe(403);
     expect(await (await post("list",{})).json()).toContainEqual(expect.objectContaining({id:child.id,parent:a.id}));
+});
+
+it("asks several AIs the same once each, and wakes the one that asked when all have ended", async () => {
+    const {a,next} = await awake(), request = {agents:["codex","antigravity","claude"],question:"어디에 저장할까요?",request_id:"019a0b6e-3c1f-7d20-9a55-0242ac120002"};
+    expect(await next()).toBe("nothing");
+    const {asked,next:then} = await tool(a.key,"ask_agents",request) as {asked: {agent: string; id: string}[]; next: string};
+    expect(then).toContain("End your turn"); expect(jobs).toHaveLength(3);
+    expect((await tool(a.key,"ask_agents",request) as {asked: unknown}).asked).toEqual(asked); expect(jobs).toHaveLength(3);
+    // Nothing more fits now. That is said for this one, and nothing else is lost.
+    expect((await tool(a.key,"ask_agents",{...request,agents:["codex"],request_id:"019a0b6e-3c1f-7d20-9a55-0242ac120003"}) as {asked: unknown[]}).asked).toEqual([{agent:"codex",not_asked:expect.stringContaining("3 active children")}]);
+    jobs[0].finish(true,"서버"); jobs[1].finish(false,"Quota exceeded");
+    expect(await next()).toBe("nothing");
+    await expect(tool(jobs[2].key,"ask_agents",{...request,request_id:"019a0b6e-3c1f-7d20-9a55-0242ac120004"})).resolves.toEqual({asked:request.agents.map(agent => ({agent,not_asked:expect.stringContaining("may not create")}))});
+    // What another session sent is no reason to go on before all are there.
+    const other = await open(); host.registry.link(a.id,other.id,true); await tool(other.key,"send_agent_message",{id:a.id,message:"x"});
+    expect(await next()).toBe("nothing");
+    expect(host.registry.waiting(a.id).length).toBe(3); expect(woken.mock.lastCall![1]).toMatchObject([{from:other.id}]);
+    jobs[2].finish(true,"브라우저");
+    expect(await next()).toBe("prompt");
+    expect(await tool(a.key,"get_agent_result",{id:asked[1].id,wait:true})).toMatchObject({provider:"antigravity",phase:"failed",result:"Quota exceeded"});
+    expect(host.registry.notifications()).toEqual([]);
+});
+
+it("begins no turn for an end that the session knows already, nor for a terminal that was closed", async () => {
+    const {a,next} = await awake(), start = async (more = {}) => (await tool(a.key,"spawn_agent",{provider:"codex",task:"일",...more}) as {id: string}).id;
+    expect(await next()).toBe("nothing");
+    const read = await start(), waited = tool(a.key,"get_agent_result",{id:read,wait:true}); jobs[0].finish(true,"끝");
+    expect(await waited).toMatchObject({result:"끝"}); await vi.waitFor(() => { expect(host.registry.waiting(a.id)).toEqual([]); }); expect(await next()).toBe("nothing");
+    const cancelled = await start(); await tool(a.key,"cancel_agent",{id:cancelled}); jobs[1].finish(false,"x"); expect(await next()).toBe("nothing");
+    const {id} = host.open("codex",a.id); host.close(id); expect(await next()).toBe("nothing");
+    // The answer came before the end that was asked for.
+    const late = await start(); await tool(a.key,"cancel_agent",{id:late}); jobs[2].finish(true,"가".repeat(40000)); expect(await next()).toBe("prompt");
+    expect(await tool(a.key,"get_agent_result",{id:late})).toMatchObject({phase:"completed",note:expect.stringContaining("only its end")});
+});
+
+it("tells a session that nothing will wake to wait for the answers", async () => {
+    const {a,next} = await awake(); expect(await next()).toBe("nothing");
+    goes = false; try { expect((await tool(a.key,"ask_agents",{agents:["codex"],question:"x",request_id:"019a0b6e-3c1f-7d20-9a55-0242ac120005"}) as {next: string}).next).toContain("wait"); } finally { goes = true; }
+});
+
+it("does not go on for its jobs without end while the user is away", async () => {
+    const now = vi.spyOn(Date,"now"); let at = 1e12, woken = 0; now.mockImplementation(() => at);
+    try {
+        const {a,next} = await awake();
+        for (let i = 0; i < 22; i++) { await tool(a.key,"spawn_agent",{provider:"codex",task:"일"}); jobs[i].finish(true,"끝"); at += 10_000; if (await next(100) === "prompt") woken++; await tool(a.key,"read_agent_inbox",{}); }
+        expect(woken).toBe(20);
+        const next20 = async (n: number) => (await tool(a.key,"ask_agents",{agents:["codex"],question:"x",request_id:"019a0b6e-3c1f-7d20-9a55-0242ac12000" + n}) as {next: string}).next;
+        expect(await next20(6)).toContain("wait"); jobs[22].finish(true,"끝");
+        host.registry.heard(a.id,"UserPromptSubmit",undefined,true); expect(await next20(7)).toContain("wakes"); jobs[23].finish(true,"끝");
+        await tool(a.key,"spawn_agent",{provider:"codex",task:"일"}); jobs[24].finish(true,"끝"); expect(await next()).toBe("prompt");
+    } finally { now.mockRestore(); }
+});
+
+it("lets the session of an automation go on for its jobs as often as any other", async () => {
+    const now = vi.spyOn(Date,"now"); let at = 1e12, woken = 0; now.mockImplementation(() => at);
+    try {
+        await awake(); const {key} = host.open("claude",undefined,"local",undefined,undefined,{origin:"automation"});
+        for (let i = 0; i < 22; i++) { await tool(key,"spawn_agent",{provider:"codex",task:"일"}); jobs[i].finish(true,"끝"); at += 10_000; if (await nextFor(key,100) === "prompt") woken++; await tool(key,"read_agent_inbox",{}); }
+        expect(woken).toBe(20);
+    } finally { now.mockRestore(); }
+});
+
+it("does not take the answer that a job still runs for one about its end", async () => {
+    const {a,next} = await awake(), {id} = await tool(a.key,"spawn_agent",{provider:"codex",task:"일"}) as {id: string}, read = host.registry.result.bind(host.registry);
+    // It ends while that answer is on its way.
+    const result = vi.spyOn(host.registry,"result").mockImplementationOnce((...given) => { const running = {...read(...given)}; jobs[0].finish(true,"끝"); return running; });
+    expect(await tool(a.key,"get_agent_result",{id})).toMatchObject({phase:"running"}); result.mockRestore();
+    expect(await next()).toBe("prompt");
+});
+
+it("reads the answer, the conversation and the reason of a failure from what each CLI writes", () => {
+    const agy = JSON.stringify({conversation_id:"c-1",status:"SUCCESS",response:"네"},null,2);
+    expect([finalText("antigravity","Starting\n" + agy),conversationIn(agy)]).toEqual(["네","c-1"]);
+    expect(failureIn("antigravity",JSON.stringify({status:"ERROR",response:"",error:"no login"}))).toBe("no login");
+    const claude = JSON.stringify({type:"result",is_error:true,result:"Please run /login"});
+    expect([finalText("claude",claude),failureIn("claude",claude)]).toEqual([undefined,"Please run /login"]);
+    expect(failureIn("codex",[{type:"thread.started",thread_id:"t-1"},{type:"turn.failed",error:{message:"limit"}}].map(e => JSON.stringify(e)).join("\n"))).toBe("limit");
+});
+
+it("lets a run that is only asked change no files", () => {
+    const given = {text:"묻기",mode:"job",reads:true} as const;
+    expect(nativeArguments("codex","http://x",undefined,given)).toEqual(expect.arrayContaining(["--sandbox=read-only","--skip-git-repo-check"]));
+    expect(nativeArguments("codex","http://x",undefined,{text:"일",mode:"job"})).not.toContain("--skip-git-repo-check");
+    expect(nativeArguments("claude","http://x",undefined,given)).toEqual(expect.arrayContaining(["--permission-mode=dontAsk","--disallowedTools=Edit,Write,NotebookEdit"]));
+    expect(nativeArguments("claude","http://x",undefined,{text:"일",mode:"job"}).join(" ")).not.toContain("--disallowedTools");
 });
 
 it("bounds active jobs and keeps cancellation pending until process exit", async () => {

@@ -4,6 +4,7 @@ import { delay, task, until } from "./kit.mjs";
 import { cleanUp, containers, engine } from "./containers.mjs";
 
 await task("D7","화면에서 연 컨테이너를 터미널에서 멈추기",async t => {
+    if (engine === "podman") return t.skip("all","the page works with Docker only, see D2");
     t.env.CCC_RUNTIME = engine;
     const project = t.folder("가게 shop",{git:true,files:{"mise.toml":"[tools]\n"}}), only = () => containers(t.home)[0];
     try {

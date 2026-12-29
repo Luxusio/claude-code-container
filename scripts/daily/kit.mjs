@@ -181,6 +181,17 @@ export async function task(id, title, run, options = {}) {
                 type(text) { child.write(text); },
                 enter(text = "") { child.write(text + "\r"); },
                 interrupt() { child.write("\x03"); },
+                /** The shell has its prompt again after Ctrl+C. Windows PowerShell throws away what was typed between Ctrl+C and its prompt, whatever program it waits for:
+                 *  it does so with a server of ten lines in place of CCC. cmd.exe and bash keep it. */
+                async back() {
+                    if (!windows) return;
+                    const end = () => own.screen().split("\n").at(-1), prompt = /^(?:PS )?[A-Z]:\\.*>$/, asks = /\(Y\/N\)\?\s*$/;
+                    // Windows asks that after Ctrl+C in a command that is a .cmd file, as CCC's own installer makes one.
+                    await until(() => prompt.test(end()) || asks.test(end()),"the shell is back",10000);
+                    if (asks.test(end())) {
+                        t.note("Ctrl+C: Windows asks whether to end the batch job"); own.enter("Y"); await until(() => prompt.test(end()),"the shell is back",10000);
+                    }
+                },
                 /** The user closes the window: the system tells the programs in it, and nobody kills them. */
                 hangUp() { terminals.delete(own); if (!ended) { if (windows) child.kill(); else child.destroy(); } },
                 resize(cols, rows) { child.resize(cols,rows); screen.resize(cols,rows); },
@@ -218,10 +229,7 @@ export async function task(id, title, run, options = {}) {
                 // The file is gone before the program is, and what still belongs to it would end with its window.
                 const {identity,pid:known} = json(join(more?.env?.HOME ?? home,".ccc/server/state/server.json")) ?? {}, pid = identity?.pid ?? known, from = Date.now(); terminal.interrupt(); await until(() => !alive(pid),"the server ends");
                 // The program around the server ends a moment later. Until the shell is back, closing the window would end the sessions with it.
-                // Windows can throw away what is typed in that moment.
-                // It asks that after Ctrl+C in a command that is a .cmd file, as CCC's own installer makes one.
-                if (windows) { await delay(500); if (/\(Y\/N\)\?\s*$/.test(terminal.screen())) { t.note("Ctrl+C: Windows asks whether to end the batch job"); terminal.enter("Y"); } }
-                for (let left = 10; ; left--) try { await terminal.run("echo back",10000); break; } catch (error) { if (!left) throw error; }
+                await terminal.back(); await terminal.run("echo back",10000);
                 console.log("     the server ended in " + (Date.now() - from) / 1000 + " s");
                 if (/^\s+(?:at )?\S+ \S+\.js:\d+|Background work/m.test(faults(terminal.screen()))) t.problems.push("The end of the server prints faults:\n" + hide(terminal.screen())); terminal.close(); }};
         },
@@ -283,8 +291,9 @@ export async function task(id, title, run, options = {}) {
             // Newer versions of Claude Code start in a mode that allows most commands by itself.
             mkdirSync(join(home,".claude"),{recursive:true});
             writeFileSync(join(home,".claude/settings.json"),JSON.stringify({permissions:{defaultMode:"default"}})); },
+        /** On Windows the first start asked which sandbox Codex should use. Without one it asks before every change of a file. */
         settleCodex(...folders) {
-            const text = codex.settings(models.codex.port,"/nowhere").split("\n[projects.")[0] + "\n";
+            const text = codex.settings(models.codex.port,"/nowhere").split("\n[projects.")[0] + "\n" + (windows && folders.length ? '[windows]\nsandbox = "unelevated"\n' : "");
             writeFileSync(join(home,".codex/config.toml"),text + folders.map(f => `[projects.${JSON.stringify(f)}]\ntrust_level = "trusted"\n`).join(""));
         },
         /** Nobody can write in this folder until `unlock`. */
@@ -299,8 +308,8 @@ export async function task(id, title, run, options = {}) {
         },
         /** What runs of CCC and of its sessions. The terminals of the task itself are the user's. */
         running() { const mine = new Set([...terminals].map(terminal => terminal.pid)); return ownedBy(home,prefix,...own).filter(({pid}) => !mine.has(pid)); },
-        /** Those of the AI tools too, which are not named after this home. */
-        programs:() => running(home,tools),
+        /** Those of the AI tools too, which are not named after this home. Other tasks on this computer use the same tools, and theirs are not among them. */
+        programs:() => ownedBy(home,tools),
         /** Removes what the task made outside its home, once the terminals and pages of a failure were shown. */
         after(work) { cleaning.push(work); },
     };

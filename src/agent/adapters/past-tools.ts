@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { rowsOf, type Wanted } from "./past-database.js";
 import { conversationId } from "../domain/conversation.js";
-import { cleanName, nameFrom } from "../domain/name.js";
+import { cleanName, delegatedLine, nameFrom } from "../domain/name.js";
 import { beginning, chunk, each, fileAt, firstName, lines, names, object, parsed, titleLength, whole as wholeFile, type Head, type headCache, type LeftOut, type PastConversation, type Place } from "./past-files.js";
 
 const about = z.object({sessionId:z.string().regex(conversationId),kind:z.string().optional(),summary:z.string().optional(),directories:z.array(z.string()).optional()});
@@ -61,6 +61,8 @@ async function antigravityIn(folder: string, name: string, app: boolean, leftOut
         columns:{id:"conversation_id",title:"title",preview:"preview",at:"last_modified_time",uris:"workspace_uris"},where:{parent_conversation_id:"= ''",step_count:"> 0"}}],folder);
     return each(rows,async row => {
         const id = text(row.id), cwd = workspace(text(row.uris)), at = Date.parse(text(row.at).replace(" ","T").replace(/(\.\d{3})\d+/,"$1"));
+        // Work that CCC gave it is no conversation of the user.
+        if (text(row.preview).startsWith(delegatedLine)) return undefined;
         if (!conversationId.test(id) || cwd === undefined || Number.isNaN(at)) return undefined;
         const archivedAt = await noted(place,join(home,"annotations",id + ".pbtxt"));
         return {id,cwd,at,title:cleanName(text(row.title),titleLength) || nameFrom(text(row.preview).split("\n")[0]),...(app ? {app:true as const} : {}),

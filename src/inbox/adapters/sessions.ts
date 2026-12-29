@@ -4,7 +4,7 @@ import { jsonStore } from "../../server/adapters/json-store.js";
 import type { ServerEvent } from "../../server/application/events.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { Inbox } from "../application/index.js";
-import { endKey } from "./agents.js";
+import { endKey } from "../../server/presentation/services.js";
 
 type Listed = Awaited<ReturnType<FeatureContext["sessions"]["list"]>>["sessions"][number];
 type Hosted = Extract<Listed,{source: "ccc"}>;

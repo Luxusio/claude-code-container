@@ -107,9 +107,10 @@ that every other sender is untrusted.
 
 Nothing is ever typed into a terminal. `ccc agent open` rings the bell. The page
 gets a `message.changed` event with IDs and the state, without text. A message
-starts no paid turn: an idle agent sees it with its next prompt. The one exception
-is between the main conversation of a project, its threads and the main agent, see
-[waking](DESIGN__main-and-threads.md#깨우기).
+starts no paid turn: an idle agent sees it with its next prompt. There are two exceptions:
+between the main conversation of a project, its threads and the main agent, see
+[waking](DESIGN__main-and-threads.md#깨우기), and the end of a session's own jobs, see
+[asking other AIs](#asking-other-ais).
 
 ### Between projects
 
@@ -213,6 +214,31 @@ of a job stays available to the user.
 
 Other parts of CCC, such as a rule, start work without a parent through
 `context.services.delegation`. See `doc/architecture/GUIDE__feature-contract.md`.
+
+## Asking other AIs
+
+The user wants to say in a conversation that other AIs should be asked too, and to get
+their answers put together there ("그냥 A2A를 통해서 자연스럽게 사용 가능하도록 하는걸 의도했어", 2026-12-29).
+There is no screen or feature of its own for this. The AI of the conversation does it with two tools:
+
+- `ask_agents` gives the same question to Claude, Codex and Antigravity, each as a job
+  below this session with the limits of every other child. One that cannot be asked is named with the
+  reason, and the others are asked all the same. The same `request_id` asks nobody twice.
+- `get_agent_result` has each answer, or why there is none, in the words of its CLI. With `wait` it
+  stays open for up to 45 seconds, for a session that CCC cannot wake.
+
+These jobs only answer. Claude runs with `--permission-mode=dontAsk` and without its tools for changing
+files, Codex with `--sandbox=read-only`, also in a container. Antigravity has no such option.
+A command that the user has allowed Claude before can still run. Because of this neither tool asks for permission.
+They can start no sessions themselves. No inbox entry tells of their end, because the conversation does.
+
+When its jobs have ended, an idle session goes on by itself, once for all of them. An end that it has learned already, through `get_agent_result` or because it cancelled the job, starts no turn. If one takes longer than five
+minutes more than the first, it goes on without it. After 20 such turns it waits until the user writes there again, also the session of an automation, whose
+user then has the question about a task without a result. After those turns, and where the user has turned off that the main conversation goes on by itself, `ask_agents` tells it to wait for the answers in the same turn. The main conversation does not take a thread that waits for its jobs for one that stopped without a report.
+
+`scripts/daily/B16-ask-several.mjs` does this with the real Claude Code and Codex, stand-in models and a stand-in `agy`, `B16-container-ask.mjs` from inside of a container.
+Not tried: real models, a real `agy`. Whether Google's terms allow another program to call a signed-in `agy -p` has no
+official answer ([question](https://discuss.ai.google.dev/t/is-a-local-single-user-orchestrator-allowed-to-invoke-the-official-agy-p-cli/179013)).
 
 ## Limits
 

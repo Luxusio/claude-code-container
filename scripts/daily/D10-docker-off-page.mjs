@@ -8,6 +8,7 @@ import { cleanUp, containers, engine } from "./containers.mjs";
 import { delay, task, until } from "./kit.mjs";
 
 await task("D10","화면을 켜 둔 채 Docker가 꺼졌다 켜질 때",async t => {
+    if (engine === "podman") return t.skip("all","the page works with Docker only, see D2");
     t.env.CCC_RUNTIME = engine;
     const program = process.env.DAILY_SWITCH;
     if (!program) return void t.skip("all","nobody may turn Docker off here (DAILY_SWITCH)");

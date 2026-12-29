@@ -7,15 +7,16 @@ import { join } from "node:path";
 import * as claude from "../real-tests/fixtures/claude-model.mjs";
 import * as codex from "../real-tests/fixtures/codex-model.mjs";
 import { copy, png, sizeOf } from "./clipboard.mjs";
+import { engine } from "./containers.mjs";
 import { delay, task, until } from "./kit.mjs";
 
 await task("B13","컨테이너 안에 그림 붙여넣기",async t => {
-    if (process.platform !== "linux") return t.skip("all","Docker is on GitHub's Linux only");
+    if (process.platform !== "linux" || engine === "none") return t.skip("all","needs a container engine on Linux");
     const project = t.folder("shop",{git:true,files:{"mise.toml":"[tools]\n"}}), picture = join(project,"sign.png"), other = join(project,"menu.png");
     writeFileSync(picture,png(321,123));
     writeFileSync(other,png(222,111));
     // The runner has Podman too, which CCC would prefer.
-    const terminal = t.terminal(project,{env:{CCC_RUNTIME:"docker"}}), profile = join(t.home,".ccc/profiles/default");
+    const terminal = t.terminal(project,{env:{CCC_RUNTIME:engine}}), profile = join(t.home,".ccc/profiles/default");
     const inside = await t.step("ccc runs a command in the container",async () => { const {text,code} = await terminal.run("ccc pwd",900000); assert.equal(code,0,text); return /^\/project\/\S+$/m.exec(text)[0]; });
     for (const name of ["claude","codex"]) mkdirSync(join(profile,name),{recursive:true});
     // On Linux the container has the network of the computer, so it reaches the models that stand in.

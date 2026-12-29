@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { finalText } from "../../agent/adapters/native.js";
+import { failureIn, finalText } from "../../agent/adapters/native.js";
 import type { Provider } from "../../agent/domain/session.js";
 import type { Finish } from "../../agent/ports/host.js";
 import { callAboutListed, fateOfStart, openTerminal, type OwnerClient } from "../../terminal/adapters/owner-client.js";
@@ -86,23 +86,24 @@ export async function endUnlessHeld(owner: OwnerClient, session: {project: strin
     return true;
 }
 
-/** Runs delegated work in the terminal owner, so it outlives the server that asked for it. */
-export function delegatedJobs(owner: OwnerClient, project: string, client: string, report?: (error: unknown) => void, again = 1000) {
-    async function output(id: string) {
-        let text = "";
-        for (let after = 0, failed = 0;;) {
-            try {
-                const part = await owner.call("read",{project,id,client,after,wait:0});
-                [after,failed] = [part.cursor,0];
-                text += part.data;
-                if (part.exited) return text;
-            } catch (error) {
-                // Reading again repeats nothing. The output is still there, unless nobody has the session any more.
-                if (["closing","owner-absent","not-found"].includes(String(code(error))) || ++failed === rereads) throw error;
-                await pause(again);
-            }
+/** All that a session without a terminal has written. */
+export async function outputOf(owner: OwnerClient, session: {project: string; id: string; client: string}, again = 1000) {
+    let text = "";
+    for (let after = 0, failed = 0;;) {
+        try {
+            const part = await owner.call("read",{...session,after,wait:0});
+            [after,failed] = [part.cursor,0];
+            text += part.data;
+            if (part.exited) return text;
+        } catch (error) {
+            // Reading again repeats nothing. The output is still there, unless nobody has the session any more.
+            if (["closing","owner-absent","not-found"].includes(String(code(error))) || ++failed === rereads) throw error;
+            await pause(again);
         }
     }
+}
+/** Runs delegated work in the terminal owner, so it outlives the server that asked for it. */
+export function delegatedJobs(owner: OwnerClient, project: string, client: string, report?: (error: unknown) => void, again = 1000) {
     /** Undefined: still open, or this server is closing. */
     interface Handle { cancelled(): Promise<boolean | undefined> | undefined; cancel(): void }
     async function follow(id: string, provider: Provider, finish: Finish, job: Handle) {
@@ -113,13 +114,13 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
             const confirmed = await cancelled;
             if (confirmed === undefined) return;
             // An end without an error can be its own, from right before the request. Then it has an answer.
-            if (confirmed && end.exitCode !== 0) return finish(false,missing);
+            if (confirmed && end.exitCode !== 0) return finish(false,"This job was cancelled.");
             if (!confirmed && !end.known) return finish(undefined,"CCC could not confirm that this job ended. Check its session.");
         }
         if (!end.known) return finish(undefined,"CCC lost track of this job. Check its changes before running it again.");
-        if (end.exitCode !== 0) return finish(false,missing);
+        if (end.exitCode !== 0) return finish(false,failureIn(provider,await outputOf(owner,{project,id,client},again).catch(() => "")) ?? missing);
         let text: string;
-        try { text = await output(id); }
+        try { text = await outputOf(owner,{project,id,client},again); }
         catch (error) {
             // The next server reads it.
             if (code(error) === "closing") return;
@@ -127,7 +128,7 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
         }
         let result: string | undefined;
         try { result = finalText(provider,text); } catch { /* it is no answer */ }
-        finish(result !== undefined,result ?? missing);
+        finish(result !== undefined,result ?? failureIn(provider,text) ?? missing);
     }
     /** Ends the process. Throws if its end is not confirmed. */
     async function stop(id: string) {

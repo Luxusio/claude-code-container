@@ -9,6 +9,7 @@ import { checkbox, details, field, form, h, select, setOptions, textarea } from 
 import { connectionOf } from "./source";
 import { createRuleMaker } from "./making";
 import { firstPrompt, runtimeNames, startRule } from "./rule";
+import { workComputer } from "../app/within";
 
 interface Offers { connections: Tracker[]; automations: Catalog["automations"]; projects: Catalog["projects"] }
 /** Choices that make an automation of their own. The others are automations of the user. */
@@ -50,7 +51,7 @@ export async function editBoard(app: App, entry?: WidgetEntry, home = homes().cu
         {value:chosen,missing:"이 컴퓨터에 없음",onchange:drawAction});
     const makes = () => action.value.startsWith(newWork);
     const place = h("div",{class:"ui-stack"},projects.length === 1 ? undefined : field("프로젝트",project).root,
-        h("p",{class:"ui-quiet"},"이슈마다 새 작업 사본에서 시작합니다. 실행 환경이 ‘이 컴퓨터’인 프로젝트에서는 에이전트가 내 권한으로 실행됩니다."),
+        h("p",{class:"ui-quiet"},"이슈마다 새 작업 사본에서 시작합니다. 실행 환경이 ‘" + workComputer() + "’인 프로젝트에서는 에이전트가 내 권한으로 실행됩니다."),
         details("에이전트에게 보낼 말",[wanted.root]));
     function drawAction() { place.hidden = !makes(); }
     which.value = "";

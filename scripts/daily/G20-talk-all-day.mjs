@@ -3,7 +3,7 @@
 import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { delay, mod, task, until } from "./kit.mjs";
+import { delay, mod, task, until, windows } from "./kit.mjs";
 
 const code = "// 할인은 한 번만\nexport const total = (items, 할인 = 0) => items.reduce((sum, item) => sum + item.price * item.count, 0) - 할인; // 이 줄은 화면보다 깁니다\n\n\tif (a < b) return \"<b>\";";
 const long = "## 할인 계산 정리\n\n**장바구니**의 합계는 `total(items)`가 냅니다. [문서](https://example.com/가게/할인?a=1)와 https://example.com/docs 를 보세요.\n\n| 상품 | 값 | 까닭 |\n|---|--:|---|\n| 사과 | 1,000원 | `a \\| b` |\n\n```js\n"
@@ -55,7 +55,8 @@ await task("G20","종일 Claude와 이야기하기",async t => {
         assert.equal((await entries()).filter(e => e.includes("/tmp/shop.log 봐 줘")).length,2,"the words and the answer, once each");
     });
     await t.also("an answer that is stopped in the middle keeps what is there and says that it was stopped",async () => {
-        await say("천천히 말해 줘"); await stop().waitFor(); await terminal(); await t.sees(page,"3번째 줄입니다."); await talk(); await stop().click(); await idle();
+        // On Windows Claude Code draws an answer only once it is whole. Until then its terminal counts what came.
+        await say("천천히 말해 줘"); await stop().waitFor(); await terminal(); await t.sees(page,windows ? /↓ \d{2,} tokens/ : "3번째 줄입니다."); await talk(); await stop().click(); await idle();
         await sees("멈췄습니다"); await log().getByText("3번째 줄입니다.").waitFor(); await shot("stopped");
         assert.equal(await log().getByText("40번째 줄입니다.").count(),0); await say("다른 말"); await answered("다른 말");
     });

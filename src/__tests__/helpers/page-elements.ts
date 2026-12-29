@@ -28,6 +28,10 @@ export class StandInElement extends EventTarget {
         this.children = others;
         return node;
     }
+    replaceWith(node: StandInElement) {
+        this.parent?.insertBefore(node,this);
+        this.remove();
+    }
     remove() {
         this.isConnected = false;
         if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this);

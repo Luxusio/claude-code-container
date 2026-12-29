@@ -3,9 +3,10 @@ import { badge, button, details, field, h, input, lateDrawing, select, type Opti
 import { fieldsOf, withValue, type Decision, type Found, type Mapping, type Place, type Project,
     type Repositories, type RepositoryRule, type Solution, type State } from "./model";
 import type { Host, View } from "./panel";
+import { workComputer } from "../app/within";
 
 const clis = ["claude","codex","antigravity","shell"].map(value => ({value,label:runtimes[value]}));
-const places: Record<Place,string> = {local:"이 컴퓨터",docker:"Docker 컨테이너"};
+const places: Record<Place,string> = {get local() { return workComputer(); },docker:"Docker 컨테이너"};
 const modes = [{value:"fork",label:"이슈마다 따로 만들기"},{value:"shared",label:"연결된 폴더 그대로 사용"}];
 const nothing = {value:"",label:"선택"}, most = 50;
 const split = (text: string) => text.split(",").map(v => v.trim()).filter(Boolean);

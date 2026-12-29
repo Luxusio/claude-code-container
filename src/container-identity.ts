@@ -86,6 +86,8 @@ function buildImage(baseTag: string, name: string, identity: ContainerIdentity, 
     console.error("Preparing the CCC image for your user (only once for each version, this can take some minutes)...");
     // Nothing is loaded, and a rootless Podman has a network for a build only where the system allows it.
     checked(["build", "--pull=false", "--network", "none", "-t", name, "-"], dockerfile);
+    // The first container with the user mapped waits for a copy of every layer, and Podman says nothing meanwhile.
+    if (identity.mapping === "podman-keep-id") console.error("Podman copies the image for your user now (also only once, this can take a minute)...");
     return undefined;
 }
 
