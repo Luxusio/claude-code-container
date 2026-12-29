@@ -88,6 +88,8 @@ export interface SessionPorts {
     /** `ccc` commands that run in other terminals. */
     elsewhere?: ElsewherePort;
     plugins?(): PluginService | undefined;
+    /** The name that CCC keeps for a conversation. Its tool knows only the first words. */
+    nameOf?(project: string, conversation: string): string | undefined;
     names?: SessionNames;
     closed?: ClosedSessions;
     /** Ends a session that the user has closed and that still runs unseen. False: there is none. */
@@ -215,7 +217,12 @@ export function createSessions(ports: SessionPorts) {
         if (resumed?.id && !request.copy) await ports.past?.wake(placeOfTalk(runtime,environment,profile),resumed.id);
         const {id,key} = register(start,host,runtime);
         nameAgent(start,id,resumed);
+        // What did not arrive stands in the session that goes on. The one before it may have left the list.
         if (resumeOf) hold.take({opened:() => host.coordinator.said.carry(resumeOf,id)});
+        else if (request.conversation !== undefined && !request.copy) hold.take({opened() {
+            const {said} = host.coordinator, all = said.left().map(l => ({id:l.session})), known = talks.of(all);
+            for (const from of all) if (known.get(from.id) === request.conversation) said.carry(from.id,id);
+        }});
         const command = await prepared.begin({session:id,key,port:host.port,resume:resumed?.id,resumeOf,signIn,copy:request.copy},hold);
         return openIn(start,id,command,labelOf(runtime),resumed?.about);
     }
@@ -226,12 +233,13 @@ export function createSessions(ports: SessionPorts) {
         if (!found) throw new ServerError("conversation-gone","The CLI no longer keeps this conversation for this folder.");
         if (found.app) throw new ServerError("unsupported","Only the app of this conversation opens it.");
         if (found.unopenable) throw new ServerError("unsupported","The CLI in the container no longer has this conversation.");
+        const about = ports.nameOf?.(project.id,id) ?? found.title;
         // Nobody writes to the original then.
-        if (copy) return {id,about:found.title};
+        if (copy) return {id,about};
         // Its CLI says so itself. Two of them would write to one file.
         if (found.open) throw new ServerError("conversation-open","This conversation is open in another program.");
         talks.keep(id,await terminals(project.id),requestId,hold);
-        return {id,about:found.title};
+        return {id,about};
     }
     /** A CLI without a place in the coordinator. It is a terminal like any other, and CCC knows which conversation it shows. */
     async function openTool(start: Start, runtime: ToolRuntime) {

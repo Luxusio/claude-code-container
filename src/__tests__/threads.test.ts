@@ -90,12 +90,35 @@ it("knows the name of a thread and that its work is done after its session has l
     const t = withMain(); talks.set("main","m"); await t.start(project,"main",{title:"조회",task:"고쳐 줘",tool:"claude",requestId:"r1"}); talks.set("new1","t1");
     sessions.find(s => s.id === "new1")!.title = "조회"; now += 40_000; done("new1"); expect((await t.read(project)).threads).toMatchObject([{id:"t1",title:"조회",state:"done"}]);
     // Its CLI writes a little more when it ends.
-    now += 5000; sessions.find(s => s.id === "new1")!.state = "exited"; past = [talk("t1",{at:now})]; now += 1000; await t.read(project);
+    now += 5000; Object.assign(sessions.find(s => s.id === "new1")!,{state:"exited",endedAt:now - 1000}); past = [talk("t1",{at:now})]; now += 1000; await t.read(project);
     // CCC keeps only the last sessions of a project.
     sessions = sessions.filter(s => s.id !== "new1"); work.delete("new1"); past = [talk("t1",{title:"고쳐 줘 (From the main conversation",at:now - 1000})];
     expect((await t.read(project)).threads).toMatchObject([{id:"t1",title:"조회",state:"done",runs:false}]);
     // The main conversation knows it by the session in which it began.
     await t.message(project,"main","new1","더","r2"); expect(resumed.mock.calls[0][0]).toMatchObject({talk:{name:"조회"}});
+});
+
+it("does not take what the user says there later for a part of the finished work", async () => {
+    const t = withMain(); talks.set("main","m"); await t.start(project,"main",{title:"조회",task:"고쳐 줘",tool:"claude",requestId:"r1"}); talks.set("new1","t1");
+    now += 40_000; done("new1"); await t.read(project); Object.assign(sessions.find(s => s.id === "new1")!,{state:"exited",endedAt:now});
+    now += 60_000; past = [talk("t1",{at:now})]; await t.read(project);
+    sessions = sessions.filter(s => s.id !== "new1"); work.delete("new1");
+    expect((await t.read(project)).threads).toMatchObject([{id:"t1",state:"resting"}]);
+});
+
+it("keeps the name of a thread when a terminal goes on with it, until the user gives another one", async () => {
+    const t = withMain(); talks.set("main","m"); await t.start(project,"main",{title:"조회",task:"고쳐 줘",tool:"claude",requestId:"r1"}); talks.set("new1","t1");
+    sessions.find(s => s.id === "new1")!.title = "조회"; await t.read(project); expect(t.nameOf(project,"t1")).toBe("조회");
+    sessions = sessions.filter(s => s.id !== "new1"); session("typed",{title:"고쳐 줘 (From",unnamed:true}); talks.set("typed","t1");
+    expect((await t.read(project)).threads).toMatchObject([{id:"t1",title:"조회"}]); expect(t.nameOf(project,"t1")).toBe("조회");
+    Object.assign(sessions.find(s => s.id === "typed")!,{title:"새 이름",unnamed:undefined}); await t.read(project); expect(t.nameOf(project,"t1")).toBe("새 이름");
+});
+
+it("does not give the name of a conversation that was cleared to the one before it", async () => {
+    const t = withMain(); talks.set("main","m"); await t.start(project,"main",{title:"조회",task:"고쳐 줘",tool:"claude",requestId:"r1"}); talks.set("new1","t1");
+    const own = sessions.find(s => s.id === "new1")!; own.title = "조회"; await t.read(project);
+    talks.set("new1","t2"); own.title = "다른 일"; now += 40_000; done("new1"); await t.read(project);
+    const {notes} = threadStore(project).read(); expect(notes.find(n => n.key === "t1")).toMatchObject({title:"조회"}); expect(notes.find(n => n.key === "t1")?.done).toBeUndefined();
 });
 
 it("goes on with the main conversation after its session has left the list", async () => {

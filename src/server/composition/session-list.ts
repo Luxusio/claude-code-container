@@ -104,7 +104,7 @@ export function sessionList({projects,owner,agentsOf,asksOf,conversations,names,
         // An earlier server may know sessions that this one does not see, so nothing is forgotten then.
         // Nor does anybody see the commands in a folder whose drive does not answer.
         const listed = agentsOf(project) && !checkoutsOf(project).some(c => c.state === "away") && new Set([...[...hosted,...elsewhere].map(s => s.id),...outside.map(c => c.session)]);
-        const given = names?.read(project,listed || undefined) ?? new Map<string,string>(), pinned = names?.pinned(project) ?? new Set<string>();
+        const given = names?.read(project,listed || undefined) ?? new Map<string,string>(), pinned = names?.pinned(project) ?? new Set<string>(), owned = names?.owned(project) ?? new Set<string>();
         const shut = known(() => closed?.of(project,listed || undefined)), next = known(() => restored?.followed(project));
         const before = new Map([...next].map(([earlier,id]) => [id,earlier]));
         /** The session that goes on with one that the user knew. */
@@ -114,7 +114,8 @@ export function sessionList({projects,owner,agentsOf,asksOf,conversations,names,
         /** The owner's title ends with tool and number, which is all it says unless the session was started with a name. */
         function wording(id: string, title: string, live: boolean) {
             const asked = live ? asksOf?.(project)?.since(id) : undefined, activity = asked !== undefined ? {state:"waiting" as const,since:asked} : live ? about.get(id)?.activity : undefined;
-            return {title:given.get(id) ?? title,label:title.split(" · ").at(-1)!,...(activity ? {activity} : {})};
+            const isUnnamed = !owned.has(id) && !title.includes(" · ");
+            return {title:given.get(id) ?? title,label:title.split(" · ").at(-1)!,...(isUnnamed ? {unnamed:true as const} : {}),...(activity ? {activity} : {})};
         }
         /** Who asked, what it is a copy of, and the helpers inside its CLI. */
         function relations(id: string, refs?: Terminal["refs"]) {

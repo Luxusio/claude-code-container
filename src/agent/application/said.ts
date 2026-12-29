@@ -9,6 +9,8 @@ export type SavedSaid = Record<string,{said: Said[]; done: string[]}>;
 export interface SaidStore { read(): SavedSaid; keep(sessions: SavedSaid): void; /** Runs it in a few seconds. */ later?(run: () => void): void }
 /** How long a CLI may be silent although it asks again and again. */
 const silence = 45_000, longest = 50;
+/** What never arrived stays so long for the user, also after its session has left every list. */
+const keptMs = 30 * 86400_000;
 
 /** What the user writes to a session outside of its terminal. Its CLI asks for it through its link and enters it as a prompt of the user.
  *  Kept only until the CLI has entered it: from then on it stands in the conversation of the CLI. Whatever drives a CLI calls `asked`, `entered` and `refused`. */
@@ -126,9 +128,11 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
             sessions.delete(from);
             keep();
         },
-        /** Sessions that the user removed, or that no list has any more. */
+        /** Sessions whose CLI is gone, with what did not arrive there. */
+        left: () => [...sessions].flatMap(([session,one]) => one.said.length && !listens(one) ? [{session,said:one.said.map(s => ({...s}))}] : []),
+        /** Sessions that no list has any more. The conversation goes on without them, so what did not arrive is kept for it. */
         prune(isKnown: (session: string) => boolean) {
-            const gone = [...sessions].filter(([id,one]) => !listens(one) && !isKnown(id));
+            const gone = [...sessions].filter(([id,one]) => !listens(one) && !isKnown(id) && !one.said.some(s => now() - s.at < keptMs));
             for (const [id] of gone) sessions.delete(id);
             if (gone.length) keepSoon();
         },

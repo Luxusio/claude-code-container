@@ -86,7 +86,9 @@ await task("G40","한꺼번에 스레드 스물네 개",async t => {
             await show(title); await delay(300);
             const bubbles = (await its.locator(".talk-bubble").allInnerTexts()).map(b => b.trim().split("\n")[0]);
             assert.deepEqual(bubbles,said[title],title); assert.equal(await beside.getByText(/보내는 중|보내지 못했습니다|끝나면 전달|확인하지 못했습니다/).count(),0,title);
-            for (const text of said[title]) assert.equal(given(title,text),1,title + ": " + text); assert.equal(toldOf(title),1,"the ends of " + title + "\n" + reports.filter(r => r.includes(title)).join("\n"));
+            for (const text of said[title]) assert.equal(given(title,text),1,title + ": " + text); // That the user closed it is news of its own, if they went on with it only after that was told.
+            const isToldClosed = title === closed && reports.some(r => r.startsWith('The thread "' + title + '"') && r.includes("was closed by the user"));
+            assert.equal(toldOf(title),isToldClosed ? 2 : 1,"the ends of " + title + "\n" + reports.filter(r => r.includes(title)).join("\n"));
         }
         await back(); assert.equal(await list.locator("[data-thread]").count(),24); await shot("end");
         // Those to which the user said more afterwards are at work for the user again.

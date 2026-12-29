@@ -211,7 +211,9 @@ it("leaves connections of the browser free, however many windows wait for news",
     // Each window has its own connection, and the browser lets all of them share six.
     const windows = await Promise.all([visit(page),visit(page),visit(page)]), all = windows.flatMap(({connection}) => ["eventList","talkRead","talkRead"].map(action => connection.request(action as never,{wait:15000} as never)));
     await vi.waitFor(() => { expect(asked).toHaveLength(9); },3000);
-    expect([asked.filter(a => a.wait).length,asked.filter(a => a.wait === 0).length]).toEqual([4,5]);
+    expect([asked.filter(a => a.wait).length,asked.filter(a => a.wait === 0).length]).toEqual([3,6]);
+    // A terminal shows every key when its answer comes, so it never has to do without.
+    const typed = windows[0].connection.request("sessionRead" as never,{wait:5000} as never); await vi.waitFor(() => { expect(asked).toHaveLength(10); },500); expect(asked.at(-1)).toMatchObject({action:"sessionRead",wait:5000}); all.push(typed);
     answer(); await Promise.all(all);
     await windows[2].connection.request("talkRead" as never,{wait:15000} as never);
     expect(asked.at(-1)).toMatchObject({wait:15000});
