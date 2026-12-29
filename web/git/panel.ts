@@ -477,7 +477,8 @@ class GitPanel implements Panel, Git {
         setButton(this.branch,{label:name,blocked:folder.blocked || (folder.busy ? "다른 변경을 처리하는 중입니다." : "")});
         setTip(this.branch,name);
         const {upstream,ahead,behind} = status ?? {};
-        this.distance.textContent = !upstream ? "" : ahead === undefined ? upstream + " (원격에 없음)" : `↑${ahead} ↓${behind}`;
+        // Without a commit here Git counts nothing, also if the remote has the branch.
+        this.distance.textContent = !upstream || !status?.head ? "" : ahead === undefined ? upstream + " (원격에 없음)" : `↑${ahead} ↓${behind}`;
         setTip(this.distance,upstream);
         this.remotes.draw();
         this.pointButton.hidden = !folder.scope.session;

@@ -465,6 +465,20 @@ it("ends a merge that Git noted but could not apply, because another program hel
     expect(box.git("show","HEAD:b")).toBe("2");
 });
 
+it("goes on with a merge whose conflicts Git has solved like the own side, as it was done before", async () => {
+    save("a","1\n");
+    box.git("switch","-qc","side"); save("a","theirs\n");
+    box.git("switch","-q","main"); const before = save("a","ours\n");
+    box.git("config","rerere.enabled","true"); box.git("config","rerere.autoupdate","true");
+    const request = {kind:"merge" as const,source:"refs/heads/side",mode:"ff" as const};
+    expect((await f.go(request)).state).toBe("conflict");
+    box.put("a","ours\n"); box.git("add","a"); box.git("commit","-qm","solved"); box.git("reset","-q","--hard",before);
+    expect(await code(f.go(request))).toBe("stopped");
+    expect((await f.status()).operation?.kind).toBe("merge");
+    expect((await f.go({kind:"continue"})).state).toBe("done");
+    expect(box.git("rev-list","--parents","-1","HEAD").split(" ")).toHaveLength(3);
+});
+
 it("refuses a name that Git cannot keep beside the one of another branch, and says which", async () => {
     const from = save("a","1\n");
     box.git("branch","feature/one"); box.git("branch","other");

@@ -16,6 +16,8 @@ import { absent, applied, displaced, hidden, protect, written as files, type Tar
 
 const short = (ref: string) => ref.replace(/^refs\/(heads|remotes)\//,"");
 export const usedBy = <W extends Pick<Worktree,"branch" | "holds">>(list: W[], ref: string) => list.find(w => w.branch === ref || w.holds?.includes(ref));
+/** Why there is nothing to bring. A Pull into a folder without a commit learns only here that the remote has none either. */
+const gone = (source: string, text: string) => blocked("missing",source.startsWith("refs/remotes/") ? `원격에 ${short(source)} 브랜치가 없어 받을 것이 없습니다.` : text);
 const apart = {config:[withoutSubmodules]};
 /** Git began this step elsewhere and wrote its message in the encoding of the settings. It has to read it in the same one. */
 function writtenElsewhere(repo: Repository) {
@@ -162,9 +164,10 @@ async function firstPull(repo: Context["repo"], now: Snapshot, sha: string, targ
     return plan(ids,{branch:now.branch,head:now.head,target,targetSha:sha,fastForward:true,commits:incoming.commits,commitCount:incoming.total},() => begin(repo,now,sha),
         {...(unfinished(now) ?? newborn(now) ?? await protect(repo,writes)),warnings:sessionWarning(sessions)});
 }
-/** Git has noted a merge, but the stage is what it was, although the other side brings something. Another Git had the index. */
-async function neverApplied(repo: Repository, now: Snapshot, other: string) {
-    if ((await operation(repo,""))?.kind !== "merge" || await unmerged(repo) || await indexHash(repo) !== now.index) return false;
+/** Git has noted a merge, but the stage is what it was, although the other side brings something. Another Git had the index. That Git says so
+ *  counts as well: where it knows the own side as the solution of every conflict (rerere), the stage is what it was, too. */
+async function neverApplied(repo: Repository, now: Snapshot, other: string, output: string) {
+    if (!/unable to write (new )?index/i.test(output) || (await operation(repo,""))?.kind !== "merge" || await unmerged(repo) || await indexHash(repo) !== now.index) return false;
     const before = await maybe(repo,["rev-parse","--verify","--quiet",now.head + "^{tree}"]);
     return await merged(repo,[now.head,other],async (tree,conflicts) => conflicts.length > 0 || tree !== before) === true;
 }
@@ -174,14 +177,14 @@ export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge
     const change = async (repo: Context["repo"]): Promise<Outcome> => {
         const title = "Merge " + (source.startsWith("refs/heads/") ? "branch '" + short(source) + "'" : source.startsWith("refs/remotes/") ? "remote-tracking branch '" + short(source) + "'" : "commit '" + sha + "'") + (now.branch ? " into " + now.branch : "");
         const written = await write(repo,["merge","--no-edit","--no-autostash","--no-squash","--commit","--no-stat","--no-overwrite-ignore","--" + mode,"-m",title,sha!]);
-        if (written.code !== 0 && await neverApplied(repo,now,sha!)) {
+        if (written.code !== 0 && await neverApplied(repo,now,sha!,written.output)) {
             // Ended without touching a file. Going on would commit it as merged, with nothing of the other side.
             await write(repo,["merge","--quit"]);
             throw refused("git-refused","Git이 병합을 시작했지만 내용을 넣지 못해 취소했습니다. 다른 프로그램이 이 저장소를 바꾸는 중이면 끝난 뒤 다시 시도하세요. " + await aftermath(repo,now),written);
         }
         return settle(repo,written,undefined,now);
     }, run = () => change(repo);
-    if (!sha) return plan(ids,{target:short(source)},run,blocked("missing","병합할 커밋이 없습니다."));
+    if (!sha) return plan(ids,{target:short(source)},run,gone(source,"병합할 커밋이 없습니다."));
     if (!now.head) return firstPull(repo,now,sha,short(source),ids,sessions);
     const [base,incoming] = await Promise.all([maybe(repo,["merge-base",now.head,sha]),commits(repo,[sha,"--not",now.head])]);
     const fastForward = base === now.head, forward = fastForward && mode !== "no-ff";
@@ -209,7 +212,7 @@ export async function rebase({repo,now,around}: Context, {onto}: Of<"rebase">): 
     const removed = fork ? await commits(repo,[fork,"--not",sha!]) : undefined, from = removed?.total ? [fork!] : [], without = [sha!,...from];
     const ids = {head:now.head,branch:now.branch,index:now.index,onto:sha ?? "gone",...(from.length ? {from:fork!} : {})};
     const change = async (repo: Context["repo"]) => settle(repo,await write(repo,["rebase","--no-autostash","--no-update-refs","--no-stat",...(from.length ? ["--onto",sha!,...from] : [sha!])]),undefined,now), run = () => change(repo);
-    if (!sha) return plan(ids,{target:short(onto)},run,blocked("missing","rebase할 커밋이 없습니다."));
+    if (!sha) return plan(ids,{target:short(onto)},run,gone(onto,"rebase할 커밋이 없습니다."));
     if (!now.head) return firstPull(repo,now,sha,short(onto),ids,sessions);
     const [base,moved,merges] = await Promise.all([maybe(repo,["merge-base",now.head,sha]),commits(repo,[now.head,"--not",...without]),text(repo,["rev-list","--count","--merges",now.head,"--not",...without,"--"])]);
     // The oldest commit that moves is on a remote as soon as any of them is.

@@ -172,9 +172,13 @@
 @media (max-height:799px){.git-panel2[data-level=simple]>.git-main:not(.nofile)>.git-work>.git-commit{display:none}}
 @media (min-height:800px){.git-panel2[data-level=simple]>.git-main[data-tab=work][data-shown=row]:not(.nofile){grid-template-rows:minmax(0,1fr) minmax(0,2fr) minmax(0,2fr)}
 .git-panel2[data-level=simple]>.git-main:not(.nofile)>.git-work>.git-commit textarea{min-height:var(--target);height:auto}}
-/* The same behind the tabs. Side by side the list has more room, so there it is only so where the window is very low. */
-@media (max-height:799px){@container git (max-width:760px){.git-main[data-tab=work][data-shown=row]:not(.nofile)>.git-work>.git-commit{display:none}}}
-@media (max-height:639px){.git-main:not(.nofile)>.git-work>.git-commit{display:none}}
+/* With all of Git a commit is made here while the lines are read. The box is one line then, and the choice to correct the last commit is there only as long as it counts. */
+@media (max-height:799px){@container git (max-width:760px){.git-panel2[data-level=full] .git-main[data-tab=work][data-shown=row]:not(.nofile) .git-commit{flex-direction:row;flex-wrap:wrap;align-items:center;padding:4px 8px}
+.git-panel2[data-level=full] .git-main[data-tab=work][data-shown=row]:not(.nofile) .git-commit>textarea{flex:1 1 100px;min-width:0;width:auto;min-height:var(--target)!important;height:var(--target);max-height:var(--target);field-sizing:fixed}
+.git-panel2[data-level=full] .git-main[data-tab=work][data-shown=row]:not(.nofile) .git-commit>label:not(:has(:checked)){display:none}}}
+@media (max-height:639px){.git-panel2[data-level=full] .git-main:not(.nofile) .git-commit{flex-direction:row;flex-wrap:wrap;align-items:center;padding:4px 8px}
+.git-panel2[data-level=full] .git-main:not(.nofile) .git-commit>textarea{flex:1 1 100px;min-width:0;width:auto;min-height:var(--target)!important;height:var(--target);max-height:var(--target);field-sizing:fixed}
+.git-panel2[data-level=full] .git-main:not(.nofile) .git-commit>label:not(:has(:checked)){display:none}}
 /* Turning to a branch or joining two belongs to all of Git, so the names only tell. */
 .git-panel2[data-level=simple] .git-graph .ref{pointer-events:none}
 .git-panel2[data-level=simple] .git-work .git-row{padding-left:10px}

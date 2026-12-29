@@ -803,6 +803,37 @@ export const parts = {
             await t.page.getByRole("button",{name:"파일 비교 닫기"}).click();
         }
     },
+    async "a commit can be written and made while the lines of a file are open in a low window"(t) {
+        const {message,commit} = await begin(t), box = t.page.locator(".git-commit");
+        const amend = t.page.getByRole("checkbox",{name:"마지막 커밋 고치기"});
+        for (const [width,tall] of [[380,500],[380,700],[1360,500],[1360,630]]) {
+            await t.page.setViewportSize({width,height:tall});
+            await t.page.getByText("a.txt",{exact:true}).first().click();
+            await t.settle();
+            assert.ok(await message.isVisible() && await commit.isVisible(),`${width} x ${tall}`);
+            const seen = await box.evaluate(e => ({height:e.clientHeight,cut:e.scrollWidth > e.clientWidth,below:e.getBoundingClientRect().bottom > e.closest(".git-work").getBoundingClientRect().bottom + 1}));
+            assert.ok(seen.height < 60 && !seen.cut && !seen.below,`${width} x ${tall}: ${JSON.stringify(seen)}`);
+            await t.page.getByRole("button",{name:"파일 비교 닫기"}).click();
+        }
+        // What counts is seen.
+        await amend.check();
+        await t.page.getByText("a.txt",{exact:true}).first().click();
+        assert.ok(await amend.isVisible());
+    },
+    async "a range of the Shift key gets smaller again, and leaves alone what was picked before"(t) {
+        await begin(t,{one:status("one",{changes:["a","b","c","d","e"].map(name => row(name,"unstaged"))})});
+        const line = name => t.page.locator(".git-work .git-row",{has:t.page.getByText(name,{exact:true})});
+        const picked = () => t.page.locator(".git-work .git-row[aria-selected=true] .file").allTextContents();
+        await line("e").click({modifiers:["Control"]});
+        await line("b").click({modifiers:["Control"]});
+        await line("b").click({modifiers:["Control"]});
+        for (const [key,names] of [["Shift+ArrowDown","bce"],["Shift+ArrowDown","bcde"],["Shift+ArrowDown","bcde"],["Shift+ArrowUp","bcde"],["Shift+ArrowUp","bce"],["Shift+ArrowUp","be"],["Shift+ArrowUp","abe"]]) {
+            await t.page.keyboard.press(key);
+            assert.equal((await picked()).join(""),names,key);
+        }
+        await line("d").click({modifiers:["Shift"]});
+        assert.equal((await picked()).join(""),"bcde");
+    },
     async "a newer commit has a line to the present one, and only the uncommitted changes a dashed one"(t) {
         const {now} = await begin(t,{one:status("one",{changes:[]})}), [newer,present] = ["a".repeat(40),"1".repeat(40)], commit = {subject:"일",author:"나",at:1,refs:[],through:[]};
         const rows = [{...commit,sha:newer,parents:[present],lane:1,into:[],out:[0]},{...commit,sha:present,parents:[],lane:0,into:[0],out:[],refs:[{name:"main",kind:"head",current:true}]}];
@@ -851,7 +882,7 @@ export const parts = {
         }
         assert.ok(widths[1] < widths[0],widths.join(" "));
     },
-    async "Pull says that the remote branch is gone, before and after it has fetched"(t) {
+    async "Pull fetches first, and only then says that the remote branch is gone"(t) {
         const branch = {name:"main",ref:"refs/heads/main",sha:"1".repeat(40),current:true}, up = {upstream:"origin/main"};
         const {now} = await begin(t,{one:status("one",up)}), pull = t.page.getByRole("button",{name:"Pull",exact:true});
         await t.on("gitReferences",{answer:{branches:[branch],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}});
@@ -861,14 +892,27 @@ export const parts = {
             await t.settle();
         };
         await state({});
-        assert.equal(await pull.getAttribute("aria-disabled"),"true");
-        await state({ahead:0,behind:0});
+        assert.notEqual(await pull.getAttribute("aria-disabled"),"true","it may be there since the last fetch");
         await pull.click();
         const run = await t.open("gitRun");
         await now({one:status("one",up)});
         await t.answer(run.number,{state:"done"});
-        await t.page.getByText(/원격에 origin\/main 브랜치가 없습니다/).waitFor();
+        await t.page.getByText(/원격에 origin\/main 브랜치가 없어/).waitFor();
         assert.equal(await t.page.locator("dialog[open]").count(),0);
+    },
+    async "the first Pull into a folder without a commit goes on after it has fetched"(t) {
+        const up = {upstream:"origin/main",head:"",changes:[]}, {now} = await begin(t,{one:status("one",up)}), pull = t.page.getByRole("button",{name:"Pull",exact:true});
+        await t.on("gitReferences",{answer:{branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}});
+        await now({one:status("one",{...up,refs:"r2"})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+        await t.on("gitPreview",{answer:{ids:{head:"",branch:"main"},warnings:[],facts:{}}});
+        await pull.click();
+        const fetched = await t.open("gitRun");
+        assert.equal(fetched.params.request.kind,"fetch");
+        await t.answer(fetched.number,{state:"done"});
+        const merged = await t.open("gitRun");
+        assert.deepEqual(merged.params.request,{kind:"merge",source:"refs/remotes/origin/main",mode:"ff-only"});
     },
     async "a new file of a stash is read from the commit that has it"(t) {
         const {now} = await begin(t), sha = "a".repeat(40), base = "b".repeat(40), kept = "c".repeat(40);
