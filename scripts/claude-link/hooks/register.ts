@@ -29,6 +29,12 @@ async function tellTools($: EngineInterface) {
   for (const { name } of [...loaded, ...skills]) told.add(name)
 }
 
+/** Claude Code lets a command go on in the background when a plugin ends its turn. The user has stopped it as well. */
+async function endCommand($: EngineInterface, result: unknown) {
+  const { backgroundTaskId, backgroundedByTurnAbort } = (result ?? {}) as { backgroundTaskId?: string; backgroundedByTurnAbort?: boolean }
+  if (backgroundedByTurnAbort && backgroundTaskId) await $.tool.call({ tool: 'TaskStop', task_id: backgroundTaskId }).catch(() => undefined)
+}
+
 /** Asks the CCC server of this computer for the next message, and reports how each turn ends. It decides nothing itself.
  *  Loaded only by CCC, for sessions that CCC started. */
 export const register: Register = (on) => {
@@ -65,17 +71,21 @@ export const register: Register = (on) => {
     try { return await own } finally { telling = undefined }
   }
 
-  function abort($: EngineInterface, turnId: string) {
+  function stopping(turnId: string) {
     stopped.push(turnId)
     stopped.splice(0, stopped.length - 20)
-    void $.turn.abort({ turnId }).catch(() => undefined)
+    return turnId
   }
+  const isStoppedHere = (turnId: string | undefined) => turnId !== undefined && stopped.includes(turnId)
 
-  // Claude Code lets a command go on in the background when a plugin ends its turn. The user has stopped it as well.
-  for (const tool of ['Bash', 'PowerShell'] as const) on('tool.call', { tool }, async ($, e, next) => {
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const own = e.agentId === undefined ? turn : undefined, answer = await next(e)
-    const { backgroundTaskId: task_id, backgroundedByTurnAbort: isAborted } = (answer.result ?? {}) as { backgroundTaskId?: string; backgroundedByTurnAbort?: boolean }
-    if (isAborted && task_id && own !== undefined && stopped.includes(own)) await $.tool.call({ tool: 'TaskStop', task_id }).catch(() => undefined)
+    if (isStoppedHere(own)) await endCommand($, answer.result)
+    return answer
+  })
+  on('tool.call', { tool: 'PowerShell' }, async ($, e, next) => {
+    const own = e.agentId === undefined ? turn : undefined, answer = await next(e)
+    if (isStoppedHere(own)) await endCommand($, answer.result)
     return answer
   })
 
@@ -99,7 +109,7 @@ export const register: Register = (on) => {
         if (turn === undefined) {
           if (isEntering) isStopped = true
           else isBusy = false
-        } else abort($, turn)
+        } else void $.turn.abort({ turnId: stopping(turn) }).catch(() => undefined)
       }
       if (order.op !== 'prompt') return
       const { ids, text, asUser } = order
@@ -144,7 +154,7 @@ export const register: Register = (on) => {
     if (isIn) isEntering = isIn = false
     if (isStopped) {
       isStopped = false
-      abort($, e.turnId)
+      void $.turn.abort({ turnId: stopping(e.turnId) }).catch(() => undefined)
     }
     return next(e)
   })
