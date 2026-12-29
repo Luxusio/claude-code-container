@@ -1,4 +1,5 @@
-import { chmodSync, rmSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, closeSync, existsSync, openSync, rmSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliCompressSync, gzipSync } from "node:zlib";
@@ -170,4 +171,19 @@ it("tells a mistake in a field that the user fills in, however deep it lies, fro
     for (const wrong of [{kind:"add"},{kind:"add",name:5},{kind:"add",name:"",more:1},
         {kind:"other",name:""}]) expect(await ask(wrong)).toMatchObject({status:500,body:{code:"bad-request"}});
     expect(printed.join("\n")).not.toContain(secret);
+});
+
+// Only Linux has a file that is always full.
+it.skipIf(!existsSync("/dev/full"))("writes about a fault once although the log has no room, and not about each line that failed", () => {
+    const full = openSync("/dev/full","w"), own = JSON.stringify(new URL("../failure/adapters/incidents.ts",import.meta.url).href);
+    try {
+        const {stdout,status} = spawnSync(process.execPath,["--import",import.meta.resolve("tsx"),"--input-type=module","-e",`
+            import { outliveFaults } from ${own};
+            outliveFaults();
+            let faults = 0; process.on("uncaughtException",() => { faults++; });
+            const say = setInterval(() => console.error("a line"),20);
+            setTimeout(() => { throw new Error("one fault"); },50);
+            setTimeout(() => { clearInterval(say); console.log(faults); process.exit(); },500);`],{stdio:["ignore","pipe",full],encoding:"utf8",timeout:30_000});
+        expect([stdout.trim(),status]).toEqual(["1",0]);
+    } finally { closeSync(full); }
 });

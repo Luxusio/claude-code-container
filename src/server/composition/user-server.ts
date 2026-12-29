@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { turnLog } from "../../failure/adapters/log-file.js";
-import { noted, reporter } from "../../failure/adapters/incidents.js";
+import { outliveFaults, reporter } from "../../failure/adapters/incidents.js";
 import { agentsCommit, namesFromPrompt, restoresSessions } from "../../home/presentation/settings.js";
 import { extendedCommand } from "../../plugin/composition/session-command.js";
 import { drives } from "../../project/adapters/drives.js";
@@ -258,9 +258,7 @@ export async function serveUser(entry: string, folder?: string, parent?: number)
         return;
     }
     const {own} = result;
-    // One fault must not end the page, the hooks and the messages of every project.
-    process.on("uncaughtException",error => noted("Unexpected",error));
-    process.on("unhandledRejection",error => noted("Unexpected",error));
+    outliveFaults();
     // Whatever a feature has left open: nobody can reach this process any more, so it must not stay.
     void own.ended.then(() => { setTimeout(() => process.exit(),3000).unref(); });
     const hasParent = parentWatch(parent);
