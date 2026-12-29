@@ -86,7 +86,7 @@ export async function importFile(app: App, taken: (kind: Kind) => string[], cata
         return {...d,use,same,blocked,name};
     });
     /** A new arrangement that is not in use yet. The user would look for it on the screen. */
-    let waiting = false;
+    let waiting = false, nothing = false;
     async function apply() {
         const used: Record<Kind,string[]> = {dashboard:taken("dashboard"),layout:taken("layout")};
         // A copy gets an ID that nothing else has, also nothing that comes later in the file.
@@ -96,6 +96,7 @@ export async function importFile(app: App, taken: (kind: Kind) => string[], cata
             if (copy) used[i.kind].push(doc.id);
             return {kind:i.kind,doc,revision:copy ? 0 : i.revision,...(i.used && !copy ? {used:true} : {})};
         });
+        nothing = !documents.length && !useGeneral;
         const params = {documents,...(useGeneral ? {general:{change:incoming,expected:current}} : {})};
         // The end is told below wherever the user is.
         const {value} = await app.change({about:"설정 파일 가져오기",done:() => undefined,run:send => send<{chosen: Kind[]}>("settingsApply",params)});
@@ -113,7 +114,7 @@ export async function importFile(app: App, taken: (kind: Kind) => string[], cata
                 h("ul",{class:"dash-list"},...general.map(({label,from,to}) => h("li",{},label + ": " + from + " → " + to)))],
             {actions:[toggle("가져오기",{checked:true,onchange(on) { useGeneral = on; }})]}),
             ...items.map(shown),!general.length && !items.length && h("p",{},"저장된 설정과 다른 내용이 없습니다.")]});
-    if (applied) app.say("설정을 적용했습니다." + (waiting ? " 추가한 화면 배치는 대시보드의 ‘화면 배치’에서 고르세요." : ""));
+    if (applied) app.say(nothing ? "가져온 내용이 없습니다." : "설정을 적용했습니다." + (waiting ? " 추가한 화면 배치는 대시보드의 ‘화면 배치’에서 고르세요." : ""));
     // The open page works with these settings too.
     if (applied && useGeneral) void page().store.loadOptions().catch(() => undefined);
     return applied;

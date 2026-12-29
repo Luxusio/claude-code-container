@@ -224,6 +224,20 @@ export const parts = {
         assert.deepEqual(await t.calls("dashboardSave"),[]);
         assert.match((await t.failures()).join(),/그 사이 삭제되었습니다/);
     },
+    async "a settings file of which nothing is taken is not said to be applied"(t) {
+        const doc = {schemaVersion:1,id:"one",title:"내 홈",columns:12,widgets:[]}, same = {kind:"dashboard",id:"one",exists:true,used:false,revision:1,changes:[],problems:[],doc};
+        await t.on("dashboardCatalog",{answer:{...catalog([]),panels:[]}});
+        await t.on("dashboardList",{answer:{items:[{id:"one"}]}});
+        await t.on("settingsApply",{answer:{written:0,chosen:[]}});
+        await t.on("settingsReview",{answer:{general:{current:{defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}},incoming:{}},documents:[same]}});
+        await t.panel("settings-file",{});
+        const chooser = t.page.waitForEvent("filechooser");
+        await t.page.getByRole("button",{name:"파일 가져오기"}).click();
+        await (await chooser).setFiles({name:"ccc.json",mimeType:"application/json",buffer:Buffer.from("{}")});
+        await t.page.getByRole("button",{name:"적용",exact:true}).click();
+        await t.page.locator("dialog").waitFor({state:"detached"});
+        assert.equal((await t.said()).at(-1),"가져온 내용이 없습니다.");
+    },
     async "an app that is deleted leaves every home"(t) {
         await begin(t,{homes:[home("one"),home("two")]});
         await t.on("dashboardSave",{answer:{}});
