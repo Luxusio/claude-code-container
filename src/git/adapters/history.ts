@@ -23,12 +23,14 @@ async function tips(repo: Repository, scope: "all" | "head"): Promise<Tips> {
     }
     return {head,from:[...found],stashes:stashes.map(s => s.sha)};
 }
+/** The commits that Git makes beside a stash, for the index and for new files. */
+const helpersOf = (parents: Iterable<string[]>) => new Set([...parents].flatMap(all => all.slice(1)));
 /** A stash is one line of the graph, above the commit it was made on. Its helper commits, for the index and for new files, are left out. */
 async function withoutHelpers(repo: Repository, out: Buffer, stashes: string[]) {
     if (!stashes.length) return out;
     const own = new Map(records((await text(repo,["log","--no-walk=unsorted","--no-show-signature","--stdin","--format=%H%x00%P%x00"],{input:stashes.join("\n") + "\n"})),2)
         .map(([sha,parents]) => [sha,parents.split(" ")]));
-    const helpers = new Set([...own.values()].flatMap(parents => parents.slice(1)));
+    const helpers = helpersOf(own.values());
     return Buffer.from(out.toString("latin1").split("\n").flatMap(line => {
         const sha = line.split(" ",1)[0], parents = own.get(sha);
         return helpers.has(sha) ? [] : [parents ? sha + " " + parents[0] : line];
@@ -124,6 +126,7 @@ async function labels(repo: Repository) {
     const [raw,current,stashes] = await Promise.all([
         text(repo,["for-each-ref","--format=%(refname)%00%(objectname)%00%(*objectname)%00","refs/heads","refs/remotes","refs/tags"],{limit:32 * 1024 * 1024}),
         maybe(repo,["symbolic-ref","--quiet","HEAD"]),stashList(repo)]);
+    const loose = current === undefined ? await maybe(repo,["rev-parse","--verify","--quiet","HEAD"]) : undefined;
     const map = new Map<string,GraphRow["refs"]>(stashes.map(({sha,name}) => [sha,[{name,kind:"stash"}]]));
     for (const [ref,sha,peeled] of records(raw,3)) {
         if (/^refs\/remotes\/[^/]+\/HEAD$/.test(ref)) continue;
@@ -132,6 +135,8 @@ async function labels(repo: Repository) {
         list.push({name:ref.replace(/^refs\/(heads|remotes|tags)\//,""),kind,...(ref === current ? {current:true} : {})});
         map.set(target,list);
     }
+    // Without a branch only this name tells where one is.
+    if (loose) map.set(loose,[{name:"HEAD",kind:"head",current:true},...(map.get(loose) ?? [])]);
     return map;
 }
 /** Newest matches in message, author or commit ID. The words are data for Git, never a pattern or an option. */
@@ -141,8 +146,11 @@ export async function search(repo: Repository, words: string): Promise<CommitInf
         return records(raw,4).map(([sha,subject,author,at]) => ({sha,subject,author,at:Number(at)}));
     };
     const byId = /^[0-9a-f]{4,64}$/i.test(words) ? await maybe(repo,["rev-parse","--verify","--quiet",words + "^{commit}"]) : undefined;
+    // Of a stash only the commit itself is something that the user made.
+    const own = await maybe(repo,["rev-parse","--verify","--quiet","refs/stash"]) ? await maybe(repo,["log","-1","--no-show-signature","--format=%P","refs/stash","--"]) : undefined;
+    const helpers = helpersOf(own ? [own.split(" ")] : []);
     const rows = [...(byId ? (await info(repo,[byId])).values() : []),...(await Promise.all([find("--grep="),find("--author=")])).flat()];
-    return [...new Map(rows.map(r => [r.sha,r])).values()].sort((a,b) => Number(b.sha === byId) - Number(a.sha === byId) || b.at - a.at).slice(0,100);
+    return [...new Map(rows.filter(r => r.sha === byId || !helpers.has(r.sha)).map(r => [r.sha,r])).values()].sort((a,b) => Number(b.sha === byId) - Number(a.sha === byId) || b.at - a.at).slice(0,100);
 }
 
 const fileLimit = 2000;
@@ -155,13 +163,25 @@ export async function compare(repo: Repository, from: string | undefined, to: st
     const files = parseNames(out.toString("utf8"));
     return {files:files.slice(0,fileLimit),truncated:truncated || files.length > fileLimit};
 }
+/** Git puts the new files of a stash into a commit of their own, its third parent. */
+async function newOf(repo: Repository, fresh?: string): Promise<{files: FileChange[]; truncated: boolean}> {
+    const none = {files:[],truncated:false};
+    if (!fresh) return none;
+    const [parents,subject] = (await text(repo,["log","-1","--no-show-signature","--format=%P%x00%s",fresh,"--"])).split("\0");
+    if (parents || !subject.startsWith("untracked files on ")) return none;
+    const {files,truncated} = await compare(repo,undefined,fresh);
+    return {files:files.map(file => ({...file,kept:fresh})),truncated};
+}
 export async function commitDetail(repo: Repository, name: string, parent?: string): Promise<CommitDetail> {
     const sha = await requireCommit(repo,name);
     const raw = await text(repo,["log","-1","--no-show-signature","--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%s%x00%b%x00",sha,"--"],{limit:1024 * 1024});
     const [,parentText,author,email,at,committer,committedAt,subject,body] = raw.split("\0");
     const parents = parentText ? parentText.split(" ") : [];
     if (parent && !parents.includes(parent)) throw new ServerError("invalid","이 커밋의 부모를 선택하세요.");
-    return {sha,subject,author,email,at:Number(at),committer,committedAt:Number(committedAt),body:(body ?? "").trimEnd().slice(0,64 * 1024),parents,...await compare(repo,parent ?? parents[0],sha)};
+    const from = parent ?? parents[0], fresh = parents.length === 3 && from !== parents[2] ? parents[2] : undefined;
+    const [changed,added] = await Promise.all([compare(repo,from,sha),newOf(repo,fresh)]), files = [...changed.files,...added.files];
+    return {sha,subject,author,email,at:Number(at),committer,committedAt:Number(committedAt),body:(body ?? "").trimEnd().slice(0,64 * 1024),parents,
+        files:files.slice(0,fileLimit),truncated:changed.truncated || added.truncated || files.length > fileLimit};
 }
 
 const refLimit = 3000;

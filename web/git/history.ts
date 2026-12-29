@@ -46,7 +46,11 @@ export class History {
             choices:git.choices,
             replaced:() => void this.reload(),
             reading:() => this.reading?.() ?? false,
-            absent:() => git.message.say(this.capped ? "이 커밋은 그래프에 표시하는 최근 커밋 30만 개에 없습니다. 더 오래된 커밋이거나, 어느 브랜치에도 없는 커밋입니다." : "이 커밋은 어느 브랜치에도 없어 그래프에 표시되지 않습니다. 계속 쓰려면 새 브랜치를 만드세요."),
+            absent:() => {
+                // Said for each commit, and only as long as it is the chosen one.
+                git.message.done("absent");
+                git.message.say(this.capped ? "이 커밋은 그래프에 표시하는 최근 커밋 30만 개에 없습니다. 더 오래된 커밋이거나, 어느 브랜치에도 없는 커밋입니다." : "이 커밋은 어느 브랜치에도 없어 그래프에 표시되지 않습니다. 계속 쓰려면 새 브랜치를 만드세요.",{about:"absent",choice:git.choices.now("commit")});
+            },
             select:(sha,other,keys) => git.detail.choose(sha,other,keys),
             menu:(row,at) => this.commitMenu(row,at),
             labels:(refs,most) => drawLabels(git,refs,most),
@@ -59,7 +63,7 @@ export class History {
         this.modes.root.classList.add("git-modes");
         this.root = h("section",{class:"git-history",ariaLabel:"기록"},h("div",{class:"git-head git-line"},this.modes.root,this.scopeButton,this.search),
             h("div",{class:"git-body"},this.waiting,this.graph.body,this.recovery.root,this.points.root));
-        this.show("graph");
+        this.turn("graph");
     }
     private setScope(scope: "all" | "head") {
         this.graph.scope = scope;
@@ -67,7 +71,8 @@ export class History {
         this.reading = undefined;
         setButton(this.scopeButton,{pressed:scope === "head"});
     }
-    show(mode: Mode) {
+    show(mode: Mode) { this.git.held(() => this.turn(mode)); }
+    private turn(mode: Mode) {
         if (mode !== this.mode) this.git.detail.leave();
         this.mode = mode;
         this.modes.select(mode);
@@ -143,8 +148,10 @@ export class History {
     }
     /** Shows a commit that was chosen elsewhere: its details, and its line as soon as the history was read. */
     locate(sha: string) {
-        this.show("graph");
-        this.git.showTab("graph");
+        this.git.held(() => {
+            this.show("graph");
+            this.git.showTab("graph");
+        });
         if (this.graph.scope === "head") this.setScope("all");
         const details = this.git.detail.pick({sha});
         this.graph.seek();

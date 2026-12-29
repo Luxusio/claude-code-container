@@ -93,6 +93,8 @@ export class ConflictView {
         if (first > 2) requestAnimationFrame(() => { node.scrollTop = (first - 2) * lineHeight; });
         return node;
     }
+    /** Where the work on it begins. */
+    focus() { (this.choices.querySelector<HTMLElement>("button") ?? (this.data?.result.editable ? this.text : this.root.querySelector<HTMLElement>("button")))?.focus(); }
     private save() {
         const {data} = this;
         if (!data) return undefined;

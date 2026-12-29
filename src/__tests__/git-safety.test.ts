@@ -9,7 +9,7 @@ import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-ident
 import { surviving } from "../git/adapters/lock.js";
 import { closed } from "../git/adapters/links.js";
 import { change } from "../git/adapters/process.js";
-import type { LostCommit, References, Request, Status } from "../git/domain/model.js";
+import type { CommitDetail, DiffResult, LostCommit, References, Request, Status } from "../git/domain/model.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
 let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>, path: string | undefined;
@@ -449,4 +449,63 @@ it("names the commits that aborting a rebase takes away, without the copies of t
     const {facts} = await f.preview({kind:"abort"});
     expect([facts.lost?.map(commit => commit.subject),facts.commitCount]).toEqual([["made in between","solved"],2]);
     await f.go({kind:"abort"}); expect(box.git("rev-parse","HEAD")).toBe(before);
+});
+
+it("ends a merge that Git noted but could not apply, because another program held the index", async () => {
+    save("a","1\n");
+    box.git("switch","-qc","side"); save("b","2\n");
+    box.git("switch","-q","main"); save("c","3\n");
+    const head = box.git("rev-parse","HEAD"), lock = join(box.root,".git/index.lock"), request = {kind:"merge" as const,source:"refs/heads/side",mode:"ff" as const};
+    writeFileSync(lock,"");
+    expect(await code(f.go(request))).toBe("git-refused");
+    rmSync(lock);
+    const now = await f.status();
+    expect([now.operation,now.head]).toEqual([undefined,head]);
+    expect((await f.go(request)).state).toBe("done");
+    expect(box.git("show","HEAD:b")).toBe("2");
+});
+
+it("refuses a name that Git cannot keep beside the one of another branch, and says which", async () => {
+    const from = save("a","1\n");
+    box.git("branch","feature/one"); box.git("branch","other");
+    const why = async (request: Request) => (await f.preview(request)).blocked?.message;
+    const create = (name: string) => why({kind:"branch-create",name,from}), rename = (branch: string, name: string) => why({kind:"branch-rename",branch:"refs/heads/" + branch,name});
+    expect(await create("feature")).toMatch(/feature\/one/);
+    expect(await create("feature/one/more")).toMatch(/feature\/one/);
+    expect(await create("feature/two")).toBeUndefined();
+    expect(await create("features")).toBeUndefined();
+    expect(await rename("other","feature")).toMatch(/feature\/one/);
+    // It gives its own name up.
+    expect(await rename("other","other/one")).toBeUndefined();
+    expect((await f.go({kind:"branch-rename",branch:"refs/heads/feature/one",name:"feature"})).state).toBe("done");
+});
+
+it("says of a stash that is deleted what its message is", async () => {
+    save("a","1\n"); box.put("a","2\n"); box.git("stash","push","-qm","반쯤 한 일");
+    const stash = box.git("rev-parse","stash@{0}");
+    expect((await f.preview({kind:"stash-drop",stash})).facts.target).toContain("반쯤 한 일");
+});
+
+it("lists the new files of a stash, each with the commit that has it", async () => {
+    save("a","1\n"); box.put("a","2\n"); box.put("새 파일","mine\n"); box.git("stash","push","-qu","-m","둘");
+    const stash = box.git("rev-parse","stash@{0}"), fresh = box.git("rev-parse","stash@{0}^3");
+    const files = async (parent?: string) => (await f.api<CommitDetail>("gitCommitDetail",{commit:stash,...(parent ? {parent} : {})})).files.map(({path,code,kept}) => [path,code,kept]);
+    expect(await files()).toEqual([["a","M",undefined],["새 파일","A",fresh]]);
+    // Compared with the new files themselves, they are none.
+    expect((await files(fresh)).every(([,,kept]) => !kept)).toBe(true);
+    expect((await f.api<DiffResult>("gitCommitDiff",{to:fresh,path:"새 파일"})).lines).toContain("+mine");
+});
+
+it("names the files on which a stash meets uncommitted changes", async () => {
+    save("a","1\n"); box.put("a","2\n"); const {head} = await f.go({kind:"stash",message:"",untracked:false}); box.put("a","3\n");
+    const error = await f.go({kind:"stash-apply",stash:head!}).catch(e => e);
+    expect(error.code).toBe("stash-failed"); expect(error.message).toMatch(/겹칩니다.*: a$/); expect(box.get("a")).toBe("3\n");
+});
+
+it("does not go on with a rebase while something is not staged, and says what", async () => {
+    save("a","1\n"); save("a","2\n"); save("b","1\n");
+    box.git("-c","sequence.editor=sed -i 1s/pick/edit/","rebase","-qi","HEAD~2"); box.put("a","edited\n");
+    expect((await f.preview({kind:"continue"})).blocked).toMatchObject({code:"unstaged",message:expect.stringContaining(": a")});
+    await f.stage(await f.rows("a"));
+    expect((await f.go({kind:"continue"})).state).toBe("done"); expect(box.git("show","HEAD:a")).toBe("edited");
 });

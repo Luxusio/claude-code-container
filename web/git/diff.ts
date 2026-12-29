@@ -27,9 +27,29 @@ function spotOf(line?: Line): Spot | undefined {
     const removed = line?.type === "-", n = removed ? line.old : line?.now;
     return line && n !== undefined ? {line:n,removed,code:line.text} : undefined;
 }
+/** Where the changed lines begin. Before them Git describes the file. */
+const firstPart = ({lines}: DiffResult) => lines.findIndex(l => l.startsWith("@@ "));
+/** Why no line is shown, although Git lists the file as changed. Undefined if there are lines, or none that could be read. */
+export function withoutLines(diff: DiffResult) {
+    if (diff.binary || firstPart(diff) >= 0) return undefined;
+    if (diff.lines.some(l => /^(new|deleted) file mode /.test(l))) return "빈 파일";
+    // Git names two contents only if they differ.
+    return diff.lines.length && !diff.lines.some(l => l.startsWith("index ")) ? "내용은 그대로입니다" : "표시할 줄이 없습니다";
+}
+/** How the ends of the changed lines differ, if they do throughout: the old and the new line look the same then. */
+export function lineEnds(diff: DiffResult) {
+    const lines = diff.lines.slice(firstPart(diff) + 1), old = new Set<string>(), now = new Set<string>();
+    lines.forEach((line,i) => {
+        const ends = line[0] === "-" ? old : line[0] === "+" ? now : undefined;
+        // The last line of a file can have none.
+        if (ends && lines[i + 1]?.[0] !== "\\") ends.add(line.endsWith("\r") ? "CRLF" : "LF");
+    });
+    const [from] = old, [to] = now;
+    return old.size === 1 && now.size === 1 && from !== to ? `줄바꿈 ${from} → ${to}` : undefined;
+}
 function parse(diff: DiffResult): Line[] {
-    const first = diff.lines.findIndex(l => l.startsWith("@@ "));
-    if (first < 0) return diff.lines.map(text => ({type:"note",text,hunk:-1}));
+    const first = firstPart(diff);
+    if (first < 0) return [];
     const rows: Line[] = [];
     let old = 0, now = 0, n = 0, hunk = -1, oldEnd = 0, nowEnd = 0;
     for (const line of diff.lines.slice(first)) {
@@ -60,10 +80,11 @@ function pairs(lines: Line[]): Pair[] {
             continue;
         }
         const left: Line[] = [], right: Line[] = [];
-        // A note about a missing line end belongs to the line above it.
+        let side = left;
         for (; i < lines.length && ["-","+","note"].includes(lines[i].type); i++) {
-            if (lines[i].type === "-") left.push(lines[i]);
-            else if (lines[i].type === "+") right.push(lines[i]);
+            // A note about a missing line end belongs to the line above it. It may be all that differs.
+            if (lines[i].type !== "note") side = lines[i].type === "-" ? left : right;
+            side.push(lines[i]);
         }
         for (let k = 0; k < Math.max(left.length,right.length); k++) rows.push([left[k],right[k]]);
     }
@@ -75,7 +96,7 @@ const columns = (text: string) => text.length + (text.match(wide)?.length ?? 0) 
     + (text.match(/[\u202a-\u202e\u2066-\u2069]/g)?.length ?? 0) * 6;
 
 const changed = (line?: Line) => line?.n !== undefined && line.type !== " " ? [line.n] : [];
-const kindOfCell = (line?: Line) => !line ? "empty" : line.type === "+" ? "plus" : line.type === "-" ? "minus" : "";
+const kindOfCell = (line?: Line) => !line ? "empty" : line.type === "note" ? "remark" : line.type === "+" ? "plus" : line.type === "-" ? "minus" : "";
 
 export class DiffView {
     private lines: Line[] = [];
@@ -109,7 +130,7 @@ export class DiffView {
     /** `again`: the lines of the same file as before, so the user stays at the line that they see. What they have chosen stays as long as no line is another one:
      *  they may choose while the file is being read again. */
     show(diff?: DiffResult, actions: DiffActions = {}, again = false) {
-        const top = this.list.first, seen = again ? this.rows.slice(top).flat().find(l => l?.now !== undefined)?.now : undefined;
+        const {first} = this.list, top = again ? this.rows.findIndex((row,i) => i >= first && row.some(l => l?.now !== undefined)) : -1, seen = this.rows[top]?.find(l => l?.now !== undefined)?.now;
         const before = this.lines;
         this.lines = diff ? parse(diff) : [];
         const {verb,apply,...others} = actions;
@@ -181,7 +202,7 @@ export class DiffView {
         };
         const about = {role:"gridcell",...(can ? {"aria-selected":String(chosen)} : {})};
         return h("div",{class:["cell",kindOfCell(line),chosen ? "chosen" : "",said ? "said" : ""].join(" "),attrs:about},
-            gutter,h("b",{},line && line.type !== " " ? line.type : ""),h("span",{class:"text"},...marked(line?.text ?? "")));
+            gutter,h("b",{},line?.type === "+" || line?.type === "-" ? line.type : ""),h("span",{class:"text"},...marked(line?.text ?? "")));
     }
     dispose() { this.list.dispose(); }
 }

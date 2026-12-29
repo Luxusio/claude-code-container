@@ -4,7 +4,7 @@ import { button, h, icon, iconButton, setButton, setTip } from "../ui";
 import type { Git } from "./git";
 import { isPartial, isWork } from "./facts";
 import { codeSign, codeWord, pathLine, tree, type Line } from "./files";
-import { VirtualList } from "./list";
+import { VirtualList, wantsMenu } from "./list";
 import { pathText, split } from "./words";
 
 type Part = "conflict" | "unstaged" | "staged";
@@ -194,7 +194,7 @@ export class Changes {
         this.picked.clear();
         // The lines of the file take room from this list.
         this.list.want("near");
-        this.git.compare.openRow(row);
+        void this.git.compare.openRow(row);
     }
     private range(to: number) {
         const from = this.list.current ?? to;
@@ -209,9 +209,10 @@ export class Changes {
             if (event.shiftKey) this.range(next);
             this.list.go(next);
         } else if (event.key === "Enter") {
-            if (row) this.git.compare.openRow(row);
+            if (row) void this.git.compare.openRow(row);
             else if (item && !("row" in item)) this.toggle(item);
         } else if (event.key === " " && this.git.full) void this.stage(this.picked.size ? this.chosen : row ? [row] : item && "folder" in item ? item.rows : []);
+        else if (wantsMenu(event) && row && this.list.row(current!)) this.menu(row,this.list.row(current!)!);
         else return;
         event.preventDefault();
     }

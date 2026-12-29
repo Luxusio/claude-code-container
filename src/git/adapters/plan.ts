@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { WorkingCopies } from "../../repository/application/working-copies.js";
 import type { FileChange, Operation, Outcome, Preview, Request, Worktree } from "../domain/model.js";
+import { operations } from "../domain/words.js";
 import { names } from "./files.js";
 import { commandsOf, type Later } from "./hooks.js";
 import type { Args } from "./process.js";
@@ -52,7 +53,7 @@ export function withHooks(repo: Trusted<Repository>, ahead: (Later | undefined)[
 /** The same reason, found only when the plan was carried out. */
 export const late = ({blocked}: {blocked: NonNullable<Preview["blocked"]>}) => new ServerError(blocked.code,blocked.message);
 export const blocked = (code: string, message: string) => ({blocked:{code,message}});
-export const unfinished = (now: Snapshot) => now.operation ? blocked("unfinished","진행 중인 " + now.operation.kind + "을(를) 먼저 끝내거나 중단하세요.") : undefined;
+export const unfinished = (now: Snapshot) => now.operation ? blocked("unfinished","진행 중인 " + operations[now.operation.kind] + " 작업을 먼저 끝내거나 중단하세요.") : undefined;
 const listLimit = 5000;
 export const listed = (rows: FileChange[]) => ({files:rows.slice(0,listLimit).map(({id,seen,path,from,code}) => ({id,seen,path,code,...(from ? {from} : {})})),fileCount:rows.length});
 export { names };
@@ -129,6 +130,13 @@ export async function branchName(repo: Repository, name: string, what = "브랜�
     if (name.startsWith("-") || name === "HEAD" || await maybe(repo,["check-ref-format","refs/heads/" + name]) === undefined)
         throw new ServerError("invalid-name",`사용할 수 없는 ${what} 이름입니다.`);
     return name;
+}
+/** Why there cannot be a branch of this name although nobody has it. Git keeps `a` and `a/b` in one place. `own`: is about to give its name up. */
+export async function nameBeside(repo: Repository, name: string, own?: string) {
+    const above = name.split("/").slice(0,-1).map((_,i,parts) => "refs/heads/" + parts.slice(0,i + 1).join("/")), below = "refs/heads/" + name + "/";
+    const refs = (await text(repo,["for-each-ref","--format=%(refname)","refs/heads"],{limit:32 * 1024 * 1024})).split("\n");
+    const other = refs.find(ref => ref !== own && (above.includes(ref) || ref.startsWith(below)));
+    return other && blocked("name-taken",`이 이름은 쓸 수 없습니다. ${other.slice("refs/heads/".length)} 브랜치와 앞부분이 겹쳐서 Git이 둘을 함께 둘 수 없습니다.`);
 }
 export const sessionIds = (sessions?: {id: string}[]) => sessions?.map(s => s.id).sort().join(" ") ?? "unknown";
 export const sessionWarning = (sessions?: {title: string}[]) => sessions === undefined ? ["이 폴더에서 실행 중인 세션을 확인하지 못했습니다."]

@@ -10,7 +10,7 @@ const plain = (text: string) => text.replace(/\s+/g," ").trim();
 
 /** What the empty box already says. */
 const unwritten = {simple:"무엇을 바꿨는지 적으세요.",full:"커밋 메시지를 입력하세요."};
-const saved = "저장을 취소했습니다. 바뀐 파일과 적은 내용은 그대로 있습니다.";
+const saved = "저장을 취소했습니다. 바뀐 파일과 적은 내용은 그대로 있습니다.", kept = "저장을 취소했습니다. 바뀐 파일은 그대로 있습니다.";
 
 /** The message, and the commit of what is staged. */
 export class CommitBox {
@@ -73,7 +73,7 @@ export class CommitBox {
             this.git.message.say("그 사이 마지막 커밋이 바뀌어 ‘마지막 커밋 고치기’를 껐습니다. 지금의 마지막 커밋을 고치려면 다시 켜세요.",{kind:"state"});
         }
         this.lookButton.hidden = !full;
-        this.root.hidden = !full && !!status && !status.changes.length && !this.message.value.trim();
+        this.git.held(() => { this.root.hidden = !full && !!status && !status.changes.length && !this.message.value.trim(); });
         this.message.placeholder = this.message.ariaLabel = full ? "커밋 메시지" : "무엇을 바꿨는지 적어 두세요";
         const missing = blocked ? "" : this.missing();
         // The empty box above says the same, and the button then says what it is for.
@@ -168,7 +168,7 @@ export class CommitBox {
     }
     /** Undoes the last commit. Its message comes back into the box, unless the user has begun with another one. */
     async takeBack(commit: string) {
-        let words = "";
+        let words = "", isBack = true;
         const {place} = this, {folder,full} = this.git, staged = (status = folder.status) => status?.changes.filter(r => r.layer === "staged") ?? [];
         const own = staged().length > 0, here = this.git.choices.now("folder");
         const known = await this.git.attempt("last message",async current => {
@@ -177,10 +177,17 @@ export class CommitBox {
         });
         if (!known) return;
         await this.git.ask({title:full ? "마지막 커밋 취소" : "마지막 저장 취소",action:full ? "커밋 취소" : "저장 취소",quick:true,request:() => ({kind:"uncommit",commit}),
-            says:() => ({text:full ? "커밋을 취소했습니다. 내용은 스테이징에, 메시지는 입력란에 그대로 있습니다." : saved}),done:() => {
+            says:() => {
+                // The last message, put there to be corrected, makes room.
+                const isHere = this.place === place, now = isHere ? this.filled && this.message.value === this.filled ? "" : this.message.value : this.drafts.known(place) ?? "";
+                isBack = !now.trim() || plain(now) === plain(words);
+                return {text:isBack ? full ? "커밋을 취소했습니다. 내용은 스테이징에, 메시지는 입력란에 그대로 있습니다." : saved
+                    : full ? "커밋을 취소했습니다. 내용은 스테이징에 그대로 있습니다." : kept};
+            },done:() => {
                 const isHere = this.place === place;
                 // It was about the commit that is gone now, and its message comes back below.
                 if (isHere && this.amend.checked) this.untick();
+                if (!isBack) return this.git.message.giveBack("취소한 커밋의 메시지입니다. 입력란에 쓰던 글이 있어 넣지 않았습니다. 필요하면 아래에서 복사하세요.",words);
                 if ((isHere ? this.message.value : this.drafts.known(place) ?? "").trim()) return;
                 this.drafts.set(place,words);
                 if (!isHere) return;
@@ -193,7 +200,7 @@ export class CommitBox {
         const fixed = await folder.onlyStaged(staged()).catch(error => { this.git.failed(error); return undefined; });
         const files = staged().filter(r => !fixed?.has(r.path));
         if (fixed && files.length && here())
-            await this.git.run({kind:"unstage",files:files.map(r => r.id)},Object.fromEntries(files.map(r => [r.id,r.seen])),saved);
+            await this.git.run({kind:"unstage",files:files.map(r => r.id)},Object.fromEntries(files.map(r => [r.id,r.seen])),isBack ? saved : kept);
     }
     private forget(place: string, message: string) {
         const isSent = (this.drafts.known(place) ?? message) === message;

@@ -2,7 +2,7 @@ import type { DiffResult, FileChange, Row, Status } from "../../src/git/domain/m
 import { button, h, iconButton, setButton, setTip } from "../ui";
 import type { Choice } from "./choices";
 import { Conflicts } from "./conflicts";
-import { DiffView, type DiffActions } from "./diff";
+import { DiffView, lineEnds, withoutLines, type DiffActions } from "./diff";
 import type { Git } from "./git";
 import { codeWord } from "./files";
 import { joined, layerName, pathText } from "./words";
@@ -14,6 +14,8 @@ type Shown = {kind: "row"; row: Row} | CommitFile;
 export class Compare {
     private shown: Shown | undefined;
     private whitespace = true;
+    /** The lines could not be read. */
+    private missed = false;
     /** The file whose lines are drawn. */
     private drawn = "";
     private readonly title = h("strong");
@@ -64,14 +66,15 @@ export class Compare {
         this.conflicts.put(row);
         this.show({kind:"row",row});
         this.git.changes.draw();
-        void this.load();
+        return this.load();
     }
     openFile(file: CommitFile) {
         this.conflicts.put();
         this.show(file);
         void this.load();
     }
-    close() {
+    close() { this.git.held(() => this.end()); }
+    private end() {
         this.conflicts.put();
         this.show(undefined);
         this.git.main.classList.add("nofile");
@@ -103,15 +106,18 @@ export class Compare {
         const {folder} = git;
         return folder.locked(before) !== folder.locked(next) && !conflicts.editing ? this.load() : undefined;
     }
-    private async load(news = ""): Promise<void> {
+    /** Reads what could not be read before. Nobody asked for it, so nothing is said if it fails again. */
+    async again() { if (this.missed) await this.load("",true); }
+    private async load(news = "", repeat = false): Promise<void> {
         const {shown,git} = this;
+        this.missed = false;
         if (!shown) return;
         const conflict = shown.kind === "row" && shown.row.layer === "conflict";
         git.main.classList.remove("nofile");
         git.main.dataset.shown = shown.kind;
         this.title.textContent = pathText(shown.kind === "row" ? shown.row : shown.file);
         setTip(this.title,this.title.textContent);
-        this.note.textContent = "읽는 중…";
+        if (!repeat) this.note.textContent = "읽는 중…";
         this.conflicts.root.hidden = !conflict;
         this.tools.hidden = conflict || !this.git.full;
         this.view.body.hidden = conflict;
@@ -124,9 +130,10 @@ export class Compare {
                 this.note.textContent = joined(data.kind,news);
             } else if (shown.kind === "row") await this.loadRow(shown,current,news);
             else await this.loadFile(shown,current);
-        },{again:() => this.load(news),choice:git.choices.now("file")});
+        },{again:() => this.load(news),choice:git.choices.now("file"),repeat});
         if (read) return;
-        this.note.textContent = "";
+        this.missed = true;
+        this.note.textContent = "읽지 못했습니다";
         this.drawn = "";
         this.view.show();
     }
@@ -138,7 +145,7 @@ export class Compare {
         const listed = folder.status?.changes.find(r => r.id === row.id);
         if (data.seen) row.seen = data.seen;
         if (listed && data.seen) listed.seen = data.seen;
-        this.note.textContent = joined(this.git.full ? layerName(row.layer) : codeWord(row.code),...this.about(data),!this.whitespace && this.git.full && "공백을 무시하는 동안에는 줄을 고를 수 없습니다",news);
+        this.note.textContent = joined(this.git.full ? layerName(row.layer) : codeWord(row.code),...this.about(data,true),!this.whitespace && this.git.full && "공백을 무시하는 동안에는 줄을 고를 수 없습니다",news);
         // The numbers of the lines fit only this diff, and after the change there is a new one.
         let running = false;
         const apply = async (lines: number[]) => {
@@ -163,10 +170,11 @@ export class Compare {
     }
     mark() { if (this.shown) this.view.mark(); }
     focus() { this.view.body.focus({preventScroll:true}); }
-    private about(data: DiffResult) {
+    /** `present`: a change that can still be staged. */
+    private about(data: DiffResult, present = false) {
         return [data.binary && "바이너리 파일",data.oldMode && `모드 ${data.oldMode} → ${data.newMode}`,
-            data.truncated && "너무 커서 일부만 표시합니다." + (this.git.full ? " 파일 전체로만 스테이징할 수 있습니다." : ""),
-            !data.lines.length && !data.binary && !data.oldMode && "표시할 줄이 없습니다"];
+            data.truncated && "너무 커서 일부만 표시합니다." + (present && this.git.full ? " 파일 전체로만 스테이징할 수 있습니다." : ""),
+            withoutLines(data),lineEnds(data)];
     }
     dispose() { this.view.dispose(); }
 }

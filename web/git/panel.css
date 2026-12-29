@@ -149,6 +149,11 @@
 /* All signs stay in one line, also with the distance to the remote branch and the mark for a point in time. */
 .git-acts>.git-tool{padding:4px 4px 3px;min-width:36px}.git-acts>.ui-quiet:not(:empty){margin:0 2px;white-space:nowrap}
 }
+/* In the narrowest place there is, the two numbers stand one above the other. */
+@container git (max-width:420px){
+.git-acts>.git-tool{padding:4px 2px 3px;min-width:30px}.git-acts>.git-ways{width:24px}
+.git-acts>.ui-quiet:not(:empty){margin:0 1px;width:min-content;max-width:34px;max-height:2.4em;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:normal}
+}
 
 /* For who does not work with Git: the history of the work, what was chosen there, and its lines. Whatever the width is. */
 .git-plain{padding:4px 9px;border-bottom:1px solid var(--border)}.git-plain>.ui-quiet{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px}
@@ -167,6 +172,9 @@
 @media (max-height:799px){.git-panel2[data-level=simple]>.git-main:not(.nofile)>.git-work>.git-commit{display:none}}
 @media (min-height:800px){.git-panel2[data-level=simple]>.git-main[data-tab=work][data-shown=row]:not(.nofile){grid-template-rows:minmax(0,1fr) minmax(0,2fr) minmax(0,2fr)}
 .git-panel2[data-level=simple]>.git-main:not(.nofile)>.git-work>.git-commit textarea{min-height:var(--target);height:auto}}
+/* The same behind the tabs. Side by side the list has more room, so there it is only so where the window is very low. */
+@media (max-height:799px){@container git (max-width:760px){.git-main[data-tab=work][data-shown=row]:not(.nofile)>.git-work>.git-commit{display:none}}}
+@media (max-height:639px){.git-main:not(.nofile)>.git-work>.git-commit{display:none}}
 /* Turning to a branch or joining two belongs to all of Git, so the names only tell. */
 .git-panel2[data-level=simple] .git-graph .ref{pointer-events:none}
 .git-panel2[data-level=simple] .git-work .git-row{padding-left:10px}

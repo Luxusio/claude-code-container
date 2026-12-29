@@ -18,7 +18,7 @@ function short(value: string, length: number) {
     let room = length, cut = "";
     for (const letter of value) {
         room -= letter >= "\u1100" ? 1.8 : 1;
-        if (room < 0) return cut.slice(0,-1).trimEnd() + "…";
+        if (room < 0) return [...cut].slice(0,-1).join("").trimEnd() + "…";
         cut += letter;
     }
     return value;

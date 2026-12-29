@@ -35,7 +35,8 @@ export function drawLabels(git: Git, refs: readonly Ref[], most: number) {
     const drawn = labels.slice(0,most).map(label => {
         const {refs:[ref]} = label, kinds = [...new Set(label.refs.map(r => r.kind))];
         const node = h("span",{class:["ref",...kinds,label.current && "now"].filter(Boolean).join(" "),
-            tip:label.refs.map(r => signs[r.kind][1] + ": " + r.name).join("\n") + (label.current ? "\n현재 브랜치" : ref.kind === "head" || ref.kind === "remote" ? "\n더블클릭하면 전환합니다. 다른 브랜치에 끌어다 놓으면 합칠 수 있습니다." : ""),
+            // Without a branch this name only tells where one is.
+            tip:label.current && ref.name === "HEAD" ? "현재 위치 (브랜치 없음)" : label.refs.map(r => signs[r.kind][1] + ": " + r.name).join("\n") + (label.current ? "\n현재 브랜치" : ref.kind === "head" || ref.kind === "remote" ? "\n더블클릭하면 전환합니다. 다른 브랜치에 끌어다 놓으면 합칠 수 있습니다." : ""),
             ondblclick(event) {
                 event.stopPropagation();
                 const item = branches.find(ref.kind,ref.name);

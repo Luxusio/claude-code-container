@@ -4,12 +4,12 @@ import { ServerError } from "../../server/adapters/errors.js";
 import { lastValue } from "./settings.js";
 import type { Outcome, Preview, Worktree } from "../domain/model.js";
 import { commits, compare } from "./history.js";
-import { aftermath, asking, blocked, branchName, contained, follow, headOf, listed, merged, must, names, plan, refusal, refused, sessionIds, sessionWarning, settle, unfinished, withHooks, withNote, type Context, type Of, type Plan } from "./plan.js";
+import { aftermath, asking, blocked, branchName, contained, follow, headOf, listed, merged, must, nameBeside, names, plan, refusal, refused, sessionIds, sessionWarning, settle, unfinished, withHooks, unmerged, withNote, type Context, type Of, type Plan } from "./plan.js";
 import { withoutSubmodules } from "./process.js";
-import { text as fileText } from "./files.js";
+import { alsoIn, text as fileText } from "./files.js";
 import { hooksAhead, hooksAlong } from "./hooks-ahead.js";
 import { aliases } from "./reading.js";
-import { commitOf, digest, fileState, followedBy, identify, isAncestor, operation, published, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
+import { commitOf, digest, fileState, followedBy, identify, indexHash, isAncestor, operation, published, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
 import { maybe, read, text, write } from "./run.js";
 import { restIn, strangeText, unasked } from "./stopped.js";
 import { absent, applied, displaced, hidden, protect, written as files, type Target } from "./unsaved.js";
@@ -61,17 +61,16 @@ async function unwritten(repo: Repository, before: Snapshot, head: string) {
 async function overlapping(repo: Repository, before: Snapshot, next: string) {
     const target = await commitOf(repo,next);
     if (!before.head || !target) return [];
-    const other = new Set((await files(repo,before.head,target)).map(({path}) => path));
-    return [...new Set(before.all.flatMap(row => [row.path,...(row.from ? [row.from] : [])]).filter(path => other.has(path)))];
+    return alsoIn(before.all,await files(repo,before.head,target));
 }
 async function switchTo(repo: Context["repo"], ref: string, failure = "브랜치를 전환하지 못했습니다. "): Promise<Outcome> {
     const before = await snapshot(repo), written = await write(repo,["switch","--quiet","--no-guess","--no-overwrite-ignore",short(ref)],apart);
     // Of a branch that is another name, Git answers with the real one.
     const now = await symbolic(repo);
     if (now !== ref && now !== await realBranch(repo,ref)) {
-        const left = await aftermath(repo,before), overlap = written.timedOut ? [] : await overlapping(repo,before,ref);
+        const left = await aftermath(repo,before), both = written.timedOut ? [] : await overlapping(repo,before,ref);
         throw refused("switch-refused",failure + left
-            + (overlap.length ? " 커밋하지 않은 변경이 그 브랜치의 내용과 겹칩니다. 먼저 커밋하거나 stash에 넣으세요: " + names(overlap) : ""),written);
+            + (both.length ? " 커밋하지 않은 변경이 그 브랜치의 내용과 겹칩니다. 먼저 커밋하거나 stash에 넣으세요: " + names(both) : ""),written);
     }
     const head = await headOf(repo), left = process.platform === "win32" ? await unwritten(repo,before,head) : [];
     return {state:"done",head,branch:short(ref),...(left.length ? {note:"다른 프로그램이 열고 있어 이전 브랜치의 내용으로 남은 파일이 있습니다. 그 프로그램에서 닫고 변경 목록에서 이 파일의 변경을 버리세요: " + names(left)} : {})};
@@ -104,7 +103,7 @@ export async function createBranch({repo,now,around}: Context, request: Of<"bran
     const remote = remotes.find(r => there?.startsWith(r + "/")), {restore} = request;
     if (tracked && !remote) throw new ServerError("invalid","원격 브랜치를 선택하세요.");
     const reason = !from ? blocked("missing","시작할 커밋이 더 이상 없습니다.") : taken ? blocked("name-taken","같은 이름의 브랜치가 있습니다.")
-        : awaited(list.filter(w => !w.here),ref) ?? (enters ? unfinished(now) ?? newborn(now) ?? await inTheWay(repo,now,await files(repo,now.head,from)) : undefined);
+        : await nameBeside(repo,name) ?? awaited(list.filter(w => !w.here),ref) ?? (enters ? unfinished(now) ?? newborn(now) ?? await inTheWay(repo,now,await files(repo,now.head,from)) : undefined);
     const left = enters && !reason ? await loose(repo,now,from!) : undefined;
     return plan({from:from ?? "gone",name:taken ?? "free",...(enters ? {head:now.head,branch:now.branch,sessions:sessionIds(sessions)} : {})},
         {...left?.facts,target:name,targetSha:from},async () => {
@@ -126,7 +125,7 @@ export async function renameBranch({repo,around}: Context, request: Of<"branch-r
         // Git moves them only in the settings that it was given.
         if (repo.settings.own.some(([key]) => key.startsWith(old))) await write(repo,["config","--rename-section",old.slice(0,-1),"branch." + name]);
         return {state:"done",branch:name,head:sha};
-    },{...(!sha || !request.branch.startsWith("refs/heads/") ? blocked("missing","브랜치가 더 이상 없습니다.") : taken ? blocked("name-taken","같은 이름의 브랜치가 있습니다.") : awaited(list,"refs/heads/" + name) ?? {}),warnings:["원격에 있는 브랜치 이름은 바뀌지 않습니다."]});
+    },{...(!sha || !request.branch.startsWith("refs/heads/") ? blocked("missing","브랜치가 더 이상 없습니다.") : taken ? blocked("name-taken","같은 이름의 브랜치가 있습니다.") : await nameBeside(repo,name,request.branch) ?? awaited(list,"refs/heads/" + name) ?? {}),warnings:["원격에 있는 브랜치 이름은 바뀌지 않습니다."]});
 }
 /** The expected commit is part of the deletion, so a branch that moved meanwhile stays. */
 export const dropBranch = (repo: Context["repo"], ref: string, at: string) => write(repo,["update-ref","-d",ref,at]);
@@ -163,12 +162,24 @@ async function firstPull(repo: Context["repo"], now: Snapshot, sha: string, targ
     return plan(ids,{branch:now.branch,head:now.head,target,targetSha:sha,fastForward:true,commits:incoming.commits,commitCount:incoming.total},() => begin(repo,now,sha),
         {...(unfinished(now) ?? newborn(now) ?? await protect(repo,writes)),warnings:sessionWarning(sessions)});
 }
+/** Git has noted a merge, but the stage is what it was, although the other side brings something. Another Git had the index. */
+async function neverApplied(repo: Repository, now: Snapshot, other: string) {
+    if ((await operation(repo,""))?.kind !== "merge" || await unmerged(repo) || await indexHash(repo) !== now.index) return false;
+    const before = await maybe(repo,["rev-parse","--verify","--quiet",now.head + "^{tree}"]);
+    return await merged(repo,[now.head,other],async (tree,conflicts) => conflicts.length > 0 || tree !== before) === true;
+}
 export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge">): Promise<Plan> {
     const [sha,sessions] = await Promise.all([commitOf(repo,source),around.sessions()]);
     const ids = {head:now.head,branch:now.branch,index:now.index,source:sha ?? "gone"};
     const change = async (repo: Context["repo"]): Promise<Outcome> => {
         const title = "Merge " + (source.startsWith("refs/heads/") ? "branch '" + short(source) + "'" : source.startsWith("refs/remotes/") ? "remote-tracking branch '" + short(source) + "'" : "commit '" + sha + "'") + (now.branch ? " into " + now.branch : "");
-        return settle(repo,await write(repo,["merge","--no-edit","--no-autostash","--no-squash","--commit","--no-stat","--no-overwrite-ignore","--" + mode,"-m",title,sha!]),undefined,now);
+        const written = await write(repo,["merge","--no-edit","--no-autostash","--no-squash","--commit","--no-stat","--no-overwrite-ignore","--" + mode,"-m",title,sha!]);
+        if (written.code !== 0 && await neverApplied(repo,now,sha!)) {
+            // Ended without touching a file. Going on would commit it as merged, with nothing of the other side.
+            await write(repo,["merge","--quit"]);
+            throw refused("git-refused","Git이 병합을 시작했지만 내용을 넣지 못해 취소했습니다. 다른 프로그램이 이 저장소를 바꾸는 중이면 끝난 뒤 다시 시도하세요. " + await aftermath(repo,now),written);
+        }
+        return settle(repo,written,undefined,now);
     }, run = () => change(repo);
     if (!sha) return plan(ids,{target:short(source)},run,blocked("missing","병합할 커밋이 없습니다."));
     if (!now.head) return firstPull(repo,now,sha,short(source),ids,sessions);
@@ -317,6 +328,7 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
     if (active?.kind === "rebase" && began && kind === "abort") { const {commits:lost,total} = await commits(repo,["--cherry-pick","--right-only",began + "..." + now.head,...(active.other ? ["--not",active.other] : [])]); Object.assign(facts,{lost,commitCount:total}); }
     const remains = left.length ? ["-m","--first-parent","--no-walk=unsorted",...(active?.kind === "revert" ? ["-R"] : []),...left]
         : active?.kind === "rebase" && active.original && active.other ? [active.original,"--not",active.other] : undefined;
+    const open = [...new Set(now.all.filter(row => row.layer === "unstaged" && !row.submodule).map(row => row.path))];
     const own = new Set(now.all.flatMap(row => row.layer === "unstaged" ? [] : [row.path]));
     const unsafe = active && await protect(repo,[...(kind === "continue" || committed || !target ? [] : [...await absent(repo,target),...displaced(now).filter(({path}) => all || own.has(path))]),
         ...(kind !== "abort" && remains ? await applied(repo,remains) : [])]);
@@ -343,6 +355,8 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
         return {state:"done",head:await headOf(repo)};
     };
     return withHooks(repo,hooks ?? [],plan(ids,facts,() => change(repo),!active ? blocked("no-operation","진행 중인 Git 작업이 없습니다.") : kind === "continue" && now.conflicts ? blocked("conflicts","모든 충돌을 먼저 해결하세요.")
+        // Git leaves submodules out of this.
+        : kind === "continue" && active.kind === "rebase" && open.length ? blocked("unstaged","스테이징하지 않은 변경이 있어 Git이 계속하지 않습니다. 먼저 스테이징하거나 되돌리세요: " + names(open))
         : kind === "skip" && active.kind === "merge" ? blocked("invalid","병합은 건너뛸 수 없습니다. 중단하세요.")
         : kind === "skip" && done ? blocked("invalid","멈췄던 커밋은 이미 처리했습니다. 계속하거나 중단하세요.")
         : (kind === "continue" || kind === "skip" && committed) && waiting && now.all.some(row => row.layer === "staged") ? blocked("staged","스테이징한 변경을 먼저 커밋하거나 해제하세요.")

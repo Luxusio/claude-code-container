@@ -6,7 +6,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { Conflict, ConflictSide, Outcome } from "../domain/model.js";
 import { parsePatch, selectLines } from "../domain/patch.js";
 import { canSplit, patchId, rawDiff } from "./diff.js";
-import { digest } from "./files.js";
+import { alsoIn, digest } from "./files.js";
 import { compare, stashList } from "./history.js";
 import { aftermath, blocked, headOf, listed, literal, must, names, plan, refused, rowsOf, unfinished, unmerged, type Context, type Of, type Plan } from "./plan.js";
 import {
@@ -260,8 +260,9 @@ async function isStash(repo: Repository, sha: string) {
     const [base,index] = await commitOf(repo,sha) ? await parentsOf(repo,sha) : [];
     return index !== undefined && (await parentsOf(repo,index))[0] === base && (await text(repo,["log","-1","--no-show-signature","--format=%s",index,"--"])).startsWith("index on ");
 }
-export async function stashApply({repo,now}: Context, request: Of<"stash-apply" | "stash-drop">, list: {sha: string; name: string}[]): Promise<Plan> {
+export async function stashApply({repo,now}: Context, request: Of<"stash-apply" | "stash-drop">, list: {sha: string; name: string; message?: string}[]): Promise<Plan> {
     const found = list.find(s => s.sha === request.stash) ?? (request.kind === "stash-apply" && await isStash(repo,request.stash) ? {sha:request.stash,name:""} : undefined);
+    const facts = {targetSha:found?.sha,...(found?.message ? {target:found.message} : {})};
     const gone = found ? undefined : blocked("missing","stash가 더 이상 없습니다."), ids = {stash:found?.sha ?? "gone",...(request.kind === "stash-apply" ? {head:now.head,index:now.index} : {name:found?.name ?? ""})};
     const drop = async (name: string) => {
         // Git only knows positions here. If another program added a stash meanwhile, its one was hit and is put back.
@@ -271,13 +272,13 @@ export async function stashApply({repo,now}: Context, request: Of<"stash-apply" 
             throw new ServerError("changed","방금 stash 목록이 바뀌었습니다. 아무것도 지우지 않았습니다. 다시 확인하세요.");
         }
     };
-    if (request.kind === "stash-drop") return plan(ids,{targetSha:found?.sha},async () => {
+    if (request.kind === "stash-drop") return plan(ids,facts,async () => {
         await drop(found!.name);
         return {state:"done",note:found!.sha};
     },gone);
     const [base,index,fresh] = found ? await parentsOf(repo,found.sha) : [];
     const reason = now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : gone ?? await protect(repo,[...await files(repo,base,found!.sha),...(fresh ? await brought(repo,found!.sha,fresh) : [])]);
-    return plan(ids,{targetSha:found?.sha},async () => {
+    return plan(ids,facts,async () => {
         const before = await snapshot(repo), staging = (await files(repo,base,index)).length > 0 || (await files(repo,index,base)).length > 0;
         const note = "스테이징한 상태는 되살리지 못했습니다. 모두 작업 중인 변경으로 적용했습니다.";
         let written = await write(repo,["stash","apply","--quiet",...(staging ? ["--index"] : []),found!.sha]), plain = false;
@@ -296,7 +297,9 @@ export async function stashApply({repo,now}: Context, request: Of<"stash-apply" 
             const notes = [staging ? note : "",request.drop ? "stash는 지우지 않았습니다. 다 해결한 뒤 필요 없으면 직접 지우세요." : ""].filter(Boolean).join(" ");
             return {state:"conflict",...(notes ? {note:notes} : {})};
         }
-        throw refused("stash-failed","stash를 적용하지 못했습니다. " + await aftermath(repo,before,"일부만 적용되었을 수 있습니다."),written);
+        const both = written.timedOut ? [] : alsoIn(before.all,await files(repo,base,found!.sha));
+        throw refused("stash-failed","stash를 적용하지 못했습니다. " + await aftermath(repo,before,"일부만 적용되었을 수 있습니다.")
+            + (both.length ? " 커밋하지 않은 변경이 stash의 내용과 겹칩니다. 먼저 커밋하거나 따로 stash에 넣으세요: " + names(both) : ""),written);
     },reason);
 }
 

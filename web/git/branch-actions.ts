@@ -1,7 +1,9 @@
+import { withParticle } from "../app/particle";
 import type { Branch, Followed, RepositorySummary, Request, Status, Worktree } from "../../src/git/domain/model";
 import { placeOfNext, steps } from "../app/errors";
 import { checkbox, field, h, input, select, type MenuItem } from "../ui";
 import type { Git } from "./git";
+import { toward } from "./words";
 import type { SheetOptions } from "./sheet";
 
 type MergeMode = "ff" | "no-ff" | "ff-only";
@@ -10,7 +12,7 @@ const mergeWays = [{value:"ff",label:"가능하면 빨리 감기"},{value:"no-ff
 
 /** The remote branch was chosen for the branch of that time and belongs to no other. Tells why it cannot be used any more. */
 export const otherBranch = ({branch}: Record<string,string>, {branch:old}: Status, undone: string, press: string) => branch === undefined || branch === old ? undefined
-    : `그 사이 현재 브랜치가 ${old}에서 ${branch || "브랜치 없는 상태"}(으)로 바뀌어 ${undone} 않았습니다. 이 창을 닫고 ${press} 다시 누르세요.`;
+    : `그 사이 현재 브랜치가 ${old}에서 ${toward(branch || "브랜치 없는 상태")} 바뀌어 ${undone} 않았습니다. 이 창을 닫고 ${press} 다시 누르세요.`;
 
 /** What can be done with branches and working copies. Everything is shown before it runs. */
 export class BranchActions {
@@ -28,7 +30,7 @@ export class BranchActions {
         // The name may belong to the work with another remote, for example in a fork.
         const own = elsewhere ? refs?.branches.find(b => b.name === other && b.upstream === remote.ref) : named;
         if (named && elsewhere && !own) return this.create(remote.sha,{name:other,follow:remote.ref,change:true,
-            note:`이 컴퓨터의 ${name} 브랜치는 ${named.upstream!.replace(/^refs\/(heads|remotes)\//,"")}을(를) 따라갑니다. ${remote.name}에서 작업하려면 다른 이름으로 만드세요.`});
+            note:`이 컴퓨터의 ${name} 브랜치는 ${withParticle(named.upstream!.replace(/^refs\/(heads|remotes)\//,""),"을","를")} 따라갑니다. ${remote.name}에서 작업하려면 다른 이름으로 만드세요.`});
         if (own) return own.current ? this.git.message.say("이미 이 브랜치에서 작업 중입니다.") : this.switchTo(own);
         return this.git.ask({title:"로컬 브랜치로 만들어 전환",action:"만들기",quick:true,
             request:() => ({kind:"branch-create",name,from:remote.sha,track:remote.ref,switch:true})});
@@ -130,7 +132,7 @@ export class BranchActions {
     integrate(ref: string, name: string): MenuItem[] {
         const own = this.git.folder.status?.branch || "현재 커밋";
         return [{label:`${own}에 병합`,run:() => this.merge(ref,name)},
-            {label:`${own}을(를) 이 위로 rebase`,run:() => this.rebase(ref)}];
+            {label:`${withParticle(own,"을","를")} 이 위로 rebase`,run:() => this.rebase(ref)}];
     }
     addWorktree(from: string, branch = "") {
         const {folder} = this.git;

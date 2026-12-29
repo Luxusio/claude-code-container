@@ -299,3 +299,18 @@ it("warns that merge commits get lost only if Git does not make them again", asy
     await f.go({kind:"rebase",onto:"refs/heads/base"});
     expect(box.git("rev-list","--merges","--count","HEAD")).toBe("1");
 });
+
+it("finds a stash once, without the commits that Git makes beside it", async () => {
+    save("a","1\n","처음"); box.put("a","2\n"); box.put("new","1\n"); box.git("stash","push","-qu","-m","반쯤");
+    const subjects = async (words: string) => (await f.api<{commits: {subject: string}[]}>("gitSearch",{words})).commits.map(c => c.subject);
+    expect(await subjects("반쯤")).toEqual(["On main: 반쯤"]);
+    expect(await subjects("index on")).toEqual([]);
+    expect(await subjects("untracked files on")).toEqual([]);
+});
+
+it("names the present commit also without a branch", async () => {
+    const first = save("a","1\n"); save("a","2\n");
+    box.git("switch","-q","--detach",first);
+    const {rows} = await f.api<GraphPage>("gitGraph",{scope:"all",from:0,count:10});
+    expect(rows.map(r => r.refs.filter(ref => ref.current).map(ref => ref.name))).toEqual([[],["HEAD"]]);
+});
