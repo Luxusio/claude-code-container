@@ -120,6 +120,13 @@ function createRooms() {
             // Whether its session is still listed says nothing about the conversation.
             delete rooms.known(key)?.project;
         },
+        /** The conversation with the key `to` has this session. What the user said there stands there too, also if another conversation has the key by now under which they said it. */
+        belongs(session: string, from: string, to: string) {
+            const given = [...rooms.known(from)?.own.values() ?? []].filter(o => o.session === session);
+            if (!given.length || from === to) return;
+            for (const own of given) { rooms.known(from)!.own.delete(own.id); rooms.of(to).own.set(own.id,own); }
+            rooms.save();
+        },
         move(from: string, to: string) { laterKeys.set(from,to); names.each(name => { if (name.key === from) name.key = to; }); rooms.move(from,to); },
         end() { rooms.each(r => { r.files.forEach(release); }); rooms.end(); pins.end(); names.end(); }};
 }
@@ -634,6 +641,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         setVisible(next: boolean) { visible = next; if (next && (session || opening)) refresh(); sync(); if (next) draw(); },
         /** The conversation has another key from now on, for example because its tool only now named it. */
         move:(from: string, to: string) => { conversations.move(from,to); },
+        /** This session shows the conversation with the key `to`, and no longer the one with the key `from`. */
+        belongs:(session: string, from: string, to: string) => { conversations.belongs(session,from,to); },
         /** What was written for a session that the user removed cannot be reached any more, so it is no reason to ask. */
         dirty:() => rooms.written((id,{project}) => project === undefined || id === hereId() || page().store.listed(project) !== "read" || !!page().store.session(project,id)) || drafts.written(),
         dispose() { asking?.abort(); clearTimeout(again); conversations.views.delete(moved); if (!conversations.views.size) { conversations.end(); shared = undefined; } for (const p of pictures.values()) void p.then(url => { if (url) URL.revokeObjectURL(url); }); },

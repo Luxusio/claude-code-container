@@ -32,7 +32,7 @@ async function projectPage(threads: ShownThread[], more: {session?: object; send
     Object.assign(document,{activeElement:null,removeEventListener() {},createElement:(tag: string) => Object.assign(create(tag),{toggleAttribute() {}})});
     const project = {id:"p",name:"p",checkouts:[{id:"c",path:"/p",state:"ready"}]}, answer = {threads,turns:1,stopped:false,most:3,decisions:[]}, select = vi.fn();
     let changed: (events: object[]) => void = () => undefined;
-    setPage({store:{on:() => () => undefined,projects:() => [project],project:(id: string) => id === "other" ? undefined : project,session:(_project: string, id?: string) => id === undefined ? undefined : more.session,sessions:() => [],rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]})}} as never);
+    setPage({store:{on:() => () => undefined,projects:() => [project],project:(id: string) => id === "other" ? undefined : project,session:(_project: string, id?: string) => id === undefined ? undefined : more.session,sessions:() => [],loadSessions:async () => undefined,rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]})}} as never);
     const failed = vi.fn(), asked: string[] = [], change = createChange({allow:async () => false,failed,say() {},send:more.send as never,tell() {},projectName:() => undefined});
     const app = {select,failed,change:(wanted: Change<unknown>) => change({...wanted,shown:() => view.root.isConnected && (wanted.shown?.() ?? true)}),onEvents:(_types: string[],react: typeof changed) => { changed = react; return () => undefined; },
         request:async (action: string) => { asked.push(action); return action === "threadRead" ? structuredClone(answer) : {entries:[],more:false,readable:true}; }} as unknown as App;
@@ -73,6 +73,21 @@ it("keeps a message in sight that did not arrive because its thread is gone", as
     answer.threads = []; read();
     await vi.waitFor(() => { expect(open.textContent).toContain("닫혔거나 보관되었습니다"); });
     expect([open.hidden,open.textContent.includes("보낸 글"),view.dirty()]).toEqual([false,true,true]);
+    view.dispose();
+});
+it("takes the first words along when their conversation becomes a thread, because the next one began with another tool", async () => {
+    const {root,view,answer,read} = await projectPage([thread({})],{send:async () => ({session:"first",project:"p"})});
+    const main = root.querySelector(".thread-main")!, field = main.querySelector("textarea")! as StandInElement & {value: string; oninput(event: object): void};
+    field.value = "처음 한 말"; field.oninput({target:field});
+    main.querySelector(".talk-send")!.press();
+    await vi.waitFor(() => { expect(main.textContent).toContain("처음 한 말"); });
+    Object.assign(answer,{main:{tool:"codex",session:"first",talk:{...kept,id:"old",at:1}}}); read();
+    await new Promise(done => setTimeout(done,50));
+    expect(main.textContent).toContain("처음 한 말");
+    Object.assign(answer,{main:{tool:"claude",session:"second",talk:{...kept,id:"new",at:2}},threads:[thread({}),thread({id:"old",tool:"codex",session:"first",talk:kept})]}); read();
+    await vi.waitFor(() => { expect(main.textContent).not.toContain("처음 한 말"); });
+    root.all.find(e => e.dataset.thread === "old" && e.className.includes("thread-main-button"))!.press();
+    await vi.waitFor(() => { expect(root.querySelector(".thread-open")!.textContent).toContain("처음 한 말"); });
     view.dispose();
 });
 it("still says at a message why it was refused when the user looked at another project meanwhile", async () => {
