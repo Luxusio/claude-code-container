@@ -68,7 +68,8 @@ export const send = (agent: Agent, {method,path,headers,body,signal,timeout}: Se
 /** Leads to a port that only the other computer reaches. Undefined: no program answers there. */
 export const connectPort = (socket: Duplex, port: number) => new Promise<Duplex | undefined>((done,fail) => {
     const out = request({createConnection:() => socket,host:"ccc",method:"CONNECT",path:"localhost:" + port,timeout:10_000});
-    out.once("error",fail);
+    // It is cut when the computer is removed or lost meanwhile. That is no failure of CCC.
+    out.once("error",(error: NodeJS.ErrnoException) => fail(error instanceof NotReached ? error : new NotReached(error.code ?? "lost")));
     out.once("timeout",() => out.destroy(new NotReached("time")));
     out.once("connect",({statusCode},through,first: Buffer) => {
         if (statusCode !== 200) { through.destroy(); return done(undefined); }

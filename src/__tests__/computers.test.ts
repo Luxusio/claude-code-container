@@ -12,13 +12,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { newIdentity, type Identity } from "../computer/adapters/certificate.js";
 import { beFound, lookAround } from "../computer/adapters/nearby.js";
 import { proofOf, slowKey } from "../computer/adapters/proof.js";
-import { ask, ProvenAgent, reach, send } from "../computer/adapters/reach.js";
+import { ask, connectPort, NotReached, ProvenAgent, reach, send } from "../computer/adapters/reach.js";
 import { openPort } from "../computer/adapters/ports.js";
 import { openTunnel } from "../computer/adapters/tunnel.js";
 import { noComputers, type Computers } from "../computer/adapters/records.js";
 import { createPairing } from "../computer/application/index.js";
 import { placeOf } from "../computer/application/pairing.js";
-import { localPage, nameOfPrograms } from "../computer/domain/index.js";
+import { localPage, nameOfPage, nameOfPrograms } from "../computer/domain/index.js";
 import { askedName } from "../computer/adapters/asked-name.js";
 import { readAddress, readCode, shownCode, type Overview } from "../computer/domain/index.js";
 import { createEvents } from "../server/application/events.js";
@@ -84,9 +84,9 @@ async function connected() {
     await vi.waitFor(async () => expect((await shown(weak))[0].state).toBe("connected"),5000);
     return {strong,weak,id};
 }
-/** `fetch` sets some of these headers itself. */
+/** `fetch` sets some of these headers itself. Not every system knows the names below `localhost`. Browsers do. */
 const raw = (url: string, options: {method?: string; headers?: Record<string,string>; body?: string} = {}) => new Promise<{status: number; body: string; headers: Record<string,unknown>}>((done,fail) => {
-    const out = request(url,{method:options.method ?? "GET",headers:options.headers,agent:false},answer => {
+    const {hostname,host} = new URL(url), out = request(url,{method:options.method ?? "GET",headers:{Host:host,...options.headers},agent:false,...(hostname.endsWith(".localhost") ? {hostname:"127.0.0.1"} : {})},answer => {
         let body = "";
         answer.setEncoding("utf8").on("data",(part: string) => { body += part; }).on("end",() => done({status:answer.statusCode!,body,headers:answer.headers}));
     });
@@ -94,8 +94,7 @@ const raw = (url: string, options: {method?: string; headers?: Record<string,str
     out.end(options.body);
 });
 
-/** Not every system knows the names below `localhost`. Browsers do. */
-const visit = (url: string, host = new URL(url).host) => raw("http://127.0.0.1:" + new URL(url).port + new URL(url).pathname,{headers:{Host:host}});
+const visit = (url: string, host = new URL(url).host) => raw(url,{headers:{Host:host}});
 
 it("reads what a user types as code and address",() => {
     expect(readCode(" k7qf 9mxa")).toBe("K7QF9MXA");
@@ -169,7 +168,9 @@ it("shows the page of another computer after its code was entered, with the same
     await expect(third.run("computerConnect",{address:"127.0.0.1:" + strong.port(),code:"K7QF-9MXA"})).rejects.toMatchObject({code:"pair-code"});
 
     const {origin,url} = await weak.run<{origin: string; url: string}>("computerOpen",{id}), path = new URL(url).pathname, host = origin.slice(7);
-    expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(origin).toMatch(new RegExp("^http://" + nameOfPage(id) + ":\\d+$"));
+    // At an address of this computer it would get what the browser keeps for the programs here.
+    expect((await raw(origin,{headers:{Host:"127.0.0.1:" + new URL(origin).port}})).status).toBe(404);
     expect(origin).not.toBe(strong.page.origin);
     const html = await raw(url), policy = String(html.headers["content-security-policy"]);
     expect(html.status).toBe(200);
@@ -289,7 +290,7 @@ it("opens at the weak computer what a program shows only on the strong one",asyn
     // Under a name of this computer it would get what the browser keeps for the programs here.
     for (const other of ["localhost:" + here,"127.0.0.1:" + here,"x." + hostname]) expect(await visit(url,other),other).toMatchObject({status:421,body:expect.stringContaining(hostname) as string});
     expect(said).toHaveLength(1);
-    expect(await weak.run("computerPort",{id,url:at})).toEqual({url});
+    expect(await weak.run("computerPort",{id,url:at})).toMatchObject({url});
     await expect(weak.run("computerPort",{id,url:"http://localhost:" + await freePort()})).rejects.toMatchObject({code:"computer-refused"});
     // Its own page is reached only through the door.
     await expect(weak.run("computerPort",{id,url:strong.page.origin})).rejects.toMatchObject({code:"computer-refused"});
@@ -405,6 +406,12 @@ it("passes an end on as an end, and gives a port back",async () => {
     await weak.run("computerRemove",{id});
     const left = await opening;
     if (left) await expect(visit(left.url)).rejects.toThrow();
+    // Cut on its way it is a computer that is gone, and no failure of CCC.
+    const cutter = createTcp(socket => { socket.on("error",() => undefined).once("data",() => socket.destroy()); });
+    await new Promise<void>(done => cutter.listen(0,"127.0.0.1",done));
+    open.push(() => new Promise(done => cutter.close(done)));
+    const socket = createConnection({host:"127.0.0.1",port:(cutter.address() as AddressInfo).port});
+    await expect(connectPort(socket,80)).rejects.toBeInstanceOf(NotReached);
 });
 it("gives a port back that nobody uses, and leaves one alone that a program here has",async () => {
     const taken = createTcp(), port = await freePort();
@@ -463,7 +470,7 @@ it("keeps cookies and the key of the page on their own side",async context => {
     let got: unknown = "none";
     const keyOf = async (at: string) => /data-key="([a-f0-9]{64})"/.exec((await raw(at)).body)![1], [here,there] = [await keyOf(url),await keyOf(strong.page.url)];
     expect(here).not.toBe(there);
-    const tunnel = await openTunnel({ports:{},around:() => [origin],send:async what => { got = what.headers; throw new Error("enough"); }});
+    const tunnel = await openTunnel({name:"ccc-x.localhost",ports:{},around:() => [origin],send:async what => { got = what.headers; throw new Error("enough"); }});
     open.push(tunnel.close);
     await raw(tunnel.origin + "/",{headers:{Cookie:"own=1"}}).catch(() => undefined);
     expect(got).toMatchObject({"ccc-for":"page"});

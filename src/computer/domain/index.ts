@@ -35,4 +35,4 @@ export interface Overview { name: string; projects: RemoteProject[]; recent: Rem
 
 /** `connecting`: not tried yet. `away`: it does not answer, and CCC goes on trying. `removed`: it no longer lets this computer in. */
 export type LinkState = "connecting" | "connected" | "away" | "removed";
-export { localPage, nameOfPrograms } from "./local-page.js";
+export { localPage, nameOfPage, nameOfPrograms } from "./local-page.js";

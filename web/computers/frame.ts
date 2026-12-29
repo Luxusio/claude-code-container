@@ -39,7 +39,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
         of.number = computers.find(computer)?.number;
         of.place.replaceChildren(loading());
         try {
-            const {origin,url} = await app.request<{origin: string; url: string}>("computerOpen",{id:computer});
+            const {origin,url,unknown} = await app.request<{origin: string; url: string; unknown?: true}>("computerOpen",{id:computer});
             if (frames.get(computer) !== of) return;
             const {at} = of;
             of.origin = origin;
@@ -55,7 +55,8 @@ export const mount: PanelModule["mount"] = (root,app) => {
                 // While the computer is away the page says that, and tries again afterwards.
                 if (of.frame !== frame || of.ready || of.place.inert) return;
                 of.frame = undefined;
-                failed(notice({kind:"outside",title:"화면을 불러오지 못했습니다",text:(computers.find(computer)?.name ?? "다른 컴퓨터") + "에서 화면이 오지 않았습니다. 다시 시도하세요. 계속되면 그 컴퓨터의 CCC를 다시 시작하세요."},{again}));
+                failed(notice({kind:"outside",title:"화면을 불러오지 못했습니다",text:(computers.find(computer)?.name ?? "다른 컴퓨터") + "에서 화면이 오지 않았습니다. "
+                    + (unknown ? "이 macOS의 Safari에서는 다른 컴퓨터의 화면이 열리지 않습니다. CCC 앱이나 Chrome, Firefox에서 여세요." : "다시 시도하세요. 계속되면 그 컴퓨터의 CCC를 다시 시작하세요.")},{again}));
             },lateMs);
         } catch (error) { failed(failure(app,error,{again})); }
         finally { of.opening = false; }
