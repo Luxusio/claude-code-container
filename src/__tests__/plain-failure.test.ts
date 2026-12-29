@@ -36,6 +36,17 @@ it("keeps everything about failures in one file, and says when it cannot", () =>
     } finally { rmSync(folder, { recursive: true, force: true }); }
 });
 
+it("keeps no login of an address in that file", () => {
+    const folder = mkdtempSync(join(tmpdir(), "ccc-failures-"));
+    try {
+        const file = join(folder, "failures.log");
+        keepFailure(file, "ccc", new Error('parse "http://ann:sec%ret@proxy.invalid:3128": invalid URL escape', { cause: new Error("ssh://git@host.invalid/a and https://host.invalid/a@b") }));
+        const said = readFileSync(file, "utf8");
+        expect(said).toContain('parse "http://proxy.invalid:3128": invalid');
+        expect(said).toContain("ssh://git@host.invalid/a and https://host.invalid/a@b");
+    } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
 it("counts the levels below a Windows drive and refuses one more than Docker Desktop manages", () => {
     const at = (levels: number) => "C:\\" + Array.from({ length: levels }, (_, i) => "d" + i).join("\\");
     expect([levelsBelowDrive("C:\\"), levelsBelowDrive("c:/a/b/"), levelsBelowDrive("/a/b"), levelsBelowDrive("\\\\wsl$\\Ubuntu\\a")]).toEqual([0, 2, undefined, undefined]);

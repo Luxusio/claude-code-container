@@ -12,6 +12,7 @@ import {
     readRuntimeBindAuthority, recordRuntimeBindAuthority, settleRuntimeBindCreation,
     withRuntimeBindGuard, withRuntimeBindGuardAsync,
 } from "../runtime/adapters/runtime-bind-authority.js";
+import { compileNativeRuntimeInvocation, storedNativeRuntimeInvocation, validateNativeRuntimeInvocation } from "../runtime/adapters/container-runtime-invocation.js";
 import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeSelector } from "../runtime/ports/container-runtime-invocation.js";
 import type { RuntimeBindCreationTicket, RuntimeBindGuard } from "../runtime/ports/runtime-bind-authority.js";
 import { fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
@@ -213,6 +214,61 @@ describe("retained runtime bind authority on private native files", () => {
             expect(authorities).toHaveLength(1);
             expect(authorities[0].selectors.SSH_AUTH_SOCK).toBe("/tmp/ssh-69/agent");
         });
+    });
+
+    const behindProxy = (login: string, host?: string) => {
+        const value = invocation(host);
+        value.selectors.HTTPS_PROXY = `http://${login}proxy.invalid:3128`;
+        value.selectors.all_proxy = `${login}proxy.invalid:1080`;
+        return value;
+    };
+
+    it.each([["complete", null], ["incomplete", "a".repeat(32)]] as const)(
+        "shortens a history of an earlier version at the first use, with coverage %s and pending %s", (coverage, pending) => {
+            freshHome();
+            const second = "unix:///fixture/second.sock";
+            const before = { ...JSON.parse(readFileSync(history(), "utf8")), coverage, pending,
+                // Even earlier versions kept one entry for each environment.
+                authorities: [behindProxy("ann:o/l@d@"), behindProxy("ann:n%40w@"), behindProxy("ann:n%40w@", second)] };
+            writeFileSync(history(), JSON.stringify(before), { mode: 0o600 });
+            const aside = `${history()}.of-earlier-folder-1`;
+            writeFileSync(aside, JSON.stringify({ ...before, root: { device: "1", inode: "2", birthtime: "3" } }), { mode: 0o600 });
+
+            withRuntimeBindGuard(root, guard => {
+                const snapshot = readRuntimeBindAuthority(guard);
+                expect(snapshot).toMatchObject({ coverage, pending: pending !== null });
+                assertRuntimeBindAuthorityCurrent(guard, snapshot);
+            });
+            const authorities = [behindProxy(""), behindProxy("", second)];
+            expect(JSON.parse(readFileSync(history(), "utf8"))).toEqual({ ...before, authorities });
+            expect(JSON.parse(readFileSync(aside, "utf8"))).toMatchObject({ coverage, pending, root: { inode: "2" }, authorities });
+            for (const file of [history(), aside]) {
+                expect(readFileSync(file, "utf8")).not.toContain("ann");
+                if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+            }
+            const shortened = readFileSync(history()), written = lstatSync(history(), { bigint: true }).ino;
+            withRuntimeBindGuard(root, guard => { recordRuntimeBindAuthority(guard, behindProxy("bob:other@", second)); });
+            expect(readFileSync(history())).toEqual(shortened);
+            expect(lstatSync(history(), { bigint: true }).ino).toBe(written);
+        });
+
+    it("records a creation without the login, and the creation itself keeps it", () => {
+        const own = validateNativeRuntimeInvocation(behindProxy("ann:secret@"));
+        withRuntimeBindGuard(freshHome(), guard => {
+            const ticket = beginRuntimeBindCreation(guard, own);
+            expect(readFileSync(history(), "utf8")).not.toContain("secret");
+            expect(settleRuntimeBindCreation(guard, ticket)).toMatchObject({ coverage: "complete", pending: false, authorities: [behindProxy("")] });
+        });
+        expect(compileNativeRuntimeInvocation(own, [], {}).env.HTTPS_PROXY).toBe("http://ann:secret@proxy.invalid:3128");
+    });
+
+    it("runs a stored invocation with the login that the environment has now, only at the same address", () => {
+        const stored = storedNativeRuntimeInvocation(behindProxy("ann:old@"));
+        const proxyWith = (env: NodeJS.ProcessEnv) => compileNativeRuntimeInvocation(stored, [], env).env.HTTPS_PROXY;
+        expect(proxyWith({ HTTPS_PROXY: "http://ann:new@proxy.invalid:3128" })).toBe("http://ann:new@proxy.invalid:3128");
+        expect(proxyWith({ https_proxy: "http://ann:new@proxy.invalid:3128" })).toBe("http://ann:new@proxy.invalid:3128");
+        expect(proxyWith({ HTTPS_PROXY: "http://ann:new@elsewhere.invalid:3128" })).toBe("http://proxy.invalid:3128");
+        expect(proxyWith({})).toBe("http://proxy.invalid:3128");
     });
 
     it.skipIf(process.platform === "win32")("takes the rights of the group from a home of an earlier version, and names a link", () => {

@@ -1,12 +1,12 @@
 import { namedContainerWait } from "../domain/container-change-wait.js";
 import { createHash, randomBytes } from "crypto";
-import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync } from "fs";
+import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync } from "fs";
 import type { BigIntStats } from "fs";
 import { join, resolve } from "path";
 import { withSharedMutationLock, withSharedMutationLockAsync, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import type { NativeRuntimeInvocation } from "../ports/container-runtime-invocation.js";
 import type { RuntimeBindAuthorityFacts, RuntimeBindAuthoritySnapshot, RuntimeBindCreationTicket, RuntimeBindGuard, RuntimeBindHomePreparation } from "../ports/runtime-bind-authority.js";
-import { validateNativeRuntimeInvocation } from "./container-runtime-invocation.js";
+import { storedNativeRuntimeInvocation, validateNativeRuntimeInvocation } from "./container-runtime-invocation.js";
 import { CccError } from "../../failure/domain/index.js";
 import { pasteableArgument } from "../../typed-command.js";
 
@@ -14,6 +14,7 @@ const HISTORY_LIMIT = 4 * 1024 * 1024;
 const AUTHORITY_LIMIT = 64;
 const DIRECTORY = "runtime-bind-authority";
 const HISTORY = "history.json";
+const EARLIER = `${HISTORY}.of-earlier-folder-`;
 const REMOTE_BARRIER = "receiving-host-incomplete";
 
 type Identity = { device: string; inode: string; birthtime: string };
@@ -204,6 +205,22 @@ function ownHome(path: string): void {
     if ((stat.mode & 0o022) !== 0) chmodSync(path, stat.mode & 0o755);
 }
 
+/** Records of earlier versions are longer. One that cannot be written now stays valid and is written by a later call. */
+function keepOnlyWhatIsNeeded(guard: RuntimeBindGuard, path: string): void {
+    const longer = (authorities: readonly NativeRuntimeInvocation[]) => authorities.some(value => storedNativeRuntimeInvocation(value) !== value);
+    try {
+        const history = snapshots.get(readRuntimeBindAuthority(guard))?.history;
+        if (history && longer(history.authorities)) publish(guard, { ...history, authorities: onePerEngine(history.authorities) });
+    } catch { /* See above. */ }
+    for (const name of readdirSync(path).filter(name => name.startsWith(EARLIER))) {
+        try {
+            const file = join(path, name), input = JSON.parse(privateFile(file, HISTORY_LIMIT).text) as { authorities: unknown[] };
+            const authorities = input.authorities.map(validateNativeRuntimeInvocation);
+            if (longer(authorities)) writeJsonFileAtomically(file, { ...input, authorities: onePerEngine(authorities) });
+        } catch { /* See above. */ }
+    }
+}
+
 /** Called before any recursive CCC-home writer. Existing roots never acquire fresh-origin evidence. */
 export function prepareRuntimeBindHome(root: string): RuntimeBindHomePreparation {
     const path = resolve(root);
@@ -243,12 +260,13 @@ function enter(home: string | RuntimeBindHomePreparation, callback: (guard: Runt
             // The folder was copied to another computer or restored from a backup. What its record says may be true for containers of the
             // old folder, so it stays beside the new one, and the new one does not claim to know every container.
             if (!missing && belongsToAnotherRoot(path, root.identity)) {
-                renameSync(join(path, HISTORY), join(path, `${HISTORY}.of-earlier-folder-${Date.now()}`));
+                renameSync(join(path, HISTORY), join(path, `${EARLIER}${Date.now()}`));
                 missing = true;
             }
             if (missing) {
                 publish(guard, { version: 1, root: root.identity, coverage: candidate && created ? "complete" : "incomplete", authorities: [], pending: null });
             }
+            keepOnlyWhatIsNeeded(guard, path);
             return { guard, state, result: callback(guard) };
         } catch (error) { state.active = false; throw error; }
     } };
@@ -319,15 +337,17 @@ export function assertRuntimeBindAuthorityCurrent(guard: RuntimeBindGuard, snaps
 /** The engine, without the environment that was around: a new shell or login has another PATH or SSH agent and still means the same one. */
 const engineOf = ({ runtime, executable, transport }: NativeRuntimeInvocation) => JSON.stringify([runtime, executable, transport]);
 
+/** The latest of each engine, in the order in which they came. */
+const onePerEngine = (authorities: readonly NativeRuntimeInvocation[]): NativeRuntimeInvocation[] =>
+    [...new Map(authorities.map(value => [engineOf(value), storedNativeRuntimeInvocation(value)])).values()];
+
 function append(snapshot: RuntimeBindAuthoritySnapshot, invocation: NativeRuntimeInvocation): History {
     const captured = snapshots.get(snapshot);
     if (!captured) return refuse();
     const value = validateNativeRuntimeInvocation(invocation);
-    const engines = new Map(captured.history.authorities.map(previous => [engineOf(previous), previous]));
-    engines.set(engineOf(value), value);
     return { ...captured.history, root: held(captured.guard).root.identity,
         coverage: snapshot.coverage === "complete" ? "complete" : "incomplete",
-        authorities: [...engines.values()] };
+        authorities: onePerEngine([...captured.history.authorities, value]) };
 }
 
 export function recordRuntimeBindAuthority(guard: RuntimeBindGuard, invocation: NativeRuntimeInvocation): RuntimeBindAuthoritySnapshot {

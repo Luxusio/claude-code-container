@@ -4,6 +4,7 @@ import type { NativeSessionFileReceipt } from "../ports/session-claim-observatio
 import type { SessionOwnershipReceipt } from "../ports/session-ownership.js";
 import type { LeftDuty } from "../ports/session-claims.js";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
+import { storedNativeRuntimeInvocation } from "../../runtime/adapters/container-runtime-invocation.js";
 import { decodeNativeSessionRuntimeInvocation } from "./session-ownership.js";
 import { createWholeFile } from "./whole-file.js";
 import { CleanupResponsibilityIncomplete } from "../domain/session-claims.js";
@@ -90,7 +91,10 @@ export function createSessionClaimsStore(location: { directory(): string; platfo
                 }) : [];
             },
             write(prefix: string, duties: readonly LeftDuty[]): undefined {
-                if (duties.length) { writeJsonFileAtomically(dutiesFile(prefix), duties); return undefined; }
+                if (duties.length) {
+                    writeJsonFileAtomically(dutiesFile(prefix), duties.map(duty => ({ ...duty, runtimeInvocation: storedNativeRuntimeInvocation(duty.runtimeInvocation) })));
+                    return undefined;
+                }
                 try { unlinkSync(dutiesFile(prefix)); }
                 catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
                 return undefined;
