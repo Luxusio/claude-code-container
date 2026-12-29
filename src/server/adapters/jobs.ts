@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { finalText } from "../../agent/adapters/native.js";
+import { jobWords } from "../../agent/domain/job-words.js";
 import type { Provider } from "../../agent/domain/session.js";
 import type { Finish } from "../../agent/ports/host.js";
 import { callAboutListed, fateOfStart, openTerminal, type OwnerClient } from "../../terminal/adapters/owner-client.js";
@@ -9,9 +10,8 @@ import type { OwnerRequests } from "../../terminal/adapters/protocol.js";
 
 /** How often a reading of finished output may fail in a row. */
 const rereads = 20;
-const missing = "No confirmed final provider output. Check the CLI login and project setup.";
 class Uncertain extends Error {
-    constructor() { super("CCC cannot tell whether this job was started. Check for changes before you run it again."); }
+    constructor() { super(jobWords.uncertain); }
 }
 const pause = (ms: number) => new Promise(next => setTimeout(next,ms));
 const code = (error: unknown) => error instanceof TerminalError ? error.code : undefined;
@@ -113,21 +113,21 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
             const confirmed = await cancelled;
             if (confirmed === undefined) return;
             // An end without an error can be its own, from right before the request. Then it has an answer.
-            if (confirmed && end.exitCode !== 0) return finish(false,missing);
-            if (!confirmed && !end.known) return finish(undefined,"CCC could not confirm that this job ended. Check its session.");
+            if (confirmed && end.exitCode !== 0) return finish(false,jobWords.none);
+            if (!confirmed && !end.known) return finish(undefined,jobWords.unended);
         }
-        if (!end.known) return finish(undefined,"CCC lost track of this job. Check its changes before running it again.");
-        if (end.exitCode !== 0) return finish(false,missing);
+        if (!end.known) return finish(undefined,jobWords.lost);
+        if (end.exitCode !== 0) return finish(false,jobWords.none);
         let text: string;
         try { text = await output(id); }
         catch (error) {
             // The next server reads it.
             if (code(error) === "closing") return;
-            return finish(undefined,"This job ended without an error, but CCC could not read its answer. Check its changes before running it again.");
+            return finish(undefined,jobWords.unread);
         }
         let result: string | undefined;
         try { result = finalText(provider,text); } catch { /* it is no answer */ }
-        finish(result !== undefined,result ?? missing);
+        finish(result !== undefined,result ?? jobWords.none);
     }
     /** Ends the process. Throws if its end is not confirmed. */
     async function stop(id: string) {

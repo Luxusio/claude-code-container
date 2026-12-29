@@ -26,7 +26,7 @@
 .thread-from{display:flex;align-items:center;gap:8px;min-width:0;padding:0;border:0;background:none;color:var(--muted);font:inherit;font-size:var(--size-small);text-align:left}.thread-from:hover{color:inherit}.thread-from .thread-waits{flex:none}
 .thread-words{display:grid;gap:12px;justify-items:start}.thread-words p{min-width:0;margin:0;overflow-wrap:anywhere}
 .thread-other{margin:8px 8px 0}.thread-missing{padding:0 8px}
-.thread-decision{display:flex;gap:8px;padding:8px}.thread-decision>div{flex:1;min-width:0}.thread-decision b{font-weight:550}.thread-decision p{margin:2px 0 4px;overflow-wrap:anywhere}
+.thread-decision{display:flex;align-items:flex-start;gap:8px;padding:8px}.thread-decision>div{flex:1;min-width:0}.thread-decision b{font-weight:550}.thread-decision p{margin:2px 0 4px;overflow-wrap:anywhere}
 .thread-about .overview{padding:8px 8px 0}.thread-setting{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
 @container(max-width:840px){.thread-main,.thread-side{grid-column:1/-1;grid-row:1}/* Alone it is the page, down to the last line of the window. */.thread-side{border:0;background:var(--bg)}.thread-narrow{display:flex}.thread-main>.thread-narrow{padding:6px 12px 0}
     .threads[data-side=main]>.thread-side,.threads[data-side=threads]>.thread-main{display:none}}

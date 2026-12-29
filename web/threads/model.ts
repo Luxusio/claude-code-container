@@ -21,17 +21,17 @@ export interface Read {
 }
 export type State = Thread["state"];
 /** `running`: its program is open and waits for the next words. A thread that rests has none, and the next words open one. */
-type Place = State | "elsewhere" | "running";
+type Place = State | "elsewhere" | "running" | "lost";
 /** The same words as for a session. */
-export const stateWords: Record<Place,string> = {elsewhere:"다른 곳에서 열림",running:sessionWords({state:"running"}).label,waiting:sessionWords({state:"running",activity:"waiting"}).label,working:sessionWords({state:"running",activity:"working"}).label,
+export const stateWords: Record<Place,string> = {elsewhere:"다른 곳에서 열림",lost:"이어갈 수 없음",running:sessionWords({state:"running"}).label,waiting:sessionWords({state:"running",activity:"waiting"}).label,working:sessionWords({state:"running",activity:"working"}).label,
     resting:"이어갈 수 있음",done:sessionWords({state:"exited",job:true,phase:"completed"}).label};
 /** Another program has it open, so nothing can be said to it from here. */
 export const isElsewhere = ({open,runs}: Pick<ShownThread,"open" | "runs">) => !!open && !runs;
 /** What the user is told about a thread, the same wherever it stands. */
-export const placeOfThread = (t: ShownThread): Place => isElsewhere(t) ? "elsewhere" : t.state === "resting" && t.runs ? "running" : t.state;
+export const placeOfThread = (t: ShownThread): Place => isElsewhere(t) ? "elsewhere" : t.state === "resting" ? t.runs ? "running" : t.unopenable ? "lost" : "resting" : t.state;
 export const wordOf = (t: ShownThread) => stateWords[placeOfThread(t)];
 /** What needs the user comes first. A group without threads is left out. */
-export const groups = (threads: readonly ShownThread[]) => (["waiting","working","running","resting","elsewhere","done"] as const).flatMap(state => {
+export const groups = (threads: readonly ShownThread[]) => (["waiting","working","running","resting","elsewhere","lost","done"] as const).flatMap(state => {
     const own = threads.filter(t => placeOfThread(t) === state);
     return own.length ? [{state,threads:own}] : [];
 });
@@ -43,7 +43,7 @@ export function lineOf({state,text,why,asks,words,app,unopenable,failed,cut}: Sh
     if (failed) return "답하지 못했습니다. 터미널에서 이어가면 까닭을 볼 수 있습니다.";
     if (cut) return "프로그램이 꺼져 하던 일이 끊겼습니다. 이어서 해 달라고 말하면 계속합니다.";
     if (app) return "앱에서 나눈 대화";
-    if (unopenable) return "이어갈 수 없는 대화";
+    if (unopenable) return "지금 컨테이너의 도구에 없는 대화";
     return words?.answer ? "마지막 답: " + words.answer : words?.said ? "내 마지막 말: " + words.said : "";
 }
 /** Only these take what the user writes here. The others open in their terminal or their app. */
@@ -58,8 +58,9 @@ export function madeBy(steps: readonly (TalkEntry & {kind: "step"})[], threads: 
         if (state === "failed" || state === "refused" || !about) return [];
         if (ownTool(tool) === "thread_start") {
             // Its answer has the ID, but the conversation only keeps what was asked. Of several with one name the one that began next is meant.
-            const same = threads.filter(t => t.byMain && t.title === about);
-            return [{thread:same.sort((a,b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0],title:about,how:"started"}];
+            const same = threads.filter(t => t.byMain && (t.startedAs ?? t.title) === about);
+            const thread = same.sort((a,b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0] as ShownThread | undefined;
+            return [{thread,title:thread?.title || about,how:"started"}];
         }
         if (ownTool(tool) !== "thread_message") return [];
         const thread = threads.find(t => t.id === about || t.session === about);

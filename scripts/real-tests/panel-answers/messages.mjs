@@ -39,4 +39,13 @@ export const parts = {
         assert.notEqual(first,other);
         assert.equal(await message.inputValue(),"둘");
     },
+    async "what CCC wrote for the agent says why it is not in the language of the user"(t) {
+        await begin(t);
+        const message = (id,from,text) => ({id,from,to:"a",state:"received",at:1,text});
+        await t.on("messageList",{answer:{...view("a"),messages:[message("1","ccc","The thread is done."),message("2","operator","안녕"),message("ended:3","ccc","It ended.")]}});
+        await t.tell("message.changed",{project:"p"});
+        const said = t.page.getByText("AI가 읽는 글이라 영어로 씁니다.");
+        await said.waitFor();
+        assert.equal(await said.count(),1);
+    },
 };

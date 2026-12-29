@@ -48,6 +48,8 @@ export interface Thread {
     /** What runs is one question that ends with its answer. No terminal shows it. */
     asked?: true;
     byMain?: true;
+    /** Its name in the main conversation, if the user gave it another one since. */
+    startedAs?: string;
     /** Why it waits, or how far it is. */
     text?: string;
     steps?: {done: number; all: number};
