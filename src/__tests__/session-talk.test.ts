@@ -526,7 +526,7 @@ it("wakes a CLI that asked again while its question before was given up",async (
 });
 
 it("makes one plain line of an answer, wherever there is room for no more", () => {
-    const line = (text: string) => wordsOf({entries:[{kind:"answer",id:"a",at:1,text}]}).answer;
+    const line = (text: string) => wordsOf({entries:[{kind:"answer",id:"a",at:1,text}],unanswered:false}).answer;
     expect(line("## 결론\n\n**서버**에 `cart.json`으로 저장하세요.\n\n- 기기를 바꿔도 남습니다\n- [안내](https://example.com/cart)와 [표](src/a.md)")).toBe("결론 서버에 cart.json으로 저장하세요. · 기기를 바꿔도 남습니다 · 안내와 표");
     expect(line("| 이름 | 값 |\n|---|---|\n| a | **1** |")).toBe("이름 값 · a 1");
     expect(line("1. 하나\n2. 둘\n> 인용\n```sh\nls **/*.md\n```\n끝")).toBe("1. 하나 2. 둘 인용 ls **/*.md 끝");

@@ -79,7 +79,7 @@ it("reads the screen of a terminal that is not shown", async () => {
 });
 it.each([["trust","Claude가 이 폴더를 믿어도 되는지 묻습니다"],["began","시작하기 전에 답할 것이 있습니다. 로그인, 폴더 확인, 도구 설정일 수 있습니다"]])("names in the conversation what the terminal asks: %s", async (name, words) => {
     standInPage();
-    setPage({store:{on:() => () => undefined}} as never);
+    setPage({connection:{reachable:() => Promise.resolve()},store:{on:() => () => undefined}} as never);
     const request = vi.fn(reads(screens[name])), talk = createTalk({request,failed:vi.fn(),onEvents:() => () => undefined} as unknown as App,{terminal() {},changed() {}}), root = inPage(talk.root);
     talk.setVisible(true);
     talk.show(session as never,true);

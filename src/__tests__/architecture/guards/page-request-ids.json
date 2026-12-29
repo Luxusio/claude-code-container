@@ -13,5 +13,8 @@
   },
   "web/talk/view.ts": {
     "randomUUID": 3
+  },
+  "web/terminal/screen.ts": {
+    "randomUUID": 1
   }
 }

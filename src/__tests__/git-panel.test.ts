@@ -88,7 +88,7 @@ it("looks at the folder again as soon as the history shows another commit in use
 it("offers a change that was taken back again at its line, also to who does not see all of Git and has loaded the page anew", () => {
     vi.stubGlobal("ResizeObserver",class { observe() { /* nothing has a size here */ } });
     vi.stubGlobal("requestAnimationFrame",vi.fn());
-    const pop = vi.fn(), menu = vi.fn<(at: unknown, items: {label: string; run(): unknown}[]) => void>(), git = {full:false,choices:new Choices(),folder:{status:{},refs:{stashes:[{sha:"s"}]}},plugins:{items:() => []},stashes:{pop},menu};
+    const pop = vi.fn(), menu = vi.fn<(at: unknown, items: {label: string; run(): unknown}[]) => void>(), git = {full:false,choices:new Choices(() => undefined),folder:{status:{},refs:{stashes:[{sha:"s"}]}},plugins:{items:() => []},stashes:{pop},menu};
     const history = new History(git as unknown as Git) as unknown as {commitMenu(row: object, at: unknown): void};
     history.commitMenu({sha:"c",refs:[]},undefined);
     history.commitMenu({sha:"s",refs:[{kind:"stash",name:"stash@{0}"}]},undefined);

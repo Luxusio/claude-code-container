@@ -14,7 +14,7 @@ import { nextButton } from "../app/failure";
 import { runtimes, sessionState } from "../app/labels";
 import type { Session } from "../app/store";
 import { RequestError } from "../app/contract";
-import { page } from "../app/page";
+import { load, page } from "../app/page";
 import { meansFiles } from "../app/pasted";
 import { scopeOf } from "../app/where";
 import { markdown } from "../assistant/markdown";
@@ -493,7 +493,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (!wanted || !visible || !session) { leaveScreen(); return undefined; }
         if (screen) return screen.asks;
         const of = session, own: Screen = screen = {session:of.id,end:new AbortController()};
-        void import("../terminal/screen").then(({followScreen}) => followScreen(app.request,of,text => {
+        void load(() => import("../terminal/screen")).then(({followScreen}) => followScreen(app.request,of,text => {
             const asks = openingQuestion(of.refs.runtime,text)?.title;
             if (asks === own.asks) return;
             own.asks = asks;
