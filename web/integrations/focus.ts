@@ -2,7 +2,7 @@ import { keepFocus } from "../app/dom";
 
 /** Names a control, so that the focus finds it again after a drawing. For a switch it names what takes the focus in it. */
 export function keyed<E extends HTMLElement>(key: string, control: E): E {
-    (control instanceof HTMLLabelElement ? control.querySelector("input")! : control).dataset.key = key;
+    (control.tagName === "LABEL" ? control.querySelector("input")! : control).dataset.key = key;
     return control;
 }
 export const controlOf = (box: HTMLElement, key: string) => box.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
