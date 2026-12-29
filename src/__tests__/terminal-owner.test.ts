@@ -72,6 +72,19 @@ local("replaces a dead owner whose address is unreadable", async () => {
         .toEqual([[id,"lost",startFolder,otherFolders],[next.id,"running",undefined,undefined]]);
 });
 
+local("gives new files in a session the rights that the user gives them, and keeps its own files private", async () => {
+    const before = process.umask(0o022);
+    try {
+        const client = connect(), rights = 'umask; : > made; ls -l made | cut -c1-10; echo "do""ne"';
+        const {id} = await start(client);
+        await type(client,id,rights + "\r");
+        expect((await until(client,id,"done")).output).toMatch(/0022\s+-rw-r--r--/);
+        const unseen = await start(client,"a",{command:{...localShell(home),file:"/bin/sh",args:["-c",rights + "; exec sleep 60"],mode:"pipe"}});
+        expect((await until(client,unseen.id,"done")).output).toMatch(/0022\s+-rw-r--r--/);
+        for (const name of ["owner.json","sessions.json"]) expect(lstatSync(join(directory,name)).mode & 0o777).toBe(0o600);
+    } finally { process.umask(before); }
+});
+
 local("gets the answer to a large request while the server is busy", async () => {
     const client = connect(), requestId = randomUUID();
     // Larger than what macOS keeps for a local socket, as with the environment of a usual shell.

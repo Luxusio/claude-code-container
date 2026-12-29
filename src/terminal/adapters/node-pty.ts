@@ -275,11 +275,18 @@ function library() {
     }
 }
 
-/** Loads the native PTY library, so only the terminal owner calls this. `directory` is private to the caller. */
-export function nativeTerminalHost(changed: () => void, directory: string): TerminalHost {
+/** Loads the native PTY library, so only the terminal owner calls this. `directory` is private to the caller.
+ *  `umask`: which rights new files of the programs do not get, if the one of the caller is stricter than that of the user. */
+export function nativeTerminalHost(changed: () => void, directory: string, umask?: number): TerminalHost {
     keepDarwinHelper(directory);
     if (windows) endLikeOtherTerminals();
     const {spawn} = library(), reader = join(dirname(load.resolve("node-pty")),"worker","conoutSocketWorker.js");
+    /** A program takes over the umask that this process has at its start, which is one step. */
+    function asUser<T>(open: () => T): T {
+        if (umask === undefined) return open();
+        const own = process.umask(umask);
+        try { return open(); } finally { process.umask(own); }
+    }
     function start({cwd,env,...program}: Command, size: TerminalSize) {
         const {file,args} = alone(program.file,program.args);
         // `ccc` in it finds a terminal that every window can show already.
@@ -304,10 +311,10 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
             // The folder was checked by the server. It may have been swapped since.
             if (!isAbsolute(command.cwd) || realpathSync(command.cwd) !== command.cwd || !statSync(command.cwd).isDirectory())
                 throw new TerminalError("invalid","The working folder has moved. Reconnect it to the project.");
-            if (command.mode === "pipe") return pipe(command,data,exit);
+            if (command.mode === "pipe") return asUser(() => pipe(command,data,exit));
             // Without the program that reads the console, Windows would wait for it forever, and with it this process and every terminal.
             if (windows && !existsSync(reader)) throw new TerminalError("restart-needed","The files of this terminal owner are gone.");
-            const pty = start(command,{cols,rows}), started = startOf(pty.pid);
+            const pty = asUser(() => start(command,{cols,rows})), started = startOf(pty.pid);
             let ended = false;
             const stream = pty.onData(windows ? answerConsole(text => pty.write(text),data) : data);
             pty.onExit(({exitCode,signal:ending}) => {
