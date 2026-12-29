@@ -10,6 +10,6 @@
 :root:root .ui-button[aria-disabled=true]{border-color:GrayText;color:GrayText}
 :root:root .ui-skeleton i:before,:root:root .ui-skeleton i:after{background:GrayText}
 /* What is chosen, and where the arrows are in a list. */
-:root:root :is(.ui-tab[aria-selected=true],.ui-row-main[aria-current],.ui-button[aria-pressed=true],.ui-choice label:has(:checked),.ui-menu button:is(:hover,:focus),.ui-suggest li:is(:hover,[aria-selected=true])){forced-color-adjust:none;background:Highlight;color:HighlightText}
-:root:root :is(.ui-tab[aria-selected=true],.ui-row-main[aria-current],.ui-button[aria-pressed=true],.ui-choice label:has(:checked),.ui-menu button:is(:hover,:focus),.ui-suggest li:is(:hover,[aria-selected=true])) *{color:HighlightText}
+:root:root :is(.ui-tab[aria-selected=true],:is(button,a,.ui-row-main)[aria-current],.ui-button[aria-pressed=true],.ui-choice label:has(:checked),.ui-menu button:is(:hover,:focus),.ui-suggest li:is(:hover,[aria-selected=true])){forced-color-adjust:none;background:Highlight;color:HighlightText}
+:root:root :is(.ui-tab[aria-selected=true],:is(button,a,.ui-row-main)[aria-current],.ui-button[aria-pressed=true],.ui-choice label:has(:checked),.ui-menu button:is(:hover,:focus),.ui-suggest li:is(:hover,[aria-selected=true])) *{color:HighlightText}
 }
