@@ -1,4 +1,4 @@
-import { RequestError, type App, type Change, type ChangeNotice, type Send } from "./contract";
+import { aboutOf, RequestError, type App, type Change, type ChangeNotice, type Scope, type Send } from "./contract";
 import { markTold } from "./errors";
 import { fetched, keep, settled } from "./written";
 
@@ -79,6 +79,8 @@ export function createStep<T>() {
 
 export interface ChangePorts extends Pick<App,"failed" | "say"> {
     send: Send;
+    /** Whether `action` only reads, so a lost response before any write means offline rather than unconfirmed. */
+    isRead?(action: string): boolean;
     /** Automations may not work in a project yet. True: the user has just allowed it. */
     allow(send: Send, refusal: RequestError): Promise<boolean>;
     /** The name of a project, if it is known. */
@@ -88,9 +90,9 @@ export interface ChangePorts extends Pick<App,"failed" | "say"> {
 }
 /** Carries out what the user asked for, and tells the end wherever they are by then. Panels get there through their host,
  *  which knows whether they are still there. */
-export function createChange({send:request,allow,failed,say,tell,projectName}: ChangePorts): App["change"] {
+export function createChange({send:request,isRead = () => false,allow,failed,say,tell,projectName}: ChangePorts): App["change"] {
     /** Whatever the user started asks for this at most once, and then goes on. */
-    const send: Send = async <T>(action: string, params?: object) => {
+    const sendOne: Send = async <T>(action: string, params?: object) => {
         try { return await request<T>(action,params); }
         catch (error) {
             if (!(error instanceof RequestError) || error.code !== "trust-needed" || !await allow(request,error)) throw error;
@@ -103,15 +105,31 @@ export function createChange({send:request,allow,failed,say,tell,projectName}: C
             const project = of?.project && projectName(of.project);
             return about + (project ? " (프로젝트 " + project + ")" : "") + ": ";
         };
+        let mutated: {action: string; about?: Scope} | undefined;
+        const confirm = (error: unknown) => {
+            if (!mutated || !(error instanceof RequestError) || error.code !== "offline") return error;
+            const text = "서버의 응답을 받지 못했습니다. 처리되었는지 확인하세요.";
+            return new RequestError("unconfirmed",text,error.details,{kind:"unsure",action:mutated.action,about:error.about ?? mutated.about ?? of,original:text});
+        };
+        const send: Send = async <R>(action: string, params?: object) => {
+            try {
+                const answer = await sendOne<R>(action,params);
+                if (!isRead(action)) mutated = {action,about:params ? aboutOf(params) : undefined};
+                return answer;
+            } catch (error) {
+                throw confirm(error);
+            }
+        };
         let value: T;
         try { value = await run(send); }
         catch (error) {
+            const final = confirm(error);
             if (unseen()) {
-                failed(error,{about:named().trimEnd(),why:why?.(error),scope:of,
+                failed(final,{about:named().trimEnd(),why:why?.(final),scope:of,
                     ...(go ? {go} : {}),...(failedKey ? {key:failedKey} : {}),...(onTold ? {onTold} : {})});
-                markTold(error);
+                markTold(final);
             }
-            throw error;
+            throw final;
         }
         const told = unseen(), words = told ? done(value) : undefined;
         if (typeof words === "string") say(named() + words);

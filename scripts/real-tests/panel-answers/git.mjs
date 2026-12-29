@@ -264,7 +264,7 @@ export const parts = {
     async "a commit whose answer was lost is looked for again when the first look failed"(t) {
         const {message,commit,now} = await begin(t), next = "2".repeat(40), detail = (sha,parents,subject) => ({sha,parents,subject,body:"",files:[]});
         await message.fill("새 일");
-        await t.on("gitCommitDetail",{failure:{code:"unconfirmed",kind:"unsure"}});
+        await t.on("gitCommitDetail",{failure:{code:"offline",kind:"outside"}});
         await commit.click();
         const run = await t.open("gitRun");
         await now({one:status("one",{head:next,changes:[]})});
@@ -707,12 +707,12 @@ export const parts = {
     },
     async "a file that could not be read is read again as soon as the folder can be"(t) {
         await begin(t);
-        await t.on("gitDiff",{failure:{code:"unconfirmed",kind:"unsure"}});
+        await t.on("gitDiff",{failure:{code:"offline",kind:"outside"}});
         await t.page.getByText("a.txt",{exact:true}).first().click();
         await t.page.getByText("읽지 못했습니다",{exact:true}).waitFor();
         // The folder cannot be read either, and that takes the place of the first message.
         const good = {answer:{unchanged:true}};
-        await t.on("gitStatus",{failure:{code:"unconfirmed",kind:"unsure"}});
+        await t.on("gitStatus",{failure:{code:"offline",kind:"outside"}});
         await t.tell("git.changed",{project});
         await t.settle();
         await t.on("gitDiff",{answer:lines});
@@ -1004,7 +1004,7 @@ export const parts = {
         const line = text => t.page.locator(".git-graph [role=option]",{hasText:text}), shown = text => t.page.locator(".git-detail",{hasText:text});
         await line("첫째").click();
         await shown("첫째").waitFor();
-        for (const action of ["gitCommitDetail","gitStatus"]) await t.on(action,{failure:{code:"unconfirmed",kind:"unsure"}});
+        for (const action of ["gitCommitDetail","gitStatus"]) await t.on(action,{failure:{code:"offline",kind:"outside"}});
         await line("둘째").click();
         await t.settle();
         // The state fails as well, and its next success takes the only notice away.

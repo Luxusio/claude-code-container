@@ -1,5 +1,8 @@
 import { expect, it, vi } from "vitest";
+import { createChange } from "../../web/app/change.js";
+import { RequestError } from "../../web/app/contract.js";
 import { setPage, type Page } from "../../web/app/page.js";
+import { createRuleMaker } from "../../web/boards/making.js";
 import { homes as shared } from "../../web/home/homes.js";
 import type { TaskRow } from "../../web/tasks/words.js";
 import type { RuleSummary } from "../../web/automation/model.js";
@@ -130,12 +133,65 @@ it("removes only the home that was chosen, also if another window removed it and
     const home = (id: string, revision: number) => ({id,revision,builtin:false,doc:{schemaVersion:1,id,title:id,columns:12,widgets:[]}});
     let items = [home("x",3),home("y",7)];
     setPage({app:{request:async () => ({items,selected:"x"}),onEvents() { /* read by hand */ }},store:{home:() => ({id:"x",elsewhere:[]}),setHome() { /* not looked at */ }}} as unknown as Page);
-    const homes = shared(), send = vi.fn(async () => undefined);
+    const homes = shared(), send = vi.fn(async (action: string) => action === "dashboardList" ? {items,selected:"x"} : undefined);
     await homes.load();
     const chosen = homes.current()!;
     items = [home("y",7)];
     await homes.load();
     expect(homes.current()?.id).toBe("y");
     await homes.remove(send as never,chosen);
-    expect(send.mock.calls).toEqual([["dashboardRemove",{kind:"dashboard",id:"x",base:3}]]);
+    expect(send.mock.calls).toEqual([["dashboardRemove",{kind:"dashboard",id:"x",base:3}],["dashboardList",{kind:"dashboard"}]]);
+});
+
+it("turns post-save lost dashboardList into unconfirmed while keeping pre-save offline droppable (M14 & M15)", async () => {
+    vi.resetModules();
+    const {setPage:setFreshPage} = await import("../../web/app/page.js");
+    const {homes:freshHomes} = await import("../../web/home/homes.js");
+    const home = (id: string, revision: number) => ({id,revision,builtin:false,doc:{schemaVersion:1,id,title:id,columns:12,widgets:[]}});
+    const items = [home("x",3)];
+    let preSaveOffline = true, postSaveOffline = false;
+    const deleted: string[] = [];
+    const request = async (action: string) => {
+        if (action === "dashboardList") {
+            if (preSaveOffline) throw new RequestError("offline","offline",undefined,{kind:"outside",action:"dashboardList"});
+            return {items,selected:"x"};
+        }
+        return {};
+    };
+    const rawSend = async (action: string, params?: Record<string,unknown>) => {
+        if (action === "dashboardList") {
+            if (postSaveOffline) throw new RequestError("offline","offline",undefined,{kind:"outside",action:"dashboardList"});
+            return {items,selected:"x"};
+        }
+        if (action === "dashboardSave") { postSaveOffline = true; return {}; }
+        if (action === "automationCreate") return {id:"r1"};
+        if (action === "automationRead") return {id:"r1",revision:1,problems:[],unread:[]};
+        if (action === "automationActivate") return {};
+        if (action === "automationDelete") { deleted.push(String(params?.rule)); return {}; }
+        return {};
+    };
+    setFreshPage({app:{request,onEvents() { /* read by hand */ }},store:{home:() => ({id:"x",elsewhere:[]}),setHome() { /* not looked at */ }}} as unknown as Page);
+    const change = createChange({send:rawSend as never,isRead:a => a === "dashboardList" || a === "automationRead",allow:async () => false,failed:vi.fn(),say:vi.fn(),tell:vi.fn(),projectName:() => undefined});
+    const homes = freshHomes();
+    // 1) Pre-dashboardSave load fails offline: automation is still marked unused so cancel drops it.
+    const maker1 = createRuleMaker();
+    await expect(change({about:"이슈 목록",done:() => undefined,async run(send) {
+        const id = await maker1.make(send,{name:"n1"} as never);
+        await maker1.use(id,() => homes.save(send,doc => ({...doc,widgets:[...doc.widgets,{id:"w1",type:"ccc.issues",rect:[0,0,6,4]}]}),"x"));
+    }})).rejects.toMatchObject({code:"unconfirmed",kind:"unsure"});
+    expect(maker1.left()).toBe(true);
+    await maker1.drop(rawSend as never);
+    expect(deleted).toEqual(["r1"]);
+
+    // 2) Post-dashboardSave load fails offline: becomes unconfirmed immediately so automation is kept.
+    deleted.length = 0;
+    preSaveOffline = false;
+    const maker2 = createRuleMaker();
+    await expect(change({about:"이슈 목록",done:() => undefined,async run(send) {
+        const id = await maker2.make(send,{name:"n2"} as never);
+        await maker2.use(id,() => homes.save(send,doc => ({...doc,widgets:[...doc.widgets,{id:"w1",type:"ccc.issues",rect:[0,0,6,4]}]}),"x"));
+    }})).rejects.toMatchObject({code:"unconfirmed",kind:"unsure"});
+    expect(maker2.left()).toBe(false);
+    await maker2.drop(rawSend as never);
+    expect(deleted).toEqual([]);
 });

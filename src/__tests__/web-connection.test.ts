@@ -195,6 +195,8 @@ it("updates the list of readings on every probe, also when a server replaces it 
     first.serve({api:async () => ({status:200,body:{ok:true}}),reads:["readA"]});
     const endFirst = closing(first.server);
     const {connection} = await visit({...first,end:endFirst});
+    expect(connection.isRead("readA")).toBe(true);
+    expect(connection.isRead("readB")).toBe(false);
     breakApi();
     await expect(connection.request("readA" as never)).rejects.toMatchObject({code:"offline",kind:"outside"});
     await expect(connection.request("readB" as never)).rejects.toMatchObject({code:"unconfirmed",kind:"unsure"});
@@ -204,6 +206,8 @@ it("updates the list of readings on every probe, also when a server replaces it 
     const endSecond = closing(second.server);
     await connection.start();
     await eventually(connection);
+    expect(connection.isRead("readB")).toBe(true);
+    expect(connection.isRead("readA")).toBe(false);
     await expect(connection.request("readB" as never)).rejects.toMatchObject({code:"offline",kind:"outside"});
     await expect(connection.request("readA" as never)).rejects.toMatchObject({code:"unconfirmed",kind:"unsure"});
     await endSecond();
@@ -212,5 +216,6 @@ it("updates the list of readings on every probe, also when a server replaces it 
     closing(third.server);
     await connection.start();
     await eventually(connection);
+    expect(connection.isRead("readB")).toBe(false);
     await expect(connection.request("readB" as never)).rejects.toMatchObject({code:"unconfirmed",kind:"unsure"});
 });

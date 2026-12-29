@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createChange } from "../../web/app/change.js";
 import { RequestError, type App } from "../../web/app/contract.js";
 import { setPage } from "../../web/app/page.js";
 import "../../web/app/messages.js";
@@ -54,13 +55,19 @@ it("turns a lost verification read after fileWrite into an unconfirmed save, not
         throw new Error("unexpected " + action);
     };
     let doneResult: unknown;
-    const change = async ({run,done}: {run(send: (action: string, params?: object) => Promise<unknown>): Promise<void>; done(): unknown}) => {
-        await run(async action => {
+    const rawChange = createChange({
+        send:(async action => {
             if (action === "fileWrite") return {revision:"2"};
             if (action === "fileRead") throw new RequestError("offline","",undefined,{kind:"outside",action:"fileRead",about:at});
             throw new Error("unexpected " + action);
-        });
-        doneResult = done();
+        }) as never,
+        isRead:action => action === "fileRead",
+        allow:async () => false,failed:vi.fn(),say:vi.fn(),tell:vi.fn(),projectName:() => undefined,
+    });
+    const change: App["change"] = async options => {
+        const result = await rawChange(options);
+        doneResult = options.done(result.value);
+        return result;
     };
     const root = inPage(document.createElement("div")), app = {request,change,failed:vi.fn()}, panel = mount(root as unknown as HTMLElement,app as unknown as App,at);
     openFile({...at,path:"메모.txt",from:at});

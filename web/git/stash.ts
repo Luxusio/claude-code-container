@@ -1,5 +1,4 @@
 import type { Row, Stash, Status } from "../../src/git/domain/model";
-import { RequestError } from "../app/contract";
 import { checkbox, field, input, type MenuItem } from "../ui";
 import type { Git } from "./git";
 import { short } from "./words";
@@ -62,8 +61,7 @@ export class Stashes {
             if (!await git.runAll([{request:{kind:"unstage",files:others.map(r => r.id)},seen:Object.fromEntries(others.map(r => [r.id,r.seen]))}],{target,before:status})) return;
             const names = new Set(others.flatMap(r => r.from ? [r.path,r.from] : [r.path]));
             const after = await folder.hold(() => folder.now(target),target).catch(async error => {
-                if (!(error instanceof RequestError && error.code === "offline"))
-                    await restore(r => names.has(r.path) && r.layer !== "staged",false);
+                await restore(r => names.has(r.path) && r.layer !== "staged",false);
                 git.failed(error,target,what);
                 return undefined;
             });

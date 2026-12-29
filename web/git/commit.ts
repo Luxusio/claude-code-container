@@ -1,5 +1,4 @@
 import type { CommitDetail, Preview, Row, Status } from "../../src/git/domain/model";
-import { RequestError } from "../app/contract";
 import { createTexts } from "../app/drafts";
 import { button, checkbox, h, iconButton, setButton, textarea } from "../ui";
 import { isPartial, isWork } from "./facts";
@@ -147,7 +146,7 @@ export class CommitBox {
         if (rest.length) {
             if (!await this.git.runAll([{request:{kind:"stage",files:rest.map(r => r.id)},seen:Object.fromEntries(rest.map(r => [r.id,r.seen]))}],{target,before:current})) return;
             const after = await folder.hold(() => folder.now(target),target).catch(async error => {
-                if (fresh.size && !(error instanceof RequestError && error.code === "offline"))
+                if (fresh.size)
                     await this.unstageMatching(r => r.layer === "staged" && fresh.has(r.path),target,false);
                 this.git.failed(error,target,"변경 저장");
                 return undefined;

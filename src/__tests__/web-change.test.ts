@@ -146,6 +146,50 @@ describe("a change that outlives its panel", () => {
         expect((await write).told).toBe(true);
         expect(say.mock.calls).toEqual([["로그인 저장소: 추가했습니다."]]);
     });
+    it("turns a post-mutation offline read into unconfirmed inside send and outer catch without cross-talk (M14 & M15)", async () => {
+        const offline = (action: string) => new RequestError("offline","offline",undefined,{kind:"outside",action});
+        const reads = new Set(["dashboardList"]);
+        const failedCalls: unknown[] = [];
+        let listFails = false, saveFails = false, seenInside: unknown;
+        const rawSend = async (action: string) => {
+            if (action === "dashboardList" && listFails) throw offline("dashboardList");
+            if (action === "dashboardSave" && saveFails) throw offline("dashboardSave");
+            return {ok:true};
+        };
+        const runChange = createChange({send:rawSend as never,isRead:a => reads.has(a),allow:async () => false,failed:e => { failedCalls.push(e); },say:vi.fn(),tell:vi.fn(),projectName:() => undefined});
+        // Pre-mutation read offline stays offline.
+        listFails = true;
+        await expect(runChange({about:"홈",done:() => undefined,run:send => send("dashboardList")})).rejects.toMatchObject({code:"offline",kind:"outside"});
+        // Mutation itself failing offline stays offline.
+        listFails = false; saveFails = true;
+        await expect(runChange({about:"홈",done:() => undefined,run:send => send("dashboardSave")})).rejects.toMatchObject({code:"offline",kind:"outside"});
+        // Post-mutation read failing offline becomes unconfirmed immediately inside send AND for unseen failure reporting.
+        saveFails = false; listFails = true;
+        await expect(runChange({about:"홈",shown:() => false,done:() => undefined,async run(send) {
+            await send("dashboardSave",{project:"p1"});
+            try { await send("dashboardList"); } catch (e) { seenInside = e; throw e; }
+        }})).rejects.toMatchObject({code:"unconfirmed",kind:"unsure",action:"dashboardSave",about:{project:"p1"}});
+        expect(seenInside).toMatchObject({code:"unconfirmed",kind:"unsure",action:"dashboardSave"});
+        expect(failedCalls.at(-1)).toMatchObject({code:"unconfirmed",kind:"unsure",action:"dashboardSave"});
+        // Non-offline post-mutation error stays untouched.
+        await expect(runChange({about:"홈",done:() => undefined,async run(send) {
+            await send("dashboardSave");
+            throw new RequestError("changed","changed",undefined,{kind:"state",action:"dashboardList"});
+        }})).rejects.toMatchObject({code:"changed",kind:"state"});
+        // Post-mutation offline thrown directly (bypassing send) is converted in outer catch too.
+        await expect(runChange({about:"홈",done:() => undefined,async run(send) {
+            await send("dashboardSave");
+            throw offline("dashboardList");
+        }})).rejects.toMatchObject({code:"unconfirmed",kind:"unsure",action:"dashboardSave"});
+        // Concurrent runs do not share mutated state.
+        let release!: () => void;
+        const held = new Promise<void>(r => { release = r; });
+        const mutating = runChange({about:"a",done:() => undefined,async run(send) { await send("dashboardSave"); await held; }});
+        await Promise.resolve();
+        await expect(runChange({about:"b",done:() => undefined,run:send => send("dashboardList")})).rejects.toMatchObject({code:"offline",kind:"outside"});
+        release();
+        await mutating;
+    });
 });
 
 describe("the id of a wish", () => {

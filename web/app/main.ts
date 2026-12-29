@@ -160,7 +160,7 @@ const app: App = {
     },
     sessionName:(project,session) => store.session(project,session)?.title,
 };
-const changing = createChange({...app,send:connection.request,allow:async (send,refusal) => (await import("../automation/trust")).askTrust(app,send,refusal),projectName:id => { const own = store.project(id); return own?.loose ? undefined : own?.name; },
+const changing = createChange({...app,send:connection.request,isRead:connection.isRead,allow:async (send,refusal) => (await import("../automation/trust")).askTrust(app,send,refusal),projectName:id => { const own = store.project(id); return own?.loose ? undefined : own?.name; },
     tell(content,key) {
         const {next,...rest} = content;
         let close: () => void = () => undefined;

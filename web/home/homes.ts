@@ -25,10 +25,10 @@ function createHomes(app: App) {
     }
     /** Only the newest answer counts. Whoever asked before waits for it too, so that everyone goes on with the same list. */
     let newest: Promise<void> = Promise.resolve();
-    function load(signal?: AbortSignal): Promise<void> {
+    function load(signal?: AbortSignal, send?: Send): Promise<void> {
         const mine = ++latest, reading = (async () => {
-            const {items,selected} = await app.request<Listing>("dashboardList",{kind:"dashboard"},signal);
-            if (mine !== latest) return newest.catch(() => load(signal));
+            const {items,selected} = await (send ? send<Listing>("dashboardList",{kind:"dashboard"}) : app.request<Listing>("dashboardList",{kind:"dashboard"},signal));
+            if (mine !== latest) return newest.catch(() => load(signal,send));
             standard = items.find(i => i.builtin);
             // A new device begins with the one that was chosen last on any of them.
             all = items.filter(i => !i.builtin).sort((a,b) => Number(b.id === selected) - Number(a.id === selected) || (a.doc.title ?? a.id).localeCompare(b.doc.title ?? b.id));
@@ -57,7 +57,7 @@ function createHomes(app: App) {
                 if (!changed(error) || !left) throw error;
             }
         }
-        await load();
+        await load(undefined,send);
     }
     const blank = (title: string): DashboardDocument => ({schemaVersion:1,id:freeId("home",[...all,...(standard ? [standard] : [])].map(h => h.id)),title,columns:12,widgets:[]});
     function use(id: string) {
@@ -86,15 +86,15 @@ function createHomes(app: App) {
                 } catch (error) {
                     // Another new one has just got this ID.
                     if (!changed(error) || !left) throw error;
-                    await load();
+                    await load(undefined,send);
                 }
             }
-            await load();
+            await load(undefined,send);
         },
         /** Exactly the home the user was asked about, as it was then. The one that is shown may be another by now. */
         async remove(send: Send, {id,revision}: Pick<Home,"id" | "revision">) {
             await send("dashboardRemove",{kind:"dashboard",id,base:revision});
-            await load();
+            await load(undefined,send);
         },
         /** 홈 says how it is arranged. If it is not on screen yet, it begins when it comes. */
         editor(run: (() => void) | undefined) { editing = run; if (run && asked) { asked = false; run(); } },

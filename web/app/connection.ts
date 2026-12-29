@@ -140,6 +140,7 @@ export function createConnection({key,build}: {key: string; build: string}) {
             document.removeEventListener?.("visibilitychange",onVisibility);
         },
         online: () => online,
+        isRead: (action: string) => reads.has(action),
         happened:() => happened,
         reachable:() => reachable(),
         request:(<T>(action: string, params: object = {}, signal?: AbortSignal) => send<T>(action,"/api","application/json",

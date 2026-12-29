@@ -1,14 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Preview, Status } from "../git/domain/model.js";
+import type { Preview, Row, Status } from "../git/domain/model.js";
 import { RequestError, type App } from "../../web/app/contract.js";
 import { BranchActions } from "../../web/git/branch-actions.js";
 import { Choices } from "../../web/git/choices.js";
+import { CommitBox } from "../../web/git/commit.js";
 import { newsOf } from "../../web/git/facts.js";
 import { Folder } from "../../web/git/folder.js";
 import type { Git } from "../../web/git/git.js";
 import { Message } from "../../web/git/message.js";
 import { Remotes } from "../../web/git/remotes.js";
 import { runDirectly, type SheetHost, type SheetOptions } from "../../web/git/sheet.js";
+import { Stashes } from "../../web/git/stash.js";
 import { gitSandbox } from "./helpers/git-repository.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
 
@@ -227,4 +229,94 @@ describe("a branch that changes while the user presses",() => {
         await new BranchActions({ask} as unknown as Git).merge("refs/remotes/origin/main","origin/main",main);
         expect((await sent(ask.mock.calls[0][0],"other")).over).toContain("합치지 않았습니다");
     });
+});
+
+it("still restores other staged files when post-unstage gitStatus fails with offline (M13)", async () => {
+    const stagedB = {id:"staged:b.txt",path:"b.txt",layer:"staged",code:"M",seen:"sb"} as Row;
+    const unstagedB = {id:"unstaged:b.txt",path:"b.txt",layer:"unstaged",code:"M",seen:"ub"} as Row;
+    const unstagedA = {id:"unstaged:a.txt",path:"a.txt",layer:"unstaged",code:"M",seen:"ua"} as Row;
+    const initial = state("1",{head:"1",changes:[stagedB,unstagedA]});
+    const afterUnstage = state("2",{head:"1",changes:[unstagedB,unstagedA]});
+    const steps: string[] = [];
+    let nowCalls = 0;
+    const folder = {
+        status:initial,
+        target:() => ({project:"p",checkout:"c"}),
+        hold:(work: () => unknown) => work(),
+        locked:() => false,
+        onlyStaged:async () => new Set<string>(),
+        now:async () => {
+            nowCalls++;
+            if (nowCalls === 1) return initial;
+            throw new RequestError("offline","offline",undefined,{kind:"outside",action:"gitStatus"});
+        },
+        change:async (_about: string, _done: unknown, run: (send: (action: string, params?: object) => Promise<unknown>, at: object) => Promise<unknown>) => {
+            const send = async (action: string) => {
+                if (action === "gitStatus") return afterUnstage;
+                return {};
+            };
+            return {value:await run(send,{project:"p",checkout:"c"}),told:false};
+        },
+        runStep:async ({request}: {request: {kind: string}}) => { steps.push(request.kind); return {state:"done"}; },
+        poll:async () => undefined,
+    };
+    const git = {
+        full:true,
+        folder,
+        runAll:async (all: {request: {kind: string}}[]) => { steps.push(...all.map(s => s.request.kind)); return true; },
+        failed:vi.fn(),
+        tell:vi.fn(),
+        ask:vi.fn(),
+    };
+    await new Stashes(git as unknown as Git).takeBack([unstagedA]);
+    expect(steps).toEqual(["unstage","stage"]);
+});
+
+it("still unstages newly staged files in simple save when post-stage gitStatus fails with offline (M13)", async () => {
+    const unstagedA = {id:"unstaged:a.txt",path:"a.txt",layer:"unstaged",code:"M",seen:"ua"} as Row;
+    const stagedA = {id:"staged:a.txt",path:"a.txt",layer:"staged",code:"M",seen:"sa"} as Row;
+    const initial = state("1",{head:"1",changes:[unstagedA]});
+    const afterStage = state("2",{head:"1",changes:[stagedA]});
+    const steps: string[] = [];
+    let nowCalls = 0;
+    const folder = {
+        status:initial,
+        checkout:"c",
+        project:"p",
+        scope:{project:"p",checkout:"c"},
+        target:() => ({project:"p",checkout:"c"}),
+        hold:(work: () => unknown) => work(),
+        locked:() => false,
+        blocked:"",
+        now:async () => {
+            nowCalls++;
+            if (nowCalls === 1) return initial;
+            throw new RequestError("offline","offline",undefined,{kind:"outside",action:"gitStatus"});
+        },
+        change:async (_about: string, _done: unknown, run: (send: (action: string, params?: object) => Promise<unknown>, at: object) => Promise<unknown>) => {
+            const send = async (action: string) => {
+                if (action === "gitStatus") return afterStage;
+                return {};
+            };
+            return {value:await run(send,{project:"p",checkout:"c"}),told:false};
+        },
+        runStep:async ({request}: {request: {kind: string}}) => { steps.push(request.kind); return {state:"done"}; },
+        poll:async () => undefined,
+    };
+    const git = {
+        full:false,
+        folder,
+        choices:{change:() => undefined,now:() => () => true},
+        held:(work: () => void) => { work(); },
+        runAll:async (all: {request: {kind: string}}[]) => { steps.push(...all.map(s => s.request.kind)); return true; },
+        failed:vi.fn(),
+        tell:vi.fn(),
+        ask:vi.fn(),
+    };
+    const box = new CommitBox(git as unknown as Git);
+    box.draw();
+    (box as unknown as {message: {value: string}}).message.value = "msg";
+    await (box as unknown as {save(): Promise<void>}).save();
+    expect(steps).toEqual(["stage","unstage"]);
+    box.end();
 });

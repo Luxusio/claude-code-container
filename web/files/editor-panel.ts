@@ -412,11 +412,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             d.sent.add(snapshot);
             const {revision} = await send<Content>("fileWrite",{...address(d.target),text:wantedText,revision:decided ? over : d.revision,...(over === null ? {mode:d.mode} : {})});
             // Believe the disk, not the answer.
-            const after = await read(d.target,undefined,send).catch((error: unknown) => {
-                if (error instanceof RequestError && error.code === "offline")
-                    throw new RequestError("unconfirmed","",undefined,{kind:"unsure",action:"fileWrite",about:{project:d.target.project,checkout:d.target.checkout}});
-                throw error;
-            });
+            const after = await read(d.target,undefined,send);
             if (after.revision !== revision || after.text !== wantedText) throw new RequestError("changed","");
             stored(d,revision,snapshot);
         } catch (error) {
