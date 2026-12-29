@@ -4052,7 +4052,7 @@ describe("docker.ts module exports", () => {
         ])("verifies newly created native Podman HostConfig.Tmpfs: %s", options => {
             _setRuntimeInfoForTest({ runtime: "podman", rootless: true, flavor: "podman-rootless" });
             autoInspectCreatedTmpfsOptions = options;
-            mockExistsSync.mockReturnValue(false);
+            mockExistsSync.mockImplementation((path: unknown) => String(path).endsWith("/podman.sock"));
             spawnSyncMock
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))

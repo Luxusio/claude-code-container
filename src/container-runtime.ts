@@ -476,6 +476,12 @@ export function containerManagerSocketPath(): string {
 export function containerManagerSocketMountArgs(): string[] {
     const info = getRuntimeInfo();
     const source = containerManagerSocketPath();
+    // Podman works without its socket, so nothing else would name what is missing.
+    if (info.runtime === "podman" && !info.remote && !existsSync(source)) {
+        throw new CccError("unsupported", "Docker access is on for this project, but Podman offers no socket on this computer. "
+            + `Start it with: ${info.rootless ? "systemctl --user" : "sudo systemctl"} enable --now podman.socket. Then run the same command again. `
+            + "Or go on without it: ccc docker-access off");
+    }
     return bindMountArgs(source, "/var/run/docker.sock", {
         sourceNamespace: info.runtime === "docker" && source !== "/var/run/docker.sock" ? "daemon" : "client",
     });
