@@ -81,8 +81,12 @@ it("the example brings a skill, a view, steps and settings in one plugin, only w
     for (const kind of ["steps","sessionListeners"] as const) expect(s.service.list(kind)).toEqual([]);
     expect(changed).toHaveBeenCalled();
     expect([plugins.names(project),await views()]).toEqual([[],[]]);
-    expect(await s.call("pluginAsk",{project,plugin:"notes",tool:"notes_list",input:{}})).toMatchObject({status:409,code:"plugin-stopped"});
+    expect(await s.call("pluginAsk",{project,plugin:"notes",tool:"notes_list",input:{}})).toMatchObject({status:409,code:"plugin-stopped",message:"이 플러그인은 꺼져 있습니다. 설정에서 켜세요."});
     await s.call("pluginEnable",{plugin:"notes",enabled:true});
+    // Its card says that it is on, so "turn it on" would send the user in a circle.
+    await s.call("pluginProjects",{plugin:"notes",projects:[]});
+    expect(await s.call("pluginOpen",{project,plugin:"notes",view:"board"})).toMatchObject({status:409,code:"plugin-stopped",message:expect.stringContaining("이 프로젝트에서는 쓰지 않는 플러그인") as string});
+    await s.call("pluginProjects",{plugin:"notes",projects:"all"});
     expect(await notes()).toHaveLength(2);
 
     await s.call("pluginEnable",{plugin:"notes",enabled:false});

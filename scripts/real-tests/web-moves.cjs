@@ -212,7 +212,7 @@ sandbox(async t => {
 
     // The panel of a plugin that is off says so and leads to the settings.
     await page.route("**/api",route => route.request().postDataJSON().action !== "pluginOpen" ? route.continue()
-        : route.fulfill({status:409,contentType:"application/json",body:JSON.stringify({code:"plugin-stopped",kind:"state",message:"stopped"})}));
+        : route.fulfill({status:409,contentType:"application/json",body:JSON.stringify({code:"plugin-stopped",kind:"state",message:"이 플러그인은 꺼져 있습니다. 설정에서 켜세요."})}));
     await server.api("pluginReload",{plugin:"kit"});
     version(5);
     await server.api("pluginReload",{plugin:"kit"});

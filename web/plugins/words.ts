@@ -3,7 +3,7 @@ import { register } from "../app/errors";
 
 /** Both the settings section and the views load this. The server names every other failure itself, in Korean. */
 const next = {label:"플러그인 설정 열기",panel:"plugins"};
-const all = {"plugin-stopped":{text:"이 플러그인은 꺼져 있습니다. 설정에서 켜세요.",next}};
+const all = {"plugin-stopped":{next}};
 register("plugin",all);
 register("pluginOpen",{...all,"manifest-invalid":{next},"activation-failed":{next},crashed:{next}});
 
