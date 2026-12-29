@@ -119,7 +119,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     };
     function related(title: string, ids: string[]) {
         return ids.length > 0 && h("div",{},h("h3",{},title),...ids.map(id => row({title:nameOf(id),
-            open() { choose(id); find(id)?.scrollIntoView({block:"nearest",inline:"nearest"}); }})));
+            open() { choose(id); find(id)?.focus({preventScroll:true}); find(id)?.scrollIntoView({block:"nearest",inline:"nearest"}); }})));
     }
     function drawSide() {
         const session = graph.sessions.find(s => s.id === selected), checkout = graph.checkouts.find(c => c.id === selected);
@@ -149,7 +149,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 related("작업 사본",pick("uses","from")),
                 helpers.length > 0 && h("div",{},h("h3",{},"AI 도구가 알린 보조 에이전트"),...helpers));
         }
+        const wordsOf = (e: Element) => e.getAttribute("aria-label") ?? e.textContent, at = document.activeElement, pressed = at && side.contains(at) ? wordsOf(at) : undefined;
         side.replaceChildren(...content.filter((c): c is Node => c instanceof Node));
+        // The keys stay on the same button when something about the session has changed.
+        if (pressed !== undefined) [...side.querySelectorAll("button")].find(e => wordsOf(e) === pressed)?.focus({preventScroll:true});
     }
     canvas.onclick = event => choose((event.target as Element).closest<SVGGElement>(".node")?.dataset.id ?? "");
     canvas.ondblclick = event => {
