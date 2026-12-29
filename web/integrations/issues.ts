@@ -373,7 +373,9 @@ export function issuesView(host: Host): View {
             if (fresh) drawForm(); else if (!dirty()) drawLater();
             if (!before || before.limit !== next.limit) drawTop(); else drawTopLater();
             drawList();
-            if (fresh && draft && next.connections.find(c => c.id === draft!.connection)?.token) void search();
+            // A new connection is there a moment before its token.
+            const usable = (of: State | undefined) => !!of?.connections.find(c => c.id === draft?.connection)?.token;
+            if (usable(next) && (fresh || !usable(before))) void search();
         },
     };
 }

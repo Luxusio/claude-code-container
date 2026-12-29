@@ -118,6 +118,14 @@ export const parts = {
         await t.on("integrationState",{answer:state({connections:[]})});
         assert.equal(await at("연결 삭제"),"");
     },
+    async "the issues of a new connection come also when its token is stored a moment later"(t) {
+        const {news} = await begin(t,state({connections:[],watches:[]}));
+        await news(state({connections:[connection({token:false})],watches:[]}));
+        assert.equal((await t.calls("integrationIssues")).length,0);
+        await news(state({watches:[]}));
+        assert.equal((await t.calls("integrationIssues")).length,1);
+        await t.page.getByText("조건에 맞는 이슈가 없습니다.").waitFor({state:"attached"});
+    },
     async "what leads to another tab takes the keyboard along"(t) {
         const waiting = record({state:"waiting",reason:"mapping",text:"값이 없습니다.",main:undefined,session:undefined});
         const {tab,news} = await begin(t,state({records:[waiting]})), at = async () => { await t.settle(); return t.page.evaluate(() => document.activeElement.dataset.key ?? document.activeElement.innerText); };
