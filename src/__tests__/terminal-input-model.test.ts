@@ -155,6 +155,30 @@ it("sends a pasted file of 200 KB whole and in order, and refuses only what is f
     expect(problem).toHaveBeenCalledWith("too-large");
 });
 
+it("sends nothing that was typed behind a picture that cannot be sent, and says so", async () => {
+    for (const [image,said] of [[new Blob(["x"]),["image",expect.any(Error),true]],[Promise.resolve(undefined),["undelivered"]]] as const) {
+        const problem = vi.fn(), sent: string[] = [];
+        const input = createInput({problem,ask() {},settle:async () => {},image:async () => { throw new Error("full"); },async send(data) { sent.push(data); return {}; }});
+        input.claimed(1);
+        input.push("rm -r "); input.push(image); input.push("\r"); input.report("\x1b[O");
+        await vi.waitFor(() => expect(input.busy()).toBe(false));
+        expect(sent).toEqual(["rm -r ","\x1b[O"]);
+        expect(problem.mock.calls).toEqual([said]);
+    }
+});
+it("keeps the place of a picture that the browser is still asked for", async () => {
+    const problem = vi.fn(), sent: string[] = [];
+    let give!: (images: Blob[]) => void;
+    const input = createInput({problem,ask() {},settle:async () => {},image:async () => "/a.png ",async send(data) { sent.push(data); return {}; }});
+    input.claimed(1);
+    input.push("cat "); input.push(new Promise<Blob[]>(done => { give = done; })); input.push("\r");
+    await new Promise(done => setTimeout(done));
+    expect(sent).toEqual(["cat "]);
+    give([new Blob(["x"])]);
+    await vi.waitFor(() => expect(sent).toEqual(["cat ","/a.png ","\r"]));
+    expect(problem).not.toHaveBeenCalled();
+});
+
 const far = (n: number) => "\x1b[M@" + String.fromCharCode(0xa0 + n) + "!";
 it("sends the reports of a mouse together that wait for the same answer, as bytes and apart from text", async () => {
     const sent: [string,boolean?][] = [], answers: (() => void)[] = [];

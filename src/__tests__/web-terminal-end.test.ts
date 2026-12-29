@@ -10,6 +10,7 @@ vi.mock("@xterm/xterm",() => ({Terminal:class {
     cols = 80; rows = 24; modes = {}; buffer = {active:{type:"normal"}}; unicode = {activeVersion:"6"}; asks: ((params: number[]) => boolean)[] = []; parser = {registerCsiHandler:(_id: object, ask: (params: number[]) => boolean) => { this.asks.push(ask); }};
     loadAddon() { /* nothing to load */ }
     focus() { /* nobody types */ }
+    paste(text: string) { this.type(text); }
     onData(type: (data: string) => void) { this.type = type; }
     click: (data: string) => void = () => undefined;
     onBinary(click: (data: string) => void) { this.click = click; }
@@ -292,7 +293,7 @@ describe("files given to a terminal",() => {
 });
 
 /** A new session that nobody types into yet. The words come before the server has answered. */
-async function atOnce(claim: () => Promise<{lease: number}>, read?: () => Promise<unknown>) {
+async function atOnce(claim: () => Promise<{lease: number}>, read?: () => Promise<unknown>, typed = "seq 3\r", image = vi.fn()) {
     const sent: string[] = [];
     const request = async (name: string, input: {data: string; wait: number}, signal?: AbortSignal) => {
         if (name === "sessionInput") { sent.push(input.data); return {}; }
@@ -301,11 +302,11 @@ async function atOnce(claim: () => Promise<{lease: number}>, read?: () => Promis
         if (input.wait) await new Promise<void>((_,stop) => { signal!.addEventListener("abort",() => { stop(new Error("aborted")); }); });
         return read ? read() : {data:"",cursor:0,end:0,gap:false,owner:false,exited:false,state:"running",cols:80,rows:24};
     };
-    const view = openTerminal({project:"p",id:"s"},{request:request as never,image:vi.fn(),client:"c",ended:vi.fn()},true), term = drawn.at(-1) as Drawn;
+    const view = openTerminal({project:"p",id:"s"},{request:request as never,image,client:"c",ended:vi.fn()},true), term = drawn.at(-1) as Drawn;
     Object.assign(view.root,{clientHeight:100,clientWidth:100});
     view.known("running");
     view.setVisible(true);
-    for (const key of "seq 3\r") term.type(key);
+    for (const key of typed) term.type(key);
     return {view,term,sent};
 }
 it("keeps what is typed while a new session is being connected, from its first letter and in its order", async () => {
@@ -317,7 +318,8 @@ it("keeps what is typed while a new session is being connected, from its first l
     expect(sent).toEqual([]);
     grant!({lease:1});
     await vi.waitFor(() => { expect(sent.join("")).toBe("seq 3\rls"); });
-    expect(view.status()).toMatchObject({owner:true,note:undefined});
+    expect(view.status().owner).toBe(true);
+    expect(view.status().note).toBeUndefined();
     view.dispose();
 });
 it.each([["another window types",() => Promise.reject(new Error("held")),undefined],
@@ -326,4 +328,55 @@ it.each([["another window types",() => Promise.reject(new Error("held")),undefin
     await vi.waitFor(() => { expect(view.status().note?.text).toMatch(/전달하지 않았습니다/); });
     expect(sent).toEqual([]);
     view.dispose();
+});
+
+describe("what is given to a terminal that is still being connected",() => {
+    const png = new File(["x"],"a.png",{type:"image/png"}), pdf = new File(["x"],"a.pdf",{type:"application/pdf"});
+    const paste = (view: {root: HTMLElement}, text: string, files: File[] = []) => view.root.dispatchEvent(Object.assign(new Event("paste",{cancelable:true}),{clipboardData:{files,types:[],getData:() => text}}));
+    async function waiting(image = vi.fn()) {
+        let grant!: () => void, asked = false;
+        const all = await atOnce(() => new Promise(done => { asked = true; grant = () => { done({lease:1}); }; }),undefined,"rm -r ",image);
+        return {...all,ready:() => vi.waitFor(() => { expect(asked).toBe(true); }),grant:() => { grant(); }};
+    }
+    const later = () => new Promise(done => setTimeout(done,50));
+
+    it("sends pasted text and pictures where the user put them between the keys",async () => {
+        const {view,term,sent,ready,grant} = await waiting(vi.fn(async () => ({path:"/images/1.png"})));
+        paste(view,"old ");
+        paste(view,"",[png]);
+        term.type("\r");
+        await ready();
+        expect(sent).toEqual([]);
+        expect(view.typing()).toBe(true);
+        grant();
+        await vi.waitFor(() => { expect(sent.join("")).toBe("rm -r old /images/1.png \r"); },3000);
+        expect(view.typing()).toBe(false);
+        view.dispose();
+    });
+    it.each([["a file that is no picture",(view: {root: HTMLElement}) => paste(view,"",[pdf]),"그림만"],["a paste that is too large",(view: {root: HTMLElement}) => paste(view,"x".repeat(3_000_000)),"너무 큽니다"]] as const)(
+        "sends nothing behind %s, and says both",async (_,give,why) => {
+            const {view,term,sent,ready,grant} = await waiting();
+            give(view);
+            term.type("\r");
+            await ready();
+            grant();
+            await vi.waitFor(() => { expect(view.status().note?.text).toMatch(new RegExp(why + ".*그 뒤에 입력한 것도 보내지 않았으니")); });
+            await later();
+            expect(sent.join("")).toBe("rm -r ");
+            view.dispose();
+        });
+    it("sends nothing of it after the terminal was hidden, and still says so when the user is back",async () => {
+        const {view,term,sent,ready,grant} = await waiting();
+        term.type("\r");
+        view.setVisible(false);
+        expect(view.status().note?.text).toMatch(/다시 입력하세요/);
+        view.setVisible(true);
+        await ready();
+        grant();
+        await vi.waitFor(() => { expect(view.status()).toMatchObject({owner:true,answered:true}); });
+        await later();
+        expect(sent).toEqual([]);
+        expect(view.status().note?.text).toMatch(/다시 입력하세요/);
+        view.dispose();
+    });
 });

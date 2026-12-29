@@ -27,7 +27,7 @@ async function claude() {
     register((name,run) => { handlers.set(name,run); });
     const event = (name: string, e = {}) => handlers.get(name)!($,e,() => undefined);
     await event("session.start");
-    return {settings,disk,notes,marks,rows,tools,commands,sent,abort,event,tick:() => tick(),order:(o: object) => { orders.push(o); },enter:() => { entered({}); },drop:() => { entered({drop:"busy"}); },fail:() => { broken(new Error("x")); },away(is: boolean) { away = is; },answers(with_: number) { status = with_; }};
+    return {$,settings,disk,notes,marks,rows,tools,commands,sent,abort,event,tick:() => tick(),order:(o: object) => { orders.push(o); },enter:() => { entered({}); },drop:() => { entered({drop:"busy"}); },fail:() => { broken(new Error("x")); },away(is: boolean) { away = is; },answers(with_: number) { status = with_; }};
 }
 const prompt = {op:"prompt",ids:["m1"],text:"일",asUser:true};
 
@@ -113,4 +113,38 @@ it("tells the output style and the agents of the user, because Claude Code does 
     // One of Claude Code itself is in no file.
     c.settings.outputStyle = "Explanatory"; await ask(); expect(c.notes[1]).toBe("The user chose this output style for all your answers: Explanatory");
     c.settings.outputStyle = "default"; await ask(); expect(c.notes).toHaveLength(2);
+});
+
+it("hands a prompt over although links among the agents lead back up, or the list never comes", async () => {
+    const c = await claude(), submit = vi.spyOn(c.$.prompt,"submit");
+    let looked = 0;
+    c.tools.push({name:"Agent",description:"",mcp:false});
+    const list = vi.spyOn(c.$.fs,"list").mockImplementation(() => {
+        // Without an end it would go on for ever.
+        if (++looked > 5000) throw new Error("no end");
+        return Promise.resolve([{name:"a",kind:"directory"},{name:"b",kind:"directory"},{name:"x.md",kind:"file"}]);
+    });
+    vi.spyOn(c.$.fs,"read").mockResolvedValue("---\nname: 시험\ndescription: 내 것\n---\n");
+    c.order(prompt); await c.tick();
+    expect(submit).toHaveBeenCalledTimes(1); expect(looked).toBeLessThanOrEqual(100);
+    expect(c.notes).toEqual(["Agent types of the user, for the Agent tool:\n- 시험: 내 것"]);
+    let come!: (entries: never[]) => void;
+    list.mockImplementation(() => new Promise(done => { come = done; }));
+    vi.useFakeTimers({toFake:["Date"]});
+    try {
+        c.order(prompt); const asked = c.tick();
+        await new Promise(done => setTimeout(done,0)); await c.tick();
+        expect(submit).toHaveBeenCalledTimes(1);
+        vi.setSystemTime(Date.now() + 6000); await c.tick(); await asked;
+        expect(submit).toHaveBeenCalledTimes(2);
+        // What comes now would stand behind the prompt.
+        c.commands.push({name:"late",description:"",source:"plugin"}); come([]); await new Promise(done => setTimeout(done,0));
+        expect(c.notes).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+});
+
+it("tells an output style again that the user comes back to", async () => {
+    const c = await claude();
+    for (const style of ["A","B","A","A"]) { c.settings.outputStyle = style; c.order(prompt); await c.tick(); c.enter(); c.rows.push({toolUses:[]}); }
+    expect(c.notes.map(note => note.at(-1))).toEqual(["A","B","A"]);
 });
