@@ -15,6 +15,13 @@ it("says the same about a thread that is open elsewhere in its head and in the l
     expect(groups([there,here,free]).map(g => [g.state,g.threads.map(t => t.id)])).toEqual([["running",["h"]],["resting",["f"]],["elsewhere",["t"]]]);
     expect(lineOf(there)).toBe("마지막 답: 끝");
 });
+it("shows a thread whose AI gave no answer as failed, with the reason and what helps, and not as one that runs", () => {
+    const one = thread({runs:true,words:{said:"해 줘",failed:"limit"}});
+    expect(groups([thread({runs:true}),one]).map(g => g.state)).toEqual(["failed","running"]);
+    expect([wordOf(one),lineOf(one)]).toEqual(["오류 발생",expect.stringMatching(/사용량 한도.*다시 보내세요/)]);
+    expect(wordOf({...one,state:"working"})).toBe("작업 중");
+});
+
 it("does not list a session that runs among the conversations that have ended", () => {
     const of = (state: ShownThread["state"], runs: boolean) => groups([thread({state,runs})])[0].state;
     expect([of("resting",true),of("resting",false),of("working",true),of("waiting",true),of("done",true)]).toEqual(["running","resting","working","waiting","done"]);

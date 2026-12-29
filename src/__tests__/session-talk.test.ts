@@ -41,7 +41,8 @@ describe("a line of a conversation file", () => {
     });
     it("of Claude that only fills a turn without an answer is none, but a failure is", () => {
         const own = (more = {}) => claudeLine({type:"assistant",uuid:"u1",timestamp:at,message:{model:"<synthetic>",content:[{type:"text",text:"No response requested."}]},...more});
-        expect(own()).toEqual([]); expect(own({isApiErrorMessage:true})).toMatchObject([{kind:"answer"}]);
+        expect(own()).toEqual([]); expect(own({isApiErrorMessage:true})).toMatchObject([{kind:"answer",failed:"other"}]);
+        expect(["rate_limit","authentication_failed"].flatMap(error => own({isApiErrorMessage:true,error}))).toMatchObject([{failed:"limit"},{failed:"login"}]);
     });
     it("shows where work was cut off that began before the session was opened again", () => {
         const user = {id:"a",at:1,kind:"user",text:"해 줘"} as const, step = {id:"b",at:2,kind:"step",tool:"Read",about:"",state:"running"} as const, answer = {id:"c",at:3,kind:"answer",text:"네"} as const, stopped = {id:"d",at:3,kind:"note",what:"stopped"} as const;

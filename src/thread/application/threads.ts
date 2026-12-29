@@ -4,7 +4,7 @@ import { forUserOnly, meaningOf, orderIn, quiet, standingOf, startup, type Seen,
 import { CccError } from "../../failure/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
 import { finder, withFiles, type KeptPlace, type KeptTalk } from "../../talk/domain/index.js";
-import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, give, inWords, isBehind, isOver, know, limits, mainTitle, mark, noteOf, owesNothing, pageOf, quietMs, rest, sent, settle, sinceThen, stampOf as wordsNow, takeBack, wordsOf,
+import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, failures, give, inWords, isBehind, isOver, know, limits, mainTitle, mark, noteOf, owesNothing, pageOf, quietMs, rest, sent, settle, sinceThen, stampOf as wordsNow, takeBack, wordsOf,
     type Decision, type Reach, type State, type Thread, type ThreadState, type Wish, type Words, type Work } from "../domain/index.js";
 
 export class ThreadError extends CccError {
@@ -149,7 +149,7 @@ export function createThreads(ports: Ports) {
             const done = known?.done && at <= known.done.at ? known.done.is : known?.byMain === true && standing.state === "done" || at > 0 && now() - at > quietMs;
             const stateNow: ThreadState = waits ? "waiting" : works ? "working" : done ? "done" : "resting";
             const text = waits ? asked.find(n => n.session === s.id)?.text ?? standing.text : standing.state === "done" ? standing.text : works ? standing.next : undefined;
-            const said = words.get(key)?.words, isCut = (s.restored !== undefined || s.state === "lost") && said?.unanswered === true && !works && !waits;
+            const said = words.get(key)?.words, isCut = (s.restored !== undefined || !runs(s) && !isRun(s) && s.closed === undefined) && said?.unanswered === true && !works && !waits;
             const by = runs(s) ? undefined : held.get(key);
             return {id:key,title:nameOf(s),tool:s.refs.runtime,at,state:stateNow,session:s.id,runs:runs(s),keys,from:{session:s},standing,activity:s.activity,...(work ? {work} : {}),...(s.project === undefined ? {} : {project:s.project}),
                 ...(known?.byMain ? {byMain:true} : {}),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {}),...(isCut ? {cut:true} : {}),...(isShut(s) ? {closed:true} : {}),...(by ? {open:true,talk:{runtime:by.runtime,environment:by.environment,profile:by.profile,checkout:by.checkout},...(by.folder ? {folder:by.folder} : {})} : {}),...(isRun(s) && runs(s) ? {asked:true} : {}),...(isRun(s) && !runs(s) && s.exitCode ? {failed:true} : {})};
@@ -207,7 +207,7 @@ export function createThreads(ports: Ports) {
         if (work.rested && isOver(work)) return undefined;
         if (since !== undefined || work.rested && standing.state === "ended") {
             await fill([t]);
-            return {meaning:"quiet|" + (since ?? work.at),what:since === work.moved && since !== undefined ? "was interrupted, because its program ended. CCC opened it again, and it waits there. Its task may be unfinished. Its last words" : "ended its turn without a report on its task",text:t.words?.answer};
+            return {meaning:"quiet|" + (since ?? work.at),what:since === work.moved && since !== undefined ? "was interrupted, because its program ended. CCC opened it again, and it waits there. Its task may be unfinished. Its last words" : t.words?.failed ? "got no answer from its AI, because " + failures[t.words.failed] + ". Its task is not finished" + (t.words.answer ? ". Its last words" : "") : "ended its turn without a report on its task",text:t.words?.answer};
         }
         if (standing.state === "doing") return {meaning};
         return {meaning,what:{done:"reported its task as done",attention:"needs the user" + (standing.why ? " (" + standing.why + ")" : ""),ended:"ended without a report"}[standing.state],text:standing.text};

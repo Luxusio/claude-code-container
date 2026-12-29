@@ -4,7 +4,7 @@ import type { Next } from "../app/errors";
 import type { Ask } from "../../src/agent/application/asks.js";
 import { wakingWords } from "../../src/agent/domain/message.js";
 import type { ShownNow } from "../../src/talk/application/shown.js";
-import { finder, isUnanswered, saidIn, type TalkEntry } from "../../src/talk/domain/entry.js";
+import { finder, isUnanswered, saidIn, type TalkEntry, type Why } from "../../src/talk/domain/entry.js";
 
 export type { Said, TalkEntry };
 /** `entries` is missing if the page has them already. */
@@ -43,6 +43,13 @@ export function summary(steps: readonly Step[]) {
     for (const {tool} of steps) counts.set(verbOf(tool),(counts.get(verbOf(tool)) ?? 0) + 1);
     return [...counts].map(([verb,count]) => count > 1 ? verb + " " + count : verb).join(" · ");
 }
+
+/** Why the AI gave no answer, and what helps. */
+export const failureOf = (why: Why, tool: string) => ({
+    limit:tool + "의 사용량 한도에 도달해 답하지 못했습니다. 한도가 풀린 뒤 다시 보내세요.",
+    login:tool + "의 로그인이 풀려 답하지 못했습니다. 계정 및 설정에서 로그인한 뒤 다시 보내세요.",
+    connection:"AI 서버와 연결이 끊겨 답하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 보내세요.",
+    other:tool + "가 답하지 못했습니다. 다시 보내고, 계속되면 까닭을 확인하세요."})[why];
 
 /** A message that the user wrote here. `lost`: neither the server nor the conversation knows it any more. */
 export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** Where the user can do something about the failure. */ next?: Next; /** A session was opened for it, so its CLI begins with it, unless the user says something else there first. */ opens?: true;
