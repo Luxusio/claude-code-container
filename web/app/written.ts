@@ -4,7 +4,7 @@ import type { Rows, Words } from "./written-rows";
 /** What the user wrote and nobody has got yet, kept by this browser. It outlives the page, also if that ends without a word: the app is
  *  closed, or the computer goes off. Each tab writes only its own rows. What a tab left behind that is gone goes to the one that shows the
  *  thing it was written for, and waits until one does. */
-interface Kept { key: string; at: number; /** As JSON. */ value: string }
+interface Kept { key: string; at: number; /** As JSON. */ value: string; /** Optional sender so repeated writes from the same ended owner replace instead of appending. */ owner?: object }
 /** Between two writes, while somebody types. */
 const pauseMs = 100;
 /** The page waits no longer for its own words after a reload. They come in later then. */
@@ -93,6 +93,23 @@ export function leave(name: string) {
     if (!one) return;
     mine.delete(name);
     left.set(name,[...left.get(name) ?? [],one]);
+}
+/** Leaves a draft directly for whoever shows `name` now or next, without overwriting a live owner's entry in `mine`. */
+export function leaveValue(name: string, value: unknown, owner?: object) {
+    const existing = left.get(name) ?? [];
+    const replaced = owner ? existing.filter(entry => entry.owner === owner) : [];
+    const kept = owner ? existing.filter(entry => entry.owner !== owner) : existing;
+    for (const old of replaced) waiting.set(old.key,{at:0,text:undefined});
+    if (value === undefined) {
+        if (kept.length) left.set(name,kept); else left.delete(name);
+        if (replaced.length) void write();
+        return;
+    }
+    const entry: Kept = {key:own + " " + count++,at:Date.now(),value:JSON.stringify(value),owner};
+    left.set(name,[...kept,entry]);
+    put(name,entry);
+    void write();
+    tell();
 }
 /** What was left for a thing that has another name now, and that nobody has looked at yet. */
 export function rename(from: string, to: string) {

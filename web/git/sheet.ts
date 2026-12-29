@@ -46,6 +46,8 @@ export interface SheetOptions {
     says?(outcome: Outcome): Said | undefined;
     /** After a lost answer and a new look: tells whether it was carried out all the same. Then nothing is left to decide. */
     lost?(): Promise<boolean>;
+    /** Called right before `host.run` starts in `runDirectly` (so quick-preview cancellation knows the run has begun). */
+    started?(): void;
     /** Nothing more follows: it was carried out, or the user left it. `unsure`: the run failed with an unconfirmed/timeout outcome. */
     ended?(unsure?: boolean): unknown;
 }
@@ -95,6 +97,7 @@ export async function runDirectly(host: SheetHost, options: SheetOptions, known:
     if (!plain(preview)) return {reason:"warning",shown};
     if (shown && newsOf(shown,preview)) return {reason:"changed",shown};
     try {
+        options.started?.();
         const outcome = await host.run(request,preview.ids);
         options.done?.(outcome);
         await host.after();
@@ -118,6 +121,8 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
     let old = options.shown;
     /** The look that is on its way. It can wait for a remote, so it ends when nobody wants it any more. */
     let asking: AbortController | undefined;
+    /** Active `run()` promise so closing the dialog mid-run defers `ended` until the run settles. */
+    let running: Promise<void> | undefined;
     async function ask(request: Request) {
         asking?.abort();
         const mine = asking = new AbortController();
@@ -296,41 +301,51 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
     async function run() {
         const request = options.request();
         if (!request || !preview || busy || reason()) return;
-        host.agreed?.(preview);
-        const seen = preview, full = seen.confirm ? {...request,[seen.confirm.field]:true} as Request : request;
-        let missed = false;
-        busy = true;
-        allow();
-        const {far} = options;
-        setButton(cancel,far ? {label:far.label} : {blocked:"실행이 끝난 뒤 닫을 수 있습니다."});
-        message.replaceChildren(h("p",{class:"ui-quiet",attrs:{role:"status"}},far?.says ?? "실행 중… 훅이 있으면 시간이 걸릴 수 있습니다."));
+        let finish!: () => void;
+        running = new Promise<void>(resolve => { finish = resolve; });
         try {
-            const outcome = await host.run(full,seen.ids);
-            busy = false;
-            close();
-            options.done?.(outcome);
-        } catch (error) {
-            busy = false;
-            setButton(cancel,{label:"닫기",blocked:""});
-            const changed = error instanceof RequestError && error.code === "changed";
-            const now = changed ? error.details as {now?: Preview; differs?: string[]} | undefined : undefined;
-            if (now?.now) {
-                message.replaceChildren();
-                preview = now.now;
-                generation++;
-                draw(newsOf({ids:seen.ids,files:seen.facts.files},now.now,now.differs));
-            } else {
-                missed = maybeDone(error);
-                // What it listed was the state before.
-                if (missed) body.replaceChildren();
-                preview = undefined;
-                tell(error);
-                cancel.focus();
+            host.agreed?.(preview);
+            const seen = preview, full = seen.confirm ? {...request,[seen.confirm.field]:true} as Request : request;
+            let missed = false;
+            busy = true;
+            allow();
+            const {far} = options;
+            setButton(cancel,far ? {label:far.label} : {blocked:"실행이 끝난 뒤 닫을 수 있습니다."});
+            message.replaceChildren(h("p",{class:"ui-quiet",attrs:{role:"status"}},far?.says ?? "실행 중… 훅이 있으면 시간이 걸릴 수 있습니다."));
+            let outcome: Outcome | undefined;
+            try {
+                outcome = await host.run(full,seen.ids);
+            } catch (error) {
+                busy = false;
+                setButton(cancel,{label:"닫기",blocked:""});
+                const changed = error instanceof RequestError && error.code === "changed";
+                const now = changed ? error.details as {now?: Preview; differs?: string[]} | undefined : undefined;
+                if (open && now?.now) {
+                    message.replaceChildren();
+                    preview = now.now;
+                    generation++;
+                    draw(newsOf({ids:seen.ids,files:seen.facts.files},now.now,now.differs));
+                } else {
+                    missed = maybeDone(error);
+                    // What it listed was the state before.
+                    if (missed) body.replaceChildren();
+                    preview = undefined;
+                    tell(error);
+                    if (open) cancel.focus();
+                }
             }
+            if (outcome) {
+                busy = false;
+                close();
+                options.done?.(outcome);
+            }
+            const mine = generation;
+            await host.after();
+            if (missed && await options.lost?.().catch(() => false) && mine === generation) close();
+        } finally {
+            running = undefined;
+            finish();
         }
-        const mine = generation;
-        await host.after();
-        if (missed && await options.lost?.().catch(() => false) && mine === generation) close();
     }
 
     const fields = options.fields?.(change) ?? [];
@@ -345,11 +360,12 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         // Enter in a field presses the button too. While that is blocked, no press gets past it.
         form.addEventListener("click",event => { if (go.contains(event.target as Node) && !preview && !busy && !failure && options.request()) sent = true; },true);
         return [form];
-    },{draft:draftOf(host.about + " " + (options.about ?? ""))}).then(() => {
+    },{draft:draftOf(host.about + " " + (options.about ?? ""))}).then(async () => {
         open = false;
         generation++;
         asking?.abort();
         clearTimeout(timer);
+        await running;
         void options.ended?.();
     });
     void look();

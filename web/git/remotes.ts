@@ -1,9 +1,10 @@
+import { wasTold } from "../app/errors";
 import { withParticle } from "../app/particle";
 import { button, checkbox, field, form, h, iconButton, input, select, setButton } from "../ui";
 import type { References, RepositorySummary, Status } from "../../src/git/domain/model";
 import type { Send } from "../app/contract";
 import { otherBranch, pullWays } from "./branch-actions";
-import type { Target } from "./folder";
+import { isCancelled, type Target } from "./folder";
 import type { Git } from "./git";
 
 /** Fetch, pull and push. */
@@ -98,10 +99,23 @@ export class Remotes {
     /** Pull is what it does: first fetch, then a merge or rebase that is looked at before it runs. */
     private async pull(way?: string, seen = this.git.folder.status!, {remote} = this.target, target = this.git.folder.target()) {
         const {folder,branchActions} = this.git, upstream = seen.upstream!;
-        if (!target) return;
-        if (!await this.fetch(remote,target)) return;
-        const now = await folder.now(target).catch(error => { this.git.failed(error,target,"Pull"); return undefined; });
-        if (!now) return;
+        if (!target || !remote) return;
+        const end = folder.isShown(target) ? this.git.message.progress(remote + "에서 가져오는 중…") : undefined;
+        let now: Status | undefined;
+        try {
+            ({value:now} = await folder.change("Pull",() => undefined,async (send,at) => {
+                await folder.runStep({request:{kind:"fetch",remote},seen:{}},send,at);
+                return send<Status>("gitStatus",at);
+            },undefined,target));
+        } catch (error) {
+            if (wasTold(error)) return;
+            if (isCancelled(error)) this.git.tell(target,"Pull","가져오기를 취소했습니다.",{kind:"info",open:false});
+            else this.git.failed(error,target,"Pull");
+            return;
+        } finally {
+            end?.();
+            await folder.poll(target);
+        }
         // The remote branch belongs to the branch that was shown, and to no other.
         if (now.branch !== seen.branch || now.upstream !== upstream) this.git.tell(target,"Pull",`가져오는 동안 현재 브랜치가 바뀌어 합치지 않았습니다. ${now.branch || "지금 상태"}에서 받으려면 Pull을 다시 누르세요.`);
         // Without a commit of its own a branch is never ahead or behind, whatever the remote has.
@@ -142,6 +156,8 @@ export class Remotes {
         let follow = !upstream || !!followed;
         const {message} = this.git, waits = `${remote}에 보내는 중… 원격이 답할 때까지 기다립니다.`, stop = new AbortController();
         const quick = !!upstream && (upstream === remote + "/" + branch || status.pushRemote === remote && refs.remotes.some(known => known.name === remote + "/" + branch));
+        let ran = false;
+        const clearAsking = () => { if (this.asking.get(repoTarget.checkout) === stop) this.asking.delete(repoTarget.checkout); };
         if (quick) this.asking.set(repoTarget.checkout,stop);
         const end = quick && this.git.folder.isShown(repoTarget) ? message.progress(waits) : undefined;
         await this.git.ask({
@@ -149,6 +165,7 @@ export class Remotes {
             before:status,
             what:"Push",
             signal:stop.signal,
+            started:() => { ran = true; clearAsking(); },
             far:{says:waits,label:"Push 취소",stop:() => this.cancel(repoTarget)},
             // A branch that is new there gets its name from the user.
             quick,
@@ -173,9 +190,9 @@ export class Remotes {
                     refresh();
                 }})];
             },
-        }).finally(() => { if (this.asking.get(repoTarget.checkout) === stop) this.asking.delete(repoTarget.checkout); });
+        }).finally(clearAsking);
         end?.();
         this.git.held(() => this.draw());
-        if (stop.signal.aborted) this.git.tell(repoTarget,"Push","Push를 취소했습니다. 보낸 내용은 없습니다.",{kind:"info",open:false});
+        if (!ran && stop.signal.aborted) this.git.tell(repoTarget,"Push","Push를 취소했습니다. 보낸 내용은 없습니다.",{kind:"info",open:false});
     }
 }

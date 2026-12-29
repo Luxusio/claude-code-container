@@ -2,17 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Preview, Row, Status } from "../git/domain/model.js";
 import { RequestError, type App } from "../../web/app/contract.js";
 import { BranchActions } from "../../web/git/branch-actions.js";
+import { Changes } from "../../web/git/changes.js";
 import { Choices } from "../../web/git/choices.js";
 import { CommitBox } from "../../web/git/commit.js";
 import { newsOf } from "../../web/git/facts.js";
 import { Folder } from "../../web/git/folder.js";
 import type { Git } from "../../web/git/git.js";
 import { Message } from "../../web/git/message.js";
+import { Points } from "../../web/git/points.js";
+import { mount as mountGitPanel } from "../../web/git/panel.js";
 import { Remotes } from "../../web/git/remotes.js";
 import { runDirectly, type SheetHost, type SheetOptions } from "../../web/git/sheet.js";
 import { Stashes } from "../../web/git/stash.js";
+import { markTold } from "../../web/app/errors.js";
 import { gitSandbox } from "./helpers/git-repository.js";
-import { inPage, standInPage } from "./helpers/page-elements.js";
+import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
 
 beforeEach(standInPage);
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -231,28 +235,29 @@ describe("a branch that changes while the user presses",() => {
     });
 });
 
-it("still restores other staged files when post-unstage gitStatus fails with offline (M13)", async () => {
+it("still restores other staged files when post-unstage gitStatus fails with offline inside one change (M8 & M13)", async () => {
     const stagedB = {id:"staged:b.txt",path:"b.txt",layer:"staged",code:"M",seen:"sb"} as Row;
     const unstagedB = {id:"unstaged:b.txt",path:"b.txt",layer:"unstaged",code:"M",seen:"ub"} as Row;
     const unstagedA = {id:"unstaged:a.txt",path:"a.txt",layer:"unstaged",code:"M",seen:"ua"} as Row;
     const initial = state("1",{head:"1",changes:[stagedB,unstagedA]});
     const afterUnstage = state("2",{head:"1",changes:[unstagedB,unstagedA]});
     const steps: string[] = [];
-    let nowCalls = 0;
+    let statusCalls = 0;
     const folder = {
         status:initial,
         target:() => ({project:"p",checkout:"c"}),
         hold:(work: () => unknown) => work(),
         locked:() => false,
-        onlyStaged:async () => new Set<string>(),
-        now:async () => {
-            nowCalls++;
-            if (nowCalls === 1) return initial;
-            throw new RequestError("offline","offline",undefined,{kind:"outside",action:"gitStatus"});
-        },
+        now:async () => { throw new RequestError("aborted","disposed"); },
+        onlyStaged:async () => { throw new RequestError("aborted","disposed"); },
         change:async (_about: string, _done: unknown, run: (send: (action: string, params?: object) => Promise<unknown>, at: object) => Promise<unknown>) => {
             const send = async (action: string) => {
-                if (action === "gitStatus") return afterUnstage;
+                if (action === "gitStatus") {
+                    statusCalls++;
+                    if (statusCalls === 1) return initial;
+                    if (statusCalls === 2) throw new RequestError("offline","offline",undefined,{kind:"outside",action:"gitStatus"});
+                    return afterUnstage;
+                }
                 return {};
             };
             return {value:await run(send,{project:"p",checkout:"c"}),told:false};
@@ -263,7 +268,7 @@ it("still restores other staged files when post-unstage gitStatus fails with off
     const git = {
         full:true,
         folder,
-        runAll:async (all: {request: {kind: string}}[]) => { steps.push(...all.map(s => s.request.kind)); return true; },
+        runAll:async () => { throw new Error("should run inside folder.change"); },
         failed:vi.fn(),
         tell:vi.fn(),
         ask:vi.fn(),
@@ -272,13 +277,13 @@ it("still restores other staged files when post-unstage gitStatus fails with off
     expect(steps).toEqual(["unstage","stage"]);
 });
 
-it("still unstages newly staged files in simple save when post-stage gitStatus fails with offline (M13)", async () => {
+it("still unstages newly staged files in simple save when post-stage gitStatus fails with offline inside one change (M8 & M13)", async () => {
     const unstagedA = {id:"unstaged:a.txt",path:"a.txt",layer:"unstaged",code:"M",seen:"ua"} as Row;
     const stagedA = {id:"staged:a.txt",path:"a.txt",layer:"staged",code:"M",seen:"sa"} as Row;
     const initial = state("1",{head:"1",changes:[unstagedA]});
     const afterStage = state("2",{head:"1",changes:[stagedA]});
     const steps: string[] = [];
-    let nowCalls = 0;
+    let statusCalls = 0;
     const folder = {
         status:initial,
         checkout:"c",
@@ -288,14 +293,15 @@ it("still unstages newly staged files in simple save when post-stage gitStatus f
         hold:(work: () => unknown) => work(),
         locked:() => false,
         blocked:"",
-        now:async () => {
-            nowCalls++;
-            if (nowCalls === 1) return initial;
-            throw new RequestError("offline","offline",undefined,{kind:"outside",action:"gitStatus"});
-        },
+        now:async () => { throw new RequestError("aborted","disposed"); },
         change:async (_about: string, _done: unknown, run: (send: (action: string, params?: object) => Promise<unknown>, at: object) => Promise<unknown>) => {
             const send = async (action: string) => {
-                if (action === "gitStatus") return afterStage;
+                if (action === "gitStatus") {
+                    statusCalls++;
+                    if (statusCalls === 1) return initial;
+                    if (statusCalls === 2) throw new RequestError("offline","offline",undefined,{kind:"outside",action:"gitStatus"});
+                    return afterStage;
+                }
                 return {};
             };
             return {value:await run(send,{project:"p",checkout:"c"}),told:false};
@@ -308,7 +314,7 @@ it("still unstages newly staged files in simple save when post-stage gitStatus f
         folder,
         choices:{change:() => undefined,now:() => () => true},
         held:(work: () => void) => { work(); },
-        runAll:async (all: {request: {kind: string}}[]) => { steps.push(...all.map(s => s.request.kind)); return true; },
+        runAll:async () => { throw new Error("should run inside folder.change"); },
         failed:vi.fn(),
         tell:vi.fn(),
         ask:vi.fn(),
@@ -319,4 +325,330 @@ it("still unstages newly staged files in simple save when post-stage gitStatus f
     await (box as unknown as {save(): Promise<void>}).save();
     expect(steps).toEqual(["stage","unstage"]);
     box.end();
+});
+
+it("continues stageAll past 1000 rows even when browser tab is hidden (isShown true, visible false) (M5)", async () => {
+    vi.stubGlobal("ResizeObserver",class { observe() {} disconnect() {} });
+    const batch1 = Array.from({length:1000},(_,i) => ({id:"u" + i,path:"f" + i,layer:"unstaged",code:"M",seen:"s" + i}) as Row);
+    const extra = {id:"u1000",path:"f1000",layer:"unstaged",code:"M",seen:"s1000"} as Row;
+    const status1 = state("1",{changes:batch1}), status2 = state("2",{changes:[extra]});
+    const stagedCounts: number[] = [];
+    const folder = {
+        status:status1,
+        visible:false,
+        isShown:() => true,
+        isAt:() => true,
+        locked:() => false,
+        target:() => ({project:"p",checkout:"c"}),
+        now:async () => status2,
+    };
+    const git = {
+        full:true,
+        folder,
+        choices:{now:() => () => true,change:() => undefined},
+        runAll:async (steps: {request: {files?: string[]}}[]) => { stagedCounts.push(steps[0].request.files?.length ?? 0); return true; },
+        failed:vi.fn(),
+        compare:{openRow:vi.fn()},
+        stashes:{takeBack:vi.fn()},
+    };
+    const changes = new Changes(git as unknown as Git);
+    await (changes as unknown as {stageAll(w: (r: Row) => boolean): Promise<void>}).stageAll(r => r.layer !== "staged");
+    expect(stagedCounts).toEqual([1000,1]);
+});
+
+it("does not say Push cancelled when cancel is pressed during post-push poll after gitRun started (M6)", async () => {
+    const main = state("main",{branch:"main",head:"1",ahead:1,behind:0,upstream:"origin/main"});
+    const said: string[] = [];
+    let releaseAfter!: () => void;
+    const folder = {
+        status:main,
+        refs:{remoteNames:["origin"],remotes:[{name:"origin/main"}]},
+        repositories:[],
+        checkout:"c",
+        scope:{project:"p",checkout:"c"},
+        waits:() => new Map(),
+        target:() => ({project:"p",checkout:"c"}),
+        isShown:() => true,
+        hold:(work: () => unknown) => work(),
+        now:async () => main,
+        poll:async () => undefined,
+    };
+    const git = {
+        folder,
+        app:{change:vi.fn()},
+        choices:{now:() => () => true},
+        message:{say:(text: string) => said.push(text),progress:() => () => undefined},
+        tell:(_: unknown, _what: string, text: string) => { said.push(text); },
+        held:(work: () => void) => { work(); },
+        ask:async (o: SheetOptions) => {
+            await runDirectly({
+                about:"p c",
+                preview:async () => ({ids:{branch:"main",head:"1"},facts:{},warnings:[]}) as unknown as Preview,
+                run:async () => ({state:"done" as const}),
+                after:() => new Promise<void>(r => { releaseAfter = r; }),
+                failed:vi.fn(),
+            } as unknown as SheetHost,o,() => true);
+        },
+    };
+    const remotes = new Remotes(git as unknown as Git);
+    inPage(remotes.buttons[3]).press();
+    await vi.waitFor(() => expect(releaseAfter).toBeDefined());
+    // Cancel pressed while post-push poll (`after`) is still pending:
+    remotes.draw();
+    expect(remotes.buttons[4].hidden).toBe(true);
+    await (remotes as unknown as {cancel(t?: object): Promise<void>}).cancel({project:"p",checkout:"c"});
+    releaseAfter();
+    await new Promise(r => setTimeout(r,10));
+    expect(said.some(s => s.includes("Push를 취소했습니다"))).toBe(false);
+});
+
+it("sends restore/unstage even when gitStatus reports running instead of silently skipping (M7)", async () => {
+    const stagedB = {id:"staged:b.txt",path:"b.txt",layer:"staged",code:"M",seen:"sb"} as Row;
+    const unstagedB = {id:"unstaged:b.txt",path:"b.txt",layer:"unstaged",code:"M",seen:"ub"} as Row;
+    const unstagedA = {id:"unstaged:a.txt",path:"a.txt",layer:"unstaged",code:"M",seen:"ua"} as Row;
+    const initial = state("1",{head:"1",changes:[stagedB,unstagedA]});
+    const busyAfterUnstage = state("2",{head:"1",running:true,changes:[unstagedB,unstagedA]});
+    const steps: string[] = [];
+    const folder = {
+        status:initial,
+        target:() => ({project:"p",checkout:"c"}),
+        hold:(work: () => unknown) => work(),
+        locked:(s?: Status) => !!s?.running,
+        onlyStaged:async () => new Set<string>(),
+        now:async () => initial,
+        change:async (_about: string, _done: unknown, run: (send: (action: string, params?: object) => Promise<unknown>, at: object) => Promise<unknown>) => {
+            let statusCalls = 0;
+            const send = async (action: string) => {
+                if (action === "gitStatus") {
+                    statusCalls++;
+                    if (statusCalls === 1 && steps.length === 0) return initial;
+                    if (statusCalls === 2) throw new RequestError("offline","offline",undefined,{kind:"outside",action:"gitStatus"});
+                    return busyAfterUnstage;
+                }
+                return {};
+            };
+            return {value:await run(send,{project:"p",checkout:"c"}),told:false};
+        },
+        runStep:async ({request}: {request: {kind: string}}) => { steps.push(request.kind); return {state:"done"}; },
+        poll:async () => undefined,
+    };
+    const git = {full:true,folder,runAll:async () => true,failed:vi.fn(),tell:vi.fn(),ask:vi.fn()};
+    await new Stashes(git as unknown as Git).takeBack([unstagedA]);
+    expect(steps).toEqual(["unstage","stage"]);
+
+    // Also covers CommitBox.unstageMatching & unstageUndone when gitStatus reports running: true.
+    const commitSteps: string[] = [];
+    const stagedA = {id:"staged:a.txt",path:"a.txt",layer:"staged",code:"M",seen:"sa"} as Row;
+    const busyWithStaged = state("3",{head:"newhead",running:true,changes:[stagedA]});
+    const commitFolder = {
+        status:busyWithStaged,
+        checkout:"c",
+        scope:{project:"p",checkout:"c"},
+        target:() => ({project:"p",checkout:"c"}),
+        hold:(work: () => unknown) => work(),
+        locked:(s?: Status) => !!s?.running,
+        blocked:"",
+        change:async (_about: string, _done: unknown, run: (send: (action: string, params?: object) => Promise<unknown>, at: object) => Promise<unknown>) => {
+            const send = async (action: string) => action === "gitStatus" ? busyWithStaged : {facts:{ignored:[]}};
+            return {value:await run(send,{project:"p",checkout:"c"}),told:false};
+        },
+        runStep:async ({request}: {request: {kind: string}}) => { commitSteps.push(request.kind); return {state:"done"}; },
+        poll:async () => undefined,
+    };
+    const commitGit = {full:false,folder:commitFolder,choices:{change:() => undefined,now:() => () => true},held:(w: () => void) => w(),failed:vi.fn()};
+    const box = new CommitBox(commitGit as unknown as Git);
+    await (box as unknown as {unstageMatching(m: (r: Row) => boolean, t: object, rep: boolean): Promise<void>}).unstageMatching(r => r.path === "a.txt",{project:"p",checkout:"c"},true);
+    await (box as unknown as {unstageUndone(t: object, c: string): Promise<void>}).unstageUndone({project:"p",checkout:"c"},"oldhead");
+    expect(commitSteps).toEqual(["unstage","unstage"]);
+    box.end();
+});
+
+it("gives the empty points record button data-key='record' so lateDrawing updates right after recording (M10)", async () => {
+    const folder = {scope:{project:"p",session:"s1"},read:async () => ({points:[]})};
+    const git = {
+        folder,
+        choices:{now:() => () => true},
+        held:(work: () => void) => { work(); },
+        attempt:async (_about: string, work: (current: () => boolean) => Promise<void>) => { await work(() => true); return true; },
+        message:{done:vi.fn()},
+        app:{change:vi.fn()},
+    };
+    const points = new Points(git as unknown as Git);
+    await points.load();
+    await vi.waitFor(() => expect(inPage(points.root).all.some(e => e.textContent === "지금 상태 기록")).toBe(true));
+    const btn = inPage(points.root).all.find(e => e.tag === "button" && e.textContent === "지금 상태 기록")!;
+    expect(btn.dataset.key).toBe("record");
+});
+
+it("tracks unanswered commits and commitButton busy state per folder (L12 & L13)", async () => {
+    let checkout = "c1", headBy: Record<string,string> = {c1:"1".repeat(40),c2:"2".repeat(40)};
+    const releaseCommit: Record<string,() => void> = {};
+    const statusOf = (c: string) => state("s-" + c,{head:headBy[c],changes:[{id:"s:" + c,path:"a.txt",layer:"staged",code:"M",seen:"1"} as Row]});
+    const folder = {
+        get checkout() { return checkout; },
+        get scope() { return {project:"p",checkout}; },
+        get status() { return statusOf(checkout); },
+        blocked:"",
+        busy:false,
+        target:() => ({project:"p",checkout}),
+        read:async (_action: string, {commit}: {commit: string}) => ({sha:commit,parents:commit === "3".repeat(40) ? ["1".repeat(40)] : [],subject:"for c1",body:"",files:[]}),
+    };
+    const asked: {target: string; lost?: () => Promise<boolean>}[] = [];
+    const git = {
+        full:true,
+        folder,
+        choices:{change:() => undefined,now:() => () => true},
+        held:(work: () => void) => { work(); },
+        message:{say:vi.fn()},
+        ask:(o: SheetOptions) => {
+            const c = o.target!.checkout;
+            asked.push({target:c,lost:o.lost});
+            return new Promise<void>(r => { releaseCommit[c] = r; });
+        },
+    };
+    const box = new CommitBox(git as unknown as Git);
+    box.draw();
+    const msg = (box as unknown as {message: HTMLTextAreaElement}).message;
+    const btn = (box as unknown as {commitButton: HTMLButtonElement}).commitButton;
+    // Start commit in c1 -> c1 button busy; switch to c2 -> c2 button NOT busy and accepts a commit!
+    msg.value = "for c1";
+    (box as unknown as {drafts: {set(id: string, v: string): void}}).drafts.set("c1","for c1");
+    box.draw();
+    inPage(btn).press();
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    expect(btn.getAttribute("aria-busy")).toBe("true");
+    checkout = "c2";
+    box.draw();
+    msg.value = "for c2";
+    (box as unknown as {drafts: {set(id: string, v: string): void}}).drafts.set("c2","for c2");
+    box.draw();
+    expect(btn.getAttribute("aria-busy")).toBeNull();
+    inPage(btn).press();
+    await vi.waitFor(() => expect(asked).toHaveLength(2));
+    // Trigger lost on c1, then commit in c2, then return to c1 with new head -> recall MUST still recognize c1's commit (L12)!
+    await asked[0].lost?.();
+    releaseCommit.c1();
+    releaseCommit.c2();
+    await new Promise(r => setTimeout(r,10));
+    checkout = "c1";
+    headBy.c1 = "3".repeat(40);
+    box.draw();
+    expect(await box.recall()).toBe(true);
+    expect(msg.value).toBe("");
+    box.end();
+});
+
+it("pull completes fetch + status + merge inside one change even after panel disposal (L9) and ignores already-told errors (L8)", async () => {
+    const before = state("1",{branch:"main",head:"1",upstream:"origin/main",behind:0});
+    const after = state("2",{branch:"main",head:"1",upstream:"origin/main",behind:2});
+    const events: string[] = [];
+    const folder = {
+        status:before,
+        refs:{remoteNames:["origin"],remotes:[{name:"origin/main"}]},
+        target:() => ({project:"p",checkout:"c"}),
+        isShown:() => false,
+        change:async (_about: string, _done: unknown, run: (send: (action: string, params?: object) => Promise<unknown>, at: object) => Promise<unknown>) => {
+            const send = async (action: string) => {
+                events.push(action);
+                if (action === "gitStatus") return after;
+                return {};
+            };
+            return {value:await run(send,{project:"p",checkout:"c"}),told:false};
+        },
+        runStep:async ({request}: {request: {kind: string}}) => { events.push("step:" + request.kind); return {state:"done"}; },
+        poll:async () => undefined,
+        // Panel was disposed, so folder.now() via app.request would have aborted before L9!
+        now:async () => { throw new RequestError("aborted","aborted"); },
+    };
+    const told: string[] = [];
+    const git = {
+        folder,
+        message:{say:vi.fn(),progress:() => () => undefined},
+        tell:(_: unknown, _w: string, text: string) => { told.push(text); },
+        failed:vi.fn(),
+        branchActions:{merge:async () => { events.push("merge"); }},
+    };
+    await (new Remotes(git as unknown as Git) as unknown as {pull(): Promise<void>}).pull();
+    expect(events).toEqual(["step:fetch","gitStatus","merge"]);
+
+    // L8: an error already marked told by app.change must not trigger a second failed/tell notice in pull().
+    const cancelled = new RequestError("cancelled","cancelled",undefined,{kind:"state",original:"취소됨"});
+    markTold(cancelled);
+    folder.change = async () => { throw cancelled; };
+    await (new Remotes(git as unknown as Git) as unknown as {pull(): Promise<void>}).pull();
+    expect(told).toEqual([]);
+    expect(git.failed).not.toHaveBeenCalled();
+});
+
+it("uses before status fallback for undo (L11), skips duplicate wasTold errors (L8), and survives panel disposal in quick preview without cancelling pre-aborted signals (M8/L9)", async () => {
+    vi.stubGlobal("HTMLElement",StandInElement);
+    vi.stubGlobal("ResizeObserver",class { observe() {} disconnect() {} });
+    vi.stubGlobal("cancelAnimationFrame",() => undefined);
+    vi.stubGlobal("window",{setTimeout:() => 0});
+    Object.assign(document,{removeEventListener:() => undefined});
+    const proto = StandInElement.prototype as unknown as {removeEventListener?: () => void};
+    if (!proto.removeEventListener) vi.spyOn(StandInElement.prototype as unknown as Record<string,unknown>,"addEventListener");
+    Object.defineProperty(StandInElement.prototype,"removeEventListener",{value:() => undefined,configurable:true,writable:true});
+    const sent: string[] = [];
+    let changeShouldFail: unknown;
+    const app = {
+        request:async (action: string) => {
+            sent.push("req:" + action);
+            throw new RequestError("aborted","panel disposed");
+        },
+        change:async <T>({run}: {run: (send: (action: string, params?: object) => Promise<unknown>) => Promise<T>}) => {
+            if (changeShouldFail) throw changeShouldFail;
+            const value = await run(async (action: string) => {
+                sent.push("chg:" + action);
+                if (action === "gitPreview") return {ids:{head:"1"},facts:{},warnings:[]};
+                if (action === "gitRun") return {state:"done",commit:"2"};
+                return {};
+            });
+            return {value,told:false};
+        },
+        onEvents:() => () => undefined,
+        failed:vi.fn(),
+        say:vi.fn(),
+        open:vi.fn(),
+    } as unknown as App;
+    const root = document.createElement("div");
+    Object.assign(root,{prepend:(...nodes: Node[]) => root.append(...nodes)});
+    const panel = mountGitPanel(root,app,{project:"p",checkout:"c"}) as unknown as {
+        folder: Folder;
+        undo: {note: ReturnType<typeof vi.fn>};
+        message: {fail: ReturnType<typeof vi.fn>; say: ReturnType<typeof vi.fn>};
+        ask(o: SheetOptions): Promise<void>;
+        failed(e: unknown, t?: object, w?: string): void;
+        runAll(steps: unknown[], o?: object): Promise<boolean>;
+        dispose(): void;
+    };
+    const undoNote = vi.spyOn(panel.undo,"note");
+    const msgFail = vi.spyOn(panel.message,"fail");
+    const before = state("before",{head:"1",branch:"main"});
+    const target = {project:"p",checkout:"c",common:"/repo/.git"};
+    // M8/L9 + L11: panel is at (p, c) with status undefined (re-reading after switch/dispose), quick ask runs preview via change (not aborted app.request) and passes `before` to undo.note.
+    panel.folder.checkout = "c";
+    panel.folder.status = undefined;
+    await panel.ask({title:"커밋",action:"커밋",quick:true,target,before,request:() => ({kind:"commit",message:"m"})});
+    expect(sent).toEqual(["chg:gitPreview","chg:gitRun"]);
+    expect(undoNote).toHaveBeenCalledWith("c",{kind:"commit",message:"m"},before,{state:"done",commit:"2"});
+
+    // M8: pre-aborted signal rejects immediately without firing gitCancel or gitPreview.
+    sent.length = 0;
+    const aborted = new AbortController();
+    aborted.abort();
+    await panel.ask({title:"Push",action:"Push",quick:true,target,before,signal:aborted.signal,request:() => ({kind:"push",remote:"origin",target:"main"})});
+    expect(sent).toEqual([]);
+
+    // L8: wasTold error is ignored by panel.failed, panel.runAll, and quick ask's changed handler.
+    const toldErr = new RequestError("changed","changed",undefined,{kind:"state"});
+    markTold(toldErr);
+    panel.failed(toldErr,target,"커밋");
+    expect(app.failed).not.toHaveBeenCalled();
+    expect(msgFail).not.toHaveBeenCalled();
+    changeShouldFail = toldErr;
+    expect(await panel.runAll([{request:{kind:"fetch",remote:"origin"},seen:{}}],{target})).toBe(false);
+    expect(app.failed).not.toHaveBeenCalled();
+    expect(msgFail).not.toHaveBeenCalled();
+    panel.dispose();
 });

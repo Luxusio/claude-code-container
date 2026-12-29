@@ -3,7 +3,7 @@ import "./panel.css";
 import type { DiffResult, Outcome, Preview, Request, Status } from "../../src/git/domain/model";
 import { RequestError, type App, type ChangeNotice, type Panel, type PanelModule, type Scope } from "../app/contract";
 import { createIntent } from "../app/change";
-import { explain, stateByCode } from "../app/errors";
+import { explain, stateByCode, wasTold } from "../app/errors";
 import { button, h, iconButton, leaveDialog, notice, restFocus, select, setButton, setOptions, tabs, setTip, toast, type NoticeStep } from "../ui";
 import { BranchActions } from "./branch-actions";
 import { Branches } from "./branches";
@@ -249,6 +249,7 @@ class GitPanel implements Panel, Git {
         this.tell(target,what,text);
     }
     failed(error: unknown, target?: Target, what?: string) {
+        if (wasTold(error)) return;
         if (target && !this.folder.isShown(target)) {
             if (isCancelled(error)) this.tell(target,what ?? "Git",error.original,{kind:"info",open:false});
             else this.app.failed(error,{about:what ? this.folder.about(what,target) + ":" : undefined,scope:{project:target.project,checkout:target.checkout}});
@@ -333,6 +334,7 @@ class GitPanel implements Panel, Git {
             if (!told && this.folder.isShown(at)) this.report(value,settled,said);
             return true;
         } catch (error) {
+            if (wasTold(error)) return false;
             // The user wanted it to end.
             const cancelled = "가져오기를 취소했습니다.";
             if (isCancelled(error)) {
@@ -348,7 +350,7 @@ class GitPanel implements Panel, Git {
         if (!target) return;
         const {project,checkout} = target, what = options.what ?? options.title, here = this.choices.now("folder");
         const before = options.before ?? (folder.isAt(target) ? folder.status : undefined);
-        let told = false, unsure = false;
+        let told = false, unsure = false, toldError = false;
         if (options.quick && folder.isBusy(target)) {
             await options.ended?.(false);
             return this.tell(target,what,"다른 변경을 처리하는 중입니다. 끝난 뒤 다시 누르세요.",{kind:"info",open:false});
@@ -356,20 +358,33 @@ class GitPanel implements Panel, Git {
         // Not what is said while it runs, for example that another click has to wait.
         const settled = this.message.present(), pressed = document.activeElement, goOn = pressed instanceof HTMLElement && pressed !== document.body ? this.returning(pressed) : undefined;
         const common = target.common ?? (folder.isAt(target) ? folder.status?.common : undefined);
+        const makePreview = (ask: (request: Request, requestId?: string, signal?: AbortSignal) => Promise<Preview>, raceAbort: boolean): SheetHost["preview"] => (request,signal) => {
+            if (!signal) return ask(request);
+            if (signal.aborted) return Promise.reject(new RequestError("aborted","Aborted"));
+            return createIntent().run("",requestId => {
+                // Else Git would still wait for the remote, perhaps with a question to sign in.
+                const stop = () => void folder.change("취소",() => undefined,send => send("gitCancel",{project,requestId}),undefined,target).catch(() => undefined);
+                if (!raceAbort) {
+                    signal.addEventListener("abort",stop,{once:true});
+                    return ask(request,requestId,signal);
+                }
+                return new Promise<Preview>((resolve,reject) => {
+                    const abort = () => { stop(); reject(new RequestError("aborted","Aborted")); };
+                    signal.addEventListener("abort",abort,{once:true});
+                    ask(request,requestId).then(
+                        result => { signal.removeEventListener("abort",abort); resolve(result); },
+                        error => { signal.removeEventListener("abort",abort); reject(error); },
+                    );
+                });
+            });
+        };
+        const previewQuick = makePreview((request,requestId) => folder.readSurviving<Preview>("gitPreview",{project,checkout,request,...(requestId ? {requestId} : {})},target),true);
         const host: SheetHost = {
             about:project + " " + checkout,
             // Not bound to what the panel reads: the dialog stays open while the panel is hidden.
-            preview:(request,signal) => {
-                const ask = (requestId?: string) => app.request<Preview>("gitPreview",{project,checkout,request,...(requestId ? {requestId} : {})},signal);
-                if (!signal) return ask();
-                return createIntent().run("",requestId => {
-                    // Else Git would still wait for the remote, perhaps with a question to sign in.
-                    signal.addEventListener("abort",() => void app.request("gitCancel",{project,requestId}).catch(() => undefined),{once:true});
-                    return ask(requestId);
-                });
-            },
+            preview:makePreview((request,requestId,signal) => app.request<Preview>("gitPreview",{project,checkout,request,...(requestId ? {requestId} : {})},signal),false),
             run:async (request,seen) => {
-                const prev = folder.isAt(target) ? folder.status : before;
+                const prev = (folder.isAt(target) ? folder.status : undefined) ?? before;
                 try {
                     const ended = await folder.write([{request,seen}],{done:outcome => toldOf(outcome,options.says?.(outcome),this.openGit(target))},target);
                     ({told} = ended);
@@ -377,6 +392,7 @@ class GitPanel implements Panel, Git {
                     return ended.value;
                 } catch (error) {
                     if (maybeDone(error)) unsure = true;
+                    if (wasTold(error)) toldError = true;
                     throw error;
                 }
             },
@@ -390,10 +406,12 @@ class GitPanel implements Panel, Git {
                 return without ? [without] : diff.lines.slice(diff.lines.findIndex(line => line.startsWith("@@ ")));
             },
         };
+        let sheet: {close(): void} | undefined;
         const all = {...options,done:(outcome: Outcome) => {
             if (!told && folder.isShown(target)) this.report(outcome,settled,options.says?.(outcome));
             options.done?.(outcome);
         },ended:() => {
+            if (sheet && this.sheet === sheet) this.sheet = undefined;
             // What was pressed can be gone by now, and the dialog had no one to give the focus back to.
             if (here()) goOn?.();
             return options.ended?.(unsure);
@@ -401,12 +419,12 @@ class GitPanel implements Panel, Git {
         if (options.quick) {
             const known = (preview: Preview) => !!common && isAgreed(common,preview);
             const open = await folder.hold(async () => {
-                const asked = await runDirectly(host,all,known);
+                const asked = await runDirectly({...host,preview:previewQuick},all,known);
                 // Only open the modal dialog if the user is still looking at this folder.
                 if (asked && here() && folder.isShown(target)) return asked;
                 // Run cleanup while the target lock is still held, then notify if confirmation was needed.
                 await options.ended?.(unsure);
-                if (asked) this.needConfirm(target,what,asked);
+                if (asked && !toldError) this.needConfirm(target,what,asked);
                 return undefined;
             },target);
             if (!open) return;
@@ -417,7 +435,7 @@ class GitPanel implements Panel, Git {
             this.needConfirm(target,what,{reason:"confirm"});
             return;
         }
-        this.sheet = openSheet(host,all);
+        sheet = this.sheet = openSheet(host,all);
     }
     private report(outcome: Outcome, settled: () => void, said?: Said) {
         const {kind,text,next} = resultOf(outcome,said) ?? {};

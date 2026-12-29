@@ -230,12 +230,14 @@ export class Changes {
     private async stageAll(wanted: (row: Row) => boolean) {
         const target = this.git.folder.target(), here = this.git.choices.now("folder"), done = new Set<string>();
         if (!target) return;
+        let prev: Status | undefined;
         for (let more = true; more;) {
-            // The panel can be hidden or showing another folder by now, so read the target directly.
-            const now = done.size && !this.git.folder.isShown(target) || !this.git.folder.isAt(target)
+            // The panel can be hidden (or the browser tab hidden, pausing poll) or showing another folder by now, so read the target directly.
+            const now = done.size && (!this.git.folder.visible || this.git.folder.status === prev) || !this.git.folder.isAt(target)
                 ? await this.git.folder.now(target).catch(error => { this.git.failed(error,target,"스테이징"); return undefined; })
                 : this.git.folder.status;
             const rows = now?.changes.filter(r => wanted(r) && !done.has(r.id)) ?? [];
+            prev = now;
             if (!rows.length || !await this.stage(rows,target,now,here)) return;
             for (const {id} of rows) done.add(id);
             more = (["staged","unstaged","untracked"] as const).some(layer => rows.filter(r => r.layer === layer).length >= rowLimit);

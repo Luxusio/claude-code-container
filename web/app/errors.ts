@@ -124,7 +124,7 @@ const lines = (...values: [string,string | undefined][]) => values.filter(([,val
 /** Failures that the page has told already, because the panel that asked was not in front of the user. */
 const told = new WeakSet<object>();
 export const markTold = (error: unknown) => { if (typeof error === "object" && error) told.add(error); };
-const wasTold = (error: unknown) => typeof error === "object" && error !== null && told.has(error);
+export const wasTold = (error: unknown) => typeof error === "object" && error !== null && told.has(error);
 const cancelled = (error: unknown) => error instanceof RequestError ? error.code === "aborted" : error instanceof DOMException && error.name === "AbortError";
 
 /** The only place that turns a failure into words. Nothing for what the user cancelled or was told already.

@@ -68,7 +68,7 @@ export class Points {
         this.list.replaceChildren(
             h("p",{class:"ui-quiet"},"기록한 시점의 커밋만 다시 볼 수 있습니다. 당시 커밋하지 않은 파일은 되돌릴 수 없습니다."),
             ...(points.length ? points.map(p => this.card(p)) : [empty("기록한 시점이 없습니다.",
-                session ? {action:{label:"지금 상태 기록",run:() => this.record()}} : {})]));
+                session ? {action:{label:"지금 상태 기록",key:"record",run:() => this.record()}} : {})]));
     }
     private card(point: Point) {
         const {project} = point, about = "기록한 Git 상태 " + (point.note || when(point.at / 1000));

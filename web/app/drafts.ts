@@ -1,4 +1,4 @@
-import { claim, isSafe, keep as keepWritten, leave, onLeft, rename, take } from "./written";
+import { claim, isSafe, keep as keepWritten, leave, leaveValue, onLeft, rename, take } from "./written";
 
 /** What the user wrote and has not sent, by the id of the thing it is for. It is never kept anywhere else in the page: a panel that turns to another
  *  thing shows the draft of that one, and what comes late changes the draft it was started for, not the one on screen. */
@@ -58,6 +58,7 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
     /** `asked`: the things somebody has looked at. `came`: those that got words of an earlier page since the last look.
      *  `own`: what these drafts have kept. Another part of the page may have written something for the same thing. */
     const all = new Map<string,T>(), own = new Set<string>(), asked = new Set<string>(), came = new Set<string>(), nameOf = (id: string) => kept!.name + " " + id;
+    let ended = false;
     function keepOne(id: string, value: unknown) {
         if (value === undefined && !own.has(id)) return;
         if (value === undefined) own.delete(id); else own.add(id);
@@ -89,7 +90,7 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
         }
         return draft;
     }
-    function save() { if (kept) for (const [id,draft] of all) keepOne(id,kept.out(draft)); }
+    function save() { if (!ended && kept) for (const [id,draft] of all) keepOne(id,kept.out(draft)); }
     function drop(id: string) {
         all.delete(id);
         if (kept && take(nameOf(id)).length) own.add(id);
@@ -114,7 +115,14 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
         known:found,
         async fetched(id) { if (kept) await claim(nameOf(id)); return found(id); },
         hold(id) { const draft = drafts.of(id); return () => now(draft); },
-        set(id,draft) { all.set(id,draft); save(); },
+        set(id,draft) {
+            if (ended) {
+                if (kept) leaveValue(nameOf(id),kept.out(draft),drafts);
+                return;
+            }
+            all.set(id,draft);
+            save();
+        },
         forget:drop,
         keep(which) { for (const [id,draft] of all) if (!which(id,draft)) drop(id); },
         move(from,to) {
@@ -133,9 +141,10 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
         written:(counts = () => true) => [...all].some(([id,draft]) => (kept && isSafe() ? kept.unkept?.(draft) === true : written(draft)) && counts(id,draft)),
         each(run) { all.forEach(draft => { run(draft); }); },
         end() {
+            ended = true;
             everywhere.delete(drafts);
             off?.();
-            if (kept) for (const id of own) leave(nameOf(id));
+            if (kept) { for (const id of own) leave(nameOf(id)); own.clear(); }
         },
     };
     everywhere.add(drafts);

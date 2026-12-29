@@ -39,6 +39,28 @@ it("takes the drafts of every open panel along when another session goes on, and
     there.end();
 });
 
+it("hands over words written via set() after end() to the next and already-open panel (M9)", () => {
+    const first = createTexts("commit-m9");
+    first.end();
+    // Written after the first panel closed (e.g. uncommit completing after closing Git tab).
+    first.set("repo-a","first message");
+    first.set("repo-a","recovered message");
+    const second = createTexts("commit-m9");
+    expect(second.known("repo-a")).toBe("recovered message");
+    second.end();
+
+    // Also delivered live to a newly opened panel that already called known() before the late set().
+    const moved = vi.fn();
+    const third = createTexts("commit-m9-live");
+    third.end();
+    const fourth = createTexts("commit-m9-live",moved);
+    expect(fourth.known("repo-b")).toBeUndefined();
+    third.set("repo-b","late message");
+    expect(moved).toHaveBeenCalledWith("repo-b","repo-b");
+    expect(fourth.known("repo-b")).toBe("late message");
+    fourth.end();
+});
+
 const lost = () => new RequestError("unconfirmed","",undefined,{kind:"unsure"}), offline = () => new RequestError("offline",""), refused = () => new RequestError("refused","");
 /** Asks for each of these in turn, and answers the numbers of the ids that were sent. */
 async function ids(asks: [meaning: unknown, end?: () => Error][]) {

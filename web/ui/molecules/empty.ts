@@ -2,8 +2,8 @@ import { button } from "../atoms/button";
 import { h } from "../element";
 
 /** Nothing is there. Says what would be, and offers the way to get it. */
-export const empty = (text: string, {title,action}: {title?: string; action?: {label: string; main?: boolean; run(): unknown}} = {}) =>
-    h("div",{class:"ui-empty"},title && h("strong",{},title),h("p",{},text),action && button(action.label,() => action.run(),action.main ? {kind:"main"} : {}));
+export const empty = (text: string, {title,action}: {title?: string; action?: {label: string; main?: boolean; key?: string; run(): unknown}} = {}) =>
+    h("div",{class:"ui-empty"},title && h("strong",{},title),h("p",{},text),action && button(action.label,() => action.run(),{...(action.main ? {kind:"main"} : {}),...(action.key ? {data:{key:action.key}} : {})}));
 /** What stands where something comes, in the size that it will have:
  *  `rows`: a list, `tree`: the list on the left, `folders`: names with a mark, `text`: a file, `form`: fields, `choices`: four to pick from and what belongs to it, `talk`: messages, `fill`: a picture. */
 export type Shape = "rows" | "tree" | "folders" | "text" | "form" | "choices" | "talk" | "fill";

@@ -147,7 +147,7 @@ export class Folder {
                 return outcome;
             },why,target);
         } finally {
-            if (end) end(); else this.host.draw();
+            if (end) end(); else if (!steps.length) this.host.draw();
         }
     }
     /** Runs one `gitRun` step inside an ongoing `change(...)`, surviving panel hide/disposal. */
@@ -161,7 +161,7 @@ export class Folder {
             if (request.kind === "fetch" || request.kind === "push") this.waiting.set(requestId,{checkout:at.checkout,kind:request.kind,remote:request.remote});
             this.host.draw();
             try { return await send<Outcome>("gitRun",{...at,requestId,request,seen}); }
-            finally { this.waiting.delete(requestId); }
+            finally { this.waiting.delete(requestId); this.host.draw(); }
         });
     }
 
@@ -257,22 +257,25 @@ export class Folder {
         clearTimeout(this.timer);
         this.timer = window.setTimeout(() => void this.poll(),Math.min(60000,Math.max(3000,(performance.now() - started) * 8)));
     }
-    /** The state of now, also while the panel is hidden or showing another folder. */
+    /** Sends a read through `change` so it survives panel disposal without auto-toasting errors. */
+    async readSurviving<T>(action: string, params: object, target = this.target()): Promise<T> {
+        if (!target) throw new RequestError("unknown-checkout","No folder is shown.");
+        const {value} = await this.change<{ok: T} | {error: unknown}>(action,() => undefined,async send => {
+            try { return {ok:await send<T>(action,params)}; }
+            catch (error) { return {error}; }
+        },undefined,target);
+        if ("error" in value) throw value.error;
+        return value.ok;
+    }
+    /** The state of now, also while the panel is hidden, closed or showing another folder. */
     now(target = this.target()) {
         if (!target) return Promise.reject(new RequestError("unknown-checkout","No folder is shown."));
-        return this.app.request<Status>("gitStatus",{project:target.project,checkout:target.checkout});
+        return this.readSurviving<Status>("gitStatus",{project:target.project,checkout:target.checkout},target);
     }
-    /** Which of these staged files nobody could stage again, because Git ignores them. */
-    async onlyStaged(rows: Row[], target = this.target()): Promise<Set<string>> {
-        if (!rows.some(r => ["A","C","R"].includes(r.code))) return new Set();
-        if (!target) throw new RequestError("unknown-checkout","No folder is shown.");
-        const {facts:{ignored = []}} = await this.app.request<Preview>("gitPreview",{project:target.project,checkout:target.checkout,request:{kind:"unstage",files:rows.map(r => r.id)}});
-        return new Set(ignored);
-    }
-    /** Details of one commit on `target`, unabortable by switching folders or hiding the panel. */
+    /** Details of one commit on `target`, unabortable by switching folders, hiding or closing the panel. */
     commitDetail(commit: string, target = this.target()) {
         if (!target) return Promise.reject(new RequestError("unknown-checkout","No folder is shown."));
-        return this.app.request<CommitDetail>("gitCommitDetail",{project:target.project,checkout:target.checkout,commit});
+        return this.readSurviving<CommitDetail>("gitCommitDetail",{project:target.project,checkout:target.checkout,commit},target);
     }
     private apply(next: Status) {
         const before = this.status, listed = this.repositories.find(r => r.checkout === this.checkout);
@@ -310,6 +313,12 @@ export class Folder {
         },{again:() => this.loadReferences(),repeat});
         if (!read) this.missed = true;
     }
+}
+/** Which of these staged files nobody could stage again, because Git ignores them. */
+export async function ignoredOnUnstage(rows: Row[], send: Send, at: {project: string; checkout: string}): Promise<Set<string>> {
+    if (!rows.some(r => ["A","C","R"].includes(r.code))) return new Set();
+    const {facts:{ignored = []}} = await send<Preview>("gitPreview",{...at,request:{kind:"unstage",files:rows.map(r => r.id)}});
+    return new Set(ignored);
 }
 /** The user has ended it, and nothing was changed. */
 export const isCancelled = (error: unknown): error is RequestError => error instanceof RequestError && error.code === "cancelled";

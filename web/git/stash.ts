@@ -1,5 +1,6 @@
 import type { Row, Stash, Status } from "../../src/git/domain/model";
 import { checkbox, field, input, type MenuItem } from "../ui";
+import { ignoredOnUnstage, maybeDone } from "./folder";
 import type { Git } from "./git";
 import { short } from "./words";
 
@@ -27,20 +28,6 @@ export class Stashes {
         // Every part of these files as the user saw it, also one that is not taken back.
         const of = (status: Status) => status.changes.filter(r => paths.has(r.path));
         const seen = new Map([...(folder.status ? of(folder.status) : []),...files].map(r => [r.id,r.seen]));
-        // An agent can have written or staged something since the list was drawn.
-        let status = await folder.hold(() => folder.now(target),target).catch(error => { git.failed(error,target,what); return undefined; });
-        if (!status) return;
-        if (!status.head) return git.tell(target,what,full ? "아직 커밋이 없어 되돌릴 이전 내용이 없습니다. 첫 커밋을 만든 뒤부터 되돌릴 수 있습니다."
-            : "아직 저장한 적이 없어 되돌릴 이전 내용이 없습니다. ‘변경 저장’을 한 번 누른 뒤부터 되돌릴 수 있습니다.");
-        if (of(status).some(r => seen.get(r.id) !== r.seen)) return git.tell(target,what,"방금 파일이 또 바뀌었습니다. 내용을 확인하고 다시 누르세요.");
-        const all = status.changes, staged = all.filter(r => r.layer === "staged"), others = staged.filter(r => !paths.has(r.path));
-        /** What had to leave the stage only for this, as it is since then. */
-        let away = new Map<string,string>();
-        // Git would put these aside as well. A file with two parts would lose the border between them, and one that Git ignores its place in the list,
-        // so there Git says why it stops.
-        const free = !others.some(r => all.some(other => other.path === r.path && other !== r));
-        const fixed = free && await folder.hold(() => folder.onlyStaged(others,target),target).catch(error => { git.failed(error,target,what); return undefined; });
-        if (fixed === undefined) return;
         const restore = async (match: (row: Row) => boolean, report: boolean) => {
             await folder.hold(async () => {
                 try {
@@ -48,7 +35,7 @@ export class Stashes {
                         try {
                             const fresh = await send<Status>("gitStatus",at);
                             const back = fresh.changes.filter(match);
-                            if (!back.length || folder.locked(fresh)) return false;
+                            if (!back.length) return false;
                             await folder.runStep({request:{kind:"stage",files:back.map(r => r.id)},seen:Object.fromEntries(back.map(r => [r.id,r.seen]))},send,at);
                             return true;
                         } catch (error) { if (report) throw error; return false; }
@@ -57,18 +44,49 @@ export class Stashes {
                 await folder.poll(target);
             },target);
         };
-        if (others.length && fixed && !fixed.size) {
-            if (!await git.runAll([{request:{kind:"unstage",files:others.map(r => r.id)},seen:Object.fromEntries(others.map(r => [r.id,r.seen]))}],{target,before:status})) return;
-            const names = new Set(others.flatMap(r => r.from ? [r.path,r.from] : [r.path]));
-            const after = await folder.hold(() => folder.now(target),target).catch(async error => {
-                await restore(r => names.has(r.path) && r.layer !== "staged",false);
+        /** What had to leave the stage only for this, as it is since then. */
+        let away = new Map<string,string>(), names = new Set<string>(), unstaged = false, restored = false;
+        type Prep = {stop: string} | {status: Status; away: Map<string,string>};
+        const prep = await folder.hold(async (): Promise<Prep | undefined> => {
+            try {
+                const {value} = await folder.change<Prep>(what,() => undefined,async (send,at) => {
+                    // An agent can have written or staged something since the list was drawn.
+                    const initial = await send<Status>("gitStatus",at);
+                    if (!initial.head) return {stop:full ? "아직 커밋이 없어 되돌릴 이전 내용이 없습니다. 첫 커밋을 만든 뒤부터 되돌릴 수 있습니다."
+                        : "아직 저장한 적이 없어 되돌릴 이전 내용이 없습니다. ‘변경 저장’을 한 번 누른 뒤부터 되돌릴 수 있습니다."};
+                    if (of(initial).some(r => seen.get(r.id) !== r.seen)) return {stop:"방금 파일이 또 바뀌었습니다. 내용을 확인하고 다시 누르세요."};
+                    const all = initial.changes, staged = all.filter(r => r.layer === "staged"), others = staged.filter(r => !paths.has(r.path));
+                    // Git would put these aside as well. A file with two parts would lose the border between them, and one that Git ignores its place in the list,
+                    // so there Git says why it stops.
+                    const free = !others.some(r => all.some(other => other.path === r.path && other !== r));
+                    if (others.length && free) {
+                        const fixed = await ignoredOnUnstage(others,send,at);
+                        if (!fixed.size) {
+                            names = new Set(others.flatMap(r => r.from ? [r.path,r.from] : [r.path]));
+                            await folder.runStep({request:{kind:"unstage",files:others.map(r => r.id)},seen:Object.fromEntries(others.map(r => [r.id,r.seen]))},send,at);
+                            unstaged = true;
+                            const after = await send<Status>("gitStatus",at);
+                            return {status:after,away:new Map(after.changes.filter(r => names.has(r.path) && r.layer !== "staged").map(r => [r.id,r.seen]))};
+                        }
+                    }
+                    return {status:initial,away:new Map()};
+                },undefined,target);
+                return value;
+            } catch (error) {
+                if (names.size && (unstaged || maybeDone(error))) {
+                    restored = true;
+                    await restore(r => names.has(r.path) && r.layer !== "staged",false);
+                }
                 git.failed(error,target,what);
                 return undefined;
-            });
-            if (!after) return;
-            status = after;
-            away = new Map(status.changes.filter(r => names.has(r.path) && r.layer !== "staged").map(r => [r.id,r.seen]));
-        }
+            } finally {
+                if (unstaged && !restored) await folder.poll(target);
+            }
+        },target);
+        if (!prep) return;
+        if ("stop" in prep) return git.tell(target,what,prep.stop);
+        const status = prep.status;
+        away = prep.away;
         /** Puts them there again, except what somebody has changed meanwhile. Runs even if the user left or hid the panel. */
         const ended = async () => {
             if (!away.size) return;
