@@ -201,4 +201,165 @@ export const parts = {
         await t.state({sessions:[session("b")]});
         assert.equal(await t.dirty(),false);
     },
+    async "the focus goes to the message when what was pressed is gone, and stays on steps that go on"(t) {
+        const {hear,write,field} = await begin(t), step = (n,state) => ({kind:"step",id:"s" + n,at:n,tool:"Read",about:"a" + n,state}), at = () => t.page.evaluate(() => document.activeElement.ariaLabel ?? document.activeElement.textContent);
+        await hear({busy:true,entries:[step(1,"running")],asks:[{id:"q",tool:"Bash",about:{command:"npm test"}}]});
+        await t.page.getByRole("button",{name:"허락",exact:true}).press("Enter");
+        await t.answer((await t.open("talkAnswer")).number,{});
+        await hear({busy:true,entries:[step(1,"running")],asks:[]});
+        assert.equal(await at(),"세션에 할 말","after an answer");
+        const steps = t.page.locator(".talk-log summary");
+        await steps.press("Enter");
+        await hear({busy:true,entries:[step(1,"done"),step(2,"running")]});
+        assert.equal(await at(),"파일 읽기 2","the same steps");
+        assert.equal(await t.page.locator(".talk-log details").evaluate(e => e.open),true);
+        await t.page.getByRole("button",{name:"멈추기"}).press("Enter");
+        await t.answer((await t.open("talkStop")).number,{});
+        await hear({entries:[step(1,"done"),step(2,"done")]});
+        assert.equal(await at(),"세션에 할 말","after the stop");
+        await t.fail((await write("고쳐 줘")).number,{text:"꺼져 있습니다."});
+        await row(t,"고쳐 줘").getByRole("button",{name:"지우기"}).press("Enter");
+        await t.answer((await t.open("talkUnsay")).number,{taken:false});
+        await row(t,"고쳐 줘").waitFor({state:"detached"});
+        assert.equal(await at(),"세션에 할 말","after a message was taken away");
+        assert.equal(await field.inputValue(),"");
+    },
+    async "Enter answers a question, says what is missing, and an own answer comes back when its option is let go"(t) {
+        const {hear} = await begin(t), options = [{label:"여기"},{label:"저기"}];
+        await hear({asks:[{id:"q",tool:"AskUserQuestion",about:{},choices:[{question:"어디에?",options},{question:"언제?",options}]}]});
+        const where = t.page.getByLabel("어디에? 직접 쓰기"), when = t.page.getByLabel("언제? 직접 쓰기"), here = t.page.locator(".talk-choice").first().getByRole("button",{name:"여기"});
+        await where.fill("거기");
+        await where.press("Enter");
+        assert.equal(await t.page.locator(".ui-tip:popover-open").textContent(),"‘언제?’에 답을 고르거나 쓰세요.");
+        await here.click();
+        assert.equal(await where.inputValue(),"");
+        await here.click();
+        assert.equal(await where.inputValue(),"거기");
+        await when.fill("지금");
+        await when.dispatchEvent("keydown",{key:"Enter",isComposing:true});
+        assert.equal((await t.calls("talkAnswer")).length,0,"Korean is still composed");
+        await when.press("Enter");
+        assert.deepEqual((await t.open("talkAnswer")).params.answers,{"어디에?":"거기","언제?":"지금"});
+    },
+    async "Enter says why a message has to wait"(t) {
+        const {field} = await begin(t), tip = t.page.locator(".ui-tip:popover-open");
+        await field.press("Enter");
+        assert.equal(await tip.count(),0,"nothing is written");
+        await t.page.locator('input[type="file"]').setInputFiles({name:"a.txt",mimeType:"text/plain",buffer:Buffer.from("a")});
+        await field.fill("보세요");
+        await field.press("Enter");
+        assert.match(await tip.textContent(),/파일을 전달하는 중입니다/);
+        await t.answer((await t.open("file")).number,{path:"/files/1/a.txt"});
+        await tip.waitFor({state:"detached"});
+        assert.equal(await field.inputValue(),"보세요");
+    },
+    async "a message that may have arrived is not called unsent"(t) {
+        const {write} = await begin(t), call = await write("고쳐 줘");
+        await t.fail(call.number,{code:"unconfirmed",kind:"unsure"});
+        await row(t,"전달됐는지 확인하지 못했습니다").waitFor();
+        assert.equal(await row(t,"보내지 못했습니다").count(),0);
+    },
+    async "names of files fit above the message in a low window, and the chosen one is in view"(t) {
+        const {field} = await begin(t), files = Array.from({length:8},(_,i) => "파일" + i + ".txt");
+        await t.page.setViewportSize({width:380,height:300});
+        await field.fill("@");
+        await t.answer((await t.open("talkFind")).number,{files});
+        const list = t.page.locator(".talk-names"), inView = name => list.locator(`[data-path="${name}"]`).evaluate(e => { const r = e.getBoundingClientRect(), l = e.parentElement.getBoundingClientRect(); return l.top >= 0 && r.top >= l.top - 1 && r.bottom <= l.bottom + 1; });
+        await list.waitFor();
+        assert.equal(await inView(files[0]),true);
+        await field.press("ArrowUp");
+        assert.equal(await inView(files[7]),true);
+        await field.press("ArrowDown");
+        assert.equal(await inView(files[0]),true);
+    },
+    async "short words stay whole beside long ones, in a table and among the steps"(t) {
+        const {hear} = await begin(t), step = {kind:"step",id:"s",at:1,tool:"Read",about:"/a/" + "긴이름".repeat(80),state:"failed"};
+        await hear({entries:[step,{kind:"answer",id:"a",at:2,text:"| 이름 | 설명 |\n|---|---|\n| a | " + "아주 긴 설명 ".repeat(60) + " |"}]});
+        await t.page.locator(".talk-log summary").click();
+        const lines = selector => t.page.locator(selector).first().evaluate(e => { const r = document.createRange(); r.selectNodeContents(e); return r.getClientRects().length; });
+        assert.deepEqual([await lines(".talk-table th"),await lines(".talk-steps small.warn")],[1,1]);
+    },
+    async "after a comment on a picture is taken away the next one has the focus"(t) {
+        const {hear} = await begin(t), data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        await t.on("talkPicture",{answer:{data}});
+        await hear({entries:[{kind:"user",id:"u",at:1,text:"보세요\n\nAttached files:\n- /files/1/a.png"}]});
+        await t.page.locator(".talk-picture img").waitFor();
+        await t.page.locator(".talk-picture").click();
+        const area = t.page.locator(".talk-area"), at = () => t.page.evaluate(() => document.activeElement.ariaLabel);
+        await area.press("Enter");
+        await area.press("Enter");
+        await t.page.getByRole("button",{name:"1번 빼기"}).press("Enter");
+        assert.equal(await at(),"1번 코멘트");
+        await t.page.getByRole("button",{name:"1번 빼기"}).press("Enter");
+        assert.match(await at(),/^사진/);
+    },
+    async "a file that did not arrive can be sent again without choosing it anew"(t) {
+        const {field} = await begin(t);
+        await t.page.locator('input[type="file"]').setInputFiles({name:"a.txt",mimeType:"text/plain",buffer:Buffer.from("a")});
+        await t.fail((await t.open("file")).number,{kind:"outside",text:"연결이 끊겼습니다."});
+        await t.page.getByRole("button",{name:"다시 시도",exact:true}).click();
+        await t.answer((await t.open("file")).number,{path:"/files/1/a.txt"});
+        await field.fill("보세요");
+        await field.press("Enter");
+        assert.match((await t.open("talkSay")).params.text,/a\.txt/);
+    },
+    async "the names of files go away once the caret has left the word, so Enter sends"(t) {
+        const {field} = await begin(t), list = t.page.locator(".talk-names");
+        await field.fill("봐 @a");
+        await t.answer((await t.open("talkFind")).number,{files:["a.txt"]});
+        await list.waitFor();
+        await field.press("Home");
+        await list.waitFor({state:"hidden"});
+        await field.press("Enter");
+        assert.equal((await t.open("talkSay")).params.text,"봐 @a");
+    },
+    async "a message that was taken back in another window is gone here too"(t) {
+        const {write,hear} = await begin(t), call = await write("고쳐 줘"), id = call.params.requestId;
+        await t.answer(call.number,{});
+        await hear({busy:true,said:[{id,text:"고쳐 줘",at:Date.now(),reach:"waiting"}]});
+        await row(t,"고쳐 줘").getByRole("button",{name:"지우기"}).waitFor();
+        await hear({busy:true,taken:[id]});
+        assert.equal(await row(t,"고쳐 줘").count(),0);
+    },
+    async "a small movement up ends the following of what comes in"(t) {
+        const {hear} = await begin(t), log = t.page.locator(".talk-log"), entries = n => Array.from({length:n},(_,i) => ({kind:"answer",id:"e" + i,at:i + 1,text:"답 " + i}));
+        await hear({busy:true,entries:entries(60)});
+        const left = () => log.evaluate(e => Math.round(e.scrollHeight - e.scrollTop - e.clientHeight));
+        assert.equal(await left(),0);
+        await log.evaluate(e => { e.scrollTop -= 8; });
+        await t.settle();
+        await hear({busy:true,entries:entries(62)});
+        assert.ok(await left() > 40,"the reader stays where they are");
+        await log.evaluate(e => { e.scrollTop = e.scrollHeight; });
+        await t.settle();
+        await hear({busy:true,entries:entries(64)});
+        assert.equal(await left(),0,"at the end again");
+    },
+    async "a long text and many files leave the message box within a low window"(t) {
+        const {field,send} = await begin(t);
+        await t.page.setViewportSize({width:390,height:400});
+        await t.page.locator('input[type="file"]').setInputFiles(Array.from({length:8},(_,i) => ({name:"아주 긴 이름의 파일 " + i + ".txt",mimeType:"text/plain",buffer:Buffer.from("a")})));
+        await field.fill("줄\n".repeat(40));
+        assert.ok(await send.evaluate(e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }));
+        assert.ok(await field.evaluate(e => e.getBoundingClientRect().bottom <= innerHeight));
+    },
+    async "the place in the text is the same after going away and back, also below pictures that come later"(t) {
+        const {hear,other} = await begin(t), log = t.page.locator(".talk-log");
+        const data = await t.page.evaluate(() => { const c = Object.assign(document.createElement("canvas"),{width:320,height:220}); c.getContext("2d").fillRect(0,0,320,220); return c.toDataURL().split(",")[1]; });
+        await t.on("talkPicture",{answer:{data}});
+        const entries = [1,2,3].map(n => ({kind:"user",id:"p" + n,at:n,text:"보세요\n\nAttached files:\n- /files/" + n + "/a.png"})).concat(Array.from({length:60},(_,i) => ({kind:"answer",id:"e" + i,at:i + 9,text:"문단 " + i})));
+        await hear({entries});
+        await t.page.waitForFunction(() => document.querySelectorAll(".talk-log img").length === 3);
+        await log.evaluate(e => { const p = e.querySelector('[data-entry="e25"]'); e.scrollTop += p.getBoundingClientRect().top - e.getBoundingClientRect().top; });
+        await t.settle();
+        const first = () => log.evaluate(e => [...e.children].find(c => c.getBoundingClientRect().bottom > e.getBoundingClientRect().top + 1).dataset.entry), was = await first();
+        for (let i = 0; i < 2; i++) {
+            await other("b");
+            await hear();
+            await other("a");
+            await t.page.waitForFunction(() => document.querySelectorAll(".talk-log img").length === 3);
+            await t.settle();
+            assert.equal(await first(),was);
+        }
+    },
 };

@@ -14,7 +14,7 @@ const calls = new Set(["function_call","custom_tool_call","local_shell_call","we
 /** Codex calls its tools from a script, which stands in the file as one call of `exec`. What the script did follows as items with IDs like this. */
 const byScript = /^exec-/;
 function done(item: Record<string,unknown>, at: number): Told[] {
-    const id = word(item.id), state = /^(failed|declined)$/.test(word(item.status)) ? "failed" : "done", step = (tool: string, on: unknown): Told[] => [{id,at,kind:"step",tool,about:about(JSON.stringify(on)),state}];
+    const id = word(item.id), state = item.status === "declined" ? "refused" : item.status === "failed" ? "failed" : "done", step = (tool: string, on: unknown): Told[] => [{id,at,kind:"step",tool,about:about(JSON.stringify(on)),state}];
     if (!byScript.test(id)) return [];
     if (item.type === "CommandExecution") return step("exec_command",{command:item.command});
     if (item.type === "FileChange") return step("apply_patch",{path:Object.keys(record(item.changes)).map(path => path.split(/[\\/]/).at(-1)).join(", ")});

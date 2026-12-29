@@ -10792,6 +10792,80 @@
     "sessions"
    ],
    "type": "object"
+  },
+  "3": {
+   "properties": {
+    "sessions": {
+     "additionalProperties": {
+      "properties": {
+       "done": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "said": {
+        "items": {
+         "properties": {
+          "at": {
+           "type": "number"
+          },
+          "id": {
+           "type": "string"
+          },
+          "reach": {
+           "enum": [
+            "waiting",
+            "handed",
+            "unsure",
+            "entered",
+            "refused",
+            "kept"
+           ],
+           "type": "string"
+          },
+          "text": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "id",
+          "text",
+          "at",
+          "reach"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "stops": {
+        "items": {
+         "type": "number"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "said",
+       "done"
+      ],
+      "type": "object"
+     },
+     "propertyNames": {
+      "type": "string"
+     },
+     "type": "object"
+    },
+    "version": {
+     "const": 3,
+     "type": "number"
+    }
+   },
+   "required": [
+    "version",
+    "sessions"
+   ],
+   "type": "object"
   }
  },
  "sessions/archive-later.json": {

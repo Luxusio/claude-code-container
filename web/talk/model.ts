@@ -8,7 +8,7 @@ import { finder, isUnanswered, saidIn, type TalkEntry } from "../../src/talk/dom
 
 export type { Said, TalkEntry };
 /** `entries` is missing if the page has them already. */
-export interface Answer { state: string; entries?: TalkEntry[]; more?: boolean; missed?: number; asks?: (Ask & {/** CCC itself asks. */ own?: true})[]; shown?: ShownNow[]; listens: boolean; busy: boolean; said: Said[]; entered: string[] }
+export interface Answer { state: string; entries?: TalkEntry[]; more?: boolean; missed?: number; asks?: (Ask & {/** CCC itself asks. */ own?: true})[]; shown?: ShownNow[]; listens: boolean; busy: boolean; said: Said[]; entered: string[]; /** Messages that the user took back, here or in another window. */ taken?: string[] }
 type Step = TalkEntry & {kind: "step"};
 /** What the user sees as one thing. Steps in a row are one line, because what counts is the answer behind them. */
 export type Part = Exclude<TalkEntry,Step> | {kind: "note"; what: "woken"; id: string; at: number} | {kind: "steps"; id: string; at: number; steps: Step[]};
@@ -60,7 +60,7 @@ const reachesTo = ({entries = [],more}: Pick<Answer,"entries" | "more">, at: num
 export const beganOtherwise = (own: Own, {entries = [],more}: Pick<Answer,"entries" | "more">) =>
     reachesTo({entries,more},own.at) && entries.some(e => saidIn(e) !== undefined && e.at >= own.at) && !finder(entries)(own.text,own.at);
 /** What still has to stand below the conversation: until its CLI has entered it, or longer if nobody can tell. */
-export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" | "entries" | "more">): (Own & {state: Reach | "sending" | "failed"})[] {
+export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" | "taken" | "entries" | "more">): (Own & {state: Reach | "sending" | "failed"})[] {
     // The conversation can have it before its CLI says so.
     const has = finder(now.entries ?? []);
     const begins = (at: number) => { const since = (now.entries ?? []).filter(e => e.at >= at); return since.length > 0 && (!reachesTo(now,at) || !since.some(e => saidIn(e) !== undefined)); };
@@ -71,7 +71,7 @@ export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" 
         const reach = now.said.find(s => s.id === o.id)?.reach;
         // One that waits or was refused is not in the conversation. An equal one is another message.
         const isThere = !isApart(reach) && (has(o.text,o.at) || !reach && o.opens && o.sent && begins(o.at));
-        if (isThere || !reach && now.entered.includes(o.id)) continue;
+        if (isThere || !reach && (now.entered.includes(o.id) || now.taken?.includes(o.id))) continue;
         out.push({...o,state:reach ?? (o.failed !== undefined ? "failed" : o.sent ? "unsure" : "sending")});
     }
     return out;

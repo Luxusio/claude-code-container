@@ -9,9 +9,11 @@
 .talk-answer code,.talk-answer pre{font-family:var(--mono);font-size:var(--size-small)}
 .talk-answer code{padding:1px 5px;border-radius:var(--radius-small);background:var(--chip)}
 .talk-answer pre{padding:10px 12px;overflow:auto;border-radius:var(--radius);background:var(--bg-group)}
-.talk-answer blockquote{padding-left:12px;border-left:2px solid var(--border-strong);color:var(--text-soft);white-space:pre-wrap}
+.talk-answer blockquote{display:grid;gap:8px;min-width:0;padding-left:12px;border-left:2px solid var(--border-strong);color:var(--text-soft);white-space:pre-wrap}
+.talk-answer hr{width:100%;margin:4px 0;border:0;border-top:1px solid var(--border)}
 .talk-answer a{color:var(--focus)}
-.talk-table{overflow:auto}.talk-table :is(td,th){padding:4px 12px 4px 0;text-align:left;vertical-align:top}
+/* A short column keeps its words whole beside a long one. What needs more room than there is scrolls. */
+.talk-table{overflow:auto}.talk-table :is(td,th){padding:4px 12px 4px 0;text-align:left;vertical-align:top;word-break:keep-all;overflow-wrap:break-word}
 .talk-ask{display:grid;gap:12px;justify-items:start}
 .talk-ask strong{color:var(--text-strong);font-weight:600;white-space:pre-wrap}.talk-why{display:grid;gap:4px;line-height:1.5}.talk-why p{margin:0}.talk-why code{margin-bottom:4px;font-family:var(--mono);font-size:var(--size-small);overflow-wrap:anywhere}.talk-ask .ui-actions{margin:0}
 .talk-other{display:flex;align-items:end;gap:8px;justify-self:stretch}.talk-other[hidden]{display:none}
