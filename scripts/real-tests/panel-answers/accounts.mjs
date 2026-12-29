@@ -141,4 +141,12 @@ export const parts = {
         assert.deepEqual([panel,tool],["install","claude"]);
         assert.equal(await t.page.locator("dialog[open]").count(),0);
     },
+    async "a sentence below an account leaves its name and its usage their width"(t) {
+        const reset = Date.now() + 3600_000, usage = {state:"ready",windows:[{label:"5시간",remaining:0,reset}]};
+        await t.page.setViewportSize({width:1000,height:700});
+        const real = (id, email) => ({key:id,runtime:"claude",account:id,email,places:["default"],identified:true,usage}), one = (id, more) => ({id,runtime:"claude",alias:"회사",places:["default"],...more});
+        await begin(t,{real:[real("a","a@example.com"),real("b","b@example.com")],accounts:[one("a",{blocked:{reason:"limit",retryAt:reset}}),one("b")],logins:[],profiles:[]},"docker");
+        const widths = await t.page.locator(".account-row").evaluateAll(rows => rows.map(r => [...r.querySelectorAll(".account-who,.account-left")].map(e => Math.round(e.getBoundingClientRect().width))));
+        assert.deepEqual(widths[0],widths[1]);
+    },
 };
