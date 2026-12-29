@@ -117,7 +117,8 @@ export async function restoreSessions({projects,sessions,restored,names,enabled,
             } catch (error) {
                 // This server ends, which can fail any step. The start has the ID of the session, so the next server finds it if it took place after all.
                 if (closing() || error instanceof TerminalError && error.code === "closing") return restored.untried(s.id);
-                report(error);
+                // The page says so of the project, and the conversation goes on once the folder is connected.
+                if (!(error instanceof ProjectError && (error.code === "folder-missing" || error.code === "folder-replaced"))) report(error);
                 // Its drive may come back, and then the next server opens it.
                 if (error instanceof ProjectError && error.code === "folder-away") {
                     restored.untried(s.id);

@@ -218,6 +218,17 @@ local("leaves a terminal to the next server if this one ends while it opens it",
     expect(report).not.toHaveBeenCalled();
 });
 
+local("does not take a folder that is gone for a defect when it opens again what ran", async () => {
+    const first = server();
+    await first.restore();
+    const {id} = await first.sessions.start(shell());
+    await endOwner();
+    rmSync(projects.list()[0].checkouts[0].path,{recursive:true});
+    await server().restore();
+    expect(await server().list()).toEqual([expect.objectContaining({id,state:"lost"})]);
+    expect(report).not.toHaveBeenCalled();
+});
+
 local("leaves a terminal to the next server also if another step fails while this one ends", async () => {
     const first = server();
     await first.restore();
