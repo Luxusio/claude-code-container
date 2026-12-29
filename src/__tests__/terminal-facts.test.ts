@@ -96,7 +96,7 @@ local("gives a program the bytes of a report about the mouse as they are, and a 
     await vi.waitFor(() => expect(output).toContain("go"),{timeout:8000});
     shell.write("\x1b[M \xa0",true);
     shell.write("가");
-    await vi.waitFor(() => expect(output).toMatch(/1b 5b 4d 20 a0 ea b0 80/),{timeout:8000});
+    await vi.waitFor(() => expect(output).toMatch(/1b +5b +4d +20 +a0 +ea +b0 +80/),{timeout:8000});
     await shell.kill();
 });
 

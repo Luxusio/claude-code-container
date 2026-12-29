@@ -15,7 +15,7 @@ const questions = [["어디에 배포할까요?",false,["시험 서버","운영 
 /** What the tools told the model, in order. */
 const told = [];
 function claude({text,results,request,use}) {
-    const last = text.split("\n").at(-1), known = results.join("\n"), file = [...JSON.stringify(request.messages).matchAll(/([^"\\ ]*(?:\\\\[^"\\ ]+)*[\\/]plans[\\/][\w-]+\.md)/g)].at(-1)?.[1].replaceAll("\\\\","\\");
+    const last = text.split("\n").at(-1), known = results.join("\n"), file = [...JSON.stringify(request.messages).matchAll(/((?:[A-Z]:(?:\\\\[^"\\:]+)*\\\\|[^"\\ ]*\/)plans(?:\\\\|\/)[\w-]+\.md)/g)].at(-1)?.[1].replaceAll("\\\\","\\");
     if (results.length) told.push(known);
     if (/plans[\\/][\w-]+\.md/.test(known) && /created|updated/.test(known)) return [use("ExitPlanMode",{})];
     if (results.length) return "결과를 받았습니다 " + told.length;
