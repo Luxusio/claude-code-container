@@ -134,17 +134,24 @@ export class CommitBox {
     /** Everything that is listed, for who does not choose with Git what goes in. */
     private async save() {
         const {folder} = this.git, asked = folder.status!, paths = new Set(asked.changes.map(r => r.path)), here = this.git.choices.now("folder");
+        // People press this and go on at once. Hidden, the panel reads nothing for itself.
+        const now = async () => folder.visible ? folder.status : await folder.now().catch(error => { this.git.failed(error); return undefined; });
+        const left = () => { this.git.undone("변경 저장"); };
         // A file that was changed a moment ago is not in the list yet, or stands there with what it was before.
-        await folder.hold(() => folder.poll());
-        if (!here()) return;
-        const rest = folder.status!.changes.filter(r => r.layer !== "staged" && isWork(r) && paths.has(r.path));
+        const listed = await folder.hold(async () => { await folder.poll(); return here() ? now() : undefined; });
+        if (!here()) return left();
+        if (!listed) return;
+        const rest = listed.changes.filter(r => r.layer !== "staged" && isWork(r) && paths.has(r.path));
         if (rest.length && !await this.git.runAll([{request:{kind:"stage",files:rest.map(r => r.id)},seen:Object.fromEntries(rest.map(r => [r.id,r.seen]))}])) return;
+        if (!here()) return left();
+        const status = await now();
+        if (!here()) return left();
         // Something that was not in the list has to be read first.
-        if (here()) await this.commit(folder.status!.changes.some(r => r.layer === "staged" && !paths.has(r.path)),asked);
+        if (status) await this.commit(status.changes.some(r => r.layer === "staged" && !paths.has(r.path)),asked,status);
     }
     /** `asked`: what the user saw when they pressed the button, if something was staged for them since. */
-    private commit(look = false, asked?: Status) {
-        const {amended} = this, status = this.git.folder.status!, {head,branch} = asked ?? status, place = this.place, message = this.message.value, amend = this.amend.checked;
+    private commit(look = false, asked?: Status, status = this.git.folder.status!) {
+        const {amended} = this, {head,branch} = asked ?? status, place = this.place, message = this.message.value, amend = this.amend.checked;
         const staged = status.changes.filter(r => r.layer === "staged");
         this.unanswered = undefined;
         return this.git.ask({

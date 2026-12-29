@@ -284,6 +284,7 @@ export class GitPanel implements Panel, Git {
             return false;
         } finally { await this.folder.poll(); }
     }
+    undone(what: string) { this.app.say("변경 화면을 닫거나 다른 폴더로 바꿔 하지 않았습니다: " + what + ". 변경을 다시 열고 다시 누르세요.","error"); }
     async ask(options: SheetOptions) {
         const {app,folder} = this, {checkout} = folder, {project} = folder.scope;
         let told = false;
@@ -328,8 +329,9 @@ export class GitPanel implements Panel, Git {
             const here = this.choices.now("folder"), known = (preview: Preview) => !!folder.status && isAgreed(folder.status.common,preview);
             const open = await folder.hold(async () => {
                 const asked = await runDirectly(host,all,known);
-                // Another folder is shown by now, so nobody waits for the question any more.
+                // The panel is closed or shows another folder by now, so nobody waits for the question any more.
                 if (asked && here()) return asked;
+                if (asked) this.undone(options.title);
                 // Until this is done as well, the way back would start from something half done.
                 await options.ended?.();
                 return undefined;
