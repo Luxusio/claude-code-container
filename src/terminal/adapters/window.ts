@@ -6,7 +6,7 @@ export const hasWindow = () => process.stdin.isTTY === true && process.stdout.is
 
 /** What a program switches on and can no longer switch off if somebody else ended it: a part of the screen that scrolls alone, other arrow keys,
  *  lines cut at the edge, mouse, focus, paste marks, key reports, a hidden cursor. The first one would move the cursor. */
-const usual = "\x1b7\x1b[r\x1b8\x1b[?1l\x1b>\x1b[4l\x1b[?7h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?2004l\x1b[<u\x1b[?25h\x1b[0m";
+const usual = "\x1b7\x1b[r\x1b8\x1b[?1l\x1b>\x1b[4l\x1b[?7h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?2004l\x1b[<u\x1b[>4;0m\x1b[?25h\x1b[0m";
 /** Makes the terminal usable again. `second`: the second screen is on. */
 export const restored = (second: boolean) => (second ? "\x1b[?1049l" : "") + usual;
 /** The last word about the second screen, which only a program that uses the whole window has. */

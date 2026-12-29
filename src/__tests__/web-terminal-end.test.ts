@@ -133,8 +133,9 @@ async function typing() {
 it("tells a program of the mouse that takes its place as bytes, and marks what is no text", async () => {
     const {view,term,sent,bytes} = await typing(), near = "\x1b[M !!", far = "\x1b[M \xa0!", up = "\x1b[M#\xa0!";
     for (const report of [near,far,up]) term.click(report);
-    await vi.waitFor(() => expect(sent).toEqual([near,far,up]));
-    expect(bytes).toEqual([far,up]);
+    // Those that wait together go together.
+    await vi.waitFor(() => expect(sent).toEqual([near,far + up]));
+    expect(bytes).toEqual([far + up]);
     expect(view.typing()).toBe(false);
     view.dispose();
 });

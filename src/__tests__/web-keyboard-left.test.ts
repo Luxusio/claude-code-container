@@ -89,11 +89,60 @@ it("keeps the menu of a line while the list is drawn anew, and gives the keyboar
     Object.assign(list,{showPopover:shown,matches:() => true});
     first.dispatchEvent(new Event("pointerdown"));
     first.dispatchEvent(new Event("click"));
-    expect([rowMenu().isOpen(),shown.mock.calls.length],"a second press only closes it").toEqual([true,0]);
+    expect([rowMenu().isOpenBy("more:t"),shown.mock.calls.length],"a second press only closes it").toEqual([true,0]);
     list.dispatchEvent(Object.assign(new Event("beforetoggle"),{newState:"open"}));
     // The list was drawn anew, and the browser leaves the focus in the closed menu for a moment.
     inPage(first).isConnected = false;
     list.querySelector("button")!.focus();
     list.dispatchEvent(Object.assign(new Event("toggle"),{newState:"closed"}));
     expect(document.activeElement).toBe(later);
+});
+
+it("opens the menu of a line with the first click while the menu of another line is open", async () => {
+    const {listMenu,rowMenu} = await import("../../web/ui/molecules/menu.js"), {iconButton} = await import("../../web/ui/index.js");
+    const more = iconButton("more","더보기",undefined,{data:{key:"more:a"}}), shown = vi.fn(), items = [{label:"보관",run() { /* not pressed here */ }}];
+    listMenu(more,() => items);
+    Object.assign(document,{querySelectorAll:() => []});
+    const click = () => { more.dispatchEvent(new Event("pointerdown")); more.dispatchEvent(new Event("click")); };
+    click();
+    const list = (document.body as unknown as StandInElement).all.find(e => e.className === "ui-menu")!;
+    Object.assign(list,{showPopover:shown,matches:() => true});
+    // The right mouse button on another line.
+    rowMenu().open({left:0,top:0,width:0,height:0},items,() => null);
+    expect(shown).toHaveBeenCalledTimes(1);
+    click();
+    expect(shown).toHaveBeenCalledTimes(2);
+});
+
+it("gives the keyboard to nothing that a further Enter would act on when the thing that had it is gone", async () => {
+    const {keepFocus} = await import("../../web/app/dom.js"), end = document.createElement("input"), list = document.createElement("div");
+    Object.assign(list,{querySelectorAll:() => inPage(list).all});
+    const draw = (...keys: string[]) => { list.replaceChildren(...keys.map(key => { const e = document.createElement("button"); e.dataset.key = key; return e; })); };
+    const after = (gone: string, options?: Parameters<typeof keepFocus>[3]) => {
+        draw("a:1","a:2","a:3");
+        inPage(list).all.find(e => e.dataset.key === gone)!.focus();
+        keepFocus(list,end,() => { draw(...["a:1","a:2","a:3"].filter(k => k !== gone)); },options);
+        return document.activeElement === end ? "end" : (document.activeElement as HTMLElement).dataset.key;
+    };
+    expect([after("a:2"),after("a:3"),after("a:2",{became:() => "a:1"}),after("a:2",{isLeft:() => true})]).toEqual(["end","end","a:1","a:3"]);
+});
+
+it("leaves the list on the left for the search when the conversation is archived that had the keyboard", async () => {
+    vi.stubGlobal("setInterval",() => 0);
+    const talks = [1,2,3].map(n => ({id:"t" + n,at:n,title:"일 " + n,runtime:"codex",environment:"local",profile:"default"})), {setPage} = await import("../../web/app/page.js");
+    const answer = {folders:[{path:"/w",loose:true,talks}],unplaced:0,incomplete:false}, request = async () => structuredClone(answer);
+    let heard = () => { /* nobody listens yet */ };
+    const store = {on(run: () => void) { heard = run; return () => undefined; },view:() => ({page:"home"}),home:() => ({elsewhere:[]}),projects:() => [],listed:() => "read",sessions:() => []};
+    setPage({store,connection:{request,reachable:async () => true}} as never);
+    const {createSidebar} = await import("../../web/app/sidebar.js"), {archiveChanged} = await import("../../web/sessions/talks.js");
+    const app = {request,onEvents:() => () => undefined,failed:vi.fn()} as unknown as App, root = inPage(createSidebar(app,store as never,{newProject() { /* not pressed */ },newSession() { /* not pressed */ }}).root);
+    const tree = root.querySelector("nav")!, line = (id: string) => tree.all.find(e => e.dataset.key === "a:" + id);
+    for (const of of [root,tree]) Object.assign(of,{querySelectorAll:() => of.all.filter(e => e.dataset.key),querySelector:() => null});
+    heard();
+    await vi.waitFor(() => { expect(line("t2")).toBeDefined(); });
+    line("t2")!.focus();
+    answer.folders[0].talks = talks.filter(t => t.id !== "t2");
+    archiveChanged();
+    await vi.waitFor(() => { expect(line("t2")).toBeUndefined(); });
+    expect(document.activeElement).toBe(root.all.find(e => e.tag === "input"));
 });

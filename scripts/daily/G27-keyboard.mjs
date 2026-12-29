@@ -114,6 +114,9 @@ await task("G27","키보드로 하는 하루와 창 다루기",async t => {
     await t.also("a thread that is marked as done takes no keyboard with it",async () => {
         await more("하나").focus(); await press("Enter"); await page.locator("[data-action=done]:visible").waitFor(); await delay(200); await press("Enter");
         const done = page.locator("[data-action=done-threads]"); await done.waitFor(); assert(!(await at()).startsWith("BODY"),"the keyboard is in the list");
+        // Whoever is not sure that it counted presses again. That is not meant for the next thread.
+        for (let i = 0; i < 3; i++) { await press("Enter"); await delay(300); }
+        assert.match(await done.innerText(),/ 1$/); assert.equal(await line("둘").count(),1,"the other thread is still there");
         await done.focus(); await press("Enter"); await until(async () => await done.getAttribute("aria-expanded") === "true","the folded part opens",3000); await has(done,"the heading that was pressed");
     });
     await other.close();

@@ -172,7 +172,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         // Until everything that belongs into the list is known, the rows would only move.
         const waits = store.listed() === "loading" || store.listed() === "read" && !talks.settled();
         if (waits) return tree.replaceChildren(skeleton("tree"));
-        keepFocus(tree,search,() => { fill(query); },{became,isLeft:key => !/^[fn]:/.test(key) && !talks.opened(key)});
+        keepFocus(tree,search,() => { fill(query); },{became});
     }
     function fill(query: string) {
         const projects = store.projects().filter(p => !p.loose), loose = store.projects().filter(p => p.loose && !p.archived), hidden = projects.filter(p => p.archived);
