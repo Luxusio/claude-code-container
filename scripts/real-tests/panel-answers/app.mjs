@@ -276,6 +276,19 @@ export const parts = {
         assert.equal(await t.page.locator('[data-panel="session"]').isVisible(),true);
         assert.deepEqual(await t.calls("dashboardSave"),[]);
     },
+    async "the keyboard goes to the other panels when the only one that covered them is closed with the mouse"(t) {
+        const saved = {id:"standard",revision:1,builtin:false,doc:{schemaVersion:1,id:"standard",title:"배치",root:{split:"row",sizes:[.5,.5],children:[{tabs:["session"]},{tabs:["one"]}]}}};
+        await t.on("dashboardList",{answer:{items:[saved],selected:"standard"}});
+        await t.on("dashboardSave",{answer:{...saved,revision:2}});
+        await t.dock(["one"]);
+        await t.settle();
+        await t.page.locator(".dv-groupview",{has:t.page.locator('[data-tab="one"]')}).getByRole("button",{name:"크게 보기"}).click();
+        await t.page.getByRole("button",{name:"one 닫기"}).click();
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement.dataset.panel),"session");
+        const {params} = await t.page.waitForFunction(() => globalThis.t.calls.find(c => c.action === "dashboardSave")).then(h => h.evaluate(c => ({params:c.params})));
+        assert.deepEqual(params.doc.root.tabs,["session"]);
+    },
     async "the question before a tab closes names what would be lost"(t) {
         const saved = {id:"standard",revision:1,builtin:false,doc:{schemaVersion:1,id:"standard",title:"배치",root:{split:"row",sizes:[.5,.5],children:[{tabs:["session"]},{tabs:["one"]}]}}};
         await t.on("dashboardList",{answer:{items:[saved],selected:"standard"}});

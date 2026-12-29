@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { codes, kindOf } from "../failure/domain/index.js";
 import { RequestError } from "../../web/app/contract.js";
 import "../../web/files/texts.js";
-import { explain, hasText, placeOfNext, register, setBuild } from "../../web/app/errors.js";
+import { explain, hasPlace, hasText, placeOfNext, register, setBuild } from "../../web/app/errors.js";
 import "../../web/app/messages.js";
 // Registers its texts.
 import "../../web/repositories/panel.js";
@@ -25,6 +25,13 @@ it("takes no folder of one project into another one", () => {
     expect(placeOfNext(next,{project:"a",checkout:"main"})).toEqual({project:"a",checkout:"main",profile:"work"});
     expect(placeOfNext(next)).toEqual(next.scope);
     expect(placeOfNext({label:"",panel:"install",scope:{tool:"codex"}},{project:"b"})).toEqual({project:"b",tool:"codex"});
+});
+it("offers no step to the tool of a project for a request that was about none", () => {
+    const next = {label:"",panel:"repositories"}, asked = failure("folder-missing",{action:"projectOpen"});
+    expect([hasPlace(next,asked),hasPlace(next,asked,undefined,"a")]).toEqual([false,false]);
+    expect(hasPlace(next,asked,{project:"b"},"a")).toBe(true);
+    expect(hasPlace({...next,scope:{project:"b"}},failure("folder-missing",{action:"gitState",about:{project:"b"}}))).toBe(true);
+    expect(hasPlace(next,failure("folder-missing"),undefined,"a")).toBe(true);
 });
 it("shows nothing for what the user cancelled", () => {
     expect(explain(failure("aborted"))).toBeUndefined();

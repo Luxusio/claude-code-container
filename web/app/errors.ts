@@ -11,6 +11,10 @@ export function placeOfNext({scope: asked}: Next, scope?: Scope): Scope | undefi
     const {project,checkout: _folder,profile: _profile,...rest} = asked;
     return {...(project === scope.project ? asked : rest),...scope};
 }
+/** Whether a step to a tool of the session screen leads anywhere: that is always about a project. `here`: the project on the screen, which a
+ *  request that named none was not about. */
+export const hasPlace = (next: Next, error: unknown, scope?: Scope, here?: string) => placeOfNext(next,scope)?.project !== undefined
+    || here !== undefined && !(error instanceof RequestError && error.action !== undefined && !error.about);
 export interface Explained extends NoticeContent { kind: Kind; title: string; next?: Next }
 /** What happened and what to do next. A function gets what the server added to the failure. */
 export type Words = string | ((details: Record<string,unknown>) => string);

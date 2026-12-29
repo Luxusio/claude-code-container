@@ -54,11 +54,11 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     async function close(id: string) {
         const host = parts.get(id)?.host, lost = host?.unsaved() ?? [];
         if (host?.dirty() && !await app.confirm({title:"저장하지 않은 변경이 있습니다",text:"이 탭을 닫으면 저장하지 않은 변경을 잃습니다." + lost.map(name => "\n" + name).join(""),action:"변경을 버리고 닫기",danger:true})) return;
-        const had = document.activeElement, isLost = had !== null && (parts.get(id)?.root.contains(had) || had.closest("[data-tab]")?.getAttribute("data-tab") === id);
+        const had = document.activeElement;
         remove(id);
         if (narrow) edited(removePanel(desktop,id));
-        // The keys go to what is in front now.
-        const next = isLost && dock.activePanel && parts.get(dock.activePanel.id)?.root;
+        // What had the keys went with the panel, or with the group that is empty now. They go to what is in front.
+        const next = had && !had.isConnected && dock.activePanel && parts.get(dock.activePanel.id)?.root;
         if (next) hold(next);
     }
     function remove(id: string) {
