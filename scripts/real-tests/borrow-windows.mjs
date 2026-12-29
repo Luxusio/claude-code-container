@@ -56,7 +56,7 @@ $m = [Windows.Forms.MenuStrip]::new(); $i = [Windows.Forms.ToolStripMenuItem]::n
     if (!/^Window "목록"/.test(seen.text)) { await until(s => /Other windows.*"목록"/.test(s.text),"it is among the others"); seen = await device.see(); assert.deepEqual(await device.act([{do:"tap",ref:ref(seen,'"목록"')}]),{done:1}); }
     seen = await until(s => /^Window "목록"/.test(s.text),"the list is in front");
     // Nothing is chosen, and the rest can be read all the same.
-    assert.match(seen.text,/"Kind" \[/);
+    assert.match(seen.text,/"Kind"(?: \(focused\))? \[/);
     assert.deepEqual(await device.act([{do:"choose",ref:ref(seen,'"Kind"'),text:"수입"}]),{done:1});
     seen = await until(s => /"Kind" = "수입"[^]*Now 수입/.test(s.text),"it is chosen, and the program knows");
     assert.match((await device.act([{do:"choose",ref:ref(seen,'"Kind"'),text:"빚"}])).stopped,/There are: 지출, 수입/);
