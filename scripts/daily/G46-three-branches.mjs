@@ -83,9 +83,11 @@ await task("G46","세 브랜치를 세 컨테이너에서 한꺼번에",async t 
     const second = t.terminal(project,{cols:170});
     await t.also("a second terminal installs a tool in one of them, and only there",async () => {
         second.enter("clear; ccc @feature-a shell"); await inside(second);
-        second.enter("clear; id; npm i -g cowsay 2>&1 | tail -3; which cowsay; printf '#!/bin/sh\\necho mine\\n' > ~/.local/bin/mytool; chmod +x ~/.local/bin/mytool; mytool; sudo -n apt-get install -y sl 2>&1 | tail -3; echo do''ne"); await second.sees("done",60000);
-        log("install",second.screen());
-        for (const b of all) log(b,run("exec",of(b).id,"bash","-lc","which cowsay mytool sl; ls ~/.local/bin; cat /tmp/who; echo"));
+        second.enter("clear; printf '#!/bin/sh\\necho mine\\n' > ~/.local/bin/mytool; chmod +x ~/.local/bin/mytool; mytool"); await second.sees(/^mine$/m,5000);
+        for (const b of all) {
+            assert.equal(run("exec",of(b).id,"sh","-c","ls /home/ccc/.local/bin").split("\n").includes("mytool"),b === "feature-a",b);
+            assert.match(run("exec",of(b).id,"cat","/tmp/who"),new RegExp("^ccc-shop--" + b + "-"));
+        }
     });
     await t.also("status tells the three apart",async () => { const {text} = await ccc("status"); for (const b of all) assert.match(text,new RegExp("shop--" + b)); await ccc("@"); });
     await t.also("stop of one says that it is open, and with force ends only that one",async () => {
