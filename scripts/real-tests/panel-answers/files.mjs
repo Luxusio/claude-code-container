@@ -112,14 +112,12 @@ export const parts = {
         await looks(t);
         await status(t).getByText("쓰기가 금지된 파일입니다").waitFor();
     },
-    async "the focus stays at its place in the list when another program deletes that file"(t) {
+    async "the focus stays in the list, and on no other file, when another program deletes that file"(t) {
         await begin(t);
         const without = async (...names) => { await t.on("fileList",{answer:list(names)}); await t.page.getByRole("button",{name:"파일 목록 새로고침"}).evaluate(b => { b.click(); }); await t.settle(); };
         await row(t,"b.txt").focus();
         await without("a.txt","c.txt");
-        assert.equal(await focused(t),"c.txt");
-        await without("a.txt");
-        assert.equal(await focused(t),"a.txt");
+        assert.equal(await focused(t),"file-list");
     },
     async "a copy that is no longer in the project leaves the list for another one, and unsaved text says what became of it"(t) {
         const copies = [{id:"c",path:"/home/me/shop"},{id:"d",path:"/home/me/shop--two"}];
@@ -149,12 +147,22 @@ export const parts = {
         await t.on("fileRead",{failure:{code:"file-binary",text:"Binary files cannot be edited."}});
         const closes = async () => { await row(t,"b.txt").click(); await t.page.locator(".editor").getByRole("button",{name:"닫기",exact:true}).press("Enter"); };
         await closes();
-        assert.equal(await t.page.evaluate(() => document.activeElement.textContent),"파일 목록 열기");
+        assert.equal(await t.page.evaluate(() => document.activeElement.className),"editor");
         await t.on("fileRead",reads);
         await open(t,"a.txt");
         await t.on("fileRead",{failure:{code:"file-binary",text:"Binary files cannot be edited."}});
         await closes();
-        assert.match(await focused(t),/cm-content/);
+        assert.match(await focused(t),/file-path/);
+        await row(t,"c.txt").click();
+        await t.on("fileRead",{failure:{code:"file-gone",kind:"outside"}});
+        await row(t,"b.txt").click();
+        const retry = t.page.locator(".editor").getByRole("button",{name:"다시 시도"});
+        await retry.focus();
+        await t.on("fileRead",reads);
+        await retry.press("Enter");
+        await t.page.keyboard.press("Enter");
+        await t.page.locator(".editor .file-bar strong").getByText("b.txt").waitFor();
+        assert.equal(await t.dirty(),false,"a second Enter changes no file");
         await t.on("fileList",{failure:{...away,kind:"outside"}});
         await t.page.getByRole("button",{name:"파일 목록 새로고침"}).click();
         const again = t.page.locator(".file-problem").getByRole("button",{name:"다시 시도"});
@@ -162,6 +170,42 @@ export const parts = {
         await t.on("fileList",{answer:list(["a.txt"])});
         await again.press("Enter");
         await t.settle();
-        assert.equal(await t.page.evaluate(() => document.activeElement.ariaLabel),"파일 목록 새로고침");
+        assert.equal(await t.page.evaluate(() => document.activeElement.className),"file-list");
+    },
+    async "unsaved text of a folder that left the project stays in reach when a file of another folder is opened"(t) {
+        const copies = [{id:"c",path:"/home/me/shop"},{id:"d",path:"/home/me/shop--two"}], notes = t.page.locator(".editor .file-status").getByText("‘b.txt’ 파일에 저장하지 않은 변경이 있습니다");
+        await begin(t);
+        await t.state({projects:[{id:"p",name:"가게",checkouts:copies}]});
+        await t.projects();
+        await t.page.locator(".files .ui-select").click();
+        await t.page.getByRole("option",{name:"shop--two"}).click();
+        await open(t,"b.txt");
+        await text(t).click();
+        await t.page.keyboard.type("mine ");
+        await t.state({projects:[{id:"p",name:"가게",checkouts:copies.slice(0,1)}]});
+        await t.projects();
+        await t.settle();
+        assert.equal(await notes.count(),0,"it is on the screen");
+        await t.page.locator(".editor .file-bar strong").getByText("b.txt").waitFor();
+        await row(t,"a.txt").click();
+        await t.page.locator(".editor .file-bar strong").getByText("a.txt").waitFor();
+        await notes.waitFor();
+        await t.page.getByRole("button",{name:"내용 보기"}).click();
+        assert.match(await t.page.locator(".cm-content:visible").innerText(),/mine/);
+        assert.equal(await notes.count(),0);
+        await row(t,"a.txt").click();
+        await t.page.getByRole("button",{name:"변경 버리기"}).click();
+        await notes.waitFor({state:"detached"});
+        assert.equal(await t.dirty(),false);
+    },
+    async "a list of a folder that left the project says nothing about saving"(t) {
+        await begin(t);
+        await t.on("fileList",{failure:{code:"unknown-checkout",text:"Select a folder connected to this project.",kind:"input"}});
+        await t.scope({project:"p",checkout:"x"});
+        await t.page.locator(".editor").waitFor();
+        await t.page.getByRole("button",{name:"파일 목록 새로고침"}).click();
+        const said = t.page.locator(".files .ui-notice");
+        await said.waitFor();
+        assert.doesNotMatch(await said.innerText(),/저장할 수/);
     },
 };
