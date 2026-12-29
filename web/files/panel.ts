@@ -30,17 +30,23 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const nextTurn = (target: HTMLElement) => { const n = (turns.get(target) ?? 0) + 1; turns.set(target,n); return n; };
     const copiesOpen = () => copies.getAttribute("aria-expanded") === "true";
     head.addEventListener("toggle",event => { if ((event as ToggleEvent).newState === "closed") queueMicrotask(() => { if (!copiesOpen()) draw(); }); },true);
-    const pressed = pressing(tree,() => {
-        if (!missed || pressed()) return;
-        missed = false;
-        if (visible && loaded) void refresh();
-    });
-    const pressedProblem = pressing(problem,() => {
-        if (!missedProblem || pressedProblem()) return;
+    const flushProblem = () => {
+        if (!missedProblem || pressed() || pressedProblem()) return;
         missedProblem = false;
         const next = pendingProblem;
         pendingProblem = undefined;
         if (next && visible) tell(next.has ? next.error : undefined);
+    };
+    const pressed = pressing(tree,() => {
+        if (pressed()) return;
+        flushProblem();
+        if (!missed) return;
+        missed = false;
+        if (visible && loaded) void refresh();
+    });
+    const pressedProblem = pressing(problem,() => {
+        if (pressedProblem()) return;
+        flushProblem();
     });
     head.append(name,copies,reload);
     root.append(h("div",{class:"files"},head,problem,tree));
@@ -120,7 +126,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             pendingProblem = undefined;
             return;
         }
-        if (!force && problem.childElementCount > 0 && pressedProblem()) {
+        if (!force && (pressed() || problem.childElementCount > 0 && pressedProblem())) {
             missedProblem = true;
             pendingProblem = {has:error !== undefined,error};
             return;

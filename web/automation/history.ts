@@ -32,9 +32,10 @@ export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,o
         /** What is on screen stays until the answer is there, so an update does not flicker. */
         async draw(rule: string | undefined, run: string | undefined, current: () => boolean) {
             // The rule says only which runs a list has.
-            const back = keepPlace(body);
             const place = JSON.stringify([run ? undefined : rule,run]), here = () => shown.startsWith(place);
+            let back: (() => void) | undefined;
             if (!here()) {
+                back = keepPlace(body);
                 body.replaceChildren(loading());
                 shown = "";
             }
@@ -59,9 +60,10 @@ export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,o
                 };
                 const content = Array.isArray(answer) ? [runList(answer,!rule,startedBy,open)]
                     : runDetail(answer,{app,title,startedBy,replies,act:act(answer),leave:() => open()});
+                const restore = back ?? keepPlace(body);
                 body.replaceChildren(...content.filter(c => !!c));
                 for (const d of body.querySelectorAll("details")) if (opened.includes(d.dataset.key ?? "")) d.open = true;
-                back();
+                restore();
                 body.scrollTop = scroll;
                 shown = state;
             } catch (error) {
@@ -70,8 +72,9 @@ export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,o
                 if (!words) return failed(error,{again});
                 // Nothing else is on screen, so the failure stands where the runs would be.
                 const ways = run ? [h("div",{class:"auto-bar"},button("← 목록",() => open(),{kind:"quiet"}))] : [];
+                const restore = back ?? keepPlace(body);
                 body.replaceChildren(...ways,notice(words,{again,check:again}));
-                back();
+                restore();
             }
         },
     };

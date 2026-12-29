@@ -370,4 +370,22 @@ export const parts = {
         await t.page.getByRole("heading",{name:"나에게 물어보기"}).waitFor();
         assert.equal(await t.page.evaluate(() => document.activeElement.tagName + document.activeElement.textContent),"H3아침 정리");
     },
+    async "clicking into a run reply field while automationRun refreshes keeps focus after redraw (L16)"(t) {
+        const run = (n = 1) => ({id:"x",rule:"r",name:"아침 정리",version:n,createdAt:1,event:{type:"manual",data:{}},status:"answer",
+            steps:[{id:"a",type:"approve",title:"질문 " + n,activity:{state:"waiting",attempts:[],input:{},wait:{id:"w1",reason:"answer",question:"무엇을 할까요?",fixed:false}}}]});
+        await begin(t,{scope:{run:"x"},answers:{automationRun:run(1)}});
+        const reply = t.page.getByRole("textbox",{name:"답변"});
+        await reply.waitFor();
+        // Focus outside body, trigger background refresh with held automationRun, then click into 답변 and type during fetch.
+        await t.page.getByRole("button",{name:"← 목록"}).focus();
+        await t.on("automationRun",{held:true});
+        await t.tell("automation.run");
+        const call = await t.open("automationRun");
+        await reply.click();
+        await t.page.keyboard.type("안녕");
+        await t.answer(call.number,run(2));
+        await t.page.getByRole("heading",{name:"질문 2"}).waitFor();
+        await t.page.keyboard.type("하세요");
+        assert.equal(await t.page.getByRole("textbox",{name:"답변"}).inputValue(),"안녕하세요");
+    },
 };

@@ -333,12 +333,22 @@ export const parts = {
     async "a Docker fallback dialog does not open after the user has moved away"(t) {
         await t.on("sessionRead",{held:true});
         await t.on("sessionStart",{held:true});
-        await t.state({projects:[project],sessions:[{...earlier({environment:"docker",profile:"default"}),resumable:true}],visits:0});
+        await t.on("environmentState",{held:true});
+        await t.state({projects:[project],sessions:[{...earlier({environment:"docker",profile:"default"}),resumable:true}],view:{project:"p",session:"s"},visits:0});
         await t.middle({project:"p",session:"s"});
+        // Bumping visits without leaving the view (e.g. toggling a tool panel) must still open the container dialog.
         await t.page.getByRole("button",{name:"대화 이어가기"}).click();
-        const call = await t.open("sessionStart");
+        const first = await t.open("sessionStart");
         await t.state({visits:1});
-        await t.fail(call.number,{code:"engine-unavailable",kind:"outside",text:"Docker가 꺼져 있습니다."});
+        await t.fail(first.number,{code:"engine-unavailable",kind:"outside",text:"Docker가 꺼져 있습니다."});
+        await t.page.locator("dialog[open]").waitFor();
+        await t.page.getByRole("button",{name:"취소"}).click();
+        await t.page.locator("dialog").waitFor({state:"detached"});
+        // Actually navigating to another view suppresses the container dialog.
+        await t.page.getByRole("button",{name:"대화 이어가기"}).click();
+        const second = await t.open("sessionStart");
+        await t.state({view:{page:"home"},visits:2});
+        await t.fail(second.number,{code:"engine-unavailable",kind:"outside",text:"Docker가 꺼져 있습니다."});
         await t.settle();
         assert.equal(await t.page.locator("dialog").count(),0);
     },

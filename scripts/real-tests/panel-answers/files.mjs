@@ -387,4 +387,20 @@ export const parts = {
             assert.equal(overlap,false,"search control must not overlap close button");
         }
     },
+    async "a failure banner above the file list waits for pointer press to end so rows stay under the click (L6)"(t) {
+        await begin(t);
+        const again = async () => { await t.page.getByRole("button",{name:"파일 목록 새로고침"}).evaluate(b => { b.click(); }); await t.settle(); };
+        const target = row(t,"b.txt");
+        const beforeBox = await target.boundingBox();
+        await target.hover();
+        await t.page.mouse.down();
+        await t.on("fileList",{failure:{code:"folder-missing",kind:"outside",text:"폴더를 찾을 수 없습니다."}});
+        await again();
+        assert.equal(await t.page.locator(".file-problem .ui-notice").count(),0,"problem banner held during tree press");
+        const duringBox = await target.boundingBox();
+        assert.equal(Math.round(duringBox.y),Math.round(beforeBox.y),"row did not shift during press");
+        await t.page.mouse.up();
+        await t.page.locator(".editor .file-bar strong").getByText("b.txt").waitFor();
+        await t.page.locator(".file-problem .ui-notice").waitFor({timeout:1500});
+    },
 };

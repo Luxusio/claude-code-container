@@ -28,7 +28,7 @@ beforeEach(() => {
         return {id:"s",project:"p"};
     };
     app = {request:send,open:vi.fn(),onEvents:(_types: string[], handle: typeof heard) => { heard = handle; return () => undefined; },failed:(e: unknown) => failed.push(e),select:(s: object) => { visits++; selected.push(s); },change:async ({run}: {run(s: typeof send): unknown}) => ({value:await run(send),told:false})} as unknown as App;
-    setPage({store:{visits:() => visits,load:async () => undefined,loadSessions:async () => undefined,add() {},put() {},sessions:() => []},connection:{request:send,reachable:async () => true},terminal:{client:"me"}} as never);
+    setPage({store:{visits:() => visits,view:() => ({page:"home"}),load:async () => undefined,loadSessions:async () => undefined,add() {},put() {},sessions:() => []},connection:{request:send,reachable:async () => true},terminal:{client:"me"}} as never);
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 async function shown() {
