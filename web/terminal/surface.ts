@@ -16,7 +16,7 @@ export function standing(s: TerminalStatus, session: Session): NoticeContent | u
         const {label,text,mark} = sessionState({...session,state:s.state}), {environment,runtime} = session.refs;
         // An old or damaged tool ends with words of its own, and a new session would end the same way.
         const tool = mark === "failed" && environment === "local" && runtime !== "shell"
-            ? " 시작하자마자 끝났다면 계정 및 설정의 AI 도구에서 버전을 확인하고, 그 도구를 업데이트하거나 다시 설치하세요." : "";
+            ? (s.empty ? "" : " 먼저 위 출력의 오류 내용을 확인하세요.") + " 시작하자마자 끝났다면 계정 및 설정 > AI 도구에서 실행 파일과 버전을 확인하고, 필요하면 해당 도구를 직접 업데이트하거나 다시 설치하세요." : "";
         if (s.state === "exited") return {kind:"info",text:label + (s.empty ? "." : ". 출력은 그대로 볼 수 있습니다.") + tool};
         return {kind:"state",title:label,text};
     }
@@ -42,31 +42,47 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
     let told = "";
     let session: Session | undefined, view: TerminalView | undefined, stop: (() => void) | undefined, visible = false;
 
-    let question: Opening | undefined, looking = 0;
-    function explain(next: Opening | undefined, end = 0) {
-        if (next?.name !== question?.name) explained.replaceChildren(...(next ? [notice({kind:"info",title:next.title,text:next.text})] : []));
-        question = next;
-        explained.hidden = !next;
+    let question: Opening | undefined, looking = 0, lastEnd = 0;
+    function place(end = lastEnd) {
+        lastEnd = end;
+        if (!question || explained.hidden || stage.clientHeight <= 0) return;
         // Right below the question, so that nothing on the screen moves or is covered while there is room. Without room it covers
         // the question, which it explains, and not the answers at the end of it.
         // The empty row between them is the first to go.
         const last = stage.clientHeight - explained.offsetHeight - 8;
-        if (next) explained.style.top = (last < end + 12 ? 0 : Math.min(end + 34,last)) + "px";
+        explained.style.top = (last < end + 12 ? 0 : Math.min(end + 34,last)) + "px";
     }
+    function explain(next: Opening | undefined, end = 0) {
+        if (next?.name !== question?.name) explained.replaceChildren(...(next ? [notice({kind:"info",title:next.title,text:next.text})] : []));
+        question = next;
+        explained.hidden = !next;
+        if (next) place(end);
+        else { lastEnd = 0; explained.style.top = ""; }
+    }
+    const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => {
+        if (!visible || !question || explained.hidden || !held()) return;
+        const {text,end} = view!.screen();
+        place(text.trim() ? end : lastEnd);
+        look();
+    });
+    sizes?.observe(stage);
     /** A program that prints all the time does not keep this from happening, nor make it happen all the time. */
-    function look(again = false) {
+    function look(again = false, blank = false) {
         looking ||= window.setTimeout(() => {
             looking = 0;
             if (!session || !held()) return;
             const {text,end} = view!.screen(), next = openingQuestion(session.refs.runtime,text), reviews = listsHooks(text);
             // Between two screens there can be nothing for a moment.
-            if (question && !text.trim()) return;
+            if (question && !text.trim()) {
+                if (again && !blank) { look(true,true); return; }
+                if (!again) return;
+            }
             const answered = question && !next;
             // Codex shows its start for a moment before its list of hooks as well. Only what stays tells that the conversation begins.
             if (answered && !reviews && !again) { explained.hidden = true; look(true); return; }
             explain(next,end);
             if (answered) opened(session.id,reviews);
-        },again ? 1000 : 150);
+        },again && !blank ? 1000 : 150);
     }
 
     /** The pool may have removed the view meanwhile, and another surface may show it now. */
@@ -100,13 +116,19 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
         // Built anew only for other content, so the focus and a button that is busy stay.
         const now = JSON.stringify(lines);
         if (now !== told) {
-            const pressed = note.contains(document.activeElement);
+            const active = document.activeElement;
+            const pressed = note.contains(active);
+            const action = pressed && active instanceof HTMLElement ? active.dataset.action : undefined;
             note.replaceChildren(...lines.map(([content,next]) => notice(content,{next},{strip:true})));
-            // The button that the user pressed is gone with what it was about, and the terminal is what it was for.
-            if (pressed) view.focus();
-        }
+            note.hidden = !lines.length;
+            if (pressed) {
+                const same = action ? note.querySelector<HTMLElement>(`[data-action="${CSS.escape(action)}"]`) : null;
+                if (same) same.focus({preventScroll:true});
+                // The button that the user pressed is gone with what it was about, and the terminal is what it was for.
+                else view.focus();
+            }
+        } else note.hidden = !lines.length;
         told = now;
-        note.hidden = !lines.length;
         if (s.state !== "running" && s.state !== "connecting") explain(undefined);
         stage.dataset.state = s.state;
         stage.dataset.owner = String(s.owner);
@@ -137,6 +159,6 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
             if (held()) view!.setVisible(next);
             draw();
         },
-        dispose() { detach(); session = undefined; },
+        dispose() { sizes?.disconnect(); detach(); session = undefined; },
     };
 }

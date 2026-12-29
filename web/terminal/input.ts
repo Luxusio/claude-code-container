@@ -23,7 +23,7 @@ const maxPending = 2 * 1024 * 1024, chunk = 4096, apart = 200;
 /** Keeps typed text, pasted text and pasted images of one terminal in the order of the user. */
 export function createInput(ports: InputPorts) {
     let items: Item[] = [];
-    let lease: number | undefined, sequence = 0, running = false, clock = 0, since = 0;
+    let lease: number | undefined, sequence = 0, running = false, disposed = false, clock = 0, since = 0;
     let doubt: Doubt | undefined;
     let ready = true;
     /** The last text was put together from several keys, and when it was delivered. */
@@ -63,12 +63,16 @@ export function createInput(ports: InputPorts) {
         else if (about.dropped) ports.problem("undelivered");
     }
     async function deliver(data: string, typed: boolean) {
-        const now = {lease:lease!,sequence:++sequence};
+        if (disposed || lease === undefined) return false;
+        const now = {lease,sequence:++sequence};
         try {
-            if (!(await ports.send(data,now.lease,now.sequence)).duplicate) return true;
+            const answer = await ports.send(data,now.lease,now.sequence);
+            if (disposed) return false;
+            if (!answer.duplicate) return true;
             // An earlier request that looked lost arrived first and used this number.
             if (typed || typedWaits()) ports.problem("undelivered");
         } catch (error) {
+            if (disposed) return false;
             const {code = "",uncertain} = error as {code?: string; uncertain?: boolean};
             const dropped = typedWaits(), concerned = typed || dropped;
             if (uncertain || kindOf(code) === "unsure") {
@@ -84,14 +88,15 @@ export function createInput(ports: InputPorts) {
         return false;
     }
     async function flush() {
-        if (running) return;
+        if (running || disposed) return;
         running = true;
         try {
-            while (lease !== undefined && items.length) {
+            while (!disposed && lease !== undefined && items.length) {
                 const early = items[0].data === "\r" ? burst + apart - performance.now() : 0;
                 if (early > 0) {
                     burst = -apart;
                     await ports.settle(early);
+                    if (disposed || lease === undefined) break;
                     continue;
                 }
                 const {data,typed} = next();
@@ -102,20 +107,22 @@ export function createInput(ports: InputPorts) {
                 }
                 let text: string;
                 try { text = await ports.image(data); }
-                catch (error) { ports.problem("image",error); continue; }
+                catch (error) { if (disposed) break; ports.problem("image",error); continue; }
+                if (disposed) break;
                 if (lease === undefined) {
                     ports.problem("undelivered");
                     break;
                 }
                 if (!await deliver(text,typed)) break;
                 await ports.settle();
+                if (disposed) break;
             }
         } finally { running = false; }
-        if (lease !== undefined && items.length) void flush();
+        if (!disposed && lease !== undefined && items.length) void flush();
     }
     function claimed(current: number) {
         // A read was faster and input may have been counted since, or a later claim is known.
-        if (current <= newest) return;
+        if (disposed || current <= newest) return;
         newest = current;
         since = ++clock;
         lease = current;
@@ -127,6 +134,7 @@ export function createInput(ports: InputPorts) {
     return {
         /** Input of the user. */
         push(data: string | Blob) {
+            if (disposed) return;
             if (!ready) {
                 if (doubt) doubt.dropped = true;
                 return ports.problem("offline");
@@ -136,14 +144,14 @@ export function createInput(ports: InputPorts) {
         },
         /** What the terminal sends by itself. If it cannot be sent, it is dropped without a word. */
         report(data: string) {
-            if (ready && fits(data)) add({data,typed:false});
+            if (!disposed && ready && fits(data)) add({data,typed:false});
         },
         /** Call before a read, and pass the result to `accept`, so an answer from before a failure is not believed. */
         mark: () => clock,
         /** The server's view of the input right. */
         accept(mark: number, current: number, seen: number) {
             // A read cannot settle a doubt: the request may still arrive after it.
-            if (mark < since || running || doubt || lease === current) return;
+            if (disposed || mark < since || running || doubt || lease === current) return;
             ready = true;
             lease = current;
             newest = Math.max(newest,current);
@@ -152,7 +160,7 @@ export function createInput(ports: InputPorts) {
         },
         /** Another window took the input right, or the program ended. */
         revoke(mark: number) {
-            if (mark < since) return;
+            if (disposed || mark < since) return;
             if (doubt) giveUp(doubt);
             else if (typedWaits()) ports.problem("undelivered");
             lease = undefined;
@@ -166,7 +174,7 @@ export function createInput(ports: InputPorts) {
         /** What the terminal says about a doubt. With a lease it has begun a new claim, so the doubted request can no longer arrive.
          *  True: everything typed has arrived. */
         settle(about: Doubt, {lease:next,arrived}: {lease?: number; arrived?: boolean}) {
-            if (doubt !== about) return false;
+            if (disposed || doubt !== about) return false;
             doubt = undefined;
             if (next === undefined) {
                 giveUp(about);
@@ -180,7 +188,15 @@ export function createInput(ports: InputPorts) {
         lease: () => lease,
         busy: () => running || items.length > 0,
         /** Allows early queuing again while still waiting for the first read answer. */
-        awaiting() { if (!doubt && lease === undefined) ready = true; },
+        awaiting() { if (!disposed && !doubt && lease === undefined) ready = true; },
+        dispose() {
+            disposed = true;
+            lease = undefined;
+            items = [];
+            doubt = undefined;
+            ready = false;
+            since = ++clock;
+        },
     };
 }
 export type Input = ReturnType<typeof createInput>;
@@ -201,7 +217,7 @@ export function pastedContent<T extends {name: string; type: string}>(text: stri
  *  and about a mouse that moves without a pressed button. Never a key.
  *  The answer about the cursor is missing here, because Shift+F3 looks the same. The terminal knows when it was asked. */
 // eslint-disable-next-line no-control-regex
-const automatic = /^\x1b(?:\[[IO]|\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M|\[[?>]?[\d;]*c|\[0n|\[\??\d+;\d+\$y|\[[468];\d+;\d+t|\]\d[\d;]*;rgb:.*|P[01]\$r.*)$/s;
+const automatic = /^\x1b(?:\[[IO]|\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M|\[[?>]?[\d;]*c|\[0n|\[\??\d+;\d+\$y|\[[468];\d+;\d+t|\[\?[\d;]*u|\]\d[\d;]*;rgb:.*|P(?:[01][$+]r|[>!]\|).*)$/s;
 export const automaticAnswer = (data: string) => automatic.test(data);
 
 /** Whether a line that nobody has handed over stands in the terminal. `digit`: only one digit, which most likely answered a menu. */

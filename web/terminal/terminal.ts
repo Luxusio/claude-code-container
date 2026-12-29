@@ -43,8 +43,10 @@ const outputGone = "이 세션의 출력은 더 이상 남아 있지 않습니�
 const askEvery = 4000;
 /** A program chose the text of the link, so the user sees where it leads. xterm would ask in English, and its way to open a page fails in the desktop app. */
 async function openLink(address: string, signal: AbortSignal) {
-    const {href} = new URL(address);
-    if (await ask({title:"링크를 열까요?",text:"터미널의 프로그램이 표시한 주소입니다.\n" + href,action:"열기",signal})) window.open(href,"_blank","noopener,noreferrer");
+    let href: string;
+    try { ({href} = new URL(address)); }
+    catch { return; }
+    if (await ask({title:"링크를 열까요?",text:"터미널의 프로그램이 표시한 주소입니다.\n" + href,action:"열기",signal}).catch(() => false)) window.open(href,"_blank","noopener,noreferrer");
 }
 const wait = (ms: number) => new Promise<void>(done => setTimeout(done,ms));
 
@@ -89,14 +91,16 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
 
     /** Stands only until the server has answered or the session is known to be over. */
     const early = notNow("아직 연결하는 중이라 입력을 받지 않았습니다. 화면이 나온 뒤 다시 입력하세요.");
+    const earlyPaste = notNow("아직 연결하는 중이라 붙여넣거나 파일을 넣을 수 없습니다. 화면이 나온 뒤 다시 시도하세요.");
     const awaited = ({state,answered}: TerminalStatus) => !answered && ["connecting","running"].includes(state);
     /** Keys wait for the first answer and go to the program then, or what follows would arrive there without its beginning. Without a server nothing waits. */
     const waits = (s: TerminalStatus) => interactive && s.connected && awaited(s);
     const types = (s: TerminalStatus) => s.owner && s.state === "running" || waits(s);
 
     function tell(change: Partial<TerminalStatus>) {
+        if (disposed) return;
         const next = {...status,...change};
-        if (next.note === early && !awaited(next)) next.note = undefined;
+        if ((next.note === early || next.note === earlyPaste) && !awaited(next)) next.note = undefined;
         if (JSON.stringify(next) === JSON.stringify(status)) return;
         status = next;
         // Switching this off would drop a syllable that is still being composed, so change it only when needed.
@@ -142,7 +146,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     });
     const rowHeight = () => (root.querySelector(".xterm-screen")?.clientHeight ?? 0) / term.rows;
     const takes = () => status.owner && status.state === "running";
-    const refused = () => { tell({note:awaited(status) ? early : notNow("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.")}); };
+    const refused = () => { tell({note:awaited(status) ? earlyPaste : notNow("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.")}); };
     /** Pictures reach the program as a path, in the order of the user. Other files have no such way here. */
     function give(files: readonly Blob[]) {
         const images = files.filter(isImage);
@@ -184,7 +188,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (isLetter(event,"v")) return true;
         if (!isLetter(event,"c") || !term.hasSelection()) return false;
         // The next Ctrl+C is meant for the program again.
-        if (event.type === "keydown") root.addEventListener("copy",() => { setTimeout(() => term.clearSelection(),0); },{once:true});
+        if (event.type === "keydown") root.addEventListener("copy",() => { setTimeout(() => { if (!disposed) term.clearSelection(); },0); },{once:true});
         return true;
     }
     // On a Mac only Option can select while a program takes the mouse. Otherwise it goes on selecting columns, and a click moves the cursor
@@ -201,8 +205,12 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (!finger || event.touches.length !== 1) return;
         const {clientX,clientY} = event.touches[0], back = clientY > finger.y;
         // Its first way counts to the end. Sideways the browser moves lines that are wider than the window.
-        if (!finger.moved && root.scrollWidth > root.clientWidth && Math.abs(clientX - finger.x) > Math.abs(clientY - finger.y)) { finger = undefined; return; }
-        finger.moved = true;
+        if (!finger.moved) {
+            const dx = Math.abs(clientX - finger.x), dy = Math.abs(clientY - finger.y);
+            if (Math.max(dx,dy) < 6) return;
+            if (root.classList.contains("fixed") && root.scrollWidth > root.clientWidth + 1 && dx > dy) { finger = undefined; return; }
+            finger.moved = true;
+        }
         // A window that only watches can show less than all rows. The browser moves those, and its place counts from the end.
         const hidden = root.classList.contains("fixed") ? root.scrollHeight - root.clientHeight : 0;
         if (hidden > 1 && (back ? hidden + root.scrollTop > 1 : root.scrollTop < -1)) { finger.y = clientY; return; }
@@ -228,20 +236,21 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (event.keyCode === 229 && !event.isComposing && field instanceof HTMLTextAreaElement && field.selectionStart !== field.selectionEnd) field.value = "";
     },true);
     // xterm reads a completed syllable a moment later from its input field.
-    let completed = false;
-    root.addEventListener("compositionend",() => { completed = true; setTimeout(() => { completed = false; },0); },true);
+    let completed = false, composed: ReturnType<typeof setTimeout> | undefined;
+    const clearCompleted = () => { clearTimeout(composed); composed = undefined; completed = false; };
+    root.addEventListener("compositionend",() => { clearTimeout(composed); completed = true; composed = setTimeout(clearCompleted,0); },true);
     // Text that follows without a key, for example from dictation, is in the field by then too. xterm would also send it by itself, and first.
     root.addEventListener("input",event => { if (completed && (event as InputEvent).inputType === "insertText") event.stopPropagation(); },true);
     // xterm takes a modifier for the end of the composition, sends the syllable, and sends it again when it really ends. It knows Shift, Ctrl and Alt, but not ⌘,
     // nor the keys of a Korean keyboard for the language and for Hanja.
     term.attachCustomKeyEventHandler(event => !(event.isComposing && ["Meta","HangulMode","HanjaMode"].includes(event.key)) && !edits(event));
     // For any other key xterm sends the syllable at once.
-    root.addEventListener("keydown",event => { if (![16,17,18,20,229].includes(event.keyCode)) completed = false; },true);
+    root.addEventListener("keydown",event => { if (![16,17,18,20,229].includes(event.keyCode)) clearCompleted(); },true);
     // Leaving the terminal completes an open syllable too, but empties the field at once. Put the text back until it was read.
     root.addEventListener("blur",event => {
         const field = event.target as HTMLTextAreaElement, {value} = field;
         if (!completed || !value) return;
-        field.addEventListener("focusout",() => { field.value = value; setTimeout(() => { if (document.activeElement !== field) field.value = ""; },0); },{once:true});
+        field.addEventListener("focusout",() => { field.value = value; setTimeout(() => { if (!disposed && document.activeElement !== field) field.value = ""; },0); },{once:true});
     },true);
 
     const placed = () => visible && !disposed && !document.hidden && root.clientHeight > 0 && root.clientWidth > 0;
@@ -283,22 +292,30 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         clearTimeout(timer);
         if (shown() && !drained) timer = window.setTimeout(() => void read(),delay);
     }
+    function claimedNote() {
+        const wasOffline = !!offlineNote && status.note === offlineNote;
+        if (wasOffline) offlineNote = undefined;
+        return wasOffline ? inputProblem("undelivered") : (status.note === early || status.note === earlyPaste) ? undefined : status.note;
+    }
     /** Takes the input if the window that had it is gone. It moves no focus: the user may be typing somewhere else. */
     async function inherit() {
         if (!interactive || asking || Date.now() - asked < askEvery) return;
-        if (status.owner || status.state !== "running" || !status.connected || !document.hasFocus()) return;
+        if (status.owner || status.state !== "running" || !status.connected || !placed() || (!document.hasFocus() && !(awaited(status) && input.busy()))) return;
         asking = true;
         asked = Date.now();
         try {
-            const {lease} = await ports.request<{lease: number}>("sessionClaim",{...holder,open:await openTabs()});
+            const open = await openTabs();
+            if (disposed || drained || !placed()) return;
+            const {lease} = await ports.request<{lease: number}>("sessionClaim",{...holder,open});
             if (disposed || drained) return;
             input.claimed(lease);
-            const wasOffline = !!offlineNote && status.note === offlineNote;
-            if (wasOffline) offlineNote = undefined;
-            const nextNote = wasOffline ? inputProblem("undelivered") : status.note === early ? undefined : status.note;
-            tell({owner:true,answered:true,note:nextNote});
+            tell({owner:true,answered:true,note:claimedNote()});
             void resize();
-        } catch { /* Somebody has it. The button stays. */ }
+        } catch (error) {
+            if (disposed || drained) return;
+            if (isAway(error)) unread(error);
+            // Otherwise somebody has it. The button stays.
+        }
         finally { asking = false; }
     }
     function sized({cols,rows}: Size) { if (term.cols !== cols || term.rows !== rows) term.resize(cols,rows); }
@@ -370,9 +387,11 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                     term.reset();
                     sized(picture);
                     await write((picture.above ? line : "") + picture.output);
+                    if (disposed) return;
                 } else {
                     // Styles set by the missing part must not colour what follows.
                     await write("\x1b[!p\x1b[0m\r\n" + line);
+                    if (disposed) return;
                     const isEmpty = !lost && !cursor && !output.data;
                     tell({note:{kind:"info",text:range + "."},...(isEmpty ? {empty:true} : {})});
                 }
@@ -382,6 +401,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (output.data) {
                 if (status.empty) tell({empty:false});
                 await print(output.data,!status.owner || cursor < goal ? sizes : []);
+                if (disposed) return;
                 for (const listener of [...printed]) listener();
             }
             cursor = output.cursor;
@@ -398,7 +418,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             void resize();
             if (status.owner) tell({answered:true});
             else void inherit().then(() => {
-                if (disposed || asking) return;
+                if (disposed || drained || asking || !status.connected) return;
                 if (!status.owner) input.revoke(input.mark());
                 tell({answered:true});
             });
@@ -486,7 +506,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             }
             if (disposed || drained) return;
             input.claimed(lease);
-            tell({owner:true,answered:true,note:undefined});
+            tell({owner:true,answered:true,note:claimedNote()});
             void resize();
             // The button they pressed is gone by now, and then nothing has the focus.
             const now = document.activeElement, stayed = now === from || now === document.body || !now;
@@ -498,7 +518,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             const {lease} = await ports.request<{lease: number}>("sessionClaim",holder);
             if (!disposed && !drained) {
                 input.claimed(lease);
-                tell({owner:true,answered:true,note:undefined});
+                tell({owner:true,answered:true,note:claimedNote()});
             }
             await ports.request("sessionStop",{...holder,lease});
         },
@@ -516,13 +536,16 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         dispose() {
             disposed = true;
             looking.abort();
+            clearCompleted();
             clearTimeout(timer);
             cancelAnimationFrame(frame);
             abort?.abort();
+            input.dispose();
             observer.disconnect();
             offTheme();
             seen.disconnect();
             listeners.clear();
+            sent.clear();
             printed.clear();
             term.dispose();
             root.remove();

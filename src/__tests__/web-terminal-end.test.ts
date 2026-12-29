@@ -332,4 +332,94 @@ describe("files given to a terminal",() => {
         expect(view.status().note).toBeUndefined();
         view.dispose();
     });
+    it("stops in-flight read writes, image uploads, IME timers, and invalid links cleanly on dispose or claim (Batch 8)", async () => {
+        // 1) dispose() during pending term.write in read() does not invoke ports.ended() or printed listeners.
+        let finishWrite: (() => void) | undefined;
+        let readCount = 0;
+        const over = vi.fn(), printed = vi.fn();
+        const view1 = openTerminal({project:"p",id:"s"},{request:(async (name: string) => {
+            if (name === "sessionRead" && readCount++ === 0) return {data:"hello",cursor:5,end:5,gap:false,owner:true,lease:1,sequence:0,exited:true,state:"exited",cols:80,rows:24};
+            return new Promise(() => undefined);
+        }) as never,image:vi.fn(),client:"c",ended:over},true);
+        const term1 = drawn.at(-1) as {write(data: string, done: () => void): void};
+        term1.write = (_data,done) => { finishWrite = done; };
+        view1.onPrinted(printed);
+        Object.assign(view1.root,{clientHeight:100,clientWidth:100});
+        view1.setVisible(true);
+        await vi.waitFor(() => expect(finishWrite).toBeDefined());
+        view1.dispose();
+        finishWrite!();
+        await new Promise(done => setTimeout(done,10));
+        expect(over).not.toHaveBeenCalled();
+        expect(printed).not.toHaveBeenCalled();
+
+        // 2) dispose() while dropped image upload is pending never sends sessionInput or calls status listeners.
+        let resolveImage!: (r: {path: string}) => void;
+        const {view:view2,sent:sent2,image:image2,term:term2} = await typing();
+        image2.mockImplementationOnce(() => new Promise<{path: string}>(ok => { resolveImage = ok; }));
+        const onStatus = vi.fn();
+        view2.onStatus(onStatus);
+        view2.root.dispatchEvent(give("drop",[png]));
+        onStatus.mockClear();
+        view2.dispose();
+        resolveImage({path:"/images/late.png"});
+        await new Promise(done => setTimeout(done,10));
+        expect(sent2).toEqual([]);
+        expect(onStatus).not.toHaveBeenCalled();
+
+        // 3) Invalid link URL does not reject unhandled (flush microtasks to verify).
+        let rejected = false;
+        const onReject = () => { rejected = true; };
+        process.once("unhandledRejection",onReject);
+        term2.options.linkHandler.activate({},"not a valid url");
+        await new Promise(done => setTimeout(done,10));
+        process.off("unhandledRejection",onReject);
+        expect(rejected).toBe(false);
+
+        // 4) Back-to-back compositionend cancels first timer so first timer firing does not reset second syllable's completed flag.
+        const {view:view3} = await typing();
+        const queued: {id: number; fn: () => void; cleared: boolean}[] = [];
+        let nextTimerId = 9000;
+        const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout;
+        vi.stubGlobal("setTimeout",(fn: () => void) => { const entry = {id:++nextTimerId,fn,cleared:false}; queued.push(entry); return entry.id; });
+        vi.stubGlobal("clearTimeout",(id: number) => { const hit = queued.find(e => e.id === id); if (hit) hit.cleared = true; });
+        try {
+            view3.root.dispatchEvent(new Event("compositionend"));
+            const firstTimer = queued.at(-1)!;
+            view3.root.dispatchEvent(new Event("compositionend"));
+            expect(firstTimer.cleared).toBe(true);
+            if (!firstTimer.cleared) firstTimer.fn();
+            const inputEv = Object.assign(new Event("input",{bubbles:true}),{inputType:"insertText"});
+            const stopSpy = vi.spyOn(inputEv,"stopPropagation");
+            view3.root.dispatchEvent(inputEv);
+            expect(stopSpy).toHaveBeenCalledOnce();
+        } finally {
+            vi.stubGlobal("setTimeout",realSet);
+            vi.stubGlobal("clearTimeout",realClear);
+        }
+        view3.dispose();
+
+        // 5) claim() and stop() preserve undelivered note and convert offlineNote to undelivered while clearing offlineNote.
+        let nextLease = 1;
+        let failInput = true;
+        const view4 = openTerminal({project:"p",id:"s"},{request:(async (name: string) => {
+            if (name === "sessionClaim") return {lease:++nextLease};
+            if (name === "sessionStop") return {};
+            if (name === "sessionInput" && failInput) throw Object.assign(new Error("offline"),{code:"offline"});
+            return new Promise(() => undefined);
+        }) as never,image:vi.fn(),client:"c",ended:vi.fn()},true);
+        const term4 = drawn.at(-1) as Drawn;
+        Object.assign(view4.root,{clientHeight:100,clientWidth:100});
+        view4.known("running");
+        await view4.claim();
+        term4.type("a");
+        await vi.waitFor(() => expect(view4.status().note?.text).toContain("연결이 끊겨"));
+        failInput = false;
+        await view4.claim();
+        expect(view4.status().note?.text).toContain("마지막 입력이 전달되지 않았습니다");
+        // Calling claim/stop again keeps the undelivered note (offlineNote was cleared).
+        await view4.stop();
+        expect(view4.status().note?.text).toContain("마지막 입력이 전달되지 않았습니다");
+        view4.dispose();
+    });
 });

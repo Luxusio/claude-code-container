@@ -117,3 +117,28 @@ it("gives the input to a window that asks by itself only if the holder is gone",
     expect(() => ask("third",["third"])).toThrow(refused);
     expect(manager.claim("p",id,"third")).toEqual({lease:3});
 });
+
+it("resumes shell on backpressure settled rejection and swallows rejected shell.started without unhandled rejection (Batch 8)", async () => {
+    let onData!: (chunk: string) => void;
+    const rejectSettled: ((err: Error) => void)[] = [];
+    const pause = vi.fn(), resume = vi.fn();
+    let rejectStarted!: (err: Error) => void;
+    const started = new Promise<string | undefined>((_,fail) => { rejectStarted = fail; });
+    const manager = terminalSessions({
+        id:randomUUID, now:() => 1000, changed:vi.fn(), requests:{has:() => false,add() {}}, reclaim:vi.fn(async () => true), survivor:() => "gone",
+        screen:() => ({write() {},resize() {},picture:async () => ({cols:80,rows:24,above:0,output:""}),settled:() => new Promise<void>((_,fail) => { rejectSettled.push(fail); }),dispose() {}}),
+        timeout:wake => { setTimeout(wake); return () => undefined; },
+        open:(_cmd,_size,data) => { onData = data; return {pid:1,started,write:vi.fn(),resize:vi.fn(),pause,resume,kill:async () => true}; },
+    });
+    const refs = {checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"};
+    manager.start({project:"p",client:"c",size:{cols:80,rows:24},label:"Shell",refs,command:{file:"/bin/sh",args:[],cwd:"/",env:{},mode:"pty"}});
+    rejectStarted(new Error("started failed"));
+    // Push >256KB replay + >1MB waiting threshold to trigger backpressure pause!
+    onData("x".repeat(1_500_000));
+    expect(pause).toHaveBeenCalledOnce();
+    for (const fail of rejectSettled) fail(new Error("screen failed"));
+    await vi.waitFor(() => expect(resume).toHaveBeenCalledOnce());
+    // Follow-up output verifies waiting/drained cleared cleanly after rejection so small writes don't re-pause.
+    onData("ok");
+    expect(pause).toHaveBeenCalledOnce();
+});

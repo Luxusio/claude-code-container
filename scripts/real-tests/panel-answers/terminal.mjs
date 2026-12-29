@@ -167,12 +167,9 @@ export const parts = {
         await t.page.getByText("Codex가 이 폴더를 믿어도 되는지 묻습니다").waitFor();
         const below = await explained.boundingBox(), last = await row("2. Back").boundingBox();
         assert.ok(below.y >= last.y + last.height,JSON.stringify([below,last]));
-        await t.page.setViewportSize({width:380,height:300});
-        await t.settle();
-        // It draws anew for another size.
-        await t.on("sessionRead",{answer:{...output(" "),cursor:text.length + 1,end:text.length + 1}});
-        await t.page.waitForFunction(from => document.querySelector(".opening").getBoundingClientRect().top < from,below.y);
         await t.on("sessionRead",{held:true});
+        await t.page.setViewportSize({width:380,height:300});
+        await t.page.waitForFunction(from => document.querySelector(".opening").getBoundingClientRect().top < from,below.y);
         const above = await explained.boundingBox(), first = await row("1. Trust").boundingBox();
         assert.ok(above.y + above.height <= first.y,JSON.stringify([above,first]));
     },
@@ -332,11 +329,10 @@ export const parts = {
         const wide = await gap(), {y,height} = await explained.boundingBox(), stage = await t.page.locator(".stage").boundingBox();
         assert.ok(wide > 20);
         const spare = stage.y + stage.height - y - height;
+        await t.on("sessionRead",{held:true});
         await t.page.setViewportSize({width:380,height:Math.round(700 - spare)});
         await t.page.waitForFunction(() => document.querySelector(".xterm-screen").getBoundingClientRect().top >= 0);
-        await t.on("sessionRead",{answer:output(" ",{cursor:200,end:200})});
         await t.page.waitForFunction(from => document.querySelector(".opening").getBoundingClientRect().top < from,y - 2);
-        await t.on("sessionRead",{held:true});
         const small = await gap();
         assert.ok(small >= 0 && small < wide,"gap " + small);
     },
@@ -399,5 +395,122 @@ export const parts = {
         const text = await t.page.locator(".term").innerText();
         assert.ok(text.includes("이 세션의 출력은 더 이상 남아 있지 않습니다."),text);
         assert.equal(text.includes("출력은 그대로 볼 수 있습니다"),false,"header must not contradict missing output: " + text);
+    },
+    async "notice banner rebuild keeps focus on surviving 여기서 입력하기 button (Batch 8)"(t) {
+        await t.on("sessionClaim",{failure:{code:"not-owner"}});
+        await t.on("sessionRead",{answer:output("$ ",{owner:false})});
+        await begin(t,shell("a"));
+        const claim = t.page.getByRole("button",{name:"여기서 입력하기"});
+        await claim.waitFor();
+        await claim.focus();
+        await t.page.evaluate(() => {
+            const screen = document.querySelector(".term-screen");
+            const clipboardData = new DataTransfer();
+            clipboardData.setData("text/plain","echo hi");
+            screen.dispatchEvent(new ClipboardEvent("paste",{clipboardData,bubbles:true,cancelable:true}));
+        });
+        await t.page.getByText(/이 창에서 입력하는 세션에만 붙여넣을 수 있습니다/).waitFor();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.dataset?.action),"claim","focus stays on surviving claim button");
+    },
+    async "opening question does not stay stuck hidden on persistent blank screen (Batch 8)"(t) {
+        await t.on("sessionResize",{answer:{}});
+        const text = ["Trust this folder?","","1. Trust and continue","2. Back"].join("\r\n");
+        await t.on("sessionRead",{held:true});
+        await t.surface(shell("a",{refs:{runtime:"codex",environment:"local",cwdRef:"c"}}));
+        await t.answer((await t.open("sessionRead")).number,output(text,{cursor:text.length,end:text.length}));
+        await t.page.getByText("Codex가 이 폴더를 믿어도 되는지 묻습니다").waitFor();
+        // Send non-question text to trigger 1000ms confirmation, then clear screen to blank before 1000ms.
+        const r2 = await t.open("sessionRead");
+        const next1 = "\x1b[2J\x1b[Hready";
+        await t.answer(r2.number,output(next1,{cursor:text.length + next1.length,end:text.length + next1.length}));
+        await t.page.waitForTimeout(220);
+        const r3 = await t.open("sessionRead");
+        const clear = "\x1b[2J\x1b[H";
+        await t.answer(r3.number,output(clear,{cursor:text.length + next1.length + clear.length,end:text.length + next1.length + clear.length}));
+        await t.page.waitForTimeout(1350);
+        assert.equal(await t.page.locator(".opening").isVisible(),false);
+        assert.equal(await t.page.locator(".opening").innerText(),"");
+    },
+    async "touch dead-zone ignores tiny sideways jitter on writable terminal (Batch 8)"(t) {
+        const lines = Array.from({length:200},(_,i) => "line " + (i + 1)).join("\r\n");
+        await t.on("sessionRead",{answer:once(lines)});
+        await t.page.setViewportSize({width:380,height:500});
+        await begin(t,shell("a"));
+        await t.page.locator(".xterm-rows > div").filter({hasText:"line 200"}).first().waitFor();
+        const at = await t.page.locator(".xterm-screen").boundingBox();
+        await t.page.evaluate(({points,x,y}) => {
+            const target = document.querySelector(".xterm-screen");
+            const send = (type,dx,dy) => target.dispatchEvent(new TouchEvent(type,{cancelable:true,bubbles:true,
+                touches:type === "touchend" ? [] : [new Touch({identifier:1,target,clientX:x + dx,clientY:y + dy})]}));
+            send("touchstart",points[0][0],points[0][1]);
+            for (const [dx,dy] of points.slice(1)) send("touchmove",dx,dy);
+            send("touchend",0,0);
+        },{points:[[0,0],[3,0],[3,40],[3,120],[3,200]],x:at.x + at.width / 2,y:at.y + at.height / 2});
+        await t.page.waitForFunction(() => !document.querySelector(".xterm-rows").innerText.includes("line 200"));
+    },
+    async "touch dead-zone yields horizontal scroll on fixed wide terminal after tiny vertical jitter (Batch 8)"(t) {
+        const wide = "W".repeat(120) + "\r\n";
+        await t.on("sessionClaim",{failure:{code:"not-owner"}});
+        await t.on("sessionRead",{answer:"=>asked.after ? " + JSON.stringify(output("",{owner:false,cols:120,rows:15,cursor:wide.length,end:wide.length})) + " : " + JSON.stringify(output(wide,{owner:false,cols:120,rows:15}))});
+        await t.page.setViewportSize({width:380,height:500});
+        await begin(t,shell("b"));
+        await t.page.locator(".term-screen.fixed").waitFor();
+        const fixedBox = await t.page.locator(".xterm-screen").boundingBox();
+        const prevented = await t.page.evaluate(({x,y}) => {
+            const target = document.querySelector(".xterm-screen");
+            const send = (type,dx,dy) => {
+                const ev = new TouchEvent(type,{cancelable:true,bubbles:true,
+                    touches:type === "touchend" ? [] : [new Touch({identifier:1,target,clientX:x + dx,clientY:y + dy})]});
+                target.dispatchEvent(ev);
+                return ev.defaultPrevented;
+            };
+            send("touchstart",0,0);
+            send("touchmove",0,2);
+            const p = send("touchmove",-150,2);
+            send("touchend",0,0);
+            return p;
+        },{x:fixedBox.x + fixedBox.width / 2,y:fixedBox.y + fixedBox.height / 2});
+        assert.equal(prevented,false,"horizontal drag on wide fixed terminal yields to browser scroll");
+    },
+    async "inherit reports offline on sessionClaim failure and delivers early keys when blurred (Batch 8)"(t) {
+        await t.on("sessionRead",{held:true});
+        await t.on("sessionClaim",{failure:{code:"offline",kind:"outside",text:""}});
+        await begin(t,shell("a"));
+        const firstRead = await t.open("sessionRead");
+        await field(t).focus();
+        await t.page.keyboard.type("ls");
+        await t.answer(firstRead.number,output("$ ",{owner:false}));
+        await t.page.getByRole("button",{name:"다시 연결"}).waitFor();
+    },
+    async "inherit delivers early keys even when document.hasFocus is false, and claim keeps undelivered until typed (Batch 8)"(t) {
+        await t.on("sessionRead",{held:true});
+        await t.on("sessionClaim",{answer:{lease:2}});
+        await t.on("sessionInput",{answer:{}});
+        await t.page.evaluate(() => { document.hasFocus = () => false; });
+        await begin(t,shell("b"));
+        const bRead = await t.open("sessionRead");
+        await field(t).focus();
+        await t.page.keyboard.type("pwd");
+        await t.answer(bRead.number,output("$ ",{owner:false}));
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "sessionInput" && c.params.data.includes("pwd")));
+
+        // claim() preserves undelivered note until user types next key!
+        await t.close();
+        await t.page.evaluate(() => { document.hasFocus = () => true; });
+        await t.on("sessionRead",{held:true});
+        await t.on("sessionClaim",{failure:{code:"not-owner"}});
+        await begin(t,shell("c"));
+        const cRead = await t.open("sessionRead");
+        await field(t).focus();
+        await t.page.keyboard.type("ls");
+        await t.answer(cRead.number,output("$ ",{owner:false}));
+        const undelivered = t.page.getByText(/마지막 입력이 전달되지 않았습니다/);
+        await undelivered.waitFor();
+        await t.on("sessionClaim",{answer:{lease:3}});
+        await t.page.getByRole("button",{name:"여기서 입력하기"}).click();
+        await t.settle();
+        assert.equal(await undelivered.isVisible(),true,"claim must keep undelivered note visible until user types");
+        await t.page.keyboard.type("a");
+        await undelivered.waitFor({state:"detached"});
     },
 };

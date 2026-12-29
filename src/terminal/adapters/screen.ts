@@ -9,13 +9,40 @@ const load = createRequire(import.meta.url);
 /** Set on Windows. See `TerminalHost.console`. */
 export const consoleBuild = process.platform === "win32" ? Number(release().split(".")[2]) || undefined : undefined;
 
+interface Attr {
+    isAttributeDefault(): boolean | number;
+    isFgRGB(): boolean | number; isFgPalette(): boolean | number; getFgColorMode(): number; getFgColor(): number;
+    isBgRGB(): boolean | number; isBgPalette(): boolean | number; getBgColorMode(): number; getBgColor(): number;
+    isBold(): boolean | number; isDim(): boolean | number; isItalic(): boolean | number; isUnderline(): boolean | number;
+    isBlink(): boolean | number; isInverse(): boolean | number; isInvisible(): boolean | number; isStrikethrough(): boolean | number; isOverline(): boolean | number;
+}
 /** What @xterm/headless knows and its public interface does not tell. src/__tests__/terminal-picture.test.ts compares the result. */
 interface Inner {
     _core: {
         coreService: {isCursorHidden: boolean};
         coreMouseService: {activeEncoding: string};
+        _inputHandler: {_curAttrData: Attr};
         buffer: {x: number; y: number; ybase: number; scrollTop: number; scrollBottom: number; savedX: number; savedY: number};
     };
+}
+function sgr(attr: Attr) {
+    const codes = [0];
+    if (!attr.isAttributeDefault()) {
+        if (attr.isFgRGB()) { const c = attr.getFgColor(); codes.push(38,2,(c >>> 16) & 255,(c >>> 8) & 255,c & 255); }
+        else if (attr.isFgPalette()) { const c = attr.getFgColor(); codes.push(...(attr.getFgColorMode() === 33554432 || c >= 16 ? [38,5,c] : [c & 8 ? 90 + (c & 7) : 30 + (c & 7)])); }
+        if (attr.isBgRGB()) { const c = attr.getBgColor(); codes.push(48,2,(c >>> 16) & 255,(c >>> 8) & 255,c & 255); }
+        else if (attr.isBgPalette()) { const c = attr.getBgColor(); codes.push(...(attr.getBgColorMode() === 33554432 || c >= 16 ? [48,5,c] : [c & 8 ? 100 + (c & 7) : 40 + (c & 7)])); }
+        if (attr.isBold()) codes.push(1);
+        if (attr.isDim()) codes.push(2);
+        if (attr.isItalic()) codes.push(3);
+        if (attr.isUnderline()) codes.push(4);
+        if (attr.isBlink()) codes.push(5);
+        if (attr.isInverse()) codes.push(7);
+        if (attr.isInvisible()) codes.push(8);
+        if (attr.isStrikethrough()) codes.push(9);
+        if (attr.isOverline()) codes.push(53);
+    }
+    return `\x1b[${codes.join(";")}m`;
 }
 
 /** The same terminal as in the page, so both agree about every output. It is loaded when the first session prints more than CCC keeps. */
@@ -31,11 +58,11 @@ export function headlessScreen(size: TerminalSize, plainLines: boolean): Screen 
 
     function lastCell(buffer: IBuffer) {
         const line = buffer.getLine(buffer.baseY + buffer.cursorY), wide = line?.getCell(term.cols - 1)?.getWidth() === 0;
-        const column = term.cols - (wide ? 2 : 1);
-        return {column,text:line?.getCell(column)?.getChars() || " "};
+        const column = term.cols - (wide ? 2 : 1), cell = line?.getCell(column);
+        return {column,cell,text:cell?.getChars() || " "};
     }
     function draw() {
-        const {coreService,coreMouseService,buffer} = (term as unknown as Inner)._core, {modes} = term;
+        const {coreService,coreMouseService,_inputHandler,buffer} = (term as unknown as Inner)._core, {modes} = term;
         const set = (mode: string | number, on: boolean, usual = false) => on === usual ? "" : `\x1b[?${mode}${on ? "h" : "l"}`;
         let output = serializer.serialize({excludeModes:true});
         // A program that remembered a place goes back there.
@@ -50,7 +77,7 @@ export function headlessScreen(size: TerminalSize, plainLines: boolean): Screen 
         else {
             // The next letter goes to a new line. Only a letter in the last column brings the cursor to that place.
             const last = lastCell(term.buffer.active);
-            output += `\x1b[${row};${last.column + 1}H${last.text}`;
+            output += `\x1b[${row};${last.column + 1}H${last.cell ? sgr(last.cell) : "\x1b[0m"}${last.text}${sgr(_inputHandler._curAttrData)}`;
         }
         output += set(1,modes.applicationCursorKeysMode) + (modes.applicationKeypadMode ? "\x1b=" : "") + (modes.insertMode ? "\x1b[4h" : "")
             + set(45,modes.reverseWraparoundMode) + set(7,modes.wraparoundMode,true) + set(2004,modes.bracketedPasteMode) + set(1004,modes.sendFocusMode)

@@ -118,6 +118,20 @@ describe("a page that opens a terminal after far more output than is kept", () =
         await wait;
         expect(replay.append("more")).toBeUndefined();
     });
+    it("preserves last-cell SGR and active pen SGR on deferred-wrap lines (Batch 8)", async () => {
+        for (const tail of [
+            "\x1b[1;31m" + "a".repeat(59) + "Z\x1b[0;32m",
+            "\x1b[1;31m" + "a".repeat(58) + "한\x1b[0;32m",
+            "\x1b[38;5;1;48;5;4m" + "a".repeat(59) + "Q\x1b[38;5;2m",
+        ]) {
+            const replay = new TerminalReplay(size,at => headlessScreen(at,false)), followed = terminal();
+            const prefix = "line of text\r\n".repeat(25000);
+            void replay.append(prefix + tail);
+            await write(followed,prefix + tail);
+            expect(replay.read(0).gap).toBe(true);
+            expect(await look(await opened(replay))).toEqual(await look(followed));
+        }
+    });
 });
 
 it.each([

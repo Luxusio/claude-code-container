@@ -210,7 +210,10 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
                 if (asked && !s.ending) shell?.write(reportAnswer);
                 if (!full || !shell || s.ending) return;
                 shell.pause();
-                void full.then(() => shell.resume());
+                void full.catch(() => undefined).then(() => {
+                    if (s.shell !== shell || s.ending) return;
+                    try { shell.resume(); } catch { /* The shell ended meanwhile. */ }
+                });
             }, code => {
                 s.replay.close();
                 // Its cleanup may still be running. The end is reported once. The code would only tell that the user ended it.
@@ -231,7 +234,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
                 if (!started || s.record.pid !== shell.pid) return;
                 s.record.started = started;
                 host.changed();
-            });
+            },() => undefined);
             if (evicted) remove(evicted);
             sessions.set(s.record.id,s);
             host.changed();

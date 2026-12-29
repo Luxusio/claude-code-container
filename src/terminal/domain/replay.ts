@@ -51,7 +51,7 @@ export class TerminalReplay {
             this.end += n;
         }
         if (this.waiting < maxWaiting || !this.screen) return undefined;
-        return this.drained ??= this.screen.settled().then(() => { this.drained = undefined; });
+        return this.drained ??= this.screen.settled().finally(() => { this.drained = undefined; });
     }
     /** The oldest block goes from the text into the picture. */
     private drop() {
@@ -77,7 +77,7 @@ export class TerminalReplay {
         this.inside = inside;
         this.waiting += ready.length;
         screen.write(ready);
-        void screen.settled().then(() => { this.waiting -= ready.length; });
+        void screen.settled().finally(() => { this.waiting -= ready.length; }).catch(() => undefined);
     }
     /** Nothing will be printed any more. The picture stays, the terminal behind it goes. */
     close() {

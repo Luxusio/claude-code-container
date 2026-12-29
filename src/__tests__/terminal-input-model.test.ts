@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { terminalSessions } from "../terminal/application/sessions.js";
 import type { TerminalHost } from "../terminal/ports/host.js";
-import { createInput, type Input } from "../../web/terminal/input.js";
+import { automaticAnswer, createInput, type Input } from "../../web/terminal/input.js";
 import { explore, type Bounds, type Rules } from "./models/terminal-input.js";
 
 const twoTabs: Bounds = {tabs:2,texts:1,faults:1,claims:1}, twoFaults: Bounds = {tabs:1,texts:3,faults:2,claims:0};
@@ -153,4 +153,35 @@ it("sends a pasted file of 200 KB whole and in order, and refuses only what is f
     expect(problem).not.toHaveBeenCalled();
     input.push("a".repeat(3_000_000));
     expect(problem).toHaveBeenCalledWith("too-large");
+});
+
+it("recognizes Kitty keyboard query and DCS automatic answers without matching user keys", () => {
+    for (const answer of ["\x1b[?0u","\x1b[?5u","\x1bP>|xterm.js(5.5.0)\x1b\\","\x1bP!|00000000\x1b\\","\x1bP1+r544e=787465726d\x1b\\","\x1bP0+r\x1b\\"]) {
+        expect(automaticAnswer(answer),answer).toBe(true);
+    }
+    for (const key of ["\x1b[97u","\x1b[13;2u","\x1b[1;2R","a"]) {
+        expect(automaticAnswer(key),key).toBe(false);
+    }
+});
+
+it("cancels in-flight image delivery cleanly on dispose without sending or reporting problems", async () => {
+    const send = vi.fn(async () => ({})), problem = vi.fn();
+    let resolveImg!: (path: string) => void, rejectImg!: (error: Error) => void;
+    const input1 = createInput({send,problem,ask() {},settle:async () => {},image:() => new Promise<string>(ok => { resolveImg = ok; })});
+    input1.claimed(1);
+    input1.push(new Blob(["x"],{type:"image/png"}));
+    input1.dispose();
+    resolveImg("/img/1.png ");
+    await new Promise(done => setTimeout(done,10));
+    expect(send).not.toHaveBeenCalled();
+    expect(problem).not.toHaveBeenCalled();
+
+    const input2 = createInput({send,problem,ask() {},settle:async () => {},image:() => new Promise<string>((_,fail) => { rejectImg = fail; })});
+    input2.claimed(1);
+    input2.push(new Blob(["x"],{type:"image/png"}));
+    input2.dispose();
+    rejectImg(new Error("upload failed"));
+    await new Promise(done => setTimeout(done,10));
+    expect(send).not.toHaveBeenCalled();
+    expect(problem).not.toHaveBeenCalled();
 });
