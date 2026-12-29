@@ -37,10 +37,22 @@ export const createInboxFeature: FeatureFactory = context => {
     const sessions = sessionNotices(inbox,context,() => !stopped), conflicts = conflictNotices(inbox,context,() => !stopped);
     context.services.inbox = {raise:inbox.raise,close:inbox.close,onAnswer:inbox.onAnswer};
 
+    /** The user has put these projects away, and what happened there with them. Nothing is stored, so it is back with the project. */
+    const putAway = () => new Set(context.projects.list(true).flatMap(p => p.archived ? [p.id] : []));
+    /** Only an agent that waits for an answer still calls from there, because its session goes on. */
+    const calls = (n: Notice, away: Set<string>) => needsAttention(n) && (needsAnswer(n) || n.project === undefined || !away.has(n.project));
+    let away = new Set<string>();
+    /** Whoever shows the notices of a project hears that it was put away or came back. */
+    function compareAway() {
+        const before = away;
+        away = putAway();
+        for (const project of new Set([...before,...away])) if (before.has(project) !== away.has(project)) events.publish({type:"inbox.changed",project});
+    }
+
     /** Without internal keys. The text of an open question is shown only here. */
-    const shown = (n: Notice) => ({id:n.id,kind:n.kind,project:n.project,session:n.session,title:n.title,text:n.text,choices:n.choices,reply:n.reply,feature:n.source.feature,about:n.about,
+    const shown = (n: Notice, away: Set<string>) => ({id:n.id,kind:n.kind,project:n.project,session:n.session,title:n.title,text:n.text,choices:n.choices,reply:n.reply,feature:n.source.feature,about:n.about,
         checkout:n.source.feature === "git" ? n.source.id : undefined,
-        at:n.at,revision:n.revision,read:n.read,state:n.state,choice:n.answer?.choice,answerable:needsAnswer(n),attention:needsAttention(n)});
+        at:n.at,revision:n.revision,read:n.read,state:n.state,choice:n.answer?.choice,answerable:needsAnswer(n),attention:calls(n,away)});
     let failure = "";
     /** Runs every second, so one lasting problem is reported once. */
     function check() {
@@ -54,8 +66,8 @@ export const createInboxFeature: FeatureFactory = context => {
     return {
         actions:{
             inboxList:reading(z.strictObject({project:z.uuid().optional()}),({project}) => {
-                const notices = inbox.list().filter(n => !project || n.project === project).reverse();
-                return {notices:notices.map(shown),attention:notices.filter(needsAttention).length};
+                const notices = inbox.list().filter(n => !project || n.project === project).reverse(), away = putAway();
+                return {notices:notices.map(n => shown(n,away)),attention:notices.filter(n => calls(n,away)).length};
             }),
             inboxRead:action(z.strictObject({ids:z.array(z.uuid()).min(1).max(1000),read:z.boolean().optional()}),({ids,read}) => inbox.markRead(ids,read)),
             inboxAnswer:action(z.strictObject({...id,requestId:z.uuid(),revision:z.int().positive(),choice:z.string().max(200).optional(),
@@ -77,8 +89,10 @@ export const createInboxFeature: FeatureFactory = context => {
         async start() {
             check();
             inbox.start();
+            away = putAway();
             unwatch = events.subscribe(event => {
                 sessions.event(event);
+                if (event.type === "project.changed") compareAway();
                 // A new project has a coordinator whose questions must be stored from the start.
                 if (event.type === "project.changed" || event.type === "session.started") check();
                 if (["git.changed","session.ended","project.changed"].includes(event.type)) look();

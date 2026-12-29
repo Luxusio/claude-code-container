@@ -5,6 +5,7 @@ import { createHost } from "../app/host";
 import { load } from "../app/page";
 import { mountAssistant } from "../assistant/panel";
 import { button } from "../ui/atoms/button";
+import { restFocus } from "../ui/atoms/rest";
 import { h } from "../ui/element";
 import { mount as mountBoard } from "./board";
 import { homes as shared } from "./homes";
@@ -37,6 +38,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
                         count.textContent = number ? String(number) : "";
                         part("notices").element.toggleAttribute("data-none",!number);
                     },
+                    left:() => restFocus(side),
                     // The conversation asks this itself, right beside.
                     shows:n => homes.shows(n.project) && !(n.feature === "assistant" && inTalk()),
                     key:() => JSON.stringify([homes.key(),inTalk()]),

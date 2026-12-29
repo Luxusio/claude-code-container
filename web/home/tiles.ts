@@ -26,10 +26,14 @@ import { mount as mountReviews } from "./reviews";
 import { mount as mountTodo } from "./todo";
 import { mountWork } from "./work";
 import { bare } from "../ui/atoms/bare";
+import { restFocus } from "../ui/atoms/rest";
+import { lateDrawing } from "../ui/organisms/late";
 
 type Mount = (root: HTMLElement, app: App, scope: Parameters<PanelModule["mount"]>[2], tell: Tell) => Panel;
 /** One tile on screen. `key` says what it was made from, so it is made anew only when that changed. */
-export interface Shown { id: string; key: string; title: string; kind: Kind; entry?: WidgetEntry; element: HTMLElement; host: Host; size: Size }
+export interface Shown { id: string; key: string; title: string; kind: Kind; entry?: WidgetEntry; element: HTMLElement; host: Host; size: Size;
+    /** Makes it anew, because what it shows was changed somewhere else. That waits for what the user types or presses in it. */
+    renew(): void }
 const drawing = () => import("../dashboard/live");
 const placed = {small:[1,1],medium:[2,1],large:[2,2]} as const;
 
@@ -138,8 +142,8 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         const element = h("section",{class:"tile",data:{part:id},attrs:{"aria-label":kind.title}},h("span",{class:"tile-icon",data:{tint:kind.tint}},icon(kind.icon)),
             // These have a heading of their own, with what can be done there.
             !own && h("header",{},h("h2",{},kind.title)),id === "notices" && h("header",{},h("h2",{},kind.title)),place,figure,
-            bare({class:"tile-open",ariaLabel:kind.title + " 펼치기",onclick:() => open(id)}));
-        const close = iconButton("close","접기",() => open(""));
+            bare({class:"tile-open",ariaLabel:kind.title + " 펼치기",data:{key:"open"},onclick:() => open(id)}));
+        const close = iconButton("close","접기",() => open(""),{data:{key:"close"}});
         close.classList.add("tile-close");
         element.append(close);
         let told = "";
@@ -151,7 +155,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             figure.replaceChildren(...(!now ? [] : now.part === undefined ? [h("b",{},now.value),h("span",{},now.caption)] : [ring(now.part,{value:now.value}),h("span",{},now.caption)]));
         };
         const load: PanelEntry["load"] = async () => { const mount = await get(); return {mount:(root,app,scope) => mount(root,app,scope,tell)}; };
-        return {id,key,title:kind.title,kind,element,size:kind.size,...(entry ? {entry} : {}),host:createHost({id:"home-" + id,load},place,app,scope)};
+        return {id,key,title:kind.title,kind,element,size:kind.size,renew:lateDrawing(element,() => draw(id)).late,...(entry ? {entry} : {}),host:createHost({id:"home-" + id,load},place,app,scope)};
     }
     function open(id: string) {
         const before = opened;
@@ -182,16 +186,17 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     }
     /** What was given last changes with every run, and the tile knows it already. */
     const plain = (applet: Applet | undefined) => applet && {...applet,values:undefined};
-    /** A tile that was made anew gets the focus back that the former one had, once it is there and nothing else has it. */
+    /** A tile that was made anew gets the focus back that the former one had, once it is there and nothing else has it: the same control, or else the tile. */
     function back({element,host}: Shown, key: string | undefined) {
         void host.ready.then(() => {
             if (!element.isConnected || document.activeElement !== document.body) return;
-            const all = [...element.querySelectorAll<HTMLElement>("button,input,textarea")].filter(e => e.checkVisibility() && !e.closest("[inert]"));
-            (all.find(e => key !== undefined && e.dataset.key === key) ?? all[0])?.focus({preventScroll:true});
+            const same = key === undefined ? undefined : [...element.querySelectorAll<HTMLElement>("[data-key]")].find(e => e.dataset.key === key && e.checkVisibility() && !e.closest("[inert]"));
+            if (same) same.focus({preventScroll:true}); else restFocus(element);
         });
     }
-    /** What the user types or scrolls in a tile survives, because the tile only moves. */
-    function draw() {
+    /** What the user types or scrolls in a tile survives, because the tile only moves. `changed`: something was changed elsewhere, so a tile
+     *  that has to be made anew decides itself when, and only the one with this ID is due. */
+    function draw(changed?: string) {
         const doc = current(), list = wanted(), ids = new Set(list.map(t => t.id)), place = [...board.children].findIndex(e => e.contains(document.activeElement));
         if (!ids.has(opened) || draft) opened = "";
         for (const [i,{id,size}] of list.entries()) {
@@ -200,7 +205,11 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
                 typeof entry.automationId === "string" && catalog!.automations.find(a => a.id === entry.automationId),entry.type !== widgetType && catalog!.projects,entry.type === widgetType && plain(applets.find(a => a.id === appletOf(entry)))]) : "";
             let tile = tiles.get(id);
             let focused = false, at: string | undefined;
-            if (tile && tile.key !== key) {
+            if (tile && tile.key !== key && changed !== undefined && changed !== id && !draft) {
+                tile.renew();
+                tile = tiles.get(id)!;
+            }
+            else if (tile && tile.key !== key) {
                 const {activeElement} = document;
                 if (focused = tile.element.contains(activeElement)) at = (activeElement as HTMLElement).dataset.key;
                 remove(tile);
@@ -214,7 +223,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             if (board.children[i] !== tile.element) keepPut(board,tile.element,board.children[i] ?? null);
         }
         for (const tile of [...tiles.values()]) if (!ids.has(tile.id)) remove(tile);
-        // What took the place of a tile that is gone gets the focus.
+        // The tile that took the place of one that is gone gets the focus, but none of its buttons.
         const next = place >= 0 && document.activeElement === document.body ? list[Math.min(place,list.length - 1)] : undefined;
         if (next) back(tiles.get(next.id)!,undefined);
         talk.hidden = settingsOf(doc).hidden.includes("assistant") && !talking;
@@ -243,7 +252,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             if (issues?.available) issues.available = await issuesConnected(app,signal);
             return {catalog,applets,doc:own()};
         },
-        draw(now) { if (now) { ({catalog,applets} = now); draw(); if (asked) void edit(); } }});
+        draw(now) { if (now) { ({catalog,applets} = now); draw(""); if (asked) void edit(); } }});
 
     /** Another tile. While the user arranges the page it waits with everything else for 완료. */
     async function put(change: (doc: DashboardDocument) => DashboardDocument, id: (doc: DashboardDocument) => string) {

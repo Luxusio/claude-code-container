@@ -74,10 +74,8 @@ export function createGrid(app: App, options: GridOptions) {
     }
     function remove(id: string) {
         if (!doc) return;
-        const order = readingOrder(doc.widgets), index = order.findIndex(w => w.id === id), neighbour = order[index + 1] ?? order[index - 1];
         options.change?.(removeWidget(doc,id));
         live.textContent = "위젯을 뺐습니다.";
-        if (neighbour) parts.get(neighbour.id)?.element.focus();
     }
     function build(entry: WidgetEntry) {
         const editing = options.mode === "edit", body = h("div",{class:"dash-body"}), title = named(entry,catalog);

@@ -3,7 +3,7 @@ import type { App } from "../app/contract";
 import { askWidget } from "../dashboard/widget-form";
 import { askWhose, theirsOf } from "../dashboard/conflict";
 import type { Catalog } from "../dashboard/widgets";
-import { button, h, iconButton, bare } from "../ui";
+import { button, h, iconButton, bare, restFocus } from "../ui";
 import { glide } from "../ui/motion";
 import { homes as shared, type Home } from "./homes";
 import { movedTo, withoutTile, withTiles, type Size } from "./order";
@@ -19,8 +19,8 @@ export async function editTiles({app,page,board,chosen,catalog,tiles,doc,change}
     const homes = shared(), before = JSON.stringify(doc()), covers = new Map<HTMLElement,HTMLElement>();
     /** Where the user began. The focus goes back there with the editor. */
     const began = document.activeElement;
-    const live = h("span",{class:"tiles-said",attrs:{"aria-live":"polite"}}), done = button("완료",() => finish(true),{kind:"main",data:{action:"done"}});
-    const bar = h("div",{class:"tiles-bar",attrs:{role:"toolbar","aria-label":"홈 편집"}},h("strong",{},"홈 편집"),live,h("div",{class:"ui-actions"},
+    const heading = h("strong",{},"홈 편집"), live = h("span",{class:"tiles-said",attrs:{"aria-live":"polite"}}), done = button("완료",() => finish(true),{kind:"main",data:{action:"done"}});
+    const bar = h("div",{class:"tiles-bar",attrs:{role:"toolbar","aria-label":"홈 편집"}},heading,live,h("div",{class:"ui-actions"},
         !chosen.builtin && button("삭제",() => remove(),{kind:"quiet",data:{action:"remove"}}),button("홈 설정",() => setup(),{kind:"quiet",data:{action:"setup"}}),
         button("취소",() => finish(false),{kind:"quiet"}),done));
     const seen = new MutationObserver(() => draw());
@@ -82,7 +82,7 @@ export async function editTiles({app,page,board,chosen,catalog,tiles,doc,change}
             const list = tiles(), next = list[list.findIndex(t => t.id === id) + 1] ?? list[0];
             set(withoutTile(doc(),listed(),id));
             live.textContent = title + " 뺌. 오른쪽 위 추가에서 다시 넣을 수 있습니다.";
-            (covers.get(next?.element) ?? done).focus();
+            restFocus(covers.get(next?.element) ?? heading);
         },{data:{hide:id}});
         const cover = h("div",{class:"tile-cover",tabIndex:0,attrs:{role:"group","aria-label":title + ", 화살표로 옮기기"},onkeydown(event) {
             const by = event.target !== cover ? 0 : ({ArrowLeft:-1,ArrowUp:-1,ArrowRight:1,ArrowDown:1} as Record<string,number>)[event.key] ?? 0;
@@ -142,7 +142,7 @@ export async function editTiles({app,page,board,chosen,catalog,tiles,doc,change}
         bar.remove();
         page.classList.remove("tiles-editing");
         delete page.dataset.changed;
-        if (inside && began instanceof HTMLElement) began.focus({preventScroll:true});
+        if (inside && began instanceof HTMLElement) restFocus(began.isConnected ? began : page);
         ended();
     }
     page.prepend(bar);

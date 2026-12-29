@@ -126,6 +126,7 @@ it("a project that the user has not allowed gets neither an app nor an automatio
 
 it("shows what the agent is told before an app that another agent designed is added", async () => {
     standInPage();
+    vi.stubGlobal("HTMLElement",StandInElement);
     try {
         setPage({store:{options:() => ({missing:[]})}} as never);
         const task = "저장소를 읽고\n보고서를 쓰세요", root = new StandInElement("div"), making = {project:"p",session:"s",text:"앱"};

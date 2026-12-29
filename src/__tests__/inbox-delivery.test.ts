@@ -408,6 +408,27 @@ it("a session that broke down or got lost is told once, also after a restart, an
     expect((await third.list()).map(r => r.title).sort()).toEqual(all);
 });
 
+it("what happened in a project goes with it when it is archived, and is back with it", async () => {
+    const other = randomUUID(), projects = [{id:project,archived:false,checkouts:[]},{id:other,archived:false,checkouts:[]}];
+    const s = await server(undefined,undefined,{projects:{list:(all = false) => projects.filter(p => all || !p.archived)}});
+    const heard: unknown[] = [], put = (archived: boolean) => { projects[0].archived = archived; s.events.publish({type:"project.changed",project}); };
+    const waiting = async () => { const {notices,attention} = await s.call("inboxList") as {notices: Row[]; attention: number}; return [notices.filter(n => n.attention).map(n => n.title).sort(),attention]; };
+    const raise = (key: string, of: string) => s.inbox.raise({key,kind:"unknown",project:of,title:key,source:{feature:"session",id:key}});
+    raise("lost",project); raise("lost elsewhere",other);
+    s.inbox.raise({...question(),project});
+    s.events.subscribe(e => { if (e.type === "inbox.changed") heard.push(e.project); });
+    expect(await waiting()).toEqual([["Branch","lost","lost elsewhere"],3]);
+    put(true);
+    // An agent that still runs there waits for the answer.
+    expect(await waiting()).toEqual([["Branch","lost elsewhere"],2]);
+    expect(await s.list()).toHaveLength(3);
+    s.events.publish({type:"project.changed",project});
+    expect(heard).toEqual([project]);
+    put(false);
+    expect(await waiting()).toEqual([["Branch","lost","lost elsewhere"],3]);
+    expect(heard).toEqual([project,project]);
+});
+
 it("a crash is told by this server or the next one if the list of sessions could not be read", async () => {
     const crashed = {id:randomUUID(),source:"ccc",title:"Claude 1",state:"running",mode:"pty",completed:false,refs:{runtime:"claude"}} as Record<string,unknown>;
     let read = async () => ({sessions:[structuredClone(crashed)]});

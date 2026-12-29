@@ -11,7 +11,8 @@ import { markdown } from "../assistant/markdown";
 import { ring } from "../home/ring";
 import type { Tell } from "../home/order";
 import { mountNotices } from "../inbox/panel";
-import { button, h, iconButton, menu, notice, timeText, bare } from "../ui";
+import { button, h, iconButton, lateDrawing, menu, notice, restFocus, timeText, bare } from "../ui";
+import { pressing } from "../ui/organisms/late";
 import { inputsOf } from "./inputs";
 import type { Applet } from "./model";
 
@@ -36,14 +37,15 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     /** The run on show. Without a choice the newest one. `fresh`: the user turned back to the inputs. */
     let chosen: string | undefined, fresh = false, runs: Run[] = [], shown: Full | undefined, sending = false;
     const starting = createIntent();
-    const start = button(label,undefined,{kind:"main",submit:true,blocked:applet.enabled ? "" : "꺼져 있는 앱입니다."}), last = bare({class:"applet-last",onclick() { chosen = undefined; fresh = false; void found.refresh(); draw(); }});
-    const form = h("form",{class:"applet-form",onsubmit(event: SubmitEvent) { event.preventDefault(); void run(); }},...(applet.enabled ? [] : [notice({kind:"state",title:"꺼져 있는 앱입니다",text:"이 앱의 자동화가 꺼져 있어 실행할 수 없습니다."},{next:{label:"다시 켜기",run:() => turnOn()}})]),fields.root,h("div",{class:"applet-foot"},fields.problem,last,start));
+    const start = button(label,undefined,{kind:"main",submit:true,data:{key:"start"},blocked:applet.enabled ? "" : "꺼져 있는 앱입니다."}), last = bare({class:"applet-last",data:{key:"last"},onclick() { chosen = undefined; fresh = false; void found.refresh(); draw(); }});
+    const form = h("form",{class:"applet-form",onsubmit(event: SubmitEvent) { event.preventDefault(); void run(); }},...(applet.enabled ? [] : [notice({kind:"state",title:"꺼져 있는 앱입니다",text:"이 앱의 자동화가 꺼져 있어 실행할 수 없습니다."},{next:{label:"다시 켜기",run:() => turnOn(),data:{key:"on"}}})]),fields.root,h("div",{class:"applet-foot"},fields.problem,last,start));
     const now = h("div",{class:"applet-now",tabIndex:-1}), asks = h("div",{class:"applet-asks"}), answer = h("div",{class:"applet-result talk-answer",attrs:{tabindex:"0",role:"region","aria-label":applet.name + " 결과"}}), state = h("div",{class:"applet-state",attrs:{role:"status"}});
     const foot = h("div",{class:"applet-foot"}), list = h("div",{class:"applet-past"});
     now.append(state,asks,answer,foot);
     const options = iconButton("more",applet.name + " 메뉴",undefined,{data:{key:"menu"}}), body = h("div",{class:"applet"},form,now,list);
     menu(options,() => [{label:"앱 설정",icon:"edit",run:edit},...(chosenRun()?.sessions.length ? [{label:"세션 열기",icon:"terminal",run:() => session()}] : []),{label:"앱 삭제",icon:"close",run:remove}]);
-    root.replaceChildren(h("header",{},h("h2",{},applet.name),iconButton("expand",applet.name + " 펼치기",open,{data:{expand:"",key:"expand"}}),options),problem,body);
+    const heading = h("h2",{},applet.name);
+    root.replaceChildren(h("header",{},heading,iconButton("expand",applet.name + " 펼치기",open,{data:{expand:"",key:"expand"}}),options),problem,body);
 
     const newest = () => runs.reduce<Run | undefined>((a,b) => a && a.createdAt >= b.createdAt ? a : b,undefined);
     const chosenRun = () => runs.find(r => r.id === chosen) ?? newest();
@@ -77,15 +79,31 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
         try { await app.change({about:applet.name,done:() => "중지했습니다.",run:send => found.during(() => send("automationCancel",{run:id}))}); }
         catch (error) { app.failed(error,{check:found.refresh}); }
     }
-    function again() { fresh = true; draw(); fields.root.querySelector<HTMLElement>("input,textarea,.ui-select")?.focus(); }
+    function again() {
+        fresh = true;
+        draw();
+        // In a field of one line a second Enter would already start the next run.
+        const first = fields.root.querySelector<HTMLElement>("input,textarea,.ui-select");
+        restFocus(first?.matches("input") ? fields.root : first ?? heading);
+    }
 
     const over = (r: Run) => r.endedAt !== undefined || r.status === "failed";
+    /** What the user pressed in the form before the run took its place. If there is no run after all, they are back at that. */
+    let from: HTMLElement | undefined;
     /** Of the inputs and the run on show one can take the place of the other. The focus goes along, so that Tab and Escape still work here. */
     function draw() {
-        const typing = form.contains(document.activeElement), reading = now.contains(document.activeElement);
-        keepFocus(body,undefined,drawAll);
-        if (typing && !form.checkVisibility() || reading && now.checkVisibility() && !now.contains(document.activeElement)) now.focus({preventScroll:true});
-        else if (reading && !now.checkVisibility()) start.focus({preventScroll:true});
+        const active = document.activeElement as HTMLElement | null, typing = form.contains(active), reading = now.contains(active);
+        keepFocus(body,undefined,drawAll,{isLeft:() => false});
+        if (typing && !form.checkVisibility()) from = active!;
+        if (typing && !form.checkVisibility() || reading && now.checkVisibility() && document.activeElement === document.body) restFocus(now);
+        else if (reading && !now.checkVisibility()) { restFocus(from ?? heading); from = undefined; }
+    }
+    const typed = lateDrawing(form,draw), pressed = pressing(body,() => { if (due) late(); });
+    let due = false;
+    /** For what comes by itself: it takes away neither the field in which the user types nor the button they press. */
+    function late() {
+        due = pressed();
+        if (!due) typed.late();
     }
     function drawAll() {
         const r = chosenRun(), latest = newest(), running = sending || !!r && !over(r);
@@ -126,7 +144,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
             // The question of its session is asked here.
             covers(runs.flatMap(r => over(r) ? [] : r.sessions.map(s => s.session)));
             notices.setScope?.({});
-            draw();
+            late();
         }});
     const panel = reading.panel({});
     return {ready:panel.ready!,setScope:panel.setScope,dirty:() => drafts.known(applet.id) !== undefined || !!notices.dirty?.(),

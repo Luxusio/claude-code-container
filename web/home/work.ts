@@ -9,6 +9,7 @@ import { archived, relations, treeRows, waits, type TreeSession } from "../app/t
 import { runText, runTone } from "../automation/parts/run";
 import { homes as shared } from "./homes";
 import { progress, states, whyText, type TaskRow } from "../tasks/words";
+import { lasting } from "./lasting";
 import type { Tell } from "./order";
 import { ring } from "./ring";
 import { dot, type Tone } from "../ui/atoms/badge";
@@ -81,7 +82,7 @@ export async function readJobs(app: App, signal: AbortSignal) {
 }
 function card(j: Job, app: App) {
     const open = () => j.run ? app.open("automation",{run:j.run}) : j.task ? app.open("tasks",{task:j.task}) : j.session && app.select(j.session);
-    return bare({class:"ui-group home-job",data:{job:j.id,tone:j.tone},onclick:open},h("strong",{class:"ui-clip",tip:j.title},j.title),
+    return bare({class:"ui-group home-job",data:{job:j.id,tone:j.tone,key:j.id},onclick:open},h("strong",{class:"ui-clip",tip:j.title},j.title),
         j.steps && (hasAutomation() ? ring(j.steps.done / j.steps.all,{label:`${j.steps.all}단계 중 ${j.steps.done}단계 끝남`}) : meter(j.steps.done,{max:j.steps.all,label:"끝낸 단계"})),j.detail && h("span",{class:"ui-quiet"},j.detail),
         h("span",{class:"home-state ui-quiet"},dot(j.tone),h("span",{class:"ui-clip"},j.state)));
 }
@@ -89,22 +90,24 @@ function card(j: Job, app: App) {
 /** `covered`: sessions whose work another part of the page shows. */
 export function mountWork(root: HTMLElement, app: App, covered: () => ReadonlySet<string>, tell?: Tell): Panel {
     const homes = shared();
-    const count = h("span",{class:"home-count"}), problem = h("div"), list = h("div",{class:"home-jobs"}), missing = unreadLine(app), reading = createReading(app);
-    root.replaceChildren(h("header",{},h("h2",{},"진행 중"),count,button("작업 모두 보기",() => app.open("tasks",{}),{kind:"quiet"})),problem,missing.root,list);
+    const count = h("span",{class:"home-count"}), problem = h("div"), list = h("div",{class:"home-jobs"}), missing = unreadLine(app), heading = h("h2",{},"진행 중"), reading = createReading(app);
+    let now: Job[] | undefined, unread: Unread[] | undefined;
+    root.replaceChildren(h("header",{},heading,count,button("작업 모두 보기",() => app.open("tasks",{}),{kind:"quiet"})),problem,missing.root,list);
+    const drawn = lasting(list,heading,() => list.replaceChildren(...(!now ? [] : now.length ? now.map(j => card(j,app))
+        : [h("p",{class:"ui-quiet"},unread?.length ? "읽은 프로젝트에는 진행 중인 일이 없습니다." : "진행 중인 일이 없습니다.")])));
     reading.reader({of:() => [homes.key(),[...covered()]],place:problem,events:["session.*","project.*","agent.*","automation.run","task.changed","inbox.changed"],every:15000,
         async read(_all,signal) {
             const {jobs,unread} = await readJobs(app,signal);
             return {jobs:jobs.filter(j => homes.shows(j.project) && !(j.session && covered().has(j.session.session))),unread:unread.filter(p => homes.shows(p.id))};
         },
         draw(read) {
-            const now = read?.jobs, unread = read?.unread;
+            now = read?.jobs;
+            unread = read?.unread;
             missing.show(unread);
             root.toggleAttribute("data-none",!!now && !now.length && !unread?.length && covered().size > 0);
             count.textContent = now?.length ? String(now.length) : "";
             tell?.(now && {value:String(now.length),caption:partly("진행 중인 일",unread)});
-            const focused = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement.dataset.job : undefined;
-            list.replaceChildren(...(!now ? [] : now.length ? now.map(j => card(j,app)) : [h("p",{class:"ui-quiet"},unread?.length ? "읽은 프로젝트에는 진행 중인 일이 없습니다." : "진행 중인 일이 없습니다.")]));
-            if (focused) list.querySelector<HTMLElement>(`[data-job="${CSS.escape(focused)}"]`)?.focus();
+            if (now) drawn.late(); else drawn.now();
         }});
     return reading.panel({dispose() { root.replaceChildren(); }});
 }
