@@ -86,9 +86,12 @@ function Get-Windows { return @(Get-Process | Where-Object { $_.MainWindowHandle
 function Wait-Window($before) {
     $old = [Guest]::GetForegroundWindow()
     for ($time = [Diagnostics.Stopwatch]::StartNew(); $time.ElapsedMilliseconds -lt 10000; Start-Sleep -Milliseconds 200) {
-        $new = @(Get-Windows | Where-Object { $_.MainWindowHandle -notin $before })
-        if ($new.Count) { [void][Guest]::Front($new[0].MainWindowHandle); Start-Sleep -Milliseconds 300; return }
-        if ([Guest]::GetForegroundWindow() -notin $old,[IntPtr]::Zero) { return }
+        $new = @(Get-Windows | ForEach-Object { $_.MainWindowHandle } | Where-Object { $_ -notin $before })
+        if ($new.Count) { [void][Guest]::Front($new[0]) } elseif ([Guest]::GetForegroundWindow() -in $old,[IntPtr]::Zero) { continue }
+        # What only starts the program, such as a script, has a window that goes at once.
+        Start-Sleep -Milliseconds 600
+        $front = [Guest]::GetForegroundWindow()
+        if ($front -in $new -or (-not $new.Count -and $front -notin $old,[IntPtr]::Zero)) { return }
     }
 }
 function Select-One($ask) {
@@ -174,12 +177,18 @@ function Invoke-One($ask) {
         'run' {
             # In a program of its own, so that it can be ended and leaves this one as it was.
             $name = [IO.Path]::GetTempFileName(); $script = $name + '.ps1'; $said = $name + '.txt'
+            # It would not even start, and say so where nobody reads it.
+            $faults = $null; [void][Management.Automation.Language.Parser]::ParseInput($ask.command,[ref]$null,[ref]$faults)
+            if ($faults) { return [ordered]@{text=(@($faults | ForEach-Object { "Line $($_.Extent.StartLineNumber): $($_.Message)" }) -join "`n");code=1} }
             [IO.File]::WriteAllText($script,"`$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new(`$false); `$global:LASTEXITCODE=0`n& {`n$($ask.command)`n} *>&1 | Out-String -Stream -Width 300 | ForEach-Object { [Console]::WriteLine(`$_) }`nexit `$LASTEXITCODE",[Text.UTF8Encoding]::new($true))
-            $child = Start-Process powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$script`"" -RedirectStandardOutput $said -WindowStyle Hidden -PassThru
-            $null = $child.Handle
+            $how = [Diagnostics.ProcessStartInfo]::new('powershell.exe',"-NoProfile -ExecutionPolicy Bypass -File `"$script`""); $how.UseShellExecute = $false; $how.CreateNoWindow = $true; $how.RedirectStandardOutput = $true
+            # Windows takes milliseconds for each line that a program writes into a file. So it writes to us, and we write much at once.
+            $child = [Diagnostics.Process]::Start($how); $to = [IO.FileStream]::new($said,'Create','Write','Read',65536); $copied = $child.StandardOutput.BaseStream.CopyToAsync($to)
             $ended = $child.WaitForExit($ask.limit)
             if (-not $ended) { & taskkill.exe /T /F /PID $child.Id *> $null }
-            Start-Sleep -Milliseconds 50
+            # Something that it started and that goes on can still hold the way open.
+            try { [void]$copied.Wait(500) } catch { }
+            $to.Flush()
             $file = [IO.FileStream]::new($said,'Open','Read','ReadWrite,Delete'); $reader = [IO.StreamReader]::new($file,$utf8)
             try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
             return [ordered]@{text=if ($text.Length -gt 100000) { $text.Substring($text.Length - 100000) } else { $text };code=if ($ended) { $child.ExitCode } else { $null }}

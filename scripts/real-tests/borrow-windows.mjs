@@ -23,6 +23,7 @@ try {
 
     assert.match(await device.run("'한글 ' + (1 + 1); Write-Error 'oh'; cmd /c exit 3"),/한글 2[^]*oh[^]*\[ended with 3\]/);
     assert.match(await device.run("Get-Date -Format yyyy"),/^20\d\d\n\[ended with 0\]$/);
+    assert.match(await device.run("if (1 {"),/Line 1: [^]*\[ended with 1\]$/);
     pass("commands answer with their words and their code");
 
     const program = join(home,"form.ps1"), starter = join(home,"가게 앱.cmd");
@@ -76,7 +77,10 @@ $m = [Windows.Forms.MenuStrip]::new(); $i = [Windows.Forms.ToolStripMenuItem]::n
     save("w5-editor",await until(s => /= "첫 줄[^"]*둘째 \{x\} \+\^%/.test(s.text),"the written text can be read"));
     await device.run("Stop-Process -Name notepad -Force");
     pass("a zip is unpacked, and larger texts can be read");
-    const slow = Date.now();
+    let slow;
+    assert.match(await device.run("'ready'; Start-Process cmd '/c timeout 9' -WindowStyle Hidden; Start-Sleep 90"),/ready\n\[stopped after 60 seconds\]$/);
+    pass("what a command said before it was stopped is there");
+    slow = Date.now();
     assert.match(await device.run("1..20000 | ForEach-Object { \"줄 $_\" }"),/줄 20000\n\[ended with 0\]$/);
     pass("20000 lines in " + Math.round((Date.now() - slow) / 1000) + " s");
     assert.ok(Array.isArray(await device.log()));
