@@ -10,13 +10,13 @@ concurrency:
 jobs:
   daily:
     runs-on: macos-15-intel
-    timeout-minutes: 75
+    timeout-minutes: 80
     defaults:
       run:
         shell: bash
     env:
       DAILY_ENGINE: none
-      DAILY_LONG: 42
+      DAILY_LONG: 48
       DAILY_CLOCK: 1
       DAILY_MINUTES: 9000
     steps:
@@ -36,7 +36,7 @@ jobs:
       - run: node scripts/daily/run.mjs G57
       - name: The clock is right again
         if: always()
-        run: sudo sntp -sS time.apple.com || true; sudo systemsetup -setusingnetworktime on || true; date -u
+        run: sudo systemsetup -setusingnetworktime on || true; date -u
       - name: The pictures, for whoever can read only the log
         if: always()
         run: |

@@ -10,7 +10,7 @@ import { alive, delay, task, until } from "./kit.mjs";
 import { answers, reports } from "./delegating.mjs";
 
 const kit = createRequire(import.meta.url), { pickFrom } = kit("../real-tests/pick.cjs"), pty = kit("node-pty"), {sessions,show} = kit("../real-tests/page-moves.cjs");
-const mac = process.platform === "darwin", minutes = Number(process.env.DAILY_LONG ?? 3), clock = process.env.DAILY_CLOCK === "1" && mac;
+const mac = process.platform === "darwin", minutes = Number(process.env.DAILY_LONG ?? 3), shim = process.env.DAILY_CLOCK === "server", clock = shim || process.env.DAILY_CLOCK === "1" && mac;
 const wall = Date.now(), steady = () => performance.now(), right = () => wall + steady() - started, started = steady();
 const secs = () => Math.round((steady() - started) / 1000), log = text => console.log(`[${secs()} s] ${text}`);
 const rowsOf = () => execFileSync("ps",["-axo","pid=,ppid=,rss=,time=,command="],{encoding:"utf8",maxBuffer:32 * 2 ** 20}).trim().split("\n").map(l => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(l)).filter(Boolean).map(m => ({pid:+m[1],ppid:+m[2],mb:+m[3] / 1024,cpu:m[4].split(/[:-]/).reduce((n,x) => n * 60 + Number(x),0),command:m[5]}));
@@ -18,9 +18,10 @@ const below = (rows, roots) => { const all = [...roots]; for (const id of all) a
 const files = path => { let n = 0, size = 0; for (const e of readdirSync(path,{recursive:true,withFileTypes:true})) if (e.isFile()) { n++; try { size += statSync(join(e.parentPath,e.name)).size; } catch { /* gone */ } } return [n,Math.round(size / 1024)]; };
 const handles = pid => { try { return mac ? execFileSync("lsof",["-nP","-p",String(pid)],{encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim().split("\n").length : readdirSync(`/proc/${pid}/fd`).length; } catch { return -1; } };
 /** Forward by so many hours, and back to what is right with 0. */
-let ahead = 0;
+let ahead = 0, offset = "";
 function setClock(hours) {
     ahead = hours && ahead + hours;
+    if (shim) { writeFileSync(offset,String(ahead * 3600000)); return log("the clock of CCC is " + ahead + " h ahead"); }
     const d = new Date(right() + ahead * 3600000), two = n => String(n).padStart(2,"0");
     execFileSync("sudo",["-n","date","-u",two(d.getUTCMonth() + 1) + two(d.getUTCDate()) + two(d.getUTCHours()) + two(d.getUTCMinutes()) + d.getUTCFullYear() + "." + two(d.getUTCSeconds())],{stdio:"ignore"});
     log("the clock says " + new Date().toISOString() + ", " + ahead + " h ahead");
@@ -28,11 +29,15 @@ function setClock(hours) {
 
 await task("G57","몇 시간을 문제 속에서 쓰기",async t => {
     t.env.CCC_AUTOMATION = "1";
-    if (!mac) t.env.LANG = "C.UTF-8";
+    if (!mac) t.env.LANG = "C.UTF-8"; const zsh = [t.env.SHELL,"/usr/bin/zsh"].find(s => s?.endsWith("zsh") && existsSync(s)); if (zsh) t.env.SHELL = zsh;
     // As a Mac hands on names that a person made in the Finder of an older system: syllables apart.
     const apart = "그림 폴더".normalize("NFD"), shop = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n"}}), art = t.folder(apart,{git:true,files:{["사과 그림.md".normalize("NFD")]:"# 그림\n"}});
     const names = {shop:"가게 shop",art:apart};
-    t.settleClaude(shop,art); t.settleCodex(shop,art);
+    writeFileSync(join(shop,".git/info/exclude"),"typed.txt\nbare.txt\nkept.txt\n");
+    t.settleClaude(shop,art,art.normalize("NFC")); t.settleCodex(shop,art,...art === art.normalize("NFC") ? [] : [art.normalize("NFC")]);
+    if (shim) { offset = join(t.home,"offset"); writeFileSync(offset,"0"); writeFileSync(join(t.home,"clock.cjs"),`const { readFileSync } = require("node:fs"), Real = Date; let read = 0, by = 0;
+const now = () => { const at = Real.now(); if (Math.abs(at - read) > 200) { read = at; by = Number(readFileSync(${JSON.stringify(offset)},"utf8")) || 0; } return at + by; };
+globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) super(...a); else super(now()); } static now() { return now(); } };`); t.env.NODE_OPTIONS = "--require=" + join(t.home,"clock.cjs"); }
     let server = await t.serve(shop);
     const {open,context} = await t.browser();
     let page = await open(server.url), tools = await context.newCDPSession(page);
@@ -105,10 +110,24 @@ await task("G57","몇 시간을 문제 속에서 쓰기",async t => {
     }
     /** The same with the bare shell of this computer: what the system itself does. */
     async function bareShell(wait, args) {
-        const file = join(shop,"bare.txt"), n = "b" + ++opened, child = pty.spawn(mac ? "/bin/zsh" : "/bin/bash",args,{cwd:shop,env:t.env,cols:120,rows:30,name:"xterm-256color"}); let out = "";
+        const file = join(shop,"bare.txt"), n = "b" + ++opened, child = pty.spawn(zsh,args,{cwd:shop,env:t.env,cols:120,rows:30,name:"xterm-256color"}); let out = "";
         child.onData(d => { out += d; }); await delay(wait); child.write(`echo ${n} >> bare.txt`); await delay(5); child.write("\r");
         const fine = await until(() => existsSync(file) && readFileSync(file,"utf8").includes(n + "\n"),"bare",6000).catch(() => false);
         if (!fine) log(`BARE LOST: ${args}, ${wait} ms: ${JSON.stringify(out.slice(0,1500))}`); try { child.kill("SIGKILL"); } catch { /* ended */ } return !!fine;
+    }
+    /** One shell that stays open all the time, and gets a line in each round, with Korean as a keyboard composes it. */
+    let kept, keptLines = [];
+    async function keptShell() {
+        const list = await sessions(page), it = list.find(s => s.id === kept);
+        if (it?.state !== "running") {
+            if (kept) { log("the kept shell is now: " + JSON.stringify({state:it?.state,restored:it?.restored,closed:it?.closed})); }
+            await t.session(page,names.shop,"shell"); await t.sees(page,/[$%] *$/m); kept = new URL(page.url()).hash.split("/")[2];
+        } else await show(page,kept);
+        await stage().waitFor(); await stage().click(); const from = steady(), line = `r${round} 안녕`; keptLines.push(line);
+        await page.keyboard.type(`echo r${round} `); for (const parts of [["ㅇ","아","안"],["ㄴ","녀","녕"]]) { for (const text of parts) { await tools.send("Input.imeSetComposition",{text,selectionStart:1,selectionEnd:1}); await delay(30); } await tools.send("Input.insertText",{text:parts.at(-1)}); await delay(30); }
+        await page.keyboard.type(" >> kept.txt"); await page.keyboard.press("Enter"); const file = join(shop,"kept.txt");
+        await until(() => existsSync(file) && readFileSync(file,"utf8").split("\n").includes(line),"the kept shell runs " + line,8000); log(`the kept shell took its line in ${Math.round(steady() - from)} ms`);
+        assert.deepEqual(readFileSync(file,"utf8").trim().split("\n"),keptLines,"each line of the kept shell once");
     }
     const pidOf = found => found?.identity?.pid ?? found?.pid;
     const everything = withBrowser => { const rows = rowsOf(), own = below(rows,[process.pid,...[pidOf(t.owner()),pidOf(t.server())].filter(Boolean),...t.running().map(r => r.pid)]), chrome = r => /chrom/i.test(r.command) && /user-data-dir|playwright|--type=/.test(r.command); return rows.filter(r => own.includes(r.pid) && r.pid !== process.pid && !/^(\S*\/)?ps /.test(r.command) && (withBrowser || !chrome(r))); };
@@ -191,27 +210,27 @@ await task("G57","몇 시간을 문제 속에서 쓰기",async t => {
     }
     const troubled = () => { for (const p of new Set(t.problems.splice(0))) { log("PAGE PROBLEM " + p.slice(0,600)); seen.add(p.split("\n")[0]); } }, seen = new Set();
 
-    await t.step("four talks begin",async () => {
+    if (minutes) await t.step("four talks begin",async () => {
         for (const [name,talk] of Object.entries(talks)) { await project(talk.of).waitFor(); await t.session(page,names[talk.of],talk.tool); await field().waitFor(); await say(talk,"첫 말 " + name + (talk.of === "art" ? " 사과".normalize("NFD") : ""),true); }
         for (const [name,talk] of Object.entries(talks)) { if (talk.of === "art") log("words with syllables apart reach the model as " + (t.said[talk.tool].some(s => (s.text ?? s).includes(" 사과".normalize("NFD"))) ? "they are" : "whole ones") + ": " + name); }
         await t.picture(page,"1-talks"); });
-    await t.also("three automations are on",async () => { for (const [name,every] of rules) await bring(name,every); await t.picture(page,"2-automations"); });
-    await t.also("a thread does work",async () => { await delegate("장바구니 고치기"); await reported(); });
+    if (minutes) await t.also("three automations are on",async () => { for (const [name,every] of rules) await bring(name,every); await t.picture(page,"2-automations"); });
+    if (minutes) await t.also("a thread does work",async () => { await delegate("장바구니 고치기"); await reported(); });
     if (mac) log("zsh: " + spawnSync("sh",["-c","zsh --version; ls -d /usr/share/zsh/*/scripts/* /usr/share/zsh/*/functions/zsh-newuser* /etc/z*; sw_vers -productVersion; sysctl -n hw.ncpu hw.memsize"],{encoding:"utf8"}).stdout.replaceAll("\n"," "));
-    const shells = minutes > 20 ? 5 : 1;
+    const shells = Number(process.env.DAILY_SHELLS ?? (minutes > 20 ? 5 : 1));
     await t.also("new shells take what is typed",async () => {
         const table = {}; const tell = (k, ok) => { const [a,b] = table[k] ?? [0,0]; table[k] = [a + (ok ? 1 : 0),b + 1]; };
-        for (const rc of minutes > 20 ? [false,true] : [false]) {
+        for (const rc of shells > 1 ? [false,true] : [false]) {
             if (rc) for (const f of [".zshrc",".bashrc"]) writeFileSync(join(t.home,f),"# mine\n");
             for (let i = 0; i < shells; i++) for (const wait of [0,100,300,700,2000]) {
                 tell(`page ${rc ? "with" : "without"} rc, ${wait} ms`,await freshShell(wait));
-                if (mac) tell(`bare -i ${rc ? "with" : "without"} rc, ${wait} ms`,await bareShell(wait,["-i"]));
+                if (zsh) tell(`bare -i ${rc ? "with" : "without"} rc, ${wait} ms`,await bareShell(wait,["-i"]));
             }
         }
         log("SHELLS " + JSON.stringify(table)); assert.equal(lost.length,0,"lost: " + JSON.stringify(lost)); });
     troubled(); await measure(); log("programs: " + everything(false).map(r => r.pid + "<" + r.ppid + " " + r.command.replace(/--append-system-prompt .*/,"").slice(0,110)).join("\n  "));
 
-    if (clock) spawnSync("sudo",["-n","systemsetup","-setusingnetworktime","off"]);
+    if (clock && !shim) spawnSync("sudo",["-n","systemsetup","-setusingnetworktime","off"]);
     const order = Object.entries(troubles), late = Object.entries(jumps), end = minutes * 60, lateFrom = end - late.length * 210; let next = 0, nextLate = 0, failures = 0;
     try {
         while (secs() < end) {
@@ -225,6 +244,7 @@ await task("G57","몇 시간을 문제 속에서 쓰기",async t => {
                 if (round % 3 === 0) { await delegate("일 " + round); await reported(); }
                 await commit(); for (const wait of [0,400]) await freshShell(wait);
                 const it = (await sessions(page)).findLast(s => s.state === "running" && JSON.stringify(s).includes(claudeA.said[0].words)); assert(it,"the session of claudeA runs"); await show(page,it.id); await page.getByRole("button",{name:"터미널로 보기"}).filter({visible:true}).last().click(); await delay(800); await page.getByRole("button",{name:"대화로 보기"}).filter({visible:true}).last().click(); await field().waitFor(); });
+            await t.also(`round ${round}: the shell that stays`,keptShell);
             for (const talk of Object.keys(talks)) await t.also(`round ${round}: ${talk} is whole`,() => whole(talk));
             await t.also(`round ${round}: reports, commits, automations`,async () => {
                 assert.equal(reports.length,delegated.length,"every thread reports once"); assert.deepEqual(t.git(shop,"log","--format=%s").split("\n"),[...commits,"처음"]); assert.equal(existsSync(join(shop,".git/index.lock")),false);
@@ -233,7 +253,7 @@ await task("G57","몇 시간을 문제 속에서 쓰기",async t => {
             troubled(); await measure().catch(e => log("no measure: " + e.message)); if (round <= 2 || round % 6 === 0) await t.picture(page,"round-" + round);
             if (failures > 8) throw new Error("too many failed rounds");
         }
-    } finally { if (clock) { setClock(0); spawnSync("sudo",["-n","systemsetup","-setusingnetworktime","on"]); } }
+    } finally { if (clock && !shim) { setClock(0); spawnSync("sudo",["-n","systemsetup","-setusingnetworktime","on"]); } }
     log(`lost lines of new shells: ${lost.length} of ${opened}: ${JSON.stringify(lost)}`); if (seen.size) t.note("problems of the page: " + [...seen].join(" | ").slice(0,1500));
     await t.step("the server ends with Ctrl+C",() => server.stop());
 },{claude:answers});
