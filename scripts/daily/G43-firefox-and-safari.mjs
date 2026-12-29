@@ -131,7 +131,10 @@ await task("G43","Firefox와 Safari로 보내는 하루",async t => {
             await page.goto(server.url + talk); const log = page.getByRole("log",{name:"대화"}).locator("visible=true"); await log.waitFor(); await fits("talk");
             await field.tap(); await compose(page,[["ㅈ","자"],["ㄱ","그","근"]]); await page.getByRole("button",{name:"보내기"}).locator("visible=true").tap(); await log.getByText("답: 자근",{exact:true}).last().waitFor(); await fits("answer");
             await page.setViewportSize({width:390,height:400}); await fits("keyboard"); await page.setViewportSize({width:390,height:740});
-            await page.goto(server.url + shell); await page.getByRole("button",{name:"여기서 입력하기"}).or(page.locator(".term-screen:not([hidden]) .xterm-cursor")).first().waitFor(); await fits("terminal-first"); const here = page.getByRole("button",{name:"여기서 입력하기"}); if (await here.isVisible()) await here.tap();
+            await page.goto(server.url + shell); await page.getByRole("button",{name:"여기서 입력하기"}).or(page.locator(".term-screen:not([hidden]) .xterm-cursor")).first().waitFor(); await fits("terminal-first");
+            // What was printed for the larger window is in sight here too, not only the empty rows below it.
+            assert.ok(await page.evaluate(() => { const s = document.querySelector(".term-screen:not([hidden])"), r = s.getBoundingClientRect(); return [...s.querySelectorAll(".xterm-rows > div")].some(e => { const b = e.getBoundingClientRect(); return e.textContent.trim() && b.top >= r.top - 1 && b.bottom <= r.bottom + 1; }); }),"the output is in sight");
+            const here = page.getByRole("button",{name:"여기서 입력하기"}); if (await here.isVisible()) await here.tap();
             await page.locator(".term-screen:not([hidden])").tap(); await page.keyboard.type("echo $((40+2))px\r".replace("$((40+2))",windows ? "%OS%" : "$((40+2))")); await t.sees(page,windows ? "Windows_NTpx" : "42px",undefined,10000); await fits("terminal");
             await page.locator("[data-tool=git]:visible").tap(); await delay(800); await fits("git");
         });

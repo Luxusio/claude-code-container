@@ -269,6 +269,19 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         const size = fitted();
         if (size && size.rows !== term.rows) term.resize(term.cols,size.rows);
     }
+    /** In pixels from the top. */
+    const endOf = (rows: number) => rows * (root.querySelector(".xterm-screen")?.clientHeight ?? 0) / term.rows;
+    /** A window that only watches can be lower than the rows of the one that types. Then empty rows at the end go out of sight first, or a short output would
+     *  stand above an empty window. */
+    function place() {
+        const screen = root.querySelector<HTMLElement>(".xterm"), {active} = term.buffer;
+        if (!screen) return;
+        const over = screen.offsetHeight - root.clientHeight;
+        let used = term.rows;
+        if (over > 0 && active.type === "normal") while (used > active.cursorY + 1 && !active.getLine(active.baseY + used - 1)?.translateToString(true).trim()) used--;
+        screen.style.marginBottom = over > 0 && used < term.rows ? -Math.min(over,Math.floor(screen.offsetHeight - endOf(used))) + "px" : "";
+    }
+    term.onRender(place);
     function schedule(delay: number) {
         clearTimeout(timer);
         if (shown() && !drained) timer = window.setTimeout(() => void read(),delay);
@@ -407,6 +420,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             chosen = undefined;
         }
         if (drained) settle();
+        place();
         void resize();
         void read();
     }
@@ -422,8 +436,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         /** What is on the screen now, and where its last line ends, in pixels from the top. */
         screen() {
             const {active} = term.buffer, lines = Array.from({length:term.rows},(_,i) => active.getLine(active.baseY + i)?.translateToString(true) ?? "");
-            const height = (root.querySelector(".xterm-screen")?.clientHeight ?? 0) / term.rows;
-            return {text:lines.join("\n"),end:lines.reduce((last,l,i) => l.trim() ? i + 1 : last,0) * height};
+            return {text:lines.join("\n"),end:endOf(lines.reduce((last,l,i) => l.trim() ? i + 1 : last,0))};
         },
         onStatus(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
         /** Only stops reading and drawing. Hiding the element is up to its owner, because that takes the keyboard focus. */
