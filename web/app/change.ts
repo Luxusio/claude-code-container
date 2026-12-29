@@ -106,7 +106,7 @@ export function createChange({send:request,isRead = () => false,allow,failed,say
             return about + (project ? " (프로젝트 " + project + ")" : "") + ": ";
         };
         let mutated: {action: string; about?: Scope} | undefined;
-        const confirm = (error: unknown) => {
+        const asUnconfirmed = (error: unknown) => {
             if (!mutated || !(error instanceof RequestError) || error.code !== "offline") return error;
             const text = "서버의 응답을 받지 못했습니다. 처리되었는지 확인하세요.";
             return new RequestError("unconfirmed",text,error.details,{kind:"unsure",action:mutated.action,about:error.about ?? mutated.about ?? of,original:text});
@@ -117,13 +117,13 @@ export function createChange({send:request,isRead = () => false,allow,failed,say
                 if (!isRead(action)) mutated = {action,about:params ? aboutOf(params) : undefined};
                 return answer;
             } catch (error) {
-                throw confirm(error);
+                throw asUnconfirmed(error);
             }
         };
         let value: T;
         try { value = await run(send); }
         catch (error) {
-            const final = confirm(error);
+            const final = asUnconfirmed(error);
             if (unseen()) {
                 failed(final,{about:named().trimEnd(),why:why?.(final),scope:of,
                     ...(go ? {go} : {}),...(failedKey ? {key:failedKey} : {}),...(onTold ? {onTold} : {})});
