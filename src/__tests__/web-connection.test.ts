@@ -134,6 +134,18 @@ it("asks for the server once more before it refuses what the user just sent", as
     expect(await outcome(connection.request("x"))).toBe("ok");
 });
 
+it("does not take one connection that was closed meanwhile, as Safari uses it, for a server that is away", async () => {
+    const {connection,changes} = await visit(await serve()), working = globalThis.fetch;
+    const now = performance.now();
+    vi.spyOn(performance,"now").mockReturnValue(now + 10000);
+    let broken = 1;
+    vi.stubGlobal("fetch",(url: string, init: RequestInit) => broken-- > 0 ? Promise.reject(new TypeError("The network connection was lost.")) : working(url,init));
+    sent = [];
+    expect(await outcome(connection.request("x"))).toBe("ok");
+    expect(changes.filter(change => !change.online)).toEqual([]);
+    expect(sent).toEqual(["/probe",place.pathname + "/api"]);
+});
+
 it("says that nobody answers when the line stands still without breaking, and keeps what was sent on its way", async () => {
     vi.useFakeTimers({toFake:["setTimeout","clearTimeout","performance"]});
     try {

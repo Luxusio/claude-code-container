@@ -37,7 +37,8 @@ await task("G48","논문을 쓰는 사람의 첫날과 어제 글",async t => {
         await t.step("the first request comes to a question of Claude, and the way there does not go away again",async () => {
             await say("3장을 다듬어 줘. 읽기 쉽게 고쳐 줘");
             if (!inContainer) await main.getByRole("button",{name:/^이 컴퓨터에서 실행/}).click({timeout:30000});
-            await answer.waitFor({timeout:90000}); await t.picture(page,"2-question");
+            // The first container of a computer is made here, and that alone may take a minute.
+            await answer.waitFor({timeout:inContainer ? 180000 : 90000}); await t.picture(page,"2-question");
             const away = []; for (const from = Date.now(); Date.now() < from + 7000; await delay(50)) if (!await answer.isVisible()) away.push(Date.now() - from);
             assert.deepEqual(away,[],"the button went away");
         });

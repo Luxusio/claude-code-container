@@ -153,7 +153,7 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
         await t.sees(page,"Trust this folder?");
         await page.locator('[data-panel="session"] .xterm-screen:visible').first().click();
         await page.keyboard.press("ArrowDown");
-        await t.sees(page,/❯ Yes, I trust/,undefined,5000);
+        await t.sees(page,/[❯>] Yes, I trust/,undefined,5000);
         await page.keyboard.press("Enter");
         await asks(3);
         await answer();
