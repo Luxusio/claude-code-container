@@ -37,7 +37,7 @@ import { descriptor as server, linksVersion } from "../server/adapters/state.js"
 import { readOperations } from "../server/composition/operations.js";
 import { taskStore } from "../task/adapters/store.js";
 import { shownStore } from "../talk/adapters/shown.js";
-import { severalStore } from "../several/adapters/store.js";
+import { severalStore } from "../server/composition/several.js";
 import { threadStore } from "../thread/adapters/store.js";
 import "../tool/adapters/local.js";
 import { descriptor as owner, journal } from "../terminal/adapters/state.js";

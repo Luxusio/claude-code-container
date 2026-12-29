@@ -1,22 +1,27 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { CccError } from "../../failure/domain/index.js";
+import { askRule } from "../../board/domain/index.js";
 import { portableSettings } from "../../home/presentation/settings.js";
-import { ServerError } from "../../server/adapters/errors.js";
-import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
+import { comparisonIn } from "../../several/adapters/comparison.js";
+import { severalState } from "../../several/adapters/state.js";
+import { createSeveral, type Outcome } from "../../several/application/index.js";
+import { askable, limits, roundOf, type Place } from "../../several/domain/index.js";
 import { keepFile } from "../../talk/adapters/attachments.js";
-import { spoken, withFiles } from "../../talk/domain/index.js";
+import { filesIn, spoken, withFiles } from "../../talk/domain/index.js";
 import { createHandover } from "../../talk/presentation/attach.js";
-import { severalStore, type SeveralStore } from "../adapters/store.js";
-import { createSeveral, type Outcome } from "../application/index.js";
-import { askable, limits, roundOf, type Place } from "../domain/index.js";
+import { ServerError } from "../adapters/errors.js";
+import { jsonStore } from "../adapters/json-store.js";
+import { action, reading, typed, type FeatureFactory } from "../presentation/feature.js";
 
 const project = z.uuid(), question = z.uuid(), tool = z.enum(askable);
 const words = typed(z.string().transform(spoken).pipe(z.string().min(1).max(limits.text)),"1자부터 32,000자까지 보낼 수 있습니다.");
 
+/** One file for each project, with the questions and the answers: the run that gave an answer is forgotten sooner than the user needs it. */
+export const severalStore = (project: string) => jsonStore({file:"several/" + project + ".json",version:1,schema:severalState,initial:() => ({questions:[]})});
 /** One question to several AIs at once, and the comparison of what they answered. */
 export const createSeveralFeature: FeatureFactory = ({projects,services,events,report}) => {
-    const stores = new Map<string,SeveralStore>(), handover = createHandover(projects);
+    const stores = new Map<string,ReturnType<typeof severalStore>>(), handover = createHandover(projects);
     const store = (id: string) => { const found = stores.get(id) ?? severalStore(id); stores.set(id,found); return found; };
     /** Every AI gets its question, and gives its answer, the way that all work given away inside of CCC does. */
     function delegation() {
@@ -33,7 +38,8 @@ export const createSeveralFeature: FeatureFactory = ({projects,services,events,r
     const several = createSeveral({store,outcome,report,now:Date.now,id:randomUUID,
         run:async (id, {tool:runtime,place:{environment,profile},text,title,request,talk}) => (await delegation().start({project:id,runtime,environment,...(environment === "docker" ? {profile} : {}),
             requestId:request,title,/** A dash at the start would name an option. */ prompt:text.startsWith("-") ? "\n" + text : text,answers:talk === undefined ? {} : {conversation:talk}})).session,
-        hand:(id,place,text) => handover(id,{project:id,...place},text),
+        hand(id,place,said) { const {text,paths} = filesIn(said); return handover(id,{project:id,...place},withFiles(text + askRule,paths)); },
+        comparison:comparisonIn,
         pack(id,place,{rule,question:asked,answers}) {
             const all = [rule,asked,answers].join("\n\n");
             if (all.length <= limits.inline) return Promise.resolve(all);

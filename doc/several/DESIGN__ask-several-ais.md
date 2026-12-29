@@ -14,7 +14,7 @@ Google 쪽은 Antigravity(`agy`)만 지원한다(사용자, 2026-12-29).
 
 ## 일을 맡기는 길은 하나다
 
-사용자는 다른 세션에 맡기는 일이 모두 한 구현을 지나기를 바란다(2026-12-29). 그래서 `src/several`은 직접 아무것도 실행하지 않고
+사용자는 다른 세션에 맡기는 일이 모두 한 구현을 지나기를 바란다(2026-12-29). 그래서 `src/several`은 직접 아무것도 실행하지 않고, 이어 주는 `src/server/composition/several.ts`가
 `context.services.delegation`에 맡긴다. 자동화와 위젯이 일을 맡기는 곳과 같다. 켜져 있는 세션끼리의 메시지는 A2A로 오간다([세션 위임](../agent/REQ__session-delegation.md)).
 
 이 기능을 위해 `answers`가 늘었다. 답만 필요한 일이라는 뜻이다.

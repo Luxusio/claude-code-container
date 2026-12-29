@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { limits, type Asked, type Merged, type Question, type Round } from "./question.js";
 
 const letters = "ABCDEFGH";
@@ -30,16 +29,17 @@ export function mergeTask(rounds: readonly Round[], answers: readonly {letter: s
     const question = JSON.stringify(first.text) + more.map(r => "\nLater the user added: " + JSON.stringify(r.text)).join("");
     return {rule,question:"The question of the user: " + question,answers:answers.map(a => "=== Answer " + a.letter + " ===\n" + a.answer).join("\n\n")};
 }
-const line = z.string().trim().min(1).max(2000);
-const content = z.object({advice:line,same:z.array(line).max(20).default([]),
-    different:z.array(z.object({about:line,stances:z.array(z.object({text:line,by:z.array(z.string()).min(1),advised:z.boolean().nullish()})).min(2).max(8)})).max(12).default([]),
-    only:z.array(z.object({text:line,by:z.string(),advised:z.boolean().nullish()})).max(20).default([])});
-/** Undefined: it is not what was asked for. */
-export function mergedIn(answer: string, answers: readonly {letter: string; tool: Asked}[], tool: Asked): Merged | undefined {
-    let value: unknown;
-    try { value = JSON.parse(answer.slice(answer.indexOf("{"),answer.lastIndexOf("}") + 1)); } catch { return undefined; }
-    const {data} = content.safeParse(value), names = new Map(answers.map(a => [a.letter,a.tool]));
-    if (!data || [...data.different.flatMap(d => d.stances.flatMap(s => s.by)),...data.only.map(o => o.by)].some(l => !names.has(l))) return undefined;
+/** A comparison as an AI writes it, with the letters of the answers. */
+export interface Comparison {
+    advice: string;
+    same: string[];
+    different: {about: string; stances: {text: string; by: string[]; advised?: boolean | null}[]}[];
+    only: {text: string; by: string; advised?: boolean | null}[];
+}
+/** The same with the names of the AIs. Undefined: it speaks of an answer that does not exist. */
+export function mergedIn(data: Comparison, answers: readonly {letter: string; tool: Asked}[], tool: Asked): Merged | undefined {
+    const names = new Map(answers.map(a => [a.letter,a.tool]));
+    if ([...data.different.flatMap(d => d.stances.flatMap(s => s.by)),...data.only.map(o => o.by)].some(l => !names.has(l))) return undefined;
     const mark = (is?: boolean | null) => is ? {advised:true as const} : {};
     return {tool,advice:data.advice,same:data.same,
         // Of two recommended ones nobody knows which is meant.

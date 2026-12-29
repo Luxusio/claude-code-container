@@ -3,7 +3,8 @@ import { rmSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { conversationIn, failureIn, finalText, nativeArguments } from "../agent/adapters/native.js";
 import { CccError } from "../failure/domain/index.js";
-import { severalStore } from "../several/adapters/store.js";
+import { comparisonIn } from "../several/adapters/comparison.js";
+import { severalStore } from "../server/composition/several.js";
 import { createSeveral, type Outcome } from "../several/application/index.js";
 import { limits, roundOf, type Asked } from "../several/domain/index.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
@@ -16,7 +17,7 @@ const report = vi.fn(), end = vi.fn(async () => true);
 beforeEach(() => { home = temporaryHome(); vi.stubEnv("HOME",home); runs = []; outcomes = new Map(); refused = new Map(); isGone = false; report.mockReset(); end.mockClear(); });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); expect(report).not.toHaveBeenCalled(); });
 const make = () => createSeveral({store:severalStore,report,end,now:Date.now,id:randomUUID,changed() {},prefers:() => ["claude","codex","antigravity"],
-    hand:async (_,_place,text) => text,pack:async (_,_place,task) => Object.values(task).join("\n\n"),outcome:async (_,session) => outcomes.get(session),
+    comparison:comparisonIn,hand:async (_,_place,text) => text,pack:async (_,_place,task) => Object.values(task).join("\n\n"),outcome:async (_,session) => outcomes.get(session),
     async run(_,{tool,text,request,talk}) {
         const code = refused.get(tool);
         if (code) throw new CccError(code,"refused");

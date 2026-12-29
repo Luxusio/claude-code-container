@@ -1,8 +1,6 @@
 import { CccError } from "../../failure/domain/index.js";
-import { askRule } from "../../board/domain/index.js";
-import { filesIn, withFiles } from "../../talk/domain/index.js";
 import { mergedIn, mergeTask, soFar, unnamed } from "../domain/merge.js";
-import { isReady, limits, roundOf, stateOf, titleOf, type Asked, type Failure, type Merging, type Part, type Place, type Question, type Round } from "../domain/index.js";
+import { isReady, limits, roundOf, stateOf, titleOf, type Asked, type Comparison, type Failure, type Merging, type Part, type Place, type Question, type Round } from "../domain/index.js";
 
 export class SeveralError extends CccError {
     constructor(code: "not-found" | "busy" | "invalid", message: string) { super(code,message); this.name = "SeveralError"; }
@@ -15,7 +13,9 @@ interface Ports {
     run(project: string, request: {tool: Asked; place: Place; text: string; title: string; request: string; talk?: string}): Promise<string>;
     /** The task of the comparison, with what is too long for a command line in a file. */
     pack(project: string, place: Place, task: {rule: string; question: string; answers: string}): Promise<string>;
-    /** Puts the files that the user attached where the AI can read them. */
+    /** What an AI wrote as its comparison. Undefined: it is not what was asked for. */
+    comparison(answer: string): Comparison | undefined;
+    /** The words of the user for one of the AIs: with what CCC adds, and with their files where the AI can read them. */
     hand(project: string, place: Place, text: string): Promise<string>;
     outcome(project: string, session: string): Promise<Outcome>;
     end(project: string, session: string): Promise<unknown>;
@@ -46,8 +46,7 @@ export function createSeveral(ports: Ports) {
     async function start(project: string, q: Question, {tool,request}: Part): Promise<unknown> {
         const {place,title} = q, talk = q.talks[tool];
         const run = async (said: string, more = {}) => {
-            const {text,paths} = filesIn(said);
-            return ports.run(project,{tool,place,title,request,text:await ports.hand(project,place,withFiles(text + askRule,paths)),...more});
+            return ports.run(project,{tool,place,title,request,text:await ports.hand(project,place,said),...more});
         };
         try {
             const {text} = roundOf(q), session = talk === undefined ? await run(text) : await run(text,{talk}).catch((error: unknown) => {
@@ -112,7 +111,7 @@ export function createSeveral(ports: Ports) {
                 if (merging.session === undefined) { await startMerge(project,q.id); continue; }
                 const outcome = await ports.outcome(project,merging.session);
                 if (!outcome) continue;
-                const found = "answer" in outcome ? mergedIn(outcome.answer,unnamed(round,String(round.at)),merging.tool) : undefined;
+                const said = "answer" in outcome ? ports.comparison(outcome.answer) : undefined, found = said && mergedIn(said,unnamed(round,String(round.at)),merging.tool);
                 if (!found && "answer" in outcome && merging.tries < limits.tries) { await merge(project,q,round,merging.tries + 1); continue; }
                 store(project).update(({questions}) => {
                     const own = questions.find(o => o.id === q.id)?.rounds.at(-1);

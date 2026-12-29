@@ -12,13 +12,13 @@ import { createIntegrationFeature } from "../../integration/presentation/feature
 import { createLiveFeature } from "../../live/presentation/feature.js";
 import { createPluginFeature } from "../../plugin/presentation/feature.js";
 import { createRepositoryFeature } from "../../repository/presentation/feature.js";
-import { createSeveralFeature } from "../../several/presentation/feature.js";
 import { createSystemFeature } from "../../system/presentation/feature.js";
 import { createTalkFeature } from "../../talk/presentation/feature.js";
 import { createTaskFeature } from "../../task/presentation/feature.js";
 import { createThreadFeature } from "../../thread/presentation/feature.js";
 import { createToolFeature } from "../../tool/presentation/feature.js";
 import type { FeatureFactory } from "../presentation/feature.js";
+import { createSeveralFeature } from "./several.js";
 
 /** Created in this order, so a feature may look up the services of an earlier one at once. */
 export const features: FeatureFactory[] = [createPluginFeature,createInboxFeature,createTaskFeature,createAccountFeature,createRepositoryFeature,

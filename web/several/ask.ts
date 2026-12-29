@@ -2,6 +2,7 @@ import type { Place, Question as Kept } from "../../src/several/domain/index.js"
 import { askable, roundOf } from "../../src/several/domain/index.js";
 import { RequestError, type App, type Send } from "../app/contract";
 import { explain, register } from "../app/errors";
+import { createTexts } from "../app/drafts";
 import { nextButton } from "../app/failure";
 import { createReading } from "../app/reading";
 import { page } from "../app/page";
@@ -26,7 +27,7 @@ export function createSeveralAsk(app: App, acts: Acts) {
     const root = h("div",{class:"several-place",hidden:true}), failed = h("div",{hidden:true});
     let all: Kept[] = [], place: Place | undefined, open: string | undefined, view: View = "result", drawn = "";
     /** By question and round, so that what the user chose stays while they look elsewhere. */
-    const picks = new Map<string,Picks>(), drafts = new Map<string,string>();
+    const picks = new Map<string,Picks>(), drafts = createTexts("several",(_,to) => { if (to === open) field.value = drafts.known(to) ?? ""; });
     const reading = createReading(app), read = reading.reader<string,{questions: Kept[]; place?: Place}>({of:acts.project,place:failed,waiting:"",read:(project,signal) => app.request("severalRead",{project},signal),
         draw(value) { all = value?.questions ?? []; place = value?.place; if (open !== undefined && value && !all.some(q => q.id === open)) open = undefined; acts.changed(); },
         events:["several.changed"],about:e => !e.project || e.project === acts.project()});
@@ -58,7 +59,7 @@ export function createSeveralAsk(app: App, acts: Acts) {
         return [button("다시 묻기",() => change("다시 묻기","severalAgain",of),{data:{action:"again"}}),failure?.code === "no-answer" && button("터미널에서 열기",() => inTerminal(q,part),{kind:"quiet"}),
             failure && nextButton(app,explain(new RequestError(failure.code,failure.text))?.next,{project:acts.project()!}),without];
     }
-    const field = textarea({rows:1,label:"함께 더 묻기",oninput() { if (open) drafts.set(open,field.value); }}), submit = iconButton("up","보내기",() => more());
+    const field = textarea({rows:1,label:"함께 더 묻기",oninput() { if (open) if (field.value.trim()) drafts.set(open,field.value); else drafts.forget(open); }}), submit = iconButton("up","보내기",() => more());
     submit.classList.add("talk-send");
     field.addEventListener("keydown",event => {
         // While Korean is composed, Enter ends the composition and sends nothing.
@@ -73,7 +74,7 @@ export function createSeveralAsk(app: App, acts: Acts) {
         const of = {project:acts.project()!};
         try {
             await read.during(() => app.change({about:"함께 더 묻기",of,done:() => undefined,run:send => send("severalMore",{...of,question,text})}));
-            drafts.delete(question);
+            drafts.forget(question);
             if (open === question) { field.value = ""; view = "answers"; draw(); }
         } catch (error) { app.failed(error); }
     }
@@ -89,7 +90,8 @@ export function createSeveralAsk(app: App, acts: Acts) {
         const answers = question.parts.filter(p => p.state === "answered").length, isBusy = question.merging || question.parts.some(p => p.state === "working");
         field.disabled = submit.disabled = !!isBusy || !answers;
         field.placeholder = question.merging ? "답을 비교하는 중입니다" : isBusy ? "답을 기다리는 중입니다" : answers > 1 ? (["","","두","세"][answers] ?? answers) + " AI에게 더 묻기" : "더 묻기";
-        if (field.value !== (drafts.get(q.id) ?? "")) field.value = drafts.get(q.id) ?? "";
+        const written = drafts.known(q.id) ?? "";
+        if (field.value !== written) field.value = written;
         // What the user writes and where they read stay while an answer arrives.
         const isTyping = document.activeElement === field && !field.disabled, before = root.querySelector(".several-body"), top = before && root.dataset.shown === q.id + view ? before.scrollTop : 0;
         const wasOpen = root.querySelector<HTMLDetailsElement>(".several-text")?.open === true && root.dataset.shown?.startsWith(q.id);
@@ -116,8 +118,8 @@ export function createSeveralAsk(app: App, acts: Acts) {
         asides:() => all.map(q => { const question = shown(q); return {id:q.id,at:q.rounds[0].at,key:JSON.stringify(question),build:() => h("div",{class:"several-made"},h("div",{class:"talk-own"},h("div",{class:"talk-bubble"},q.rounds[0].text)),questionCard(question,() => { show(q.id); }))}; }),
         ask:async (send: Send, project: string, question: string, text: string, tools: readonly string[], here: boolean) => { await send("severalAsk",{project,question,text,tools,...(here ? {here} : {})}); await read.refresh(); },
         moved() { open = undefined; all = []; reading.moved(); life.setScope({}); draw(); },
-        dirty:() => [...drafts.values()].some(t => t.trim() !== ""),
+        dirty:() => drafts.written(),
         setVisible:(is: boolean) => { life.setVisible(is); },
-        dispose() { life.dispose(); },
+        dispose() { drafts.end(); life.dispose(); },
     };
 }
