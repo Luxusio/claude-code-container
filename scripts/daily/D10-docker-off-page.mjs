@@ -49,7 +49,10 @@ await task("D10","화면을 켜 둔 채 Docker가 꺼졌다 켜질 때",async t 
             await again.click();
             await until(async () => await refused.count() || await page.evaluate(() => location.hash) !== its && await field.isVisible(),"the talk in its new session",120000);
             await delay(1500); await t.picture(page,"5-again"); assert.equal(await refused.count(),0,"The page leaves it to the user to start the container.");
-            assert.equal(await field.inputValue(),"쓰다 만 말"); await field.fill("다시 왔어"); await field.press("Enter"); await log.getByText("답: 다시 왔어").waitFor(); assert.equal(await log.getByText("답: 안녕",{exact:true}).count(),1); await t.picture(page,"6-goes-on");
+            assert.equal(await field.inputValue(),"쓰다 만 말"); const off = page.getByText("플러그인이 꺼져 있거나").filter({visible:true}), began = Date.now();
+            // Claude still starts. A page that calls its plugin off by then misleads, but the words wait.
+            console.log("said while Claude starts: " + (await off.count() ? "the plugin is off" : "nothing")); await until(async () => !await off.count(),"Claude to listen",60000); console.log("it listens after " + (Date.now() - began) + " ms"); await delay(500);
+            await field.fill("다시 왔어"); await field.press("Enter"); await log.getByText("답: 다시 왔어").waitFor(); assert.equal(await log.getByText("답: 안녕",{exact:true}).count(),1); await t.picture(page,"6-goes-on");
             assert.equal(containers(t.home).filter(c => c.state === "running").length,1);
         });
         await t.step("the server ends",() => server.stop({all:true}));
