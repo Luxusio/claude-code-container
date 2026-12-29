@@ -5,7 +5,8 @@ import { mac, windows } from "../app/keys";
 import { installs } from "../app/installs";
 import { createReading } from "../app/reading";
 import { toolName } from "../sessions/parts/state";
-import { button, field, form, h, iconButton, input, row } from "../ui";
+import { button, field, form, h, iconButton, input, restFocus, row } from "../ui";
+import { pressing } from "../ui/organisms/late";
 import { toolIcon } from "../ui/atoms/icon";
 
 /** What is wrong with a tool that CCC cannot start. */
@@ -22,15 +23,24 @@ const pathHint = windows ? "탐색기에서 파일을 오른쪽 클릭해 ‘경
 /** The AI tools of this computer: which program CCC starts, and what to do if it finds none. */
 export const mount: PanelModule["mount"] = (root,app) => {
     const problem = h("div",{class:"ui-stack"}), list = h("div",{class:"ui-stack"});
+    let drawn = "";
     root.append(h("p",{class:"ui-quiet"},"이 컴퓨터에서 세션을 열 때 쓰는 프로그램입니다. Docker 세션은 컨테이너 안의 도구를 씁니다."),problem,list);
     const reading = createReading(app), tools = reading.reader({of:() => "all",place:problem,waiting:"AI 도구를 찾는 중",events:["tools.changed"],
-        read:(_all,signal) => app.request<{tools: Search[]}>("toolList",{},signal),draw(value) {
-            const held = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement : undefined;
-            list.replaceChildren(...(value?.tools ?? []).map(entry));
-            // What was pressed can be gone with it. The last button of a tool is always there.
-            const {key = "",tool} = held?.dataset ?? {}, buttons = [...list.querySelectorAll<HTMLElement>("button")];
-            if (held) (buttons.find(b => b.dataset.key === key) ?? buttons.filter(b => b.dataset.tool === tool).at(-1))?.focus({preventScroll:true});
-        }});
+        read:(_all,signal) => app.request<{tools: Search[]}>("toolList",{},signal),draw:() => draw()});
+    // A list that comes while a button is held down would take the click away from it.
+    const pressed = pressing(list,() => draw());
+    function draw() {
+        const all = tools.value()?.tools ?? [], now = JSON.stringify(all);
+        if (pressed() || now === drawn) return;
+        drawn = now;
+        const held = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement : undefined;
+        list.replaceChildren(...all.map(entry));
+        if (!held) return;
+        // What was pressed can be gone with it. Its tool is still there.
+        const {key,tool} = held.dataset, of = [...list.querySelectorAll<HTMLElement>("[data-tool]")].filter(e => e.dataset.tool === tool);
+        const again = key === undefined ? undefined : of.find(e => e.dataset.key === key);
+        if (again) again.focus({preventScroll:true}); else restFocus(of[0] ?? list);
+    }
 
     const change = (tool: string, file: string | null) => tools.during(() => app.request("toolChoose",{tool,file}));
     async function pick({tool,found,looked}: Search) {

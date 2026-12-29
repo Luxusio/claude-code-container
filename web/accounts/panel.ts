@@ -10,8 +10,9 @@ import { looseFolder } from "../app/loose";
 import { createContainer, said } from "../sessions/container";
 import { choose } from "../talk/choice";
 import { createReading } from "../app/reading";
-import { badge, button, details, effects, empty, field, form, h, iconButton, input, menu, notice, section, select, table,
+import { badge, button, details, effects, empty, field, form, h, iconButton, input, menu, notice, restFocus, section, select,
     type Child, type Field, type MenuItem } from "../ui";
+import { pressing } from "../ui/organisms/late";
 import type { Blocked } from "../../src/account/domain/index.js";
 import { accountProblem } from "./parts/blocked";
 import { profileName } from "./parts/profile";
@@ -36,15 +37,19 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const problem = h("div",{class:"ui-stack"}), people = h("div",{class:"acct-list"}), profiles = h("div"), cards = new Map<string,{key: string; element: HTMLElement}>();
     const advanced = details("고급",[h("div",{class:"acct-top"},
         h("p",{class:"ui-quiet"},"프로필은 로그인과 설정을 나누어 쓰는 묶음입니다. 새 세션을 만들 때 고를 수 있습니다."),button("프로필 만들기",() => void create())),profiles]);
-    const adding = button("계정 추가",() => void add(),{icon:"plus",data:{key:"add"}});
+    const adding = button("계정 추가",() => add(),{icon:"plus",data:{key:"add"}});
     // Which profile a new account gets depends on the list.
     adding.style.visibility = "hidden";
     const page = h("div",{class:"acct"},h("div",{class:"acct-top"},h("p",{class:"ui-quiet"},"세션이 쓰는 AI 계정과 남은 사용량입니다."),
         adding),problem,people,advanced);
     root.append(page);
+    // A list that comes while a button is held down would take the click away from it.
+    const pressed = pressing(page,() => draw());
 
     const reading = createReading(app), accounts = reading.reader({of:() => "all",place:problem,
         events:["account.changed","session.ended"],
+        // Nothing tells that a limit was reset, or that somebody signed in or out outside of CCC.
+        every:60000,
         async read(_all,signal) {
             const settings = app.request<{usage?: {warningPercent?: number}}>("settingsRead",{},signal).catch(() => undefined);
             const data = await app.request("accountList",{},signal);
@@ -54,7 +59,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const reload = async () => { await reading.refresh(); };
 
     /** A message stays on screen when the user leaves. What it offers happens here. */
-    const here = (run: () => Promise<void>) => () => {
+    const again = (run: () => Promise<void>) => () => {
         app.open("accounts");
         return run();
     };
@@ -88,7 +93,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (!told) app.say("적용했습니다.");
         } catch (error) {
             if (!(error instanceof RequestError) || !["unsure","defect"].includes(error.kind)) throw error;
-            app.failed(error,{check:here(reload)});
+            app.failed(error,{check:again(reload)});
         }
     }
     /** Shows what a change does and carries it out. If something changed meanwhile, the user sees the new effects and decides again. */
@@ -96,7 +101,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         let preview: Preview;
         try { preview = await look(change); }
         catch (error) {
-            if (!signal.aborted) app.failed(error,{again:here(() => review(change,title,action,danger))});
+            if (!signal.aborted) app.failed(error,{again:again(() => review(change,title,action,danger))});
             return;
         }
         const shown = h("div",{class:"acct-preview"});
@@ -219,14 +224,23 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function add(wanted: Runtime = "claude", apart = false) {
         const data = accounts.value()?.data;
         if (!data) return;
-        const project = await anywhere(), prepared = preparer(apart ? undefined : () => {
+        const signal = question.next();
+        let project: Awaited<ReturnType<typeof anywhere>>, here = false;
+        try {
+            project = await anywhere();
+            here = !apart && await isHere(project);
+        } catch (error) {
+            if (!signal.aborted) app.failed(error,{again:again(() => add(wanted,apart))});
+            return;
+        }
+        if (signal.aborted) return;
+        const prepared = preparer(apart ? undefined : () => {
             here = true;
             draw();
-            // The pressed button is gone, and this is what comes next.
-            note.closest("dialog")?.querySelector<HTMLElement>("button[type=submit]")?.focus();
+            // The pressed button is gone. This says what happens now instead.
+            restFocus(note);
         }), openLogin = opener(prepared);
-        let here = !apart && await isHere(project);
-        const service = select(all.map(value => ({value,label:names[value]})),{value:wanted,onchange:() => { prepared.end(); draw(); }}), signal = question.next();
+        const service = select(all.map(value => ({value,label:names[value]})),{value:wanted,onchange:() => { prepared.end(); draw(); }});
         const note = h("p",{class:"ui-quiet"}), own = h("p",{class:"ui-quiet"});
         const chosen = () => service.value as Runtime;
         function draw() {
@@ -236,7 +250,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             own.hidden = here || profile === "default";
         }
         draw();
-        await ask({signal,title:"계정 추가",about:"",action:"로그인 화면 열기",body:[field("서비스",service).root,note,own,prepared.root],failed:shownIn(),async submit() {
+        // Not awaited, as in `review`.
+        void ask({signal,title:"계정 추가",about:"",action:"로그인 화면 열기",body:[field("서비스",service).root,note,own,prepared.root],failed:shownIn(),async submit() {
             const runtime = chosen(), {profile,made} = placeFor(accounts.value()?.data ?? data,runtime);
             if (!here && made && profile !== "default") {
                 const change = {kind:"create",profile};
@@ -267,7 +282,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const {email} = real, name = called(real,account);
         // Elsewhere it works, so only the profile that would refuse it is named.
         const refused = account && !problem ? data.profiles.filter(p => p.accounts.includes(account.id) && p.blocked?.[runtime]) : [];
-        const text = [taken ? "이 프로필에는 지금 다른 Claude 계정이 로그인되어 있습니다. 그 계정을 쓰려면 고급의 계정 연결에서 바꾸고, 두 계정을 함께 쓰려면 새 프로필에 로그인하세요." : problem && problem.text,helps && !profile && elsewhere(runtime),
+        const text = [taken ? "프로필 " + profile + "에는 지금 다른 Claude 계정이 로그인되어 있습니다. 그 계정을 쓰려면 고급의 계정 연결에서 바꾸고, 두 계정을 함께 쓰려면 새 프로필에 로그인하세요." : problem && problem.text,helps && !profile && elsewhere(runtime),
             ...refused.map(p => "프로필 " + p.name + "에서는 쓸 수 없습니다: " + accountProblem(p.blocked![runtime]!).badge + ". 고급의 이 프로필에서 확인하세요."),!real.identified && "계정 이름은 이 로그인으로 세션을 한 번 실행하면 나타납니다."];
         const items = (): MenuItem[] => [...(account ? [{label:"이름 변경",run:() => rename(account)}] : []),
             ...(profile ? [{label:"다시 로그인",run:() => signIn(profile,runtime)}] : [])];
@@ -281,16 +296,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function accountItem(data: List, profile: Profile, account: Account) {
         const blocked = profile.blocked?.[account.runtime], problem = blocked && accountProblem(blocked), real = data.real.find(r => r.account === account.id);
         const release = () => review({kind:"disconnect",profile:profile.name,account:account.id},account.alias + " 연결 해제","연결 해제",true);
-        return h("div",{class:"acct-item"},h("b",{},account.alias),
+        return h("div",{class:"acct-item"},h("div",{},h("b",{},account.alias),
             h("span",{class:"ui-quiet"},[names[account.runtime],real?.email !== account.alias && real?.email].filter(Boolean).join(" · ")),
-            problem && badge(problem.badge,"wait"),h("span",{class:"acct-grow"}),
+            problem && badge(problem.badge,"wait")),
             more(account.alias + " 메뉴","menu:" + profile.name + ":" + account.id,() => [{label:"연결 해제",danger:true,run:release}]));
     }
     /** What this profile uses for a service without a connected account. */
     function ownLogin(data: List, profile: Profile, runtime: Runtime) {
         const login = data.logins.find(l => l.runtime === runtime && l.source === profile.name);
         const text = login && (login.email ?? "이 프로필에서 로그인한 계정");
-        return text && h("div",{class:"acct-item"},h("b",{},names[runtime]),h("span",{class:"ui-quiet"},text));
+        return text && h("div",{class:"acct-item"},h("div",{},h("b",{},names[runtime]),h("span",{class:"ui-quiet"},text)));
     }
     function profileCard(data: List, profile: Profile) {
         const accounts = profile.accounts.map(id => data.accounts.find(a => a.id === id)).filter(a => a !== undefined);
@@ -306,16 +321,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             more(profile.name + " 프로필 메뉴","profile:" + profile.name,() => [...open.map(runtime => ({label:names[runtime] + " 로그인",run:() => signIn(profile.name,runtime)})),
                 {label:profile.separate ? "홈 폴더 설정 공유" : "설정 분리",run:separate}])]});
     }
-    /** Finds the button that was drawn again. If what it was about is gone, the first button of the same card gets the focus. */
+    /** Finds the button that was drawn again. If what it was about is gone, its card gets the focus, or without it the list. */
     function refocus(gone: HTMLElement) {
         const again = [...page.querySelectorAll<HTMLElement>("[data-key]")].find(e => e.dataset.key === gone.dataset.key);
         const card = gone.closest<HTMLElement>("[data-card]")?.dataset.card ?? "";
-        (again ?? cards.get(card)?.element.querySelector<HTMLElement>("[data-key]"))?.focus({preventScroll:true});
+        if (again) again.focus({preventScroll:true}); else restFocus(cards.get(card)?.element ?? (card.startsWith("p:") ? profiles : people));
     }
-    /** Unchanged cards stay in place, so the focus survives an update. The cards wait while a menu in them is open. */
+    /** Unchanged cards stay in place, so the focus survives an update. The cards wait while a menu in them is open or one of their buttons is held down. */
     function draw() {
         const now = accounts.value();
-        if (!now || page.querySelector(".ui-menu:popover-open")) return;
+        if (!now || pressed() || page.querySelector(".ui-menu:popover-open")) return;
         const {data,warning} = now;
         const held = document.activeElement instanceof HTMLElement && page.contains(document.activeElement) ? document.activeElement : undefined;
         const card = (id: string, about: unknown, build: () => HTMLElement) => {
@@ -334,7 +349,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const inside = data.profiles.map(p => card("p:" + p.name,[p,data.accounts.filter(a => p.accounts.includes(a.id)),places,shown],() => profileCard(data,p)));
         // An empty list offers it itself. The room of the button stays, so nothing moves.
         adding.style.visibility = rows.length ? "" : "hidden";
-        if (!rows.length) rows.push(empty("아직 로그인한 계정이 없습니다.",{action:{label:"계정 추가",main:true,run:() => void add()}}));
+        if (!rows.length) rows.push(empty("아직 로그인한 계정이 없습니다.",{action:{label:"계정 추가",main:true,run:() => add()}}));
         fill(people,rows);
         fill(profiles,inside);
         for (const [id,{element}] of cards) if (!element.isConnected) cards.delete(id);

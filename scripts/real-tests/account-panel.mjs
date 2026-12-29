@@ -285,7 +285,7 @@ try {
         await dialog.waitFor({state:"detached"});
         await company.locator(".acct-item b",{hasText:"새 회사"}).waitFor({state:"detached"});
         await page.waitForTimeout(200);
-        assert.equal(await focused(),"계정 연결","the focus stays in the card of the profile");
+        assert.equal(await company.evaluate(e => document.activeElement?.dataset.card === "p:company" && document.activeElement.contains(e)),true,"the card of the profile has the focus, no other button of it");
         assert.equal(await company.locator(connected).count(),remaining - 1);
         if (early) await page.unroute("**/api");
         else {

@@ -20,6 +20,8 @@ export function choose(tool: Tool, file: string | undefined) {
     choices.update(content => { if (file === undefined) delete content.files[tool]; else content.files[tool] = file; });
 }
 
+/** Why the system did not even start it. */
+const notStarted: Partial<Record<string,string>> = {EACCES:"실행 권한이 없습니다.",ENOENT:"이 파일을 실행하는 데 필요한 프로그램이 없습니다.",ENOEXEC:"이 컴퓨터에서 실행할 수 있는 파일이 아닙니다."};
 /** Runs to its end and gives what it wrote. */
 function output({file,args}: Program, more: string[], folder: string, patience: number) {
     return new Promise<string>((done,failed) => {
@@ -27,7 +29,7 @@ function output({file,args}: Program, more: string[], folder: string, patience: 
         const child = execFile(file,[...args,...more],{cwd,env:terminalEnvironment(cwd),timeout:patience,killSignal:"SIGKILL",windowsHide:true,maxBuffer:1024 * 1024},(error,out,wrong) => {
             if (!error) return void done(out);
             const said = wrong.trim().split("\n")[0].slice(0,300);
-            failed(new Error(error.killed ? patience / 1000 + "초 안에 답하지 않았습니다." : said || (typeof error.code === "number" ? "종료 코드 " + error.code + "번으로 끝났습니다." : error.message.split("\n")[0].slice(0,300))));
+            failed(new Error(error.killed ? patience / 1000 + "초 안에 답하지 않았습니다." : said || (typeof error.code === "number" ? "종료 코드 " + error.code + "번으로 끝났습니다." : notStarted[error.code ?? ""] ?? error.message.split("\n")[0].slice(0,300))));
         });
         // Whoever waits for an input gets none.
         child.stdin?.end();

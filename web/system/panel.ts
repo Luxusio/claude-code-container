@@ -4,7 +4,8 @@ import { createIntent } from "../app/change";
 import { RequestError, type PanelModule, type Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { createReading } from "../app/reading";
-import { button, h, notice, row, section, setButton, toggle, type ButtonOptions, type Child, type NoticeContent } from "../ui";
+import { button, h, notice, restFocus, row, section, setButton, toggle, type ButtonOptions, type Child, type NoticeContent } from "../ui";
+import { pressing } from "../ui/organisms/late";
 
 interface Live { id: string; project: string; projectName: string; title: string }
 interface State {
@@ -33,8 +34,8 @@ function duration(milliseconds: number) {
 /** Unchanged text keeps its node, so a screen reader does not repeat it. */
 function put(element: Element, text: string) { if (element.textContent !== text) element.textContent = text; }
 const pause = (milliseconds: number) => new Promise(done => setTimeout(done,milliseconds));
-/** The server may have carried out the request although no answer arrived. */
-const lost = (error: unknown) => error instanceof RequestError && (error.kind === "unsure" || error.code === "offline");
+/** The server may have carried out the request although no answer arrived. One that it cannot be reached for was never sent. */
+const lost = (error: unknown) => error instanceof RequestError && error.kind === "unsure";
 const waiting = "앞선 작업이 끝나면 누를 수 있습니다.", startAgain = "프로젝트 폴더에서 ccc agent serve를 실행하세요.";
 
 function terminalText({owner,release,update}: State) {
@@ -49,7 +50,7 @@ function terminalText({owner,release,update}: State) {
 export const mount: PanelModule["mount"] = (root, app) => {
     let visible = false, busy = false;
     /** `told`: the server that the messages are about. */
-    let told = "", pressed: HTMLButtonElement | undefined;
+    let told = "", active: HTMLButtonElement | undefined;
 
     /** Entries stay the same elements, so the keyboard focus survives a new state. */
     function sessionList() {
@@ -66,15 +67,18 @@ export const mount: PanelModule["mount"] = (root, app) => {
                 const text = JSON.stringify([projectName,title]), old = entries.get(id);
                 if (old?.text === text) continue;
                 const made = row({title,detail:projectName,tone:"good",state:sessionWords({state:"running"}).label,open:() => app.select({project,session:id})});
-                if (old) old.row.replaceWith(made);
-                else root.append(made);
+                if (old) {
+                    const held = old.row.contains(document.activeElement);
+                    old.row.replaceWith(made);
+                    if (held) made.querySelector("button")!.focus({preventScroll:true});
+                } else root.append(made);
                 entries.set(id,{text,row:made});
             }
         }};
     }
     /** While something runs, the other buttons say that they have to wait. */
     function act(label: string, run: () => unknown, options: ButtonOptions = {}) {
-        const made: HTMLButtonElement = button(label,() => { pressed = made; return run(); },options);
+        const made: HTMLButtonElement = button(label,() => { active = made; return run(); },options);
         return made;
     }
     const facts = (...rows: [string, Child][]) => h("dl",{},...rows.flatMap(([name,value]) => [h("dt",{},name),h("dd",{},value)]));
@@ -94,24 +98,28 @@ export const mount: PanelModule["mount"] = (root, app) => {
     });
     const login = h("p",{class:"ui-quiet sys-login"}), start = toggle("컴퓨터에 로그인하면 CCC 서버도 시작",{onchange:setLogin});
     const box = start.querySelector("input")!;
-    const details = h("div",{hidden:true},
-        section("CCC 서버",[facts(["버전",version],["주소",h("span",{class:"sys-line"},location.origin,copy)],["실행 시간",uptime],["환경",environment]),
-            h("div",{class:"ui-actions"},plain,h("span",{class:"ui-quiet"},"실행 중인 세션은 끝나지 않습니다."),off)]),
+    const about = section("CCC 서버",[facts(["버전",version],["주소",h("span",{class:"sys-line"},location.origin,copy)],["실행 시간",uptime],["환경",environment]),
+            h("div",{class:"ui-actions"},plain,h("span",{class:"ui-quiet"},"실행 중인 세션은 끝나지 않습니다."),off)]);
+    const details = h("div",{hidden:true},about,
         section("터미널 관리",[facts(["상태",terminals],["실행 중인 세션",count]),running.root],
             {hint:"서버와 따로 실행되어 서버를 다시 시작해도 세션을 유지합니다."}),
         section("로그인할 때 시작",[start,login]));
     root.replaceChildren(h("div",{class:"sys-panel"},update,status,wrong,blocked.root,problem,details));
 
-    function clear() {
-        put(status,"");
-        wrong.replaceChildren();
-        blocked.show([]);
+    // A state that comes while a button is held down would take the click away from it.
+    const pressed = pressing(root,() => draw());
+    /** What had the focus can go with a change. No other button gets it then. */
+    function kept(change: () => void) {
+        const held = root.contains(document.activeElement) ? document.activeElement : null;
+        change();
+        if (held && (document.activeElement === document.body || held.isConnected && held.closest("[hidden]"))) restFocus(about);
     }
-    function say(text: string) {
+    const say = (text: string) => kept(() => {
         put(status,text);
         wrong.replaceChildren();
         blocked.show([]);
-    }
+    });
+    const clear = () => say("");
     function tell(content: NoticeContent, again?: () => unknown) {
         clear();
         wrong.append(notice(content,{again,check:refresh,close:clear}));
@@ -133,16 +141,14 @@ export const mount: PanelModule["mount"] = (root, app) => {
             told = state.id;
             draw();
         }});
-    function draw() {
+    const draw = () => kept(() => {
         const state = server.value();
-        if (!state) return;
+        if (!state || pressed()) return;
         details.hidden = false;
-        const moved = !state.update && document.activeElement === apply;
         update.hidden = !state.update;
         if (state.update) put(news,state.update.version === state.release ? "CCC가 다시 설치되었습니다" : "CCC " + state.update.version + " 설치됨");
         plain.hidden = Boolean(state.update);
-        if (moved) plain.focus();
-        for (const control of [apply,plain,off]) setButton(control,{blocked:busy && control !== pressed ? waiting : ""});
+        for (const control of [apply,plain,off]) setButton(control,{blocked:busy && control !== active ? waiting : ""});
         put(version,state.release);
         put(uptime,duration(state.now - state.startedAt));
         put(environment,"Node.js " + state.node + " · " + state.system + " · PID " + state.pid);
@@ -154,7 +160,9 @@ export const mount: PanelModule["mount"] = (root, app) => {
         // Where it cannot be changed, the text alone says why.
         start.hidden = state.login === "unsupported" || state.login === "unknown";
         put(login,logins[state.login]);
-    }
+    });
+    /** For a write after which the state was read. One cause that also stops the reading is said once. */
+    function once(error: unknown) { if (server.says(error)) clear(); else failed(error); }
     async function refresh() { if (await server.refresh()) clear(); }
     async function setLogin(on: boolean) {
         if (busy) {
@@ -162,15 +170,14 @@ export const mount: PanelModule["mount"] = (root, app) => {
             return;
         }
         busy = true;
-        pressed = undefined;
+        active = undefined;
         draw();
         try {
             await app.change({about:"로그인할 때 서버 시작",done:() => on ? "켰습니다." : "껐습니다.",
                 run:send => server.during(() => send("systemLogin",{on}))});
             clear();
         } catch (error) {
-            // One cause that also stops the reading is said once.
-            if (server.says(error)) clear(); else failed(error);
+            once(error);
         }
         busy = false;
         draw();
@@ -195,7 +202,8 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (!state || busy) return;
         busy = true;
         draw();
-        await server.during(() => replaceServer(state));
+        try { await server.during(() => replaceServer(state)); }
+        catch (error) { once(error); }
         busy = false;
         draw();
     }
@@ -208,7 +216,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         // The footer tells wherever the user is that the server is gone, and that it is back.
         const run = (send: Send) => createIntent().run(id,requestId => send("systemRestart",{requestId}));
         try { await app.change({about:"서버 다시 시작",done:() => undefined,run}); }
-        catch (error) { if (!lost(error)) return failed(error); }
+        catch (error) { if (!lost(error)) throw error; }
         let next: State | undefined;
         for (const end = Date.now() + 40000; Date.now() < end && visible; await pause(500)) {
             next = await app.request<State>("systemState").catch(() => undefined);

@@ -49,7 +49,7 @@ await task("A2","세션이 도는 동안 업데이트",async t => {
         await page.getByText("홈",{exact:true}).first().click();
         await delay(1500);
         await t.picture(page,"home");
-        await page.getByText(`CCC ${next}이(가) 설치되었습니다`).waitFor({timeout:15000});
+        await page.getByText(`CCC ${next} 버전이 설치되었습니다`).waitFor({timeout:15000});
     });
     await t.step("the settings offer the new version",async () => {
         await page.locator("#settings").click();

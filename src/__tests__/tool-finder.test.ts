@@ -136,6 +136,12 @@ it("takes only a full path from the user", async () => {
     // The page shows the reason as it is.
     const ends = program("ends","codex","process.exit(3)");
     await expect(run(input.parse({tool:"codex",file:ends}) as never)).rejects.toMatchObject({code:"tool-file-broken",details:{why:"종료 코드 3번으로 끝났습니다."}});
+    // The system refuses it itself, in English.
+    const text = join(home,"notes.txt"), alone = join(home,"alone");
+    writeFileSync(text,"codex",{mode:0o644});
+    writeFileSync(alone,"#!/no/such/program\n",{mode:0o755});
+    if (process.platform !== "win32") for (const [file,why] of [[text,"실행 권한이 없습니다."],[alone,"이 파일을 실행하는 데 필요한 프로그램이 없습니다."]])
+        await expect(run(input.parse({tool:"codex",file}) as never)).rejects.toMatchObject({code:"tool-file-broken",details:{why}});
     const own = program("own","codex",says("3.0.0"));
     await run(input.parse({tool:"codex",file:`"${own}"`}) as never);
     expect((await localTools.find("codex",home)).found).toMatchObject({source:"chosen",path:own});

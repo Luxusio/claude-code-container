@@ -1,7 +1,7 @@
 .acct{line-height:1.55;overflow-wrap:anywhere}
 .acct :is(.acct-top,.acct-more) p{margin:0}.acct-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.acct-top>p{flex:1 1 300px}
 .acct-list{margin:10px 0 18px;padding:0 16px;border:1px solid var(--edge);border-radius:var(--radius-group);background:var(--bg-group)}
-.acct-item{display:flex;flex-wrap:wrap;align-items:center;gap:4px 9px;min-height:var(--target);padding:4px 0}.acct-item>b{font-weight:600}.acct-grow{flex:1}
+.acct-item{display:flex;align-items:center;gap:9px;min-height:var(--target);padding:4px 0}.acct-item>div{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 9px}.acct-item b{font-weight:600}
 .acct-more{display:grid;gap:8px}
 .acct-preview{display:grid;gap:10px}
 .acct>.ui-stack:not(:empty){margin:10px 0}

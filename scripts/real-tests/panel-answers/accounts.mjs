@@ -67,7 +67,7 @@ export const parts = {
         const go = t.page.getByRole("button",{name:"로그인 화면 열기"});
         await go.click();
         await t.page.getByRole("button",{name:"이 컴퓨터에서 실행"}).click();
-        assert.ok(await go.evaluate(e => e === document.activeElement),"the next step has the focus");
+        assert.match(await t.page.evaluate(() => document.activeElement.textContent),/^Claude를 이 컴퓨터에서 엽니다/,"what happens now has the focus, no other button");
         await go.click();
         await go.waitFor({state:"hidden"});
         assert.deepEqual((await t.calls("accountApply")).map(c => c.params.change),[{kind:"create",profile:"claude-3"}]);
@@ -93,7 +93,7 @@ export const parts = {
         await t.page.getByRole("button",{name:"work 프로필 메뉴"}).click();
         await t.page.getByRole("menuitem",{name:"Claude 로그인"}).waitFor();
     },
-    async "after an account was disconnected the focus stays in its card, and the same login keeps its name"(t) {
+    async "after an account was disconnected its card has the focus, and the same login keeps its name"(t) {
         const account = {id:"a",runtime:"claude",alias:"회사",places:["work"]}, list = {real:[],accounts:[account],logins:[login("work",{connected:true})],profiles:[profile("work",["a"])]};
         await begin(t,list,"docker");
         await t.on("accountPreview",{answer:{stamp:"1",effects:[{fact:"same-login",values:["회사"]}]}});
@@ -106,7 +106,8 @@ export const parts = {
         await t.on("accountList",{answer:{...list,accounts:[],logins:[login("work")],profiles:[profile("work")]}});
         await t.page.locator("dialog[open]").getByRole("button",{name:"연결 해제"}).click();
         await t.page.locator("dialog[open]").waitFor({state:"detached"});
-        await t.page.waitForFunction(() => document.activeElement?.closest('[data-card="p:work"]'));
+        // Never a neighbour, which would do something else with a second Enter.
+        await t.page.waitForFunction(() => document.activeElement?.dataset.card === "p:work");
     },
     async "the list of AI tools is drawn anew, and the focus stays at the tool that was changed"(t) {
         const tool = (name, more) => ({tool:name,looked:[],found:{file:"/bin/" + name,args:[],path:"/bin/" + name,source:"path",version:"1.0.0"},...more});
@@ -118,7 +119,7 @@ export const parts = {
         await t.on("toolList",list("path"));
         await t.page.keyboard.press("Enter");
         await t.page.getByRole("button",{name:"자동으로 찾기"}).waitFor({state:"detached"});
-        await t.page.waitForFunction(() => document.activeElement?.ariaLabel === "Codex 파일 고르기");
+        await t.page.waitForFunction(() => document.activeElement?.dataset.tool === "codex" && document.activeElement.localName === "div");
     },
     async "an account can be added once the list is known, not before"(t) {
         const list = {real:[{key:"k",runtime:"claude",email:"me@example.com",places:["default"],identified:true}],accounts:[],logins:[login("default")],profiles:[profile("default")]};
@@ -148,5 +149,96 @@ export const parts = {
         await begin(t,{real:[real("a","a@example.com"),real("b","b@example.com")],accounts:[one("a",{blocked:{reason:"limit",retryAt:reset}}),one("b")],logins:[],profiles:[]},"docker");
         const widths = await t.page.locator(".account-row").evaluateAll(rows => rows.map(r => [...r.querySelectorAll(".account-who,.account-left")].map(e => Math.round(e.getBoundingClientRect().width))));
         assert.deepEqual(widths[0],widths[1]);
+    },
+    async "a list that comes while a button is held down waits for the end of the press"(t) {
+        const account = {id:"a",runtime:"claude",alias:"회사",places:["work"],blocked:{reason:"login"}}, real = {key:"k",runtime:"claude",account:"a",places:["work"],identified:true};
+        const list = {real:[real],accounts:[account],logins:[],profiles:[profile("work",["a"])]};
+        await begin(t,list,"docker");
+        const tools = version => ({answer:{tools:[{tool:"claude",looked:[],found:{file:"/bin/claude",args:[],path:"/bin/claude",source:"path",version}}]}});
+        const press = async (name, late) => {
+            const {x,y,width,height} = await t.page.getByRole("button",{name,exact:true}).boundingBox();
+            await t.page.mouse.move(x + width / 2,y + height / 2);
+            await t.page.mouse.down();
+            await late();
+            await t.settle();
+            await t.page.waitForTimeout(400);
+            await t.page.mouse.up();
+        };
+        await press("로그인",async () => {
+            await t.on("accountList",{answer:{...list,real:[{...real,email:"me@example.com"}]}});
+            await t.tell("account.changed");
+        });
+        await t.page.locator("dialog[open]").getByText("Claude 로그인").waitFor();
+        await t.page.getByText("me@example.com",{exact:true}).waitFor();
+        await t.page.keyboard.press("Escape");
+        await t.page.locator("dialog[open]").waitFor({state:"detached"});
+        await t.on("toolList",tools("1.0.0"));
+        await t.panel("tools",{});
+        await press("Claude 파일 고르기",async () => {
+            await t.on("toolList",tools("1.0.1"));
+            await t.tell("tools.changed");
+        });
+        await t.page.locator("dialog[open]").getByText("Claude 파일 고르기").waitFor();
+        await t.page.getByText("Claude 1.0.1").waitFor();
+    },
+    async "a limit that was reset goes from the page without a word of the server"(t) {
+        await t.page.clock.install();
+        const usage = {state:"ready",windows:[{label:"5시간",remaining:0,reset:Date.now() + 1000}]}, account = {id:"a",runtime:"claude",alias:"회사",places:["work"]};
+        const list = {real:[{key:"k",runtime:"claude",account:"a",places:["work"],identified:true,usage}],accounts:[{...account,blocked:{reason:"limit"}}],logins:[],profiles:[profile("work",["a"])]};
+        await begin(t,list,"docker");
+        await t.page.getByText("한도 도달").waitFor();
+        await t.on("accountList",{answer:{...list,real:[{...list.real[0],usage:{state:"waiting",windows:[]}}],accounts:[account]}});
+        await t.page.clock.runFor(61_000);
+        await t.page.getByText("한도 도달").waitFor({state:"detached",timeout:3000});
+    },
+    async "the page of the server leaves the focus on no other button when the one in use goes away"(t) {
+        const session = (id, title) => ({id,project:"p",projectName:"가게",title}), now = Date.now();
+        const state = more => ({answer:{id:"one",release:"1.0.0",startedAt:now,now,pid:1,node:"24",system:"linux",owner:{state:"running",release:"1.0.0",protocol:1},sessions:[],ended:0,login:"unsupported",...more}});
+        const at = () => t.page.evaluate(() => [document.activeElement.localName,document.activeElement.textContent.slice(0,6)]);
+        await t.on("systemState",state({sessions:[session("a","첫째"),session("b","둘째")]}));
+        await t.panel("system",{});
+        await t.page.getByRole("button",{name:"첫째"}).focus();
+        const next = async more => {
+            await t.on("systemState",state(more));
+            await t.tell("system.update");
+            await t.page.waitForTimeout(500);
+            return at();
+        };
+        assert.equal((await next({sessions:[session("a","이름"),session("b","둘째")]}))[0],"button","the same entry with a new name");
+        assert.deepEqual(await next({sessions:[session("b","둘째")]}),["section","CCC 서버"]);
+        await t.page.getByRole("button",{name:"다시 시작",exact:true}).focus();
+        assert.deepEqual(await next({update:{version:"1.1.0"}}),["section","CCC 서버"]);
+        await t.page.getByRole("button",{name:"다시 시작해서 적용"}).focus();
+        assert.deepEqual(await next({}),["section","CCC 서버"]);
+    },
+    async "an account that could not be added says why, and the button waits for what it needs"(t) {
+        const list = {real:[{key:"k",runtime:"claude",email:"me@example.com",places:["default"],identified:true}],accounts:[],logins:[login("default")],profiles:[profile("default")]};
+        await begin(t,list,"docker");
+        const add = t.page.getByRole("button",{name:"계정 추가"});
+        await t.on("projectList",{failure:{code:"offline",kind:"outside",text:"연결이 끊겼습니다."}});
+        await add.click();
+        await t.page.waitForFunction(() => globalThis.t.failures.length === 1);
+        await t.on("projectList",{held:true});
+        await add.click();
+        assert.equal(await add.getAttribute("aria-busy"),"true");
+        await t.answer((await t.open("projectList")).number,{projects});
+        await t.page.getByRole("button",{name:"로그인 화면 열기"}).waitFor();
+        assert.equal(await add.getAttribute("aria-busy"),null);
+    },
+    async "a restart that never reached the server is not waited for"(t) {
+        const now = Date.now(), gone = {failure:{code:"offline",kind:"outside",text:"연결이 끊겼습니다."}};
+        await t.on("systemState",{answer:{id:"one",release:"1.0.0",startedAt:now,now,pid:1,node:"24",system:"linux",owner:{state:"absent"},sessions:[],ended:0,login:"unsupported"}});
+        await t.panel("system",{});
+        await t.on("systemState",gone);
+        await t.on("systemRestart",gone);
+        await t.page.getByRole("button",{name:"다시 시작",exact:true}).click();
+        await t.page.getByRole("button",{name:"다시 읽기"}).or(t.page.getByRole("button",{name:"다시 시도"})).waitFor();
+        assert.equal(await t.page.getByText("다시 시작하는 중입니다.").count(),0);
+        assert.equal(await t.page.locator(".sys-panel .ui-notice").count(),1);
+    },
+    async "an account whose profile is signed in as somebody else says which profile"(t) {
+        const account = {id:"a",runtime:"claude",alias:"회사",places:["work"],blocked:{reason:"changed"}};
+        await begin(t,{real:[{key:"k",runtime:"claude",account:"a",places:[],identified:true}],accounts:[account],logins:[],profiles:[profile("default"),profile("work",["a"])]},"docker");
+        await t.page.getByText("프로필 work에는 지금 다른 Claude 계정이 로그인되어 있습니다.").waitFor();
     },
 };

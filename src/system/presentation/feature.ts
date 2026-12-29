@@ -85,7 +85,7 @@ export const systemFeature = (options: SystemOptions = {}): FeatureFactory => co
         held:(reason,sessions) => new ServerError("held",reason === "sessions" && !sessions.length ? unnamed : messages[reason],{reason,sessions}),
         found({version}) {
             events.publish({type:"system.update",data:{version}});
-            inform(() => services.inbox?.raise({key:notice,kind:"question",title:"CCC " + version + "이(가) 설치되었습니다",
+            inform(() => services.inbox?.raise({key:notice,kind:"question",title:"CCC " + version + " 버전이 설치되었습니다",
                 text:"서버를 다시 시작하면 새 버전을 씁니다. 실행 중인 세션은 계속됩니다. 실행 중인 세션이 없으면 끝난 세션의 화면 기록은 지워질 수 있습니다.",choices:[{id:"restart",label:"다시 시작"}],source:{feature:"system",id:version}}));
         },
         withdrawn() {
