@@ -283,8 +283,9 @@ export async function task(id, title, run, options = {}) {
             // Newer versions of Claude Code start in a mode that allows most commands by itself.
             mkdirSync(join(home,".claude"),{recursive:true});
             writeFileSync(join(home,".claude/settings.json"),JSON.stringify({permissions:{defaultMode:"default"}})); },
+        /** On Windows the first start asked which sandbox Codex should use. Without one it asks before every change of a file. */
         settleCodex(...folders) {
-            const text = codex.settings(models.codex.port,"/nowhere").split("\n[projects.")[0] + "\n";
+            const text = codex.settings(models.codex.port,"/nowhere").split("\n[projects.")[0] + "\n" + (windows && folders.length ? '[windows]\nsandbox = "unelevated"\n' : "");
             writeFileSync(join(home,".codex/config.toml"),text + folders.map(f => `[projects.${JSON.stringify(f)}]\ntrust_level = "trusted"\n`).join(""));
         },
         /** Nobody can write in this folder until `unlock`. */
@@ -299,8 +300,8 @@ export async function task(id, title, run, options = {}) {
         },
         /** What runs of CCC and of its sessions. The terminals of the task itself are the user's. */
         running() { const mine = new Set([...terminals].map(terminal => terminal.pid)); return ownedBy(home,prefix,...own).filter(({pid}) => !mine.has(pid)); },
-        /** Those of the AI tools too, which are not named after this home. */
-        programs:() => running(home,tools),
+        /** Those of the AI tools too, which are not named after this home. Other tasks on this computer use the same tools, and theirs are not among them. */
+        programs:() => ownedBy(home,tools),
         /** Removes what the task made outside its home, once the terminals and pages of a failure were shown. */
         after(work) { cleaning.push(work); },
     };

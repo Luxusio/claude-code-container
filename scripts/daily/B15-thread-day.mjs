@@ -130,7 +130,7 @@ await task("B15","스레드 열 개와 보내는 하루",async t => {
         await until(() => tools().length < all,"its program ends",35000).catch(() => undefined); await show(title); await shot("closed"); const before = new Set(tools());
         await type(words,text); tell(title,text);
         const [pid] = await until(() => { const fresh = tools().filter(p => !before.has(p)); return fresh.length && fresh; },"its program"); process.kill(pid,"SIGKILL");
-        const again = beside.getByRole("button",{name:"다시 보내기"}); await again.waitFor(); await shot("died");
+        const again = beside.getByRole("button",{name:"다시 보내기"}); await again.waitFor(); await shot("died"); await beside.getByText(/프로그램이 끝났습니다 \(종료 코드 \d+\)/).waitFor({timeout:1000});
         assert.equal(await beside.getByText("보내는 중").count(),0); await again.click(); await answered(title,text); await shot("said-again");
     });
     await t.also("the app server of Codex ends beside its screen: the session ends too, and the next words go on with the conversation",async () => {
