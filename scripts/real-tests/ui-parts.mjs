@@ -48,6 +48,14 @@ try {
         assert.equal(await button.evaluate(b => b.matches(":hover")),true);
         assert.deepEqual(await button.evaluate(looks),plain,"the pointer changes nothing on a blocked button");
     }
+    // A press has drawn a blocked button under the pointer, which has not moved since.
+    const last = await part("button").getByRole("button",{name:"막힘"}).last().boundingBox(), open = page.locator(".ui-tip:popover-open");
+    await page.mouse.click(4,4);
+    await page.evaluate(() => { const b = document.querySelector("[data-part=button] [aria-disabled=true]"), made = b.getBoundingClientRect(); b.style.cssText = `position:fixed;left:0;top:0;width:${made.width}px`; });
+    await page.waitForTimeout(300);
+    assert.equal(await open.count(),0,"a button that comes under a resting pointer says nothing");
+    await page.evaluate(() => { document.querySelector("[data-part=button] [aria-disabled=true]").style.cssText = ""; });
+    await page.mouse.move(last.x + 5,last.y + 5); await open.waitFor(); await page.mouse.move(0,0); await open.waitFor({state:"hidden"});
     pass("a blocked button is reachable, says why and does nothing");
 
     const start = part("button").getByRole("button",{name:"세션 시작"}), before = await start.boundingBox();
@@ -158,6 +166,9 @@ try {
     await page.keyboard.press("Escape"); await closed();
     await page.setViewportSize({width:1440,height:900});
     pass("a failure is in sight, however long the form is");
+    await part("dialog").getByRole("button",{name:"칸 없는 양식"}).click(); await dialog.waitFor();
+    assert.equal(await focused(),"만들기","a form without a field begins at its main button");
+    await page.keyboard.press("Escape"); await closed();
 
     const group = part("choice").getByRole("radiogroup").first();
     await group.getByRole("radio").first().focus(); await page.keyboard.press("ArrowRight");

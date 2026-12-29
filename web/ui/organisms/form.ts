@@ -1,6 +1,6 @@
 import { button, setButton } from "../atoms/button";
 import { h, mark, type Child } from "../element";
-import { dialog, type DialogOptions } from "./dialog";
+import { dialog, firstFields, type DialogOptions } from "./dialog";
 import { draftOf } from "./draft";
 import { sendingNow } from "./held";
 
@@ -44,6 +44,9 @@ export function form({title,about,action,danger = false,wide = false,body,submit
         /** In a low window the end of a long form, or the field that is wrong, can be out of sight. */
         const seen = () => (problem.firstElementChild ?? accept.closest("dialog")?.querySelector("[aria-invalid=true]")?.closest(".ui-field"))?.scrollIntoView({block:"nearest"});
         opened?.(state => setButton(accept,state));
+        const content = h("div",{class:"ui-stack"},...body);
+        // Without a field the browser would take the first button of the text, which can lead away.
+        if (!content.querySelector("[autofocus]") && !content.querySelector(firstFields)) (danger ? cancel : accept).autofocus = true;
         return [h("form",{method:"dialog",async onsubmit(event: SubmitEvent) {
             event.preventDefault();
             if (accept.ariaBusy === "true") return;
@@ -52,6 +55,6 @@ export function form({title,about,action,danger = false,wide = false,body,submit
             try { await run(); }
             catch (error) { const shown = failed(error); if (shown) problem.append(shown); seen(); }
             finally { setButton(accept,{busy:false}); }
-        }},h("div",{class:"ui-stack"},...body),problem,h("div",{class:"ui-actions end"},cancel,accept))];
+        }},content,problem,h("div",{class:"ui-actions end"},cancel,accept))];
     },{wide,signal,back,draft:draftOf(about)}).then(value => value === true);
 }

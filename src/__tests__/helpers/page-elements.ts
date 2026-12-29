@@ -49,9 +49,10 @@ export class StandInElement extends EventTarget {
     matches() { return false; }
     checkValidity() { return true; }
     closest(tag: string): StandInElement | null { return this.tag === tag ? this : this.parent?.closest(tag) ?? null; }
-    open = false;
+    open = false; returnValue = "";
     showModal() { this.open = true; }
-    close() {
+    close(value?: string) {
+        if (value !== undefined) this.returnValue = value;
         this.open = false;
         // Not at once, like in a browser.
         queueMicrotask(() => {
