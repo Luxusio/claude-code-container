@@ -325,7 +325,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
     async function say(id: string, text: string, {mine,of,open}: Target, tool = mine().own.get(id)?.tool ?? open?.tool) {
-        const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true,tool} : {})};
+        const own: Own = {id,text,at:Date.now(),after:(mine().answer?.entries ?? open?.entries)?.at(-1)?.id,sent:false,...(open ? {opens:true,tool} : {})};
         mine().own.set(id,own);
         rooms.save();
         draw(room() === mine());
