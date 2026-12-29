@@ -250,4 +250,23 @@ export const parts = {
         await begin(t,{real:[{key:"m",runtime:"claude",account:"b",places:["mac"],identified:true}],accounts:[macOnly],logins:[],profiles:[]},"docker");
         assert.doesNotMatch(await t.page.locator(".account-row").innerText(),/undefined/);
     },
+    async "re-signing a working or rate-limited Claude account uses a non-changed profile, never a changed one (H6)"(t) {
+        const workChanged = {...profile("work",["a"]),blocked:{claude:{reason:"changed"}}};
+        const working = {id:"a",runtime:"claude",alias:"회사",places:["work","default"]};
+        await begin(t,{real:[{key:"k",runtime:"claude",account:"a",places:["work","default"],identified:true}],accounts:[working],logins:[login("default",{connected:true})],profiles:[profile("default",["a"]),workChanged]},"docker");
+        await t.page.getByRole("button",{name:"회사 계정 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"다시 로그인"}).click();
+        await t.page.getByRole("button",{name:"열기",exact:true}).click();
+        const first = await t.page.waitForFunction(() => globalThis.t.calls.find(c => c.action === "sessionStart")).then(h => h.jsonValue());
+        assert.equal(first.params.profile,"default","must sign into working default profile, not changed work profile");
+
+        const limited = {id:"b",runtime:"claude",alias:"한도",places:["work","default"],blocked:{reason:"limit"}};
+        const workChanged2 = {...profile("work",["b"]),blocked:{claude:{reason:"changed"}}};
+        await begin(t,{real:[{key:"k2",runtime:"claude",account:"b",places:["work","default"],identified:true}],accounts:[limited],logins:[login("default",{connected:true})],profiles:[profile("default",["b"]),workChanged2]},"docker");
+        await t.page.getByRole("button",{name:"한도 계정 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"다시 로그인"}).click();
+        await t.page.getByRole("button",{name:"열기",exact:true}).click();
+        const second = await t.page.waitForFunction(() => globalThis.t.calls.filter(c => c.action === "sessionStart")[1]).then(h => h.jsonValue());
+        assert.equal(second.params.profile,"default","limited account must also avoid changed profile");
+    },
 };
