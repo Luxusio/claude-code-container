@@ -156,7 +156,7 @@ export class GitPanel implements Panel, Git {
                 this.tool("간단히","shrink",() => this.showFull(false)))),this.operation.root,this.message.root,this.message.returned,this.tabs.root,this.main,this.review.root);
         // The user may come from the editor beside it, where a file was just saved.
         root.addEventListener("pointerenter",this.enter);
-        const topics = ["git.changed","project.changed","repository.changed","plugin.changed","session.started","session.ended"];
+        const topics = ["git.changed","project.changed","repository.changed","plugin.changed","session.started","session.ended","session.renamed"];
         this.stopEvents = app.onEvents(topics,(events,gap) => {
             if (gap || events.some(e => e.type.startsWith("session."))) void this.review.refresh();
             if (!gap && !events.some(e => e.project === undefined || e.project === this.folder.scope.project)) return;
