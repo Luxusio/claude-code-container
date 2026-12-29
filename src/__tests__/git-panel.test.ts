@@ -122,7 +122,7 @@ it("looks again as soon as a look takes long, not as what is read and drawn for 
         expect(sent,"3 seconds after the history was drawn").toHaveLength(2);
         await vi.advanceTimersByTimeAsync(200);
         folder.news(false,true,"heard");
-        folder.news(false,true);
+        folder.news(false,true,"look");
         expect(sent.slice(2).map(params => "heard" in params)).toEqual([true,false]);
         folder.show(false);
     } finally { vi.useRealTimers(); }
@@ -189,7 +189,9 @@ it("keeps its own looks while somebody else's looks find changes, in this folder
         sent.length = 0;
         for (let i = 0; i < 20; i++) { folder.news(false,true,askedBy([event("other")],"c")); await vi.advanceTimersByTimeAsync(1000); }
         expect(heard()).toBe(0);
-        expect(own()).toBeGreaterThan(5);
+        const looks = own();
+        expect(looks).toBeGreaterThan(5);
+        expect(looks,"no look because of another working copy").toBeLessThan(9);
         for (let i = 0; i < 20; i++) { folder.news(false,true,askedBy([event("c")],"c")); await vi.advanceTimersByTimeAsync(1000); }
         expect(heard()).toBe(20);
         expect(own()).toBeGreaterThan(5);

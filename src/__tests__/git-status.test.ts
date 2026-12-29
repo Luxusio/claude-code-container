@@ -131,3 +131,23 @@ it("does not guess the folder of a session that did not name one", async () => {
     box.running.push({id:"new",title:"here",state:"running",refs:{checkouts:[f.base.checkout],cwdRef:f.base.checkout}});
     expect(await warnings()).toEqual([expect.stringContaining("세션 1개")]);
 });
+
+it("looks only a few times while the list is cut or the conflicts come and go", async () => {
+    save("old","1\n2\n3\n"); save("a","1\n");
+    box.git("switch","-qc","side"); save("a","side\n"); box.git("switch","-q","main"); save("a","main\n");
+    expect(() => box.git("merge","side")).toThrow();
+    const real = await vi.importActual<typeof asking>("../git/adapters/run.js"), read = vi.mocked(asking.read);
+    let looks = 0;
+    for (const truncated of [true,false]) {
+        looks = 0;
+        // The second list has no conflict: it lies behind the cut, or was just solved.
+        read.mockImplementation(async (...asked) => {
+            const found = await real.read(...asked);
+            if (!(asked[1] as readonly string[]).includes("--no-renames")) return found;
+            if (++looks > 20) throw new Error("It never ends.");
+            return {...found,truncated,out:Buffer.from(found.out.toString().split("\0").filter(row => !row.startsWith("u ")).join("\0"))};
+        });
+        const now = await f.status().finally(() => read.mockImplementation(real.read));
+        expect([looks,now.conflicts]).toEqual(truncated ? [1,1] : [4,0]);
+    }
+});
