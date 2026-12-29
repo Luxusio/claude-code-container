@@ -52,7 +52,9 @@ export async function archiveProject(app: App, project: Project) {
     const {id,archived:hidden} = project;
     if (!hidden && !await app.confirm({title:"프로젝트를 보관할까요?",text:"목록에서 숨깁니다. 실행 중인 세션, 작업 사본, 파일은 그대로 유지됩니다.",action:"보관"})) return;
     try {
-        await app.change({about:"프로젝트 보관",of:{project:id},done:() => hidden ? "복원했습니다." : "보관했습니다.",run:send => send("projectArchive",{project:id,archived:!hidden})});
+        const {told} = await app.change({about:"프로젝트 보관",of:{project:id},done:() => hidden ? "복원했습니다." : "보관했습니다.",run:send => send("projectArchive",{project:id,archived:!hidden})});
+        if (told) archiveOver();
+        else archiveTold(app,"‘" + project.name + "’ 프로젝트를 " + (hidden ? "복원했습니다." : "보관했습니다."),hidden ? {open:() => app.select({project:id})} : {undo:() => archiveProject(app,{...project,archived:true})});
         await page().store.load();
     } catch (error) { app.failed(error); }
 }

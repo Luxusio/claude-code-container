@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { confirm } from "../../web/ui/organisms/dialog.js";
+import { draftOf, isTyping } from "../../web/ui/organisms/draft.js";
 import { form } from "../../web/ui/organisms/form.js";
 import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
 
@@ -52,4 +53,28 @@ it("gives the focus to the safe answer of a question that comes while the user t
         return inPage(document.body).querySelectorAll("dialog").at(-1)!.all.filter(e => (e as unknown as {autofocus?: boolean}).autofocus).map(e => e.textContent);
     };
     expect([focused({}),focused({sudden:true}),focused({danger:true})]).toEqual([["열기"],["취소"],["취소"]]);
+});
+
+it("keeps what the user typed when a dialog is left by accident, and not what the dialog has filled in by itself", () => {
+    const field = () => ({tagName:"INPUT",type:"text",value:"",defaultValue:"",dispatchEvent() { /* nobody listens */ }});
+    const open = () => { const own = field(); return {own,left:draftOf("")("프로젝트 만들기",{querySelectorAll:() => [own]} as never)}; };
+    const first = open();
+    first.own.value = first.own.defaultValue = "잘못 고른 폴더";
+    first.left(true);
+    const second = open();
+    expect(second.own.value).toBe("");
+    second.own.value = "내가 쓴 이름";
+    second.left(true);
+    const third = open();
+    expect(third.own.value).toBe("내가 쓴 이름");
+    third.left(false);
+});
+
+it("knows of words in an open dialog, which a reload would take away", () => {
+    const own = {tagName:"TEXTAREA",value:"",defaultValue:""}, left = draftOf("typing")("작업 추가",{querySelectorAll:() => [own]} as never);
+    expect(isTyping()).toBe(false);
+    own.value = "긴 글";
+    expect(isTyping()).toBe(true);
+    left(true);
+    expect(isTyping()).toBe(false);
 });

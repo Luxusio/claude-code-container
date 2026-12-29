@@ -25,6 +25,8 @@ import { textarea, tooLong } from "../ui/atoms/input";
 import { h } from "../ui/element";
 import { loading } from "../ui/molecules/empty";
 import { details } from "../ui/molecules/layout";
+import { notice } from "../ui/molecules/notice";
+import { toast } from "../ui/organisms/toast";
 import { borrowedPicture } from "../borrow/picture";
 import { openingQuestion } from "../terminal/opening";
 import { answerAsk, askCard } from "./ask";
@@ -377,6 +379,19 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (own.state === "failed") return say(own.id,own.text,to);
         if (await takeBack(own,to,ended)) await sayNew(own.text,to,own.tool);
     }
+    /** Whoever sent it too early wants most of it again, and nothing else has it any more. */
+    function deleted(text: string, {mine}: Target) {
+        const close = toast(notice({kind:"info",text:"보내지 않고 지웠습니다."},{next:{label:"입력란에 되살리기",run() {
+            close();
+            const now = mine();
+            now.draft = joinTexts(text,now.draft);
+            rooms.save();
+            if (room() !== now) return;
+            field.value = now.draft;
+            ready();
+            field.focus();
+        }}}),{key:"unsaid"});
+    }
     const bytesOf = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0));
     const urlOf = (path: string) => {
         const known = pictures.get(keyOf(path)) ?? app.request<{data?: string}>("talkPicture",{project:about().project,path}).then(({data}) => data === undefined ? undefined : URL.createObjectURL(new Blob([bytesOf(data)])),() => undefined);
@@ -547,7 +562,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const isDead = (own: (typeof open)[number]) => (own.state === "sending" || own.state === "unsure") && own.session !== undefined && own.session === session?.id && (session.state === "exited" || session.state === "lost");
         for (const own of open) put("own:" + own.id,own.state + isDead(own) + isHeld(own) + canSay + begins + waits + slow + (there ?? "") + opening?.held + (own.failed ?? ""),() => {
             // Whoever sees it go and closes the page at once must not find it again.
-            const drop = button("지우기",async () => { if (await takeBack(own,target(),isDead(own))) { await settled(); draw(); } },{kind:"quiet"});
+            const drop = button("지우기",async () => { const to = target(); if (await takeBack(own,to,isDead(own))) { await settled(); draw(); deleted(own.text,to); } },{kind:"quiet"});
             const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target(),isDead(own)),{kind:"quiet"});
             const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : isDead(own) ? ["답하기 전에 프로그램이 끝났습니다" + (session!.exitCode ? " (종료 코드 " + session!.exitCode + ")" : "") + ". 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? slow ? ["아직 시작하는 중입니다. 도구를 처음 설치하면 몇 분 걸릴 수 있습니다. 시작하면 전달합니다.",button("터미널 열기",acts.terminal,{kind:"quiet"})] : [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
                 : own.state === "refused" ? ["세션이 이 말을 받지 않았습니다. 직접 만든 훅이 막았다면 터미널에 까닭이 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop]
