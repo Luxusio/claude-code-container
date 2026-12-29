@@ -1,7 +1,7 @@
 import "./panel.css";
 import { questions } from "../accounts/parts/question";
 import { createIntent } from "../app/change";
-import type { App, PanelModule, Scope, Send } from "../app/contract";
+import { RequestError, type App, type PanelModule, type Scope, type Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { h, lateDrawing, loading, notice, toast } from "../ui";
 import { ruleActions } from "./actions";
@@ -9,6 +9,7 @@ import { choicesFrom, noChoices } from "./choices";
 import { codeView, importView } from "./document";
 import { visualEditor } from "./editor";
 import { flowView } from "./flow";
+import { keepPlace } from "./focus";
 import { workHead } from "./head";
 import { runHistory } from "./history";
 import { ruleList } from "./list";
@@ -51,7 +52,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
 
     const side = h("nav",{class:"auto-list",attrs:{"aria-label":"자동화 목록"}});
     const body = h("div",{class:"auto-body"});
-    const head = workHead({panel:body,now,back:() => work && view === "blocks" ? toList() : show("list"),moved,turnTo:next => { void turnTo(next); },runList:() => choose("runs"),
+    const head = workHead({panel:body,now,back:() => work && view === "blocks" ? toList() : listShown(() => show("list")),moved,renamed:w => { if (view === "blocks" && w.name.trim() && edited(w)) void actions.keep(w); },turnTo:next => { void turnTo(next); },runList:() => choose("runs"),
         save:w => actions.save(w),apply:w => actions.apply(w),enable:(w,rule) => actions.enable(w,rule),start:(w,rule) => actions.start(w,rule),
         share:w => catalog && share(app,{rule:w.rule?.id ?? "",name:w.name,definition:w.draft,catalog,choices}).catch(failed),remove:(w,rule) => { void actions.remove(w,rule); }});
     const origin = h("div",{class:"auto-origin"}), main = h("div",{class:"auto-main"},head.root,origin,body);
@@ -62,13 +63,22 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     const show = (part: "list" | "main") => { split.dataset.show = part; };
     const title = (type: string) => type === "code" ? "TypeScript 코드" : catalog?.operations.find(o => o.id === type)?.title ?? type;
     const startedBy = (type: string) => (catalog?.triggers.find(t => t.id === type) ?? catalog?.events.find(e => e.type === type))?.title ?? type;
-    const drawHead = (answer?: boolean) => { head.draw(answer); drawOrigin(); editor?.follow?.(); };
+    /** A rule that is on has a switch, and one that is off a button in its place. */
+    const drawHead = (answer?: boolean) => {
+        const back = keepPlace(head.root,() => head.root.querySelector<HTMLElement>("[role=switch],.ui-button.main"));
+        head.draw(answer);
+        drawOrigin();
+        editor?.follow?.();
+        back();
+    };
     const actions = ruleActions({app,head:{...head,draw:drawHead},question,onScreen,used:() => used,listed:() => rules.map(r => r.id),stored,showProblems,started,
         renewed,moved:w => { if (onScreen(w)) hook?.show(); },removed,replaced:rule => { void open(rule); },list,refresh,failed});
     const history = runHistory(body,{app,title,startedBy,named:() => !!catalog,again:draw,open:id => choose("runs",id),failed});
 
     function drawOrigin() {
         const w = work, rule = w?.rule;
+        if (w?.gone) return origin.replaceChildren(notice({kind:"state",title:"다른 곳에서 이 자동화를 삭제했습니다",text:"여기서 바꾼 내용은 더 이상 저장할 수 없습니다."},
+            {next:{label:"자동화 목록 보기",run:toList}}));
         origin.replaceChildren(w?.theirs ? notice({kind:"state",title:"다른 곳에서 이 자동화를 바꿨습니다",text:"아직 저장하지 않은 내 변경이 있습니다. 어느 내용을 쓸지 고르세요."},
             {next:[{label:"저장된 내용으로 바꾸기",run:() => leave(() => { if (w.theirs && onScreen(w)) replace(w.theirs); })},{label:"내 내용으로 저장",run() {
                 if (!w.theirs) return;
@@ -86,7 +96,12 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (!w || !id || opening) return;
         await actions.settled(id);
         if (!onScreen(w)) return;
-        const rule = await app.request<RuleDetail>("automationRead",{rule:id}).catch(() => undefined);
+        const rule = await app.request<RuleDetail>("automationRead",{rule:id}).catch((error: unknown) => {
+            if (!(error instanceof RequestError) || error.code !== "not-found" || !onScreen(w)) return;
+            w.gone = true;
+            w.theirs = undefined;
+            drawHead(true);
+        });
         // Without an answer everything stays. Newer than this is what the user has done meanwhile.
         if (!rule || !onScreen(w) || rule.revision < w.rule!.revision) return;
         await actions.settled(id);
@@ -185,6 +200,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
     /** Something before there is a rule, over the whole width. */
     function alone(view: NonNullable<typeof asking> & {root: HTMLElement}) {
+        const back = keepPlace(split,() => body.querySelector("button"));
         close();
         turn++;
         main.inert = body.inert = false;
@@ -193,6 +209,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         head.root.replaceChildren();
         body.replaceChildren(view.root);
         show("main");
+        back();
     }
     /** Makes the rule at once and leaves it off. The user reads it and turns it on. */
     async function make({trigger,task,name,tool,project:named,mentions,partly}: Wish, said?: string) {
@@ -209,8 +226,19 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     /** Where the list would only distract, it is away. */
     function layOut() { drawOrigin(); split.toggleAttribute("data-alone",!!asking || !!work && view === "blocks"); }
     /** From a screen that stands alone, so what was on it ends. */
-    const toList = () => { void leave(() => { close(); show("list"); void draw(); }); };
+    const toList = () => { void leave(() => { listShown(() => { close(); show("list"); void draw(); }); }); };
+    /** The keyboard goes to the line of what was open. */
+    function listShown(act: () => void) {
+        const at = rules.findIndex(r => r.id === work?.rule?.id), back = keepPlace(split,() => side.querySelectorAll<HTMLElement>(".auto-rule button")[at] ?? side.querySelector("button"));
+        act();
+        back();
+    }
+    let leaving = 0;
     async function leave(next: () => void) {
+        const mine = ++leaving;
+        // What is saved by itself right now is not lost, so nobody is asked about it.
+        if (work && dirty()) await actions.kept(work);
+        if (disposed || mine !== leaving) return;
         const sure = !dirty() || await app.confirm({title:"저장하지 않은 변경",text:"저장하지 않은 변경을 버릴까요?",action:"버리기",danger:true});
         if (sure) next();
     }
@@ -233,6 +261,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         head.draw();
     }
     function openWork(value: Opened, at: View = "blocks") {
+        const back = keepPlace(split,() => head.root.querySelector<HTMLElement>(".auto-back"));
         question.end();
         const before = work?.rule && work.rule.id === value.rule?.id ? work : undefined;
         if (!before) ended(work);
@@ -253,6 +282,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             if (work !== w) return;
             head.draw();
             void draw();
+            back();
         });
     }
     /** A slower answer for something the user already left is dropped. */
@@ -307,11 +337,14 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
 
     function choose(next: View, opened?: string) {
+        // Among the runs the history finds the place itself, because they come later.
+        const back = next === "runs" && view === "runs" ? undefined : keepPlace(main,() => head.root.querySelector<HTMLElement>("[role=tab][aria-selected=true]") ?? head.root.querySelector<HTMLElement>(".auto-back"));
         view = next;
         run = opened;
         layOut();
         head.draw();
         void draw();
+        back?.();
     }
     async function turnTo(next: View) {
         const w = work, lost = w && leftBehind(w,next);

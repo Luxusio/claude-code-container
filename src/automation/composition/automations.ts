@@ -24,13 +24,13 @@ import type { Schema } from "../domain/schema.js";
 import { triggerValues, type Declared } from "../domain/trigger.js";
 import type { Operation, StepCall } from "../ports/engine.js";
 
-const session: Schema = {type:"object",properties:{session:{type:"string"},runtime:{type:"string"},known:{type:"boolean"},exitCode:{type:"integer"}}};
+const session: Schema = {type:"object",properties:{session:{type:"string",title:"세션"},runtime:{type:"string",title:"도구"},known:{type:"boolean",title:"끝난 결과를 앎"},exitCode:{type:"integer",title:"종료 코드"}}};
 const uuid: Schema = {type:"string",format:"uuid"};
 /** Events with a known shape, and the feature that publishes them. Others are accepted too, without a check of their content. */
 const eventTypes: {type: string; title: string; output: Schema; note?: string; from?: "git" | "repositories"}[] = [
     {type:"session.ended",title:"세션이 끝남",output:session},
     {type:"session.completed",title:"작업을 완료로 표시함",output:session,note:"세션 화면에서 작업을 완료로 표시하면 시작합니다. 세션은 계속 열려 있을 수 있습니다."},
-    {type:"session.started",title:"세션이 시작됨",output:{type:"object",properties:{session:uuid,runtime:{type:"string"},checkouts:{type:"array",title:"작업 폴더",items:uuid}}}},
+    {type:"session.started",title:"세션이 시작됨",output:{type:"object",properties:{session:{...uuid,title:"세션"},runtime:{type:"string",title:"도구"},checkouts:{type:"array",title:"작업 폴더",items:uuid}}}},
     {type:"git.changed",title:"Git 상태가 바뀜",from:"git",note:"커밋, 브랜치, 변경 유무, 병합 같은 진행 상태가 바뀌면 시작합니다. 터미널이나 다른 프로그램이 한 변경은 30초마다 확인합니다. 이 자동화가 시작한 세션이 일하는 폴더의 변경과 이 자동화의 쓰기 단계가 일하는 동안 생긴 변경은 세지 않습니다.",
         output:{type:"object",properties:{checkout:{...uuid,title:"작업 폴더"},outside:{type:"boolean",title:"CCC 밖에서 바꿈"},action:{type:"string",title:"CCC에서 한 작업"},head:{type:"string",title:"커밋"},branch:{type:"string",title:"브랜치"},dirty:{type:"boolean",title:"커밋하지 않은 변경 있음"},operation:{type:"string",title:"진행 중인 작업"}}}},
     {type:"repository.changed",title:"프로젝트의 저장소 구성이 바뀜",output:{type:"object",properties:{}},from:"repositories"},
@@ -47,7 +47,7 @@ const mostTries = 60;
 const triggers: TriggerInfo[] = [
     // The user chooses a project at the start if the rule has none.
     {id:"manual",title:"직접 시작",output:{},project:true},
-    {id:"schedule",title:"일정",output:{type:"object",properties:{scheduled:{type:"integer"},late:{type:"boolean"}}}},
+    {id:"schedule",title:"일정",output:{type:"object",properties:{scheduled:{type:"integer",title:"예정 시각"},late:{type:"boolean",title:"늦게 시작함"}}}},
     {id:"webhook",title:"Webhook",output:{}},
     {id:"event",title:"CCC 이벤트",output:{},project:true},
 ];

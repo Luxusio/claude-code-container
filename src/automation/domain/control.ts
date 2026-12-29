@@ -18,14 +18,14 @@ const asked = (question: unknown) => fitted(String(question),longestQuestion," �
 
 /** Steps of the engine itself. They touch nothing outside the run. */
 export const controls: OperationInfo[] = [
-    {id:"condition",title:"조건 확인",effect:"read",input:{type:"object",properties:{},additionalProperties:false},output:{type:"object",properties:{passed:{type:"boolean"}}}},
+    {id:"condition",title:"조건 확인",effect:"read",input:{type:"object",properties:{},additionalProperties:false},output:{type:"object",properties:{passed:{type:"boolean",title:"조건에 맞음"}}}},
     {id:"transform",title:"값 정리",effect:"read",input:{type:"object"},output:{type:"object"}},
     {id:"delay",title:"기다리기",effect:"read",input:{type:"object",properties:{minutes:{type:"number",title:"분",minimum:0,maximum:525600}},required:["minutes"],additionalProperties:false},
-        output:{type:"object",properties:{until:{type:"integer"}}}},
+        output:{type:"object",properties:{until:{type:"integer",title:"기다린 시각"}}}},
     {id:"ask",title:"사용자에게 질문",effect:"read",input:{type:"object",properties:{question:{...text,title:"질문"},choices:{type:"array",title:"선택지",items:choice,maxItems:10}},required:["question"],additionalProperties:false},
-        output:{type:"object",properties:{choice:{type:"string"},text:{type:"string"}}}},
+        output:{type:"object",properties:{choice:{type:"string",title:"고른 선택지의 구분값"},text:{type:"string",title:"적은 답"}}}},
     {id:"approve",title:"승인 받기",effect:"read",input:{type:"object",properties:{question:{...text,title:"승인할 내용"}},required:["question"],additionalProperties:false},
-        output:{type:"object",properties:{approved:{type:"boolean"}}}},
+        output:{type:"object",properties:{approved:{type:"boolean",title:"승인"}}}},
 ];
 export const isControl = (id: string) => controls.some(c => c.id === id);
 /** What an approval offers if its step names no choices. */

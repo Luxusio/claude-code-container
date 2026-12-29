@@ -109,7 +109,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         input:{type:"object",description:"사용자가 이어서 쓸 터미널을 엽니다. 연 뒤 바로 다음 단계로 가고, 에이전트의 답변은 다음 단계로 넘어가지 않습니다. 답변이 필요하면 '에이전트에게 작업 맡기기'를 쓰세요.",additionalProperties:false,required:["runtime","environment"],properties:{
             runtime:{type:"string",title:"도구",enum:["claude","codex","antigravity","shell"]},environment,
             prompt:{type:"string",title:"첫 메시지",description:"Claude와 Codex만 받습니다.",maxLength:32768,"x-ccc-fixed-start":true},...places,profile:{type:"string",title:"프로필",maxLength:64,"x-ccc-choices":"profiles"}}},
-        output:{type:"object",properties:{session:uuid,project:uuid,checkout:{type:"string"},runtime:{type:"string"}}},
+        output:{type:"object",properties:{session:{...uuid,title:"세션"},project:{...uuid,title:"프로젝트"},checkout:{type:"string",title:"작업 폴더"},runtime:{type:"string",title:"도구"}}},
         async preview(value,context) {
             const input = value as Start;
             return {...shown(input,context),arguments:input.prompt ? [input.prompt] : []};
@@ -252,7 +252,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         id:"session.wait",title:"세션을 기다리기",effect:"read",
         input:{type:"object",additionalProperties:false,required:["session"],properties:{session:{...uuid,title:"세션"},
             until:{type:"string",title:"기다릴 때",description:"작업을 완료로 표시하기 전에 세션이 끝나도 다음으로 갑니다.",enum:["ended","completed"]}}},
-        output:{type:"object",properties:{session:uuid,state:{type:"string"},exitCode:{type:"integer"}}},
+        output:{type:"object",properties:{session:{...uuid,title:"세션"},state:{type:"string",title:"상태"},exitCode:{type:"integer",title:"종료 코드"}}},
         async execute(value,context) {
             const {session,until} = value as {session: string; until?: "ended" | "completed"};
             // Without a project, as in a rule for issues of every project, an earlier step chose it.
@@ -269,7 +269,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         id:"repository.prepare",title:"작업 사본 준비",effect:"write",
         input:{type:"object",additionalProperties:false,required:["repositories"],properties:{repositories:{type:"array",title:"저장소",minItems:1,maxItems:50,items:{type:"object",additionalProperties:false,
             required:["repository","mode"],properties:{repository:{type:"string",title:"저장소","x-ccc-choices":"repositories"},mode:{type:"string",title:"방식",enum:["shared","fork"]},base:{type:"string",title:"기준 브랜치",description:"새 작업 사본을 만들 때만 쓸 수 있습니다.",maxLength:250},branch:{type:"string",title:"새 브랜치",description:"새 작업 사본을 만들 때만 쓸 수 있습니다.",maxLength:250}}}}}},
-        output:{type:"object",properties:{folders:{type:"array",title:"작업 폴더 ID",items:uuid},checkouts:{type:"array",items:{type:"object",properties:{repository:{type:"string"},checkout:uuid,path:{type:"string"},branch:{type:"string"},base:{type:"string"}}}}}},
+        output:{type:"object",properties:{folders:{type:"array",title:"작업 폴더 ID",items:uuid},checkouts:{type:"array",title:"작업 폴더",items:{type:"object",properties:{repository:{type:"string",title:"저장소"},checkout:{...uuid,title:"작업 폴더 ID"},path:{type:"string",title:"경로"},branch:{type:"string",title:"브랜치"},base:{type:"string",title:"기준 브랜치"}}}}}},
         async preview(value,context) {
             const known = repositories().list(projectOf(context)), {repositories:wanted} = value as {repositories: {repository: string; mode: string; base?: string; branch?: string}[]};
             const missing = wanted.find(w => !known.some(k => k.id === w.repository));
@@ -297,14 +297,14 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     const git: AutomationStep = {
         id:"git.summary",title:"Git 상태 확인",effect:"read",
         input:{type:"object",additionalProperties:false,properties:{checkout:folder}},
-        output:{type:"object",properties:{checkout:uuid,head:{type:"string"},branch:{type:"string"},dirty:{type:"boolean"},operation:{type:"string"}}},
+        output:{type:"object",properties:{checkout:{...uuid,title:"작업 폴더"},head:{type:"string",title:"커밋"},branch:{type:"string",title:"브랜치"},dirty:{type:"boolean",title:"커밋하지 않은 변경 있음"},operation:{type:"string",title:"진행 중인 작업"}}},
         preview:summary,
         execute:async (value,context) => ({output:await summary(value,context)}),
     };
     const publish: OwnStep = {
         id:"git.push",title:"브랜치 올리기",effect:"write",
         input:{type:"object",description:"작업한 브랜치의 커밋을 원격 저장소에 올립니다. 기본 브랜치에는 올리지 않고, 다른 사람의 커밋을 덮어쓰지 않습니다.",additionalProperties:false,properties:{checkout:folder}},
-        output:{type:"object",required:["checkout","branch","base","head","dirty"],properties:{checkout:uuid,branch:{type:"string",title:"올린 브랜치"},base:{type:"string",title:"기본 브랜치"},head:{type:"string",title:"커밋"},
+        output:{type:"object",required:["checkout","branch","base","head","dirty"],properties:{checkout:{...uuid,title:"작업 폴더"},branch:{type:"string",title:"올린 브랜치"},base:{type:"string",title:"기본 브랜치"},head:{type:"string",title:"커밋"},
             dirty:{type:"boolean",title:"커밋하지 않은 변경이 남아 있음"}}},
         preview:summary,
         async execute(value,context) {
