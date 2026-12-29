@@ -745,7 +745,7 @@ export const parts = {
         assert.equal(await at(),"커밋 그래프");
         await press(t.page.getByRole("button",{name:"Git 전체 보기",exact:true}));
         assert.equal(await at(),"변경된 파일");
-        // Of the next conflict it is the first button.
+        // Of the next conflict it is the list of its places, where the same key solves nothing yet.
         const both = ["a.txt","b.txt"].map(path => row(path,"conflict","UU")), side = text => ({exists:true,text,label:"x"});
         const text = "<<<<<<< HEAD\n1\n=======\n2\n>>>>>>> b\n";
         await t.on("gitConflict",{answer:"=>({id:asked.id,path:asked.id.slice(8),seen:'1',base:" + JSON.stringify(side("0")) + ",ours:" + JSON.stringify(side("1")) + ",theirs:" + JSON.stringify(side("2")) + ",result:{editable:true,text:" + JSON.stringify(text) + "}})"});
@@ -754,14 +754,13 @@ export const parts = {
         await t.page.getByText("b.txt",{exact:true}).first().waitFor();
         await t.page.getByText("a.txt",{exact:true}).first().click();
         await t.settle();
-        for (const [left,next] of [[[both[1]],"BUTTON"],[[],"변경된 파일"]]) {
+        for (const [left,next] of [[[both[1]],"남은 충돌"],[[],"변경된 파일"]]) {
             await t.page.getByRole("button",{name:"위쪽 사용"}).click();
             await press(t.page.getByRole("button",{name:"이 내용으로 해결"}));
             const run = await t.open("gitRun");
             await now({one:status("one",{changes:left,conflicts:left.length})});
             await t.answer(run.number,done);
             await t.page.waitForFunction(wanted => (document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName) === wanted,next,{timeout:8000});
-            if (left.length) assert.equal(await t.page.evaluate(() => document.activeElement.textContent),"위쪽 사용");
         }
     },
     async "the menu key opens the menu of a changed file"(t) {
@@ -949,6 +948,38 @@ export const parts = {
         await t.settle();
         assert.notEqual(await at(),"BODY");
         assert.equal(await t.page.locator(".git-review").isVisible(),false);
+    },
+    async "a button of an unfinished merge gets its click and keeps the keys while an agent changes files"(t) {
+        const merging = (...names) => status("one",{operation:{kind:"merge"},changes:names.map(name => row(name))}), {now} = await begin(t,{one:merging("a.txt")});
+        const change = async (...names) => {
+            await now({one:merging(...names)});
+            await t.tell("git.changed",{project,data:{repository:"one"}});
+            await t.page.getByText(names.at(-1),{exact:true}).first().waitFor();
+            await t.settle();
+        };
+        const abort = t.page.locator(".git-op").getByRole("button",{name:"중단"});
+        await abort.focus();
+        await change("a.txt","b.txt");
+        assert.ok(await abort.evaluate(e => e === document.activeElement));
+        const {x,y,width,height} = await abort.boundingBox();
+        await t.page.mouse.move(x + width / 2,y + height / 2);
+        await t.page.mouse.down();
+        await change("a.txt","b.txt","c.txt");
+        await t.page.mouse.up();
+        await t.page.locator("dialog[open]",{hasText:"중단"}).waitFor();
+    },
+    async "the choice of the parent keeps the keys when the files of the other one are shown"(t) {
+        await begin(t);
+        const sha = "a".repeat(40), parents = ["b".repeat(40),"c".repeat(40)];
+        await t.on("gitSearch",{answer:{commits:[{sha,subject:"합침",author:"나",at:1}]}});
+        await t.on("gitCommitDetail",{answer:"=>({sha:asked.commit,subject:'합침',author:'나',email:'n@x',at:1,committer:'나',committedAt:1,body:'',parents:" + JSON.stringify(parents) + ",files:[{path:asked.parent ? 'zweite' : 'erste',code:'M'}],truncated:false})"});
+        await t.page.getByRole("searchbox",{name:"커밋 찾기"}).fill("합침");
+        await t.page.keyboard.press("Enter");
+        const parent = t.page.getByLabel("비교할 부모");
+        await parent.focus();
+        await parent.selectOption(parents[1]);
+        await t.page.getByText("zweite").waitFor();
+        assert.ok(await parent.evaluate(e => e === document.activeElement));
     },
     async "a newer commit has a line to the present one, and only the uncommitted changes a dashed one"(t) {
         const {now} = await begin(t,{one:status("one",{changes:[]})}), [newer,present] = ["a".repeat(40),"1".repeat(40)], commit = {subject:"일",author:"나",at:1,refs:[],through:[]};
