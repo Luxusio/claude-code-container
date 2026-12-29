@@ -120,6 +120,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         view = undefined;
         shown = "";
         over = text;
+        // Nothing can be pointed at any more, and the button for that is blocked.
+        pointing = false;
         ask(null);
         void reading.refresh();
         drawState();

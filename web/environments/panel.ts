@@ -357,6 +357,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 }
                 projects = now.projects;
                 offered = now.list;
+                // Disconnected meanwhile. With one folder left there would be no list to choose another one from.
+                if (checkout && !chosen()?.checkouts.some(c => c.id === checkout)) {
+                    if (asked) question.end();
+                    checkout = undefined;
+                }
             }
             draw();
         }});

@@ -141,4 +141,19 @@ export const parts = {
         await t.page.getByText("세션이 끝났습니다").waitFor();
         assert.equal(await where(),"live-nothing");
     },
+    async "a long text that is pasted into the app keeps its emoji, and an app that ended asks for no place in it"(t) {
+        await begin(t);
+        await open(t);
+        await t.on("liveInput",{answer:{}});
+        const text = "가".repeat(3999) + "😀" + "나".repeat(10);
+        await t.page.locator(".live-keys").evaluate((e,text) => { e.value = text; e.dispatchEvent(new InputEvent("input",{bubbles:true})); },text);
+        await t.settle();
+        const sent = (await t.calls("liveInput")).flatMap(c => c.params.requests).map(r => r.text);
+        assert.equal(sent.join(""),text);
+        assert.ok(sent.every(part => part.isWellFormed()),"no half of a letter");
+        await t.page.getByRole("button",{name:"화면에서 고칠 곳 고르기"}).click();
+        await t.answer((await t.open("liveRead")).number,{items:[{number:2,event:{type:"ended",reason:"page-closed"}}]});
+        await t.page.getByRole("button",{name:"다시 열기"}).waitFor();
+        assert.equal(await t.page.getByLabel("고칠 점 말하기").getAttribute("placeholder"),"AI에게 고칠 점 말하기");
+    },
 };

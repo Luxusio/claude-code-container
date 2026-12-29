@@ -59,6 +59,8 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     let scope = first, working = false, turn = 0, visible = false, disposed = false;
     let pressed: HTMLButtonElement | undefined, opened: Form | undefined, opener: HTMLElement | undefined;
     let connected = new Set<string>();
+    /** What is said while something runs, for a user who comes back to its project meanwhile. */
+    let doing: {project: string; text: string} | undefined;
 
     const said = h("p",{attrs:{role:"status"}}), wrong = h("div"), outdated = h("div"), slot = h("div");
     const list = h("div",{class:"repos-list",tabIndex:-1});
@@ -96,6 +98,11 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     }
     /** The user went on to something else. Who only looks at another tab of the browser comes back. */
     const left = (project?: string) => disposed || scope.project !== project || !visible && !document.hidden;
+    /** The next step of what runs. */
+    function says(project: string | undefined, text: string) {
+        if (doing) doing.text = text;
+        if (!left(project)) show(text);
+    }
     /** `about` names what it changes, for a user who is somewhere else at the end. */
     function change(about: string, text: string, run: (send: Send) => Promise<Outcome>, options?: Work) {
         const {project} = scope, here = () => scope.project === project, done = (outcome: Outcome) => typeof outcome === "object" ? outcome.content : outcome;
@@ -110,11 +117,13 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         if (working || !project) return;
         working = true;
         lock();
+        doing = {project,text};
         show(text);
         const mine = ++turn, latest = () => mine === turn;
         // What it found can be pressed at once, while the list is still read again.
         const free = () => {
             working = false;
+            doing = undefined;
             lock();
             pressed = undefined;
         };
@@ -397,7 +406,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             // A question about it never opens over something else.
             if (left(project)) return "정리하지 않았습니다. 정리하려면 저장소 화면에서 다시 누르고 지워지는 내용을 확인하세요.";
             if (!await confirm({title:"작업 사본을 정리할까요?",effects:losses(facts),action:"정리",danger:true})) return undefined;
-            if (!left(project)) show("정리하는 중입니다.");
+            says(project,"정리하는 중입니다.");
             const seen = {...(facts.head ? {head:facts.head} : {}),contents:facts.contents,missing:facts.missing,deletesBranch:facts.branchEnd === "deleted"};
             const {branch,left:rest} = await write<{branch?: BranchEnd; left?: string}>(send,"repositoryClean",{project,copy,...seen});
             const ends: Record<BranchEnd,string> = {
@@ -419,7 +428,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             const effects = [missing ? "폴더는 이미 없습니다." : present,
                 "Git에 있는 " + branch + " 브랜치와 작업 폴더 등록은 지우지 않습니다. 필요 없으면 Git에서 직접 지우세요."];
             if (!await app.confirm({title:"목록에서만 뺄까요?",text:effects.join(" "),action:"목록에서 빼기"})) return undefined;
-            if (!left(project)) show("목록에서 빼는 중입니다.");
+            says(project,"목록에서 빼는 중입니다.");
             const {left:remaining} = await send<{left?: "folder" | "rest" | "nothing"}>("repositoryForget",{project,copy});
             if (!remaining) return "이미 목록에 없는 작업 사본입니다.";
             const ends = {folder:"폴더는 그대로 있습니다.",rest:"남은 파일은 그대로 두었습니다.",nothing:"Git에 남은 것은 그대로 두었습니다."};
@@ -430,7 +439,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         const {project} = scope;
         return change(path + " 폴더","",async send => {
             if (!await app.confirm({title:"연결을 해제할까요?",text:path + " 폴더와 변경은 그대로 남습니다.",action:"연결 해제"})) return undefined;
-            if (!left(project)) show("연결을 해제하는 중입니다.");
+            says(project,"연결을 해제하는 중입니다.");
             await send("checkoutDisconnect",{project,checkout});
             return "연결을 해제했습니다. 폴더는 그대로 있습니다.";
         });
@@ -549,7 +558,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             moving = undefined;
             close();
             results.replaceChildren();
-            show();
+            show(doing && doing.project === scope.project ? doing.text : "");
         },
         dirty:() => !!opened?.inputs.some(i => i.value.trim() !== ""),
         dispose() {

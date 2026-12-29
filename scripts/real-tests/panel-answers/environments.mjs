@@ -65,4 +65,20 @@ export const parts = {
         assert.deepEqual((await t.calls("environmentFolderClose")).map(c => c.params.path),["/c"]);
         assert.equal(await close(2).count(),1);
     },
+    async "a folder that was disconnected elsewhere gives way to the first one of the project"(t) {
+        const folders = [{id:"c",path:"/p",state:"ready"},{id:"d",path:"/copy",state:"ready"}];
+        const connected = some => t.on("projectList",{answer:{projects:[{id:"p",name:"가게",checkouts:some}]}});
+        await connected(folders);
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:state(null)});
+        await t.panel("environments",{project:"p",checkout:"d"});
+        await t.settle();
+        assert.equal((await t.calls("environmentState")).at(-1).params.checkout,"d");
+        await connected(folders.slice(0,1));
+        await t.tell("project.changed",{project:"p"});
+        await t.page.waitForTimeout(400);
+        await t.settle();
+        assert.equal((await t.calls("environmentState")).at(-1).params.checkout,undefined);
+    },
 };

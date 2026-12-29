@@ -175,4 +175,18 @@ export const parts = {
         assert.deepEqual(await t.opened(),[["git",{project:"p",checkout:"c"}]]);
         await t.page.getByText("변경 3").waitFor();
     },
+    async "who comes back to a project in which something still runs reads what that is"(t) {
+        await begin(t);
+        await t.page.getByRole("button",{name:"추가",exact:true}).click();
+        const said = t.page.locator(".repos-status > p");
+        const asked = await t.open("repositoryAdd");
+        await t.scope({project:"q"});
+        await t.settle();
+        assert.equal(await said.textContent(),"");
+        await t.scope({project:"p"});
+        await t.settle();
+        assert.match(await said.textContent(),/복제하는 중입니다/);
+        await t.answer(asked.number,{name:"a"});
+        await t.page.getByText("a 저장소를 추가했습니다.").waitFor();
+    },
 };
