@@ -362,7 +362,7 @@ document.addEventListener("keydown",event => {
         if (back instanceof HTMLElement) back.blur();
         const inSession = !!toolbar && !toolbar.root.hidden, offered = tools.filter(t => toolbar?.offers(t.id));
         const open = (m: Finder) => m.openCommands([...m.sessionCommands(store,(project,back) => newSession(project,undefined,back)),
-            ...m.pageCommands(store,{...(inSession ? {tools:offered,external} : {tools:[],external:[]}),openTool,newProject}),...sidebar.talks()],back);
+            ...m.pageCommands(store,{...(inSession ? {tools:offered,external} : {tools:[],external:[]}),openTool,newProject})],sidebar.talks(),back);
         // At once if it can be. Then the first letters are not lost.
         if (finder) open(finder); else loadFinder().then(open).catch(failed);
     }

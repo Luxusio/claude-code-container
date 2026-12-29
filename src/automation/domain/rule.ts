@@ -60,6 +60,9 @@ export interface Rule {
     since: number;
     /** Since when it has been on with its present start condition. Saving another step does not change it. */
     on?: number;
+    /** The clock is behind `since` or `on`: it was ahead when they were noted, or it is wrong now. `at`: when that was noticed, by this clock. Until the clock
+     *  has passed them, the rule counts from there. `wrong`: a service told of something still to come, so what services date counts by `since` and `on` all the same. */
+    behind?: {at: number; wrong?: true};
     /** An agent made or changed it last, for these words of the user. `before`: how it was, for taking that back. Missing if there was nothing.
      *  `wrote`: it changed the content as well, so a draft that waits is its own. */
     by?: {session: string; words: string; at: number; before?: {active?: number; enabled: boolean; name: string; draft?: Definition}; wrote?: true};
@@ -70,6 +73,8 @@ export interface Rule {
     origin?: Origin;
     deleted?: boolean;
 }
+/** `from`, one of the times of the rule, or the time that stands for it while the clock is behind it. */
+export const countsFrom = ({behind}: Pick<Rule,"behind">, from: number, now: number) => behind && from > now ? behind.at : from;
 export const activeVersion = (rule: Rule) => rule.versions.find(v => v.version === rule.active);
 export const allSteps = (d: Definition) => [...d.steps,...d.failed ?? []];
 export const codeSteps = (d: Definition) => allSteps(d).filter(s => s.type === "code");

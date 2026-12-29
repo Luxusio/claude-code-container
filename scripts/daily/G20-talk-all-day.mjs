@@ -98,8 +98,12 @@ await task("G20","종일 Claude와 이야기하기",async t => {
         assert.match(told.at(-1),/approved your plan/); await terminal(); await until(async () => !/plan mode on/.test(await t.screen(page)),"the plan mode is over"); await talk();
     });
     await t.also("words said while a list is open in the terminal say what they wait for",async () => {
-        await types("/model"); await t.sees(page,"Select model"); await talk(); await say("모델을 고르는 중에 한 말"); await log().getByText("터미널에 열려 있는 목록이나 창을 닫으면 전달됩니다.").waitFor({timeout:10000}); await shot("held");
+        await types("/model"); await t.sees(page,"Select model"); await talk(); await say("모델을 고르는 중에 한 말"); await log().getByText("거기 열려 있는 목록이나 창을 닫으면 전달됩니다.",{exact:false}).waitFor({timeout:10000}); await shot("held");
         await button("터미널 열기").click(); await page.locator(".term-screen:not([hidden])").click(); await page.keyboard.press("Escape"); await talk(); await answered("모델을 고르는 중에 한 말"); assert.equal(given("모델을 고르는 중에 한 말"),1);
+    });
+    await t.also("words said while a command of the user works in the terminal say that they wait for its end, and come after it",async () => {
+        await types("!sleep 15"); await talk(); await say("명령이 도는 중에 한 말"); await log().getByText("터미널에서 하는 일이 끝나거나",{exact:false}).waitFor({timeout:10000}); await shot("command-works");
+        await log().getByText("답: 명령이 도는 중에 한 말").waitFor(); await idle(); assert.equal(given("명령이 도는 중에 한 말"),1);
     });
     await t.also("the conversation is shortened in the terminal, and no helper appears that nobody called",async () => {
         await types("/compact"); await t.sees(page,/Compacted|compacted/); await talk(); await sees("앞의 대화를 요약했습니다"); await delay(1000); await shot("compact");

@@ -64,6 +64,7 @@ export class StandInElement extends EventTarget {
     }
     focus() { /* nobody types here */ }
     showPopover() { /* nothing is drawn */ }
+    scrollIntoView() { /* nothing is drawn */ }
     hidePopover() { /* nothing is drawn */ }
     getBoundingClientRect() { return {left:0,top:0,bottom:0,width:0,height:0}; }
     get textContent(): string { return this.children.map(c => typeof c === "string" ? c : c.textContent).join(""); }
