@@ -1,4 +1,4 @@
-import { withoutWords } from "../../agent/domain/slash-words.js";
+import { withoutWords } from "../../slash/domain/index.js";
 
 /** Files go to an agent as paths below the words of the user, so every CLI can read them and the conversation keeps them. */
 const heading = "Attached files:";

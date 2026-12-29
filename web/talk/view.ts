@@ -1,7 +1,7 @@
 import { mention } from "../../src/talk/domain/find.js";
 import type { ShownNow } from "../../src/talk/application/shown.js";
 import { markedName, pinsIn, withPins, type Pin, type ShownFile } from "../../src/talk/domain/shown.js";
-import { withoutWords } from "../../src/agent/domain/slash-words.js";
+import { withoutWords } from "../../src/slash/domain/index.js";
 import { orderIn } from "../../src/board/domain/handed.js";
 import { isPicture, nameOf, spoken, withFiles, filesIn } from "../../src/talk/domain/files.js";
 import type { App, Send } from "../app/contract";
