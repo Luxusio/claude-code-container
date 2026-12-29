@@ -63,6 +63,11 @@ export const beganOtherwise = (own: Own, {entries = [],more}: Pick<Answer,"entri
 export const isUnwritten = ({id,at}: Pick<Own,"id" | "at">, {entered,entries = []}: Pick<Answer,"entered" | "entries">) => entered.includes(id) && !entries.some(e => e.at >= at);
 /** A CLI writes at once, so later than this it could not. */
 export const writesMs = 5000;
+/** The CLI is done and wrote down what the user said, but nothing after it. On a full disk that happens to an answer that its terminal shows. */
+export function answerIsMissing(entries: readonly TalkEntry[], isDone: boolean) {
+    const last = entries.at(-1);
+    return isDone && last !== undefined && saidIn(last) !== undefined && Date.now() - last.at >= writesMs;
+}
 /** What still has to stand below the conversation: until its CLI has entered it, or longer if nobody can tell. */
 export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" | "entries" | "more"> & {busy?: boolean}): (Own & {state: Reach | "sending" | "failed" | "unwritten"})[] {
     // The conversation can have it before its CLI says so.
