@@ -23,6 +23,7 @@
 .talk-older{align-self:center}
 .talk-now{display:flex;align-items:center;gap:4px;min-height:var(--target)}
 .talk-status{min-width:0;overflow:hidden;color:var(--muted);font-size:var(--size-small);text-overflow:ellipsis;white-space:nowrap}
+/* Beside a button that goes to the terminal it says why, so all of it is shown. */.assistant .talk-status{white-space:normal}
 .talk-write{flex:none;display:flex;align-items:center;gap:8px;padding:7px 9px 7px 8px;border:1px solid var(--edge-field);border-radius:23px;background:var(--bg-field)}
 /* The caret shows the focus. A bright ring around the largest box of the page would shout all day. */
 .talk-write:focus-within{border-color:var(--border-control)}

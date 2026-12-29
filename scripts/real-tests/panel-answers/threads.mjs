@@ -152,6 +152,15 @@ export const parts = {
         await t.page.waitForTimeout(300);
         assert.deepEqual(await goesOn.evaluate(e => [e.checked,e === document.activeElement]),[false,true]);
     },
+    async "a long name of a project makes the empty field for words no higher"(t) {
+        await t.page.setViewportSize({width:380,height:600});
+        await t.state({projects:[{...project("p"),name:"아주 긴 이름의 프로젝트 ".repeat(8)}]});
+        await t.on("threadRead",{answer:read([])});
+        await t.on("environmentList",{answer:{effective:{profile:"default"}}});
+        await t.threads("p");
+        await t.settle();
+        assert.ok(await t.page.locator(".thread-main").getByLabel("세션에 할 말").evaluate(e => e.getBoundingClientRect().height) < 50);
+    },
     async "on a narrow screen the focus goes to the other side with the user"(t) {
         await t.page.setViewportSize({width:380,height:600});
         await begin(t,read([thread("a")]));
