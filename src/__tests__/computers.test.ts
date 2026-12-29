@@ -1,10 +1,10 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { createServer, request } from "node:http";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { createConnection, createServer as createTcp, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { connect as tlsConnect, createServer as createTls } from "node:tls";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -23,6 +23,7 @@ import { askedName } from "../computer/adapters/asked-name.js";
 import { readAddress, readCode, shownCode, type Overview } from "../computer/domain/index.js";
 import { createEvents } from "../server/application/events.js";
 import { createComputerFeature } from "../server/composition/computers.js";
+import { computerKeys, computerStore, identityStore } from "../server/composition/computer-store.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { action, type Feature, type FeatureContext } from "../server/presentation/feature.js";
 import { startPage } from "../web/presentation/server.js";
@@ -523,4 +524,21 @@ it("keeps cookies and the key of the page on their own side",async context => {
     const many = {Cookie:Array.from({length:60},(_,n) => "c" + n + "=" + "x".repeat(3900)).join("; ")};
     expect((await raw(url,{headers:many})).status).toBe(200);
     expect((await raw(weak.page.url,{headers:many})).status).toBe(200);
+});
+it("keeps its connections when it reads what an earlier version saved, and a key only until the other computer has forgotten it",() => {
+    const {key,certificate} = newIdentity(), host = "a".repeat(64), address = {host:"10.0.0.2",port:28620}, write = (path: string, content: unknown) => {
+        mkdirSync(dirname(path),{recursive:true,mode:0o700});
+        writeFileSync(path,JSON.stringify({version:1,content}),{mode:0o600});
+    };
+    const file = identityStore().path();
+    write(file,{own:{key,certificate},at:{[host]:{key,certificate}}});
+    write(computerStore().path(),{...noComputers(),hosts:[{id:host,name:"strong",address,since:1}]});
+    expect(computerStore().read().hosts).toEqual([{id:host,name:"strong",address,since:1}]);
+    const keys = computerKeys();
+    expect([keys.at(host)?.key,keys.leaving()]).toEqual([key,[]]);
+    keys.leave(host,{address});
+    expect([keys.at(host),keys.leaving()]).toEqual([undefined,[expect.objectContaining({key,certificate,host,address})]]);
+    keys.left(key);
+    expect(keys.leaving()).toEqual([]);
+    expect(JSON.parse(readFileSync(file,"utf8"))).toMatchObject({version:2,content:{at:{},leaving:[]}});
 });

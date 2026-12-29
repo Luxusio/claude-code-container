@@ -3,8 +3,10 @@ import { identityOf, newIdentity, type Identity } from "../../computer/adapters/
 import { computers, noComputers, ownKey, type SavedHost, type SavedLeaving } from "../../computer/adapters/records.js";
 import { jsonStore } from "../adapters/json-store.js";
 
-export const computerStore = () => jsonStore({file:"computer/computers.json",version:1,schema:computers,initial:noComputers});
-export const identityStore = () => jsonStore({file:"computer/identity.json",version:1,schema:ownKey,initial:(): z.infer<typeof ownKey> => ({at:{},leaving:[]}),secrets:({own,at,leaving}) => [...(own ? [own.key] : []),...Object.values(at).map(k => k.key),...leaving.map(k => k.key)]});
+/** Only fields that may be missing were added since then. */
+const added = (content: unknown) => content;
+export const computerStore = () => jsonStore({file:"computer/computers.json",version:2,migrate:added,schema:computers,initial:noComputers});
+export const identityStore = () => jsonStore({file:"computer/identity.json",version:2,migrate:added,schema:ownKey,initial:(): z.infer<typeof ownKey> => ({at:{},leaving:[]}),secrets:({own,at,leaving}) => [...(own ? [own.key] : []),...Object.values(at).map(k => k.key),...leaving.map(k => k.key)]});
 export interface Keys { own(): Identity; at(host: string): Identity | undefined; keep(host: string, identity: Identity): void;
     /** It is not used any more, and only kept to say so to that computer, which was last seen there. */
     leave(host: string, at: Pick<SavedHost,"address" | "machine">): void;
