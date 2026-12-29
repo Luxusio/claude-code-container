@@ -16,7 +16,7 @@ jobs:
         shell: bash
     env:
       DAILY_ENGINE: none
-      DAILY_LONG: 48
+      DAILY_LONG: 43
       DAILY_CLOCK: 1
       DAILY_MINUTES: 9000
     steps:
@@ -33,11 +33,11 @@ jobs:
           npm install && node node_modules/@anthropic-ai/claude-code/install.cjs
           npx playwright-core install chromium
           node -e 'console.log("DAILY_TOOLS=" + process.cwd())' >> "$GITHUB_ENV"
-      - run: node scripts/daily/run.mjs G57
+      - run: node scripts/daily/run.mjs G58 G57
       - name: The clock is right again
         if: always()
         run: sudo systemsetup -setusingnetworktime on || true; date -u
       - name: The pictures, for whoever can read only the log
         if: always()
         run: |
-          for f in $(ls results/daily/pictures/*{killed,round-1,round-6,1-talks}*.png 2>/dev/null; ls results/daily/pictures/*failed*.png 2>/dev/null | head -14); do echo "PICTURE $f"; sips -Z 1000 -s format jpeg -s formatOptions 45 "$f" --out /tmp/p.jpg >/dev/null; node -e 'process.stdout.write(require("fs").readFileSync("/tmp/p.jpg").toString("base64").replace(/.{4000}/g,"$&\n") + "\n")'; echo "END"; done
+          for f in $(ls results/daily/pictures/*{killed,round-1,round-6,1-talks}*.png 2>/dev/null; ls results/daily/pictures/*failed*.png 2>/dev/null | head -14); do echo "PICTURE $f"; sips -Z 900 -s format jpeg -s formatOptions 45 "$f" --out /tmp/p.jpg >/dev/null; node -e 'process.stdout.write(require("fs").readFileSync("/tmp/p.jpg").toString("base64").replace(/.{4000}/g,"$&\n") + "\n")'; echo "END"; done

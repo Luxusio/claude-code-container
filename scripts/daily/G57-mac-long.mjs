@@ -71,7 +71,7 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
         const words = text, from = steady(); talk.said.push({words}); await put(words);
         const again = logOf().getByRole("button",{name:"다시 보내기"}), mine = logOf().locator(".talk-answer").getByText("답: " + words.slice(0,57),{exact:true});
         await until(async () => await mine.isVisible() || await again.isVisible(),"an answer to " + words + " in " + talk.tool,45000);
-        if (await again.isVisible()) { t.note("round " + round + ", " + talk.tool + ": " + (await logOf().innerText()).split("\n").slice(-4).join(" / ")); await delay(3000); if (await again.isVisible()) await again.click(); }
+        if (await again.isVisible()) { log(`not taken ${Math.round(steady() - from)} ms after it was said`); t.note("round " + round + ", " + talk.tool + ": " + (await logOf().innerText()).split("\n").slice(-4).join(" / ")); await delay(3000); if (await again.isVisible()) await again.click(); }
         await mine.waitFor({timeout:30000}); const ms = Math.round(steady() - from); waits.push(ms); return ms;
     }
     const given = (tool, words) => t.said[tool].filter(s => plain((tool === "claude" ? s.raw.at(-1) : s) ?? "").split("\n").at(-1) === plain(words)).length;
@@ -88,11 +88,11 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
         for (const s of talk.said) { const n = given(talk.tool,s.words); assert(s.again ? n >= 1 : s.cut ? n <= 1 : n === 1,`${name}: the model got ${n} times: ${s.words}`); }
         const end = (await logOf().innerText()).split("\n").slice(-5).join(" / "); if (/보내는 중|보내지 못했|전달되지|확인하지 못/.test(end)) throw new Error(name + " ends with: " + end);
     }
-    const stage = () => page.locator('[data-panel="session"] .term-screen:not([hidden])');
+    const stage = () => page.locator('[data-panel="session"] .term-screen:not([hidden])').filter({visible:true});
     /** A new shell, and a line that is typed so long after it is there. Tells how it went. */
     async function freshShell(wait, how = "keys") {
         inputs.length = 0; const n = ++opened, file = join(shop,"typed.txt"), from = steady();
-        await t.session(page,names.shop,"shell"); await stage().waitFor(); const there = steady(); await stage().click(); await delay(wait);
+        const was = page.url(); await t.session(page,names.shop,"shell"); await until(() => page.url() !== was,"the page of the new shell"); await stage().waitFor(); const there = steady(); await stage().click(); await delay(wait);
         const at = steady(); await page.keyboard.type(`echo n${n} >> typed.txt`,{delay:how === "slow" ? 40 : 0}); await page.keyboard.press("Enter"); const typed = steady();
         const has = () => existsSync(file) && readFileSync(file,"utf8").split("\n").filter(l => l === "n" + n).length;
         const fine = await until(has,"typed",6000).catch(() => false);
@@ -133,7 +133,8 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
     const everything = withBrowser => { const rows = rowsOf(), own = below(rows,[process.pid,...[pidOf(t.owner()),pidOf(t.server())].filter(Boolean),...t.running().map(r => r.pid)]), chrome = r => /chrom/i.test(r.command) && /user-data-dir|playwright|--type=/.test(r.command); return rows.filter(r => own.includes(r.pid) && r.pid !== process.pid && !/^(\S*\/)?ps /.test(r.command) && (withBrowser || !chrome(r))); };
     /** Lets everything sleep. `then`: what happens meanwhile outside. */
     async function sleep(ms, {browser = true,then} = {}) {
-        const held = everything(browser).map(r => r.pid);
+        // The shell in which the server was started must not see that its program stands still: it would take the terminal back, which no sleep does.
+        const held = everything(browser).sort((a,b) => (b.pid === server.terminal.pid) - (a.pid === server.terminal.pid)).map(r => r.pid);
         for (const pid of held) try { process.kill(pid,"SIGSTOP"); } catch { /* ended */ }
         try { await then?.(); await delay(ms); } finally { for (const pid of held.reverse()) try { process.kill(pid,"SIGCONT"); } catch { /* ended */ } }
         log(`${held.length} programs slept for ${Math.round(ms / 1000)} s`); return steady();
@@ -157,7 +158,12 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
         await project("shop").click(); const box = mainBox(), words = "맡겨: " + title; await box.getByRole("textbox").first().click(); await page.keyboard.insertText(words); await page.keyboard.press("Enter"); main.said.push(words); delegated.push(title);
         const here = page.getByRole("button",{name:"이 컴퓨터에서 실행"}); if (delegated.length === 1) await here.click({timeout:15000}).catch(() => t.note("nobody asked where to run"));
     }
-    const reported = () => until(() => reports.length >= delegated.length,"the report of the thread",60000);
+    const reported = async () => {
+        try { await until(() => reports.length >= delegated.length,"the report of the thread",60000); } catch (error) { log("main says: " + (await mainBox().innerText().catch(String)).split("\n").slice(-8).join(" / ")); delegated.length = reports.length; throw error; }
+        // A project takes eight running sessions, so the user closes what is done.
+        const title = delegated.at(-1); await delay(1500);
+        for (const s of (await sessions(page)).filter(s => s.state === "running" && s.title === title)) { const it = {project:s.project,id:s.id,client:crypto.randomUUID()}; await ask("sessionClaim",it); await ask("sessionStop",it); }
+    };
     async function commit() {
         const name = `${round}.md`, words = "커밋 " + round; writeFileSync(join(shop,name),"# " + round + "\n"); await project("shop").click();
         const panel = page.locator('[data-panel="git"]'); if (!await panel.isVisible()) await page.getByRole("button",{name:"변경"}).first().click();
@@ -179,8 +185,8 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
     const {claudeA,claudeB,codexA,codexB} = talks;
     const troubles = {
         "short sleep":async () => { const a = await working(claudeA), b = await working(codexB); await sleep(15000); await back(); await answer(codexB,b); await answer(claudeA,a); },
-        "sleep, typed after waking at once":async () => { await find(codexA); await sleep(60000); const ms = await say(codexA,undefined,true); log("first answer after waking: " + ms + " ms"); },
-        "restart while both work and a thread works":async () => { await delegate("오래 걸리는 정리 " + round); await delay(3000); const a = await working(claudeB), b = await working(codexA); await restart(() => server.stop()); await answer(claudeB,a); await answer(codexA,b); await reported(); },
+        "sleep, typed after waking at once":async () => { await find(codexA); await sleep(60000); log("codex, first answer after waking: " + await say(codexA,undefined,true) + " ms"); await find(claudeB); await sleep(60000); log("claude, first answer after waking: " + await say(claudeB,undefined,true) + " ms"); await find(codexB); await sleep(20000); log("codex, first answer after waking: " + await say(codexB,undefined,true) + " ms"); },
+        "restart while both work and a thread works":async () => { await delegate("오래 걸리는 정리 " + round); await until(() => t.said.claude.some(s => s.text.includes("할 일: 오래 걸리는 정리 " + round)),"the thread has its work",30000); const a = await working(claudeB), b = await working(codexA); await restart(() => server.stop()); await answer(claudeB,a); await answer(codexA,b); await reported(); },
         "sleep with connections cut":async () => {
             const a = await working(claudeB,{again:true}), b = await working(codexA,{again:true}); await context.setOffline(true); t.models.claude.offline(true); t.models.codex.away(true);
             await sleep(minutes > 20 ? 120000 : 20000); await delay(3000); t.models.claude.offline(false); t.models.codex.away(false); await context.setOffline(false); await back(); await answer(claudeB,a); await answer(codexA,b); },
@@ -238,12 +244,13 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
             const isLate = secs() > lateFrom && nextLate < late.length, [name,trouble] = isLate ? late[nextLate++] : order[next++ % order.length];
             log(`=== round ${round}: ${name}`);
             const ok = await t.also(`round ${round}: ${name}`,async () => { await trouble(); return true; });
-            if (!ok) { failures++; await page.goto(server.url).catch(() => undefined); }
+            if (!ok) { failures++; await page.goto(server.url).catch(() => undefined); await page.reload(); await delay(1500); }
             await t.also(`round ${round}: the talks go on`,async () => { for (const talk of Object.values(talks)) await say(talk); });
             await t.also(`round ${round}: main conversation, commit, a new shell, both views`,async () => {
                 if (round % 3 === 0) { await delegate("일 " + round); await reported(); }
                 await commit(); for (const wait of [0,400]) await freshShell(wait);
                 const it = (await sessions(page)).findLast(s => s.state === "running" && JSON.stringify(s).includes(claudeA.said[0].words)); assert(it,"the session of claudeA runs"); await show(page,it.id); await page.getByRole("button",{name:"터미널로 보기"}).filter({visible:true}).last().click(); await delay(800); await page.getByRole("button",{name:"대화로 보기"}).filter({visible:true}).last().click(); await field().waitFor(); });
+            if (await page.locator("dialog[open]").count()) { log("a question was left open: " + (await page.locator("dialog[open]").last().innerText()).replaceAll("\n"," / ")); await page.reload(); await delay(1500); }
             await t.also(`round ${round}: the shell that stays`,keptShell);
             for (const talk of Object.keys(talks)) await t.also(`round ${round}: ${talk} is whole`,() => whole(talk));
             await t.also(`round ${round}: reports, commits, automations`,async () => {
