@@ -103,7 +103,14 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
             await to.send(of,pins,await drawn(of.url,pins).catch(() => undefined));
             of.draft.length = 0;
             keep();
-            box.close();
+            // What was written about the others goes with a press of its own, and is not forgotten here.
+            const next = all.findIndex(p => p.draft.some(d => d.text.trim()));
+            if (next < 0) return box.close();
+            of.pins = [...of.pins,...pins];
+            picture = all[at = next];
+            draw();
+            restFocus(name);
+            app.say("보냈습니다. 이 사진에 쓴 코멘트는 아직 보내지 않았습니다.");
         } catch (error) { app.failed(error); }
         finally { sending = false; ready(); }
     }

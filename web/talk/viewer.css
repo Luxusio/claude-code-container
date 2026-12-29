@@ -1,5 +1,5 @@
 .talk-viewer{display:none;grid-template:auto minmax(0,1fr)/minmax(0,1fr) 300px;width:min(1500px,96vw);max-width:none;height:min(1000px,94vh);max-height:none;margin:auto;padding:0;overflow:hidden}.talk-viewer[open]{display:grid}
-.talk-viewer>header{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:8px 12px}.talk-viewer>header strong{flex:0 1 auto;min-width:0;font-weight:600}.talk-viewer>header small{margin-right:auto}
+.talk-viewer>header{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:8px 12px}.talk-viewer>header strong{flex:0 1 auto;min-width:0;font-weight:600}.talk-viewer>header small{flex:none;margin-right:auto;white-space:nowrap}
 .talk-reader>header strong{margin-right:auto}.talk-reader{grid-template-columns:minmax(0,1fr)}
 .talk-save{flex:none;padding:5px 10px;border-radius:var(--radius);color:var(--text-soft);text-decoration:none}.talk-save:hover{background:var(--hover)}
 .talk-stage{display:grid;place-items:center;min-width:0;min-height:0;padding:12px;overflow:auto;background:var(--ground)}

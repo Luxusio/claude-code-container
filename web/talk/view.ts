@@ -502,7 +502,18 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const mine = room(), wanted: HTMLElement[] = [], used = new Set<string>(), held = document.activeElement, isHere = !!held && root.contains(held);
         // What a session showed stays while no session does.
         const now = mine.answer ?? (opening?.entries && {state:"",entries:opening.entries,more:opening.more,shown:opening.shown,listens:false,busy:false,said:[],entered:[]});
-        if (!now) { shutTo(false); if (!log.querySelector(".ui-loading")) { log.replaceChildren(loading("대화를 불러오는 중","talk")); setText(status,""); } look.hidden = stop.hidden = true; return; }
+        if (!now) {
+            shutTo(false);
+            // What was said meanwhile is not lost.
+            const said = [...mine.own.values()], key = JSON.stringify(said.map(o => [o.id,o.failed]));
+            if (!log.querySelector(".ui-loading") || log.dataset.said !== key) {
+                log.dataset.said = key;
+                log.replaceChildren(loading("대화를 불러오는 중","talk"),...said.map(o => h("article",{class:"talk-entry talk-turn",ariaLabel:"내 말"},h("div",{class:"talk-own"},...words(o.text),h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},o.failed ?? "보내는 중"))))));
+                setText(status,"");
+            }
+            look.hidden = stop.hidden = true;
+            return;
+        }
         let kept: HTMLElement | undefined;
         const put = (id: string, key: string, build: () => HTMLElement, who?: string) => {
             if (cards.get(id)?.key !== key) {
@@ -551,7 +562,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             const drop = button("지우기",async () => { if (await takeBack(own,target(),isDead(own))) draw(); },{kind:"quiet",data:{key:"drop " + own.id}});
             const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target(),isDead(own)),{kind:"quiet",data:{key:"again " + own.id}});
             const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : isDead(own) ? ["답하기 전에 프로그램이 끝났습니다. 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
-                : own.state === "refused" ? ["세션이 이 말을 받지 않았습니다.",again,drop]
+                : own.state === "refused" ? session?.refs.runtime === "claude" ? ["세션이 이 말을 받지 않았습니다. 터미널에서 일을 멈췄다면, 터미널에서 한 번 입력한 뒤에 다시 받습니다.",button("터미널 열기",acts.terminal,{kind:"quiet"}),again,drop] : ["세션이 이 말을 받지 않았습니다.",again,drop]
                 : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
                 : own.state === "waiting" && now.busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? [opening?.held ? "아직 보내지 않았습니다. 아래에서 고르면 보냅니다." : own.opens && !(runs && now.listens) ? "대화를 시작하는 중입니다. 처음에는 조금 걸릴 수 있습니다." : "보내는 중"] : [];
             return h("div",{class:"talk-own"},...words(own.text),note.length > 0 && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},note[0]),...note.slice(1)));
@@ -568,7 +579,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         setText(status,!runs ? !session || opening ? "" : sessionState(session).label : waits ? now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다. 로그인, 폴더 확인, 도구 설정일 수 있습니다" : (now.listens ? now.busy : session!.activity?.state === "working")
             ? doingNow(now.entries?.at(-1)) : "");
         look.hidden = !waits || !runs || !!now.asks?.length;
-        stop.hidden = !now.busy || waits || !runs;
+        // A helper asks beside the work, which goes on.
+        stop.hidden = !now.busy || !runs || waits && !(now.asks?.length && now.asks.every(a => a.agent !== undefined));
         // What was typed stays in sight, also if it cannot be sent now.
         compose.hidden = !canSay && !isWritten(mine);
         closed.hidden = opening ? !opening.cannot : now.listens || !takes;
@@ -582,7 +594,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         // What was pressed can be gone with that, and the next key would do nothing.
         if (isHere && (!held.isConnected || held.closest("[hidden]"))) { if (kept) kept.focus({preventScroll:true}); else goOn(held,log,log); }
         if (!session || opening) return;
-        setText(why,session.refs.runtime === "claude"
+        setText(why,session.activity === undefined && Date.now() - (session.createdAt ?? 0) < 300_000 ? "세션을 시작하는 중입니다. 준비되면 여기서 말할 수 있습니다." : session.refs.runtime === "claude"
             ? "Claude Code의 플러그인이 꺼져 있거나 이전 버전이라 여기서는 보낼 수 없습니다. 회사 설정이 막았을 수도 있습니다."
             : session.refs.runtime === "codex" ? "Codex가 아직 준비 중이거나 이전 버전이라 여기서는 보낼 수 없습니다."
             : `이 ${runtimes[session.refs.runtime] ?? "세션"} 세션에는 여기서 말을 보낼 수 없습니다.`);

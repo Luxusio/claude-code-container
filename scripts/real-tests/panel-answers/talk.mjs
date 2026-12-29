@@ -349,6 +349,71 @@ export const parts = {
         await t.page.keyboard.press("Enter");
         assert.deepEqual([await at(),await field.inputValue()],["대화","보세요"]);
     },
+    async "comments on another picture are neither sent along nor forgotten"(t) {
+        const {hear} = await begin(t), data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        await t.on("talkPicture",{answer:{data}});
+        await t.on("talkMark",{answer:{}});
+        await hear({entries:[{kind:"user",id:"u",at:1,text:"보세요\n\nAttached files:\n- /files/1/a.png\n- /files/2/b.png"}]});
+        await t.page.waitForFunction(() => document.querySelectorAll(".talk-picture img").length === 2);
+        await t.page.locator(".talk-picture").first().click();
+        const comment = async text => { await t.page.locator(".talk-area").press("Enter"); await t.page.getByLabel("1번 코멘트").fill(text); }, box = t.page.locator(".talk-viewer");
+        await comment("가");
+        await t.page.getByRole("button",{name:"다음 사진"}).click();
+        await comment("나");
+        await box.getByRole("button",{name:"보내기",exact:true}).click();
+        await t.answer((await t.open("file")).number,{path:"/files/3/b.png"});
+        const said = await t.open("talkSay");
+        assert.match(said.params.text,/나/);
+        assert.doesNotMatch(said.params.text,/가/);
+        await box.locator("header small",{hasText:"1/2"}).waitFor();
+        assert.equal(await t.page.getByLabel("1번 코멘트").inputValue(),"가");
+        await box.getByRole("button",{name:"보내기",exact:true}).click();
+        await t.answer((await t.open("file")).number,{path:"/files/4/a.png"});
+        await box.waitFor({state:"detached"});
+    },
+    async "what is said before the conversation was read stands there at once"(t) {
+        await t.state({projects:[{id:project,name:"p",checkouts:[{id:"c"}]}],sessions:[session("a")]});
+        await t.talk();
+        await t.talkOf(project,"a");
+        await t.page.getByLabel("세션에 할 말").fill("고쳐 줘");
+        await t.page.locator(".talk-send").click();
+        await row(t,"고쳐 줘").getByText("보내는 중").waitFor();
+        await t.fail((await t.open("talkSay")).number,{text:"꺼져 있습니다."});
+        await row(t,"고쳐 줘").getByText("보내지 못했습니다. 꺼져 있습니다.").waitFor();
+        await t.answer((await t.open("talkRead")).number,answer());
+        await row(t,"고쳐 줘").getByRole("button",{name:"다시 보내기"}).waitFor();
+        assert.equal(await row(t,"고쳐 줘").count(),1);
+    },
+    async "a message that Claude refuses comes with the way to the terminal"(t) {
+        const {write,hear} = await begin(t), call = await write("고쳐 줘"), id = call.params.requestId;
+        await t.answer(call.number,{});
+        await hear({said:[{id,text:"고쳐 줘",at:Date.now(),reach:"refused"}]});
+        await row(t,"고쳐 줘").getByRole("button",{name:"터미널 열기"}).waitFor();
+    },
+    async "a program that is only starting is not called one that takes no messages"(t) {
+        const {hear} = await begin(t), told = t.page.locator(".talk-closed");
+        await hear({listens:false});
+        assert.match(await told.textContent(),/플러그인이 꺼져/);
+        await t.state({sessions:[{...session("a"),activity:undefined,createdAt:Date.now()},session("b")]});
+        await t.talkOf(project,"a");
+        await hear({listens:false});
+        assert.match(await told.textContent(),/시작하는 중/);
+    },
+    async "a wide picture is whole in a narrow conversation, and a long name in the empty box takes one line"(t) {
+        const {hear,field} = await begin(t);
+        await t.page.setViewportSize({width:390,height:844});
+        const data = await t.page.evaluate(() => { const c = Object.assign(document.createElement("canvas"),{width:1360,height:900}); c.getContext("2d").fillRect(0,0,1360,900); return c.toDataURL().split(",")[1]; });
+        await t.on("talkPicture",{answer:{data}});
+        await hear({entries:[{kind:"user",id:"u",at:1,text:"보세요\n\nAttached files:\n- /files/1/a.png"}]});
+        await t.page.locator(".talk-picture img").waitFor();
+        await t.settle();
+        const [outer,inner] = await t.page.locator(".talk-picture").evaluate(e => [e.getBoundingClientRect().width,e.firstElementChild.getBoundingClientRect().width]);
+        assert.ok(outer > 200 && Math.abs(outer - inner) < 1,outer + " " + inner);
+        await field.evaluate(e => { e.placeholder = "아주 긴 이름의 대화 ".repeat(12); });
+        const height = () => field.evaluate(e => e.getBoundingClientRect().height), empty = await height();
+        await field.fill("가");
+        assert.equal(await height(),empty);
+    },
     async "the names of files go away once the caret has left the word, so Enter sends"(t) {
         const {field} = await begin(t), list = t.page.locator(".talk-names");
         await field.fill("봐 @a");
