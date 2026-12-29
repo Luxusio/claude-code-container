@@ -31,6 +31,8 @@ export interface Brief {
     lead?: boolean;
     /** Also the sessions that ask something in their own conversation. The place asks `shows` about them as `session`. */
     sessions?: boolean;
+    /** The keyboard was in the last card, and the place hides what is left of this. */
+    left?(): void;
     /** Says nothing without a notice. */
     silent?: boolean;
 }
@@ -194,7 +196,10 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
         const text = "확인 필요 " + notices.filter(n => n.attention).length + "개";
         if (count.textContent !== text) count.textContent = text;
         all.hidden = !rows.some(n => !n.read && !n.answerable);
-        if (had && (active === all ? all.hidden : !list.contains(active))) focusAgain(held,active);
+        if (had && (active === all ? all.hidden : !list.contains(active))) {
+            focusAgain(held,active);
+            if (document.activeElement === document.body) brief?.left?.();
+        }
     }
     // The saved preference decides only how the list starts. Without it the list starts as usual.
     if (!brief) app.request<{inbox?: {showRead?: boolean}}>("settingsRead").then(s => { if (s.inbox?.showRead && !touched && root.contains(show)) { show.value = "all"; draw(); } },() => {});

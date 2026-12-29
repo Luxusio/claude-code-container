@@ -491,6 +491,21 @@ export const parts = {
         await t.page.getByRole("button",{name:"홈에 추가"}).waitFor();
         assert.equal(await t.page.evaluate(() => document.activeElement.textContent),"새 앱");
     },
+    async "without automations the keyboard stays on the page when the last notice is confirmed"(t) {
+        await t.page.evaluate(() => { document.documentElement.dataset.automation = "off"; });
+        await begin(t);
+        const notice = {id:"n",kind:"unknown",state:"open",title:"Claude 1 · 연결 유실",at:1,revision:1,read:false,answerable:false,attention:true,feature:"session"};
+        await t.on("inboxList",{answer:{notices:[notice]}});
+        await t.tell("inbox.changed",{});
+        const sure = t.page.locator('[data-part="notices"]').getByRole("button",{name:"확인",exact:true});
+        await sure.waitFor();
+        await t.on("inboxRead",{answer:{}});
+        await t.on("inboxList",{answer:{notices:[]}});
+        await sure.press("Enter");
+        await sure.waitFor({state:"hidden"});
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement.className),"home-side");
+    },
     async "a list that is read again does not take the click of a press that has begun"(t) {
         const task = title => ({id:"a",title,project:"p",changed:1,steps:[],shown:{state:"todo"}});
         await begin(t);
