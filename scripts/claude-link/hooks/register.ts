@@ -38,7 +38,7 @@ export const register: Register = (on) => {
   let isEntering = false
   let isStopped = false
   /** How the last turns ended, as far as CCC does not know it yet. The turn tells CCC a report that it had already. */
-  const ends: { turn: string; answer: string; reason: string }[] = []
+  const ends: { turn: string; answer: string; reason: string; at: number }[] = []
   let telling: Promise<boolean> | undefined
   /** Tells whether CCC gave something new while the end of a turn was reported. */
   let prompts = 0
@@ -51,7 +51,9 @@ export const register: Register = (on) => {
     const own = telling = (async () => {
       try {
         for (let first = ends[0]; first; first = ends[0]) {
-          const { status } = await send(first)
+          const { at, ...end } = first
+          // How long ago, because the clock of a container can be another one.
+          const { status } = await send({ ...end, ago: Math.max(0, Date.now() - at) })
           // A server that fails may take it later. One that refuses it would do so again.
           if (status >= 500) return false
           if (ends[0] === first) ends.shift()
@@ -134,7 +136,7 @@ export const register: Register = (on) => {
       const url = await $.env.get('CCC_AGENT_URL')
       const key = await $.env.get('CCC_AGENT_KEY')
       if (url && key) {
-        ends.push({ turn: e.turnId, answer: e.answer.slice(0, 32000), reason: e.reason })
+        ends.push({ turn: e.turnId, answer: e.answer.slice(0, 32000), reason: e.reason, at: Date.now() })
         ends.splice(0, ends.length - 20)
         await tellEnds((data) => $.http.fetch(url + '/link/ended', {
           method: 'POST', headers: { Authorization: 'Bearer ' + key }, timeoutMs: 5000, body: JSON.stringify(data),

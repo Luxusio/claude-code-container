@@ -56,7 +56,7 @@ it("keeps what an earlier version can read before it writes agent links and wait
     expect([read(first + ".v1"),read(first)]).toEqual([links,{version:linksVersion,...links,port:43212}]);
     const old = {version:1,sessions:{a:{said:[{id:"1",text:"안녕",at:1,reach:"waiting"}],done:[]}}}, second = save("said/" + project + ".json",old), said = saidFile(project,failing);
     said.keep(said.read()); said.keep({});
-    expect([read(second + ".v1"),read(second)]).toEqual([old,{version:3,sessions:{}}]);
+    expect([read(second + ".v1"),read(second)]).toEqual([old,{version:4,sessions:{}}]);
     // Nothing is kept of a file that is in the new form already.
     const next = randomUUID(), fresh = saidFile(next,failing);
     fresh.keep({}); fresh.keep({});

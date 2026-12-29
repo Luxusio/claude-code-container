@@ -15,7 +15,8 @@ const calls = new Set(["function_call","custom_tool_call","local_shell_call","we
 const byScript = /^exec-/;
 function done(item: Record<string,unknown>, at: number): Told[] {
     const id = word(item.id), state = item.status === "declined" ? "refused" : item.status === "failed" ? "failed" : "done", step = (tool: string, on: unknown): Told[] => [{id,at,kind:"step",tool,about:about(JSON.stringify(on)),state}];
-    if (!byScript.test(id)) return [];
+    // Without a script the step stands there as a call, whose output says nothing of a failure.
+    if (!byScript.test(id)) return state === "done" ? [] : [{ends:id,failed:true,...(state === "refused" ? {refused:true as const} : {})}];
     if (item.type === "CommandExecution") return step("exec_command",{command:item.command});
     if (item.type === "FileChange") return step("apply_patch",{path:Object.keys(record(item.changes)).map(path => path.split(/[\\/]/).at(-1)).join(", ")});
     if (item.type === "ImageView") return step("view_image",{path:item.path});

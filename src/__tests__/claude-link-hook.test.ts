@@ -31,7 +31,7 @@ it("reports the end of a turn again before it asks for the next message", async 
     await c.event("turn.start",{turnId:"t1"});
     c.away(true); await c.event("turn.complete",{turnId:"t1",answer:"답",reason:"answer"}); await c.tick();
     c.away(false); await c.tick();
-    expect(c.sent).toEqual([{path:"ended",data:{turn:"t1",answer:"답",reason:"answer"}},{path:"next",data:{busy:false}}]);
+    expect(c.sent).toEqual([{path:"ended",data:{turn:"t1",answer:"답",reason:"answer",ago:expect.any(Number) as number}},{path:"next",data:{busy:false}}]);
     await c.tick(); expect(c.sent.filter(s => s.path === "ended")).toHaveLength(1);
 });
 

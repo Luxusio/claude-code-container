@@ -35,10 +35,11 @@ export function isUnanswered(entries: readonly TalkEntry[]) {
 }
 /** Whether an answer is still to come if this is the last entry. Undefined: this entry says nothing about it. */
 export const owesAnswer = (e: TalkEntry) => e.kind === "answer" || e.kind === "note" && e.what === "stopped" ? false : e.kind === "step" || saidIn(e) !== undefined ? true : undefined;
-/** The conversation with the stops that its CLI did not write down. `stops`: when, by the clock of the same computer. */
-export function withStops(entries: readonly TalkEntry[], stops: readonly number[]) {
+/** The conversation with the stops that its CLI did not write down. A session can show several, one after the other. `stops`: when, by the clock of the same computer. */
+export function withStops(entries: readonly TalkEntry[], stops: readonly {at: number; conversation?: string}[], shown?: string) {
     const out = [...entries], isStop = (e: TalkEntry | undefined) => e?.kind === "note" && e.what === "stopped";
-    for (const at of stops) {
+    for (const {at,conversation = shown} of stops) {
+        if (conversation !== shown) continue;
         const next = out.findIndex(e => e.at > at), to = next < 0 ? out.length : next;
         // Nothing before it is known, or it stands there already.
         if (to > 0 && !isStop(out[to - 1]) && !isStop(out[to])) out.splice(to,0,{id:"stop:" + at,at,kind:"note",what:"stopped"});
@@ -66,7 +67,10 @@ export function talk(kept = 400) {
             if ("ends" in told) {
                 if (told.gone) return void steps.delete(told.ends);
                 const step = steps.get(told.ends);
-                if (step?.entry.kind === "step") step.entry = {...step.entry,state:told.refused ? "refused" : told.failed ? "failed" : "done"};
+                if (step?.entry.kind !== "step") return;
+                // Two lines can tell the end. What one of them knows of a failure stays.
+                const {state} = step.entry;
+                step.entry = {...step.entry,state:told.refused || state === "refused" ? "refused" : told.failed || state === "failed" ? "failed" : "done"};
                 return;
             }
             const same = told.kind === "step" ? steps : words;

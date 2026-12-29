@@ -201,6 +201,7 @@ export function delegation(ports: DelegationPorts) {
             place:async (parent,wanted) => (await place(project,parent,wanted)).environment,
             naming:names?.of(project,session => events.publish({type:"session.renamed",project,session})),
             conversation:(session,id) => void noteConversation(project,session,id).catch(report),
+            shownIn:session => ports.accounts()?.conversationsOf?.([session]).get(session),
             limits:(session,windows,email) => void noteLimits(project,session,windows,email).catch(report),
             fact:fact => publish(project,fact),
             others:() => others(project),

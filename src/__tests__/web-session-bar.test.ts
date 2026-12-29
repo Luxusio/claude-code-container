@@ -21,7 +21,7 @@ function shown(more: Partial<Session>, talk: unknown = new Promise(() => undefin
     const session = {id:"s",project:"p",source:"ccc",title:"s",label:"s",state:"running",mode:"pty",origin:"user",refs:{runtime:"claude"},...more} as Session;
     const store = {project:() => undefined,session:() => session,sessions:() => [session],visits:() => 0,view:() => ({project:"p",session:"s"}),on:(run: () => void) => { redraw = run; return () => undefined; },loadSessions:async () => undefined};
     // Offline, so the line about tasks is not loaded.
-    setPage({store,terminal:{},connection:{reachable:() => new Promise(() => undefined)}} as never);
+    setPage({store,terminal:{},connection:{reachable:() => new Promise(() => undefined),onChange:() => () => undefined}} as never);
     const failed = vi.fn();
     const request = async (action?: string) => { if (action === "talkRead") { const now = talk; talk = new Promise(() => undefined); return now; } throw Object.assign(new Error("no"),{code:"invalid"}); };
     const change = async ({run}: Change<unknown>) => ({value:await run(request as Send),told:false});

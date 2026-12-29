@@ -90,7 +90,7 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services,ev
                 const given = shown.of(project,{session:id,conversation});
                 const state = [conversation ?? "",talk?.version ?? 0,said?.listens ?? false,said?.busy ?? false,said?.stops.length ?? 0,given.length,given.reduce((n,s) => n + s.files.reduce((m,f) => m + (f.pins?.length ?? 0),0),0),...asksOf(project,id).map(a => a.id.slice(0,8)),...said?.said.map(s => s.id.slice(0,8) + s.reach[0]) ?? []].join(" ").slice(0,4000);
                 if (state === known && Date.now() < until) { await pause(lookMs); continue; }
-                return {state,...(state === known ? {} : {entries:withStops(talk?.entries ?? [],said?.stops ?? []),more:talk?.more ?? false,missed:talk?.missed ?? 0,shown:given,asks:asksOf(project,id)}),
+                return {state,...(state === known ? {} : {entries:withStops(talk?.entries ?? [],said?.stops ?? [],conversation),more:talk?.more ?? false,missed:talk?.missed ?? 0,shown:given,asks:asksOf(project,id)}),
                     listens:said?.listens ?? false,busy:said?.busy ?? false,said:said?.said ?? [],entered:said?.entered ?? [],taken:said?.taken ?? []};
             }
         }),

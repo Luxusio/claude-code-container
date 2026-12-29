@@ -3,9 +3,10 @@ import { AgentError } from "../domain/session.js";
 
 export type { Reach };
 export interface Said { id: string; text: string; at: number; reach: Reach }
-interface Listener { heard: number; busy: boolean; stop: boolean; said: Said[]; before: Map<string,string>; entered: string[]; /** The user took these back, perhaps in another window than the one that knows them. */ taken: string[]; /** When turns ended because the user stopped them. */ stops: number[] }
+export interface Stop { at: number; /** Missing: nobody could tell. */ conversation?: string }
+interface Listener { heard: number; busy: boolean; stop: boolean; said: Said[]; before: Map<string,string>; entered: string[]; /** The user took these back, perhaps in another window than the one that knows them. */ taken: string[]; /** When turns ended because the user stopped them, and in which conversation. */ stops: Stop[] }
 /** By session. `done`: what its CLI has, so that the same request is not said twice after a restart. */
-export type SavedSaid = Record<string,{said: Said[]; done: string[]; stops?: number[]}>;
+export type SavedSaid = Record<string,{said: Said[]; done: string[]; stops?: Stop[]}>;
 export interface SaidStore { read(): SavedSaid; keep(sessions: SavedSaid): void; /** Runs it in a few seconds. */ later?(run: () => void): void }
 /** How long a CLI may be silent although it asks again and again. */
 const silence = 45_000, longest = 50;
@@ -89,8 +90,8 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
             return {op:"prompt" as const,ids:[next.id],text:next.text,asUser:true};
         },
         entered(session: string, ids: string[]) { const one = of(session); for (const s of one.said) if (ids.includes(s.id)) s.reach = "entered"; one.entered = [...one.entered,...ids].slice(-longest); keep(); },
-        /** A turn ended because the user stopped it. The conversation of its CLI does not always say so. */
-        stopped(session: string) { const one = of(session); one.stops = [...one.stops,now()].slice(-longest); keepSoon(); },
+        /** A turn ended because the user stopped it. The conversation of its CLI does not always say so. `ago`: so long before this report. */
+        stopped(session: string, conversation?: string, ago = 0) { const one = of(session); one.stops = [...one.stops,{at:now() - ago,...(conversation === undefined ? {} : {conversation})}].sort((a,b) => a.at - b.at).slice(-longest); keepSoon(); },
         /** Its conversation has messages of which the CLI never said that it entered them, for example because the server was away then. */
         settle(session: string, has: (text: string, at: number) => boolean) {
             const one = sessions.get(session), there = one?.said.filter(s => !isApart(s.reach) && has(s.text,s.at)).map(s => s.id) ?? [];
