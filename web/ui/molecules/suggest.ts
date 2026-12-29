@@ -1,5 +1,5 @@
 import { h, newId } from "../element";
-import { beside, whenMoved } from "./float";
+import { beside, onDismiss, whenMoved } from "./float";
 import "./menu.css";
 
 export interface Suggestion { value: string; label?: string }
@@ -7,7 +7,7 @@ export interface Suggestion { value: string; label?: string }
  *  counts unless the user goes to one of them. `near` says which value a text stands for. */
 export function suggest(field: HTMLInputElement, offered: () => Suggestion[], {all = false,near = text => text}: {all?: boolean; near?(text: string): string | undefined} = {}) {
     const list = h("ul",{id:newId(),class:"ui-menu ui-suggest",popover:"manual",attrs:{role:"listbox"}});
-    let shown: Suggestion[] = [], at = -1, moved = false, still: (() => void) | undefined;
+    let shown: Suggestion[] = [], at = -1, moved = false, still: (() => void) | undefined, stopDismiss: (() => void) | undefined;
     for (const [name,value] of Object.entries({role:"combobox","aria-autocomplete":"list","aria-expanded":"false","aria-controls":list.id})) field.setAttribute(name,value);
     const isOpen = () => list.matches(":popover-open");
     function turn(next: number, seen = true) {
@@ -19,7 +19,8 @@ export function suggest(field: HTMLInputElement, offered: () => Suggestion[], {a
         if (row) field.setAttribute("aria-activedescendant",row.id); else field.removeAttribute("aria-activedescendant");
     }
     function close() {
-        still?.();
+        still?.(); still = undefined;
+        stopDismiss?.(); stopDismiss = undefined;
         if (isOpen()) list.hidePopover();
         field.setAttribute("aria-expanded","false");
         turn(-1,false);
@@ -37,9 +38,9 @@ export function suggest(field: HTMLInputElement, offered: () => Suggestion[], {a
         list.replaceChildren(...shown.map((s,i) => h("li",{id:list.id + "-" + i,attrs:{role:"option","aria-selected":"false"},onclick:() => take(s)},
             h("span",{},s.label ?? s.value))));
         if (!list.isConnected) field.after(list);
-        at = -1;
+        turn(-1,false);
         moved = false;
-        if (!isOpen()) { list.showPopover(); still = whenMoved(field,close); }
+        if (!isOpen()) { list.showPopover(); still = whenMoved(field,close); stopDismiss = onDismiss(close); }
         field.setAttribute("aria-expanded","true");
         beside(list,field,{wide:true});
         const meant = all ? near(field.value) : undefined;
@@ -52,7 +53,7 @@ export function suggest(field: HTMLInputElement, offered: () => Suggestion[], {a
     field.addEventListener("input",event => { if (event.isTrusted) open(true); });
     field.addEventListener("blur",close);
     field.addEventListener("keydown",event => {
-        if (event.isComposing) return;
+        if (event.isComposing || event.keyCode === 229) return;
         const {length} = shown;
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             if (!isOpen()) open(false);

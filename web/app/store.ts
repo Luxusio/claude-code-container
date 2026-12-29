@@ -121,10 +121,30 @@ export function createStore(connection: Connection, events: Events, failed: (err
         const own = sessions.get(to.project) ?? [], next = own.some(s => s.id === to.session) ? undefined : own.find(s => s.restored === to.session);
         return next ? {project:to.project,session:next.id} : to;
     }
+    function mergeProject(base: Project, incoming: Project): Project {
+        const byId = new Map(base.checkouts.map(c => [c.id,c]));
+        return {
+            ...incoming,
+            checkouts:incoming.checkouts.map(c => {
+                const prev = byId.get(c.id);
+                return prev ? {
+                    ...c,
+                    ...(c.origin === undefined && prev.origin !== undefined ? {origin:prev.origin} : {}),
+                    ...(c.branch === undefined && prev.branch !== undefined ? {branch:prev.branch} : {}),
+                } : c;
+            }),
+        };
+    }
     const loadSessions = (project: string) => once(project,async () => {
         newSessions.delete(project);
         const answer = await connection.request<{sessions: Session[]}>("sessionList",{project},AbortSignal.timeout(readLimitMs));
-        sessions.set(project,[...answer.sessions,...[...newSessions.get(project)?.values() ?? []].filter(s => !answer.sessions.some(o => o.id === s.id))]);
+        const added = newSessions.get(project);
+        const merged = answer.sessions.map(o => {
+            const newer = added?.get(o.id);
+            return newer && o.source !== "ccc" ? newer : o;
+        });
+        const extra = [...added?.values() ?? []].filter(s => !answer.sessions.some(o => o.id === s.id));
+        sessions.set(project,[...merged,...extra]);
         for (const s of answer.sessions) if (s.restored !== undefined) continued(s.restored,s.id);
         // The session that the user looks at was opened again under a new ID.
         // Nobody chose this, so it is no visit.
@@ -136,7 +156,11 @@ export function createStore(connection: Connection, events: Events, failed: (err
     const loadProjects = () => once("",async () => {
         newProjects.clear();
         const read: Project[] = (await connection.request("projectList",{archived:true},AbortSignal.timeout(readLimitMs))).projects;
-        projects = [...read,...[...newProjects.values()].filter(p => !read.some(o => o.id === p.id))];
+        const added = newProjects;
+        projects = [
+            ...read.map(p => added.has(p.id) ? mergeProject(p,added.get(p.id)!) : p),
+            ...[...added.values()].filter(p => !read.some(o => o.id === p.id)),
+        ];
         for (const id of sessions.keys()) if (!projects.some(p => p.id === id)) sessions.delete(id);
         // Nobody reads these again, so nothing would take the failure back.
         for (const [id,came] of reads) if (id && came === "failed" && !polled(id)) reads.delete(id);
@@ -216,17 +240,21 @@ export function createStore(connection: Connection, events: Events, failed: (err
         },
         /** A project that the server has just made, so that work in it does not wait for the list. */
         put(project: Project) {
-            newProjects.set(project.id,project);
-            projects = projects.some(p => p.id === project.id) ? projects.map(p => p.id === project.id ? project : p) : [...projects,project];
+            const existing = projects.find(p => p.id === project.id);
+            const merged = existing ? mergeProject(existing,project) : project;
+            newProjects.set(project.id,merged);
+            projects = existing ? projects.map(p => p.id === project.id ? merged : p) : [...projects,merged];
             changed();
         },
         add(session: Session) {
             // It may have been listed before its terminal was there.
-            sessions.set(session.project,(sessions.get(session.project) ?? []).filter(s => s.id !== session.id || s.source === "ccc"));
-            const list = sessions.get(session.project) ?? [], own: Session = {...session,source:"ccc",parent:session.refs.parent,origin:session.refs.origin,forkOf:session.refs.forkOf};
+            const own: Session = {...session,source:"ccc",parent:session.refs.parent,origin:session.refs.origin,forkOf:session.refs.forkOf};
+            const current = sessions.get(session.project) ?? [];
+            const existing = current.find(s => s.id === own.id && s.source === "ccc");
+            const kept = existing ?? own;
             if (!newSessions.has(session.project)) newSessions.set(session.project,new Map());
-            newSessions.get(session.project)!.set(own.id,own);
-            if (!list.some(s => s.id === session.id)) sessions.set(session.project,[...list,own]);
+            newSessions.get(session.project)!.set(own.id,kept);
+            if (!existing) sessions.set(session.project,[...current.filter(s => s.id !== own.id),own]);
             changed();
         },
     };

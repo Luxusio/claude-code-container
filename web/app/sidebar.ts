@@ -25,6 +25,13 @@ const nothing = {read:"＋ 버튼으로 첫 프로젝트를 만드세요.",faile
 
 export function createSidebar(app: App, store: Store, actions: {newProject(back: Element): void; newSession(project?: string): void}) {
     const search = input({bare:true,type:"search",placeholder:"프로젝트 · 스레드 검색",label:"검색",oninput:() => draw()});
+    search.addEventListener("keydown",event => {
+        if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || !search.value) return;
+        event.preventDefault();
+        event.stopPropagation();
+        search.value = "";
+        draw();
+    });
     const pages = panels.filter(p => p.entry === "page" && !p.within)
         .map(p => bare({data:{key:"v:" + p.id},onclick:() => store.show({page:p.id})},icon(p.id),h("span",{class:"clip"},p.title)));
     const badge = h("span",{class:"count",hidden:true});

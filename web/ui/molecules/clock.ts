@@ -18,10 +18,10 @@ export function clock({value = "",label,oninput}: {value?: string; label?: strin
     let last = value;
     const tell = (next?: string) => { if (next !== undefined && next !== last) { last = next; oninput?.(next); } };
     const made: HTMLInputElement = input({value,max:12,placeholder:"09:00",...(label ? {label} : {}),oninput(text) {
-        const next = timeOf(text);
+        const trimmed = text.trim(), next = timeOf(trimmed);
         mark(made,"aria-invalid",undefined);
-        // One digit may be the beginning of another hour.
-        if (next !== undefined && text.trim().length > 3) tell(next);
+        // One digit after a colon (e.g. "12:3") or a short hour may still be mid-typing.
+        if (next !== undefined && trimmed.length > 3 && !/:\s*\d$/.test(trimmed)) tell(next);
     }});
     made.classList.add("ui-clock");
     made.addEventListener("change",() => { tell(timeOf(made.value)); made.value = last; });

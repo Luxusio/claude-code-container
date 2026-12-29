@@ -34,22 +34,30 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     let desktop: LayoutNode = {tabs:[sessionPanel.id]};
     /** What the wide screen showed when it was last looked at, and that as text. */
     let seen: LayoutNode | undefined, shown = "";
-    let active = false, narrow = false, changing = false, scope: Scope = {};
+    let active = false, narrow = false, changing = false, ownEnlarge = false, scope: Scope = {};
     /** The panel in front of the group that had the whole area when the window became narrow. */
-    let large: string | undefined;
+    let maximized: string | undefined;
 
     function part(id: string) {
         const existing = parts.get(id);
         if (existing) return existing;
         const element = h("div",{class:"dock-panel",data:{panel:id}});
-        const made = {root:element,host:createHost(known.get(id)!,element,{...app,enlarge:large => enlarge(id,large)},own.get(id) ?? scope)};
+        const made = {root:element,host:createHost(known.get(id)!,element,{...app,enlarge:want => enlarge(id,want)},own.get(id) ?? scope)};
         parts.set(id,made);
         return made;
     }
-    function enlarge(id: string, large: boolean) {
+    function enlarge(id: string, want: boolean) {
+        if (narrow) {
+            if (want) maximized = id;
+            else if (maximized === id) maximized = undefined;
+            return;
+        }
         const api = dock.getPanel(id)?.api;
-        if (!api || large === api.isMaximized() || (large && dock.groups.length < 2)) return;
-        if (large) api.maximize(); else api.exitMaximized();
+        if (!api || want === api.isMaximized() || (want && dock.groups.length < 2)) return;
+        if (!want && maximized === id) maximized = undefined;
+        ownEnlarge = true;
+        try { if (want) api.maximize(); else api.exitMaximized(); }
+        finally { ownEnlarge = false; }
     }
     async function close(id: string) {
         const host = parts.get(id)?.host, lost = host?.unsaved() ?? [];
@@ -62,6 +70,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         if (next) hold(next);
     }
     function remove(id: string) {
+        if (maximized === id) maximized = undefined;
         const panel = dock.getPanel(id);
         if (panel) dock.removePanel(panel);
         parts.get(id)?.host.dispose();
@@ -95,7 +104,9 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             const {api} = group;
             const toggle = bare({class:"icon dock-expand",onclick:() => {
                 const large = !api.isMaximized();
-                if (large) api.maximize(); else api.exitMaximized();
+                ownEnlarge = true;
+                try { if (large) api.maximize(); else api.exitMaximized(); }
+                finally { ownEnlarge = false; }
                 parts.get(group.activePanel?.id ?? "")?.host.enlarged(large);
             }});
             const draw = () => {
@@ -120,7 +131,9 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     releaseMeasured(dock);
     // Dockview closes its list of the tabs that have no room only for a press outside of it.
     document.addEventListener("keydown",event => {
-        if (event.key !== "Escape" || !root.querySelector(".dv-tabs-overflow-container")) return;
+        if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+        if (document.querySelector("dialog[open],[popover=auto]:popover-open,.ui-menu:popover-open,.ui-suggest:popover-open")) return;
+        if (!root.querySelector(".dv-tabs-overflow-container")) return;
         event.preventDefault();
         event.stopPropagation();
         root.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}));
@@ -206,6 +219,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     function keepShares() { for (const {api,width,height} of dock.groups) api.setSize({width,height}); }
     /** Closes the arrangement, not the panels: unsaved input stays until its panel is opened again. */
     function reset() {
+        maximized = undefined;
         if (narrow) edited({tabs:[sessionPanel.id]});
         rebuild(() => { dock.clear(); open(sessionPanel.id); });
     }
@@ -241,6 +255,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         state() { const now = narrow ? undefined : screen(); return now && shape(now) === shape(desktop) ? now : desktop; },
         /** From the server: another window, the code editor or an imported file. Panels that disappear keep unsaved input. */
         apply(next) {
+            maximized = undefined;
             desktop = next;
             if (narrow) {
                 rebuild(() => {
@@ -270,7 +285,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         const next = root.clientWidth < 680;
         // One group over the whole area hides what changed in it from the arrangement.
         if (!narrow && next && dock.hasMaximizedGroup()) {
-            large = dock.groups.find(group => group.api.isMaximized())?.activePanel?.id;
+            maximized = dock.groups.find(group => group.api.isMaximized())?.activePanel?.id;
             dock.exitMaximizedGroup();
             regained();
         }
@@ -298,9 +313,15 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         // A panel at its smallest size takes another share now. That is not a change of the user.
         if (!narrow) look();
         // With room again it has the whole area as before, unless the user went to another group meanwhile.
-        const again = narrow || !large ? undefined : dock.getPanel(large);
-        if (!narrow) large = undefined;
-        if (again && again.group === dock.activePanel?.group && dock.groups.length > 1) again.api.maximize();
+        const again = narrow || !maximized ? undefined : dock.getPanel(maximized);
+        if (!narrow) maximized = undefined;
+        if (again && again.group === dock.activePanel?.group && dock.groups.length > 1) {
+            ownEnlarge = true;
+            try { again.api.maximize(); }
+            finally { ownEnlarge = false; }
+            const front = again.group.activePanel?.id;
+            if (front) parts.get(front)?.host.enlarged(true);
+        }
         settle();
     }
     /** The tab in front stays in sight when the strip gets narrower, also through the count of hidden tabs at its end. */
@@ -318,7 +339,12 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     // The others have their size again. That is not a change of the user, but the window may be another one by now.
     // A tab that was opened or closed meanwhile is one.
     dock.onDidMaximizedGroupChange(({isMaximized}) => { if (!isMaximized && !changing && !narrow) requestAnimationFrame(regained); });
-    dock.onDidActivePanelChange(settle);
+    dock.onDidActivePanelChange(() => {
+        settle();
+        if (!changing && !ownEnlarge && !narrow && dock.activePanel?.api.isMaximized()) {
+            parts.get(dock.activePanel.id)?.host.enlarged(true);
+        }
+    });
     dock.onDidLayoutChange(() => {
         if (changing || !active) return;
         settle();

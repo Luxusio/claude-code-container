@@ -13,12 +13,17 @@ export function remembered(): Partial<Place> {
     } catch { return {}; }
 }
 /** The address names a page and not what it shows. The entry of the history, which outlives a reload, holds the task that is open. */
-export function keepTask(task: string | undefined) {
-    if (taskKept() !== task) history.replaceState(task === undefined ? null : {task},"");
+export function keepTask(task: string | undefined, push = false) {
+    const normalized = task || undefined;
+    if (taskKept() === normalized) return;
+    const prev = history.state && typeof history.state === "object" ? {...history.state as Record<string,unknown>} : {};
+    if (normalized === undefined) delete prev.task; else prev.task = normalized;
+    const state = Object.keys(prev).length ? prev : null;
+    if (push) history.pushState(state,""); else history.replaceState(state,"");
 }
 export function taskKept(): string | undefined {
     const {task} = (history.state ?? {}) as {task?: unknown};
-    return typeof task === "string" ? task : undefined;
+    return typeof task === "string" && task.length > 0 ? task : undefined;
 }
 /** Where a page without an address opens: the last session if it is still there, then its project, then any project. */
 export function firstPlace(last: Partial<Place>, projects: {id: string; archived: boolean; loose?: true}[],

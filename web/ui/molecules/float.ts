@@ -1,3 +1,27 @@
+const dismissers = new Set<() => void>();
+
+/** Registers a floating surface or pending async menu to close silently on view/route change. */
+export function onDismiss(close: () => void): () => void {
+    dismissers.add(close);
+    return () => { dismissers.delete(close); };
+}
+
+/** Closes a popover without browser focus restoration to its opener/previouslyFocusedElement. */
+export function closePopoverSilently(popover: HTMLElement): void {
+    if (!popover.matches(":popover-open")) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && popover.contains(active)) active.blur();
+    popover.hidePopover();
+}
+
+/** Closes all registered floating surfaces and any open auto popovers silently. Leaves `.ui-toasts` open. */
+export function dismissFloats(): void {
+    for (const close of [...dismissers]) close();
+    for (const popover of document.querySelectorAll?.<HTMLElement>("[popover=auto]:popover-open") ?? []) {
+        closePopoverSilently(popover);
+    }
+}
+
 /** Closes an open list when its place moves away below it: the window gets another size, or something around `opener` is scrolled. Returns the end of that. */
 export function whenMoved(opener: Element, close: () => void) {
     const end = new AbortController(), {signal} = end;

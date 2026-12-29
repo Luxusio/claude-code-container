@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { confirm, dialog } from "../../web/ui/organisms/dialog.js";
 import { form } from "../../web/ui/organisms/form.js";
+import { input } from "../../web/ui/atoms/input.js";
 import { leaveDialog } from "../../web/ui/organisms/held.js";
 import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
 
@@ -8,7 +9,7 @@ beforeEach(() => {
     standInPage();
     vi.stubGlobal("HTMLElement",StandInElement);
 });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const settle = () => new Promise(done => setTimeout(done));
 function gate() {
@@ -69,4 +70,48 @@ it("keeps what was typed when an action leads elsewhere, and not after 취소", 
     };
     expect(await ended(box => { leaveDialog(box as unknown as Element); })).toEqual([[true]]);
     expect(await ended(box => { box.close(); })).toEqual([[false]]);
+});
+
+it("forwards sudden in form() and rests focus on heading even when first field is a text input", () => {
+    const focus = vi.spyOn(StandInElement.prototype,"focus");
+    void form({title:"갑작스런 폼",about:"",action:"확인",body:[input({value:"prefilled"})],failed:() => undefined,sudden:true});
+    expect((focus.mock.contexts as StandInElement[]).map(e => e.tag)).toEqual(["h2"]);
+});
+
+it("ignores prepare() rejection after the form dialog was closed", async () => {
+    let failPrepare!: (e: Error) => void;
+    const failed = vi.fn(() => undefined);
+    const result = form({title:"t",about:"",action:"go",body:[],prepare:() => new Promise((_,fail) => { failPrepare = fail; }),submit:vi.fn(),failed});
+    const box = inPage(document.body).querySelectorAll("dialog")[0], sent = box.querySelectorAll("form")[0];
+    const cancel = box.querySelectorAll("button").find(b => b.textContent === "취소")!;
+    (sent as unknown as {onsubmit(event: Event): void}).onsubmit(new Event("submit",{cancelable:true}));
+    await settle();
+    cancel.press();
+    expect(await result).toBe(false);
+    failPrepare(new Error("late failure"));
+    await settle();
+    expect(failed).not.toHaveBeenCalled();
+});
+
+it("preserves draft when closed via AbortSignal and removes the abort listener on normal close", async () => {
+    const ac = new AbortController(), kept = vi.fn();
+    const done = dialog("t",() => [],{signal:ac.signal,draft:() => kept});
+    ac.abort();
+    await done;
+    expect(kept.mock.calls).toEqual([[true]]);
+
+    const ac2 = new AbortController();
+    const spy = vi.spyOn(ac2.signal,"removeEventListener");
+    const done2 = dialog("t2",close => { queueMicrotask(() => close(1)); return []; },{signal:ac2.signal});
+    expect(await done2).toBe(1);
+    expect(spy).toHaveBeenCalledWith("abort",expect.any(Function));
+});
+
+it("suppresses focus restoration when back is explicitly null", async () => {
+    const opener = new StandInElement("button");
+    const focus = vi.spyOn(opener,"focus");
+    (document as unknown as {activeElement: unknown}).activeElement = opener;
+    const done = dialog("t",close => { queueMicrotask(() => close()); return []; },{back:null});
+    await done;
+    expect(focus).not.toHaveBeenCalled();
 });

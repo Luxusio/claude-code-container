@@ -115,7 +115,7 @@ export function openCommands(all: Command[], back: Element | null) {
     }
     dialog.addEventListener("keydown",event => {
         // Enter, Escape and the arrows belong to the input method while a syllable is being composed.
-        if (event.isComposing) return event.stopPropagation();
+        if (event.isComposing || event.keyCode === 229) return event.stopPropagation();
         const {length} = found;
         if (event.key === "Enter") run(found[at]);
         else if (event.key === "ArrowDown" && length) mark((at + 1) % length);
@@ -129,6 +129,5 @@ export function openCommands(all: Command[], back: Element | null) {
     openBox(dialog,() => {
         // The next list was opened before the browser told of the end of this one. A command that has run already took the focus where it belongs.
         if (!document.querySelector("dialog.commands[open]") && !dialog.returnValue && back instanceof HTMLElement && back.isConnected) back.focus();
-    });
-    field.focus();
+    },field);
 }

@@ -12,15 +12,19 @@ export function showTip(at: Element, text: string) {
     if (tip.matches(":popover-open")) tip.hidePopover();
     tip.showPopover();
     // An element that is removed under the pointer or with the focus tells nobody.
-    watch ??= new MutationObserver(() => { if (!owner?.isConnected) hideTip(); });
+    watch ??= new MutationObserver(() => { if (owner && !owner.isConnected) hideTip(owner); });
     watch.observe(document,{childList:true,subtree:true});
+    if (!listening) listen();
     if (!following) {
         following = true;
         // It would stay behind where the element was. The key that leads to an element can also scroll it into sight.
         document.addEventListener("scroll",({target}) => {
             if (!owner || !(target as Node).contains(owner)) return;
-            const {top,bottom} = owner.getBoundingClientRect(), frame = target instanceof Element ? target.getBoundingClientRect() : {top:0,bottom:innerHeight};
-            if (bottom > Math.max(0,frame.top) && top < Math.min(innerHeight,frame.bottom)) put(owner); else hideTip();
+            const {top,bottom,left,right} = owner.getBoundingClientRect();
+            const frame = target instanceof Element ? target.getBoundingClientRect() : {top:0,bottom:innerHeight,left:0,right:innerWidth};
+            const inY = bottom > Math.max(0,frame.top) && top < Math.min(innerHeight,frame.bottom);
+            const inX = right > Math.max(0,frame.left) && left < Math.min(innerWidth,frame.right);
+            if (inY && inX) put(owner); else hideTip(owner);
         },{capture:true,passive:true});
     }
     put(at);
@@ -36,6 +40,7 @@ function put(at: Element) {
 export function renewTip(at: Element, text: string) { if (owner === at) showTip(at,text); }
 export function hideTip(at?: Element) {
     if (at && at !== owner) return;
+    if (!at) { clearTimeout(timer); over = undefined; }
     if (tip?.matches(":popover-open")) tip.hidePopover();
     watch?.disconnect();
     owner = undefined;
@@ -84,11 +89,11 @@ function turnTo(next: HTMLElement | undefined, silent = false) {
     clearTimeout(timer);
     over = next;
     // Whoever goes along a row of buttons waits only for the first.
-    if (next && !silent) timer = window.setTimeout(() => { if (over === next && next.isConnected && next.dataset.tip && !behindMenu(next)) showTip(next,next.dataset.tip); },Date.now() - last < 400 ? 60 : 550);
+    if (next && !silent) timer = window.setTimeout(() => { if (over === next && next.isConnected && next.checkVisibility?.() !== false && next.dataset.tip && !behindMenu(next)) showTip(next,next.dataset.tip); },Date.now() - last < 400 ? 60 : 550);
 }
 function listen() {
     listening = true;
-    const quiet = () => { clearTimeout(timer); if (over) hideTip(over); };
+    const quiet = () => { clearTimeout(timer); if (owner) hideTip(owner); };
     document.addEventListener("pointerdown",event => { pressed = {x:event.clientX,y:event.clientY}; },{capture:true,passive:true});
     document.addEventListener("pointerover",event => {
         if (event.pointerType === "touch") return;
@@ -102,4 +107,5 @@ function listen() {
     });
     document.addEventListener("focusout",event => { if (event.target === over) turnTo(undefined); });
     for (const end of ["pointerdown","keydown","wheel"]) document.addEventListener(end,quiet,{capture:true,passive:true});
+    globalThis.addEventListener?.("resize",() => { if (owner) hideTip(owner); });
 }

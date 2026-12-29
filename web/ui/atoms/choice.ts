@@ -1,4 +1,4 @@
-import { h } from "../element";
+import { h, mark } from "../element";
 import { toolIcon } from "./icon";
 import { setTip } from "./tip";
 import "./choice.css";
@@ -18,7 +18,10 @@ export function choice(label: string, options: ChoiceOption[], {name,value}: {na
         dim(of: string, why: string) {
             const one = made.find(m => m.box.value === of);
             one?.root.classList.toggle("dim",!!why);
-            if (one) setTip(one.root,why);
+            if (one) {
+                setTip(one.root,why);
+                mark(one.box,"aria-description",why || undefined);
+            }
         },
         focus() { (made.find(m => m.box.checked) ?? made[0])?.box.focus(); },
     };

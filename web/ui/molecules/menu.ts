@@ -1,6 +1,6 @@
 import { icon, toolIcon } from "../atoms/icon";
-import { h, mark } from "../element";
-import { beside, whenMoved } from "./float";
+import { h, mark, newId } from "../element";
+import { beside, closePopoverSilently, onDismiss, whenMoved } from "./float";
 import "./menu.css";
 
 export interface MenuItem {
@@ -24,26 +24,41 @@ export interface MenuItem {
     run(): unknown;
 }
 /** Opens a list of actions below a button. The items are asked for anew each time. `choice`: they are the values of a `select`. */
-export function menu(opener: HTMLButtonElement, items: () => MenuItem[], {choice = false}: {choice?: boolean} = {}) {
-    const list = h("div",{class:"ui-menu",popover:"auto",attrs:{role:choice ? "listbox" : "menu"}});
+export function menu(
+    opener: HTMLButtonElement,
+    items: () => MenuItem[],
+    {choice = false, onDismiss: beforeDismiss, returnTarget}: {
+        choice?: boolean;
+        /** Called right before silent dismissal (e.g. movingMenu clearing `back`). */
+        onDismiss?(): void;
+        /** Synchronous focus target for Tab handling (defaults to `opener` when focusable). */
+        returnTarget?(): HTMLElement | null;
+    } = {}
+) {
+    const list = h("div",{id:newId(),class:"ui-menu",popover:"auto",attrs:{role:choice ? "listbox" : "menu"}});
     const roleOf = ({checked}: MenuItem): Record<string,string> => choice ? {role:"option","aria-selected":String(!!checked)}
         : checked === undefined ? {role:"menuitem"} : {role:"menuitemradio","aria-checked":String(checked)};
     const entries = () => [...list.querySelectorAll<HTMLButtonElement>("button")];
-    let typed = "", typedAt = 0, still: (() => void) | undefined;
+    let typed = "", typedAt = 0, still: (() => void) | undefined, stopDismiss: (() => void) | undefined;
     opener.popoverTargetElement = list;
     mark(opener,"aria-haspopup",choice ? "listbox" : "menu");
+    mark(opener,"aria-controls",list.id);
     opener.after(list);
     // A button that is put into the page later brings its menu along.
     for (const press of ["pointerdown","click"]) opener.addEventListener(press,() => { if (!list.isConnected) opener.after(list); });
     opener.addEventListener("keydown",event => {
+        if (event.isComposing || event.keyCode === 229) return;
+        if (opener.disabled || opener.ariaDisabled === "true" || opener.ariaBusy === "true") return;
         if (!list.isConnected) opener.after(list);
         if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); list.showPopover(); }
     });
     list.addEventListener("beforetoggle",event => {
         if ((event as ToggleEvent).newState !== "open") return;
+        const built = items();
+        if (!built.length) { event.preventDefault(); return; }
         // The event that it is open can come after the first picture, which would show the list in the corner of the window.
         requestAnimationFrame(() => { if (list.matches(":popover-open")) beside(list,opener,{wide:choice}); });
-        list.replaceChildren(...items().flatMap(item => [...(item.heading ? [h("strong",{attrs:{role:"presentation"}},item.heading)] : []),h("button",{type:"button",tabIndex:-1,class:[item.danger && "danger",item.apart && "apart"].filter(Boolean).join(" "),...(item.title ? {tip:item.title} : {}),...(item.data ? {data:item.data} : {}),
+        list.replaceChildren(...built.flatMap(item => [...(item.heading ? [h("strong",{attrs:{role:"presentation"}},item.heading)] : []),h("button",{type:"button",tabIndex:-1,class:[item.danger && "danger",item.apart && "apart"].filter(Boolean).join(" "),...(item.title ? {tip:item.title} : {}),...(item.data ? {data:item.data} : {}),
             attrs:{...roleOf(item),...(item.blocked ? {"aria-disabled":"true"} : {})},onclick() {
             if (item.blocked) return;
             list.hidePopover();
@@ -53,18 +68,42 @@ export function menu(opener: HTMLButtonElement, items: () => MenuItem[], {choice
             item.logo && item.checked !== undefined && icon(item.checked ? "check" : "none"))]));
     });
     list.addEventListener("toggle",event => {
-        still?.();
-        if ((event as ToggleEvent).newState !== "open") return;
+        if ((event as ToggleEvent).newState !== "open") {
+            if (list.matches(":popover-open")) return;
+            still?.(); still = undefined;
+            stopDismiss?.(); stopDismiss = undefined;
+            return;
+        }
+        still?.(); still = undefined;
+        stopDismiss?.(); stopDismiss = undefined;
         still = whenMoved(opener,() => list.hidePopover());
+        stopDismiss = onDismiss(() => {
+            beforeDismiss?.();
+            still?.(); still = undefined;
+            closePopoverSilently(list);
+        });
         beside(list,opener,{wide:choice});
         (entries().find(e => (e.getAttribute("aria-checked") ?? e.getAttribute("aria-selected")) === "true") ?? entries()[0])?.focus();
     });
     list.addEventListener("keydown",event => {
+        if (event.isComposing || event.keyCode === 229) return;
         // The key that opened it is still held down, and chooses nothing.
         if (event.repeat && event.key === "Enter") event.preventDefault();
-        const all = entries(), at = all.indexOf(document.activeElement as HTMLButtonElement);
-        const next = ({ArrowDown:at + 1,ArrowUp:at - 1 + all.length,Home:0,End:all.length - 1} as Record<string,number>)[event.key];
-        if (event.key === "Tab") list.hidePopover();
+        if (event.key === "Tab") {
+            if (event.ctrlKey || event.metaKey || event.altKey) return;
+            list.hidePopover();
+            const target = returnTarget ? returnTarget() : (opener.tabIndex >= 0 ? opener : null);
+            if (target && target.isConnected && target.checkVisibility?.() !== false) {
+                if (document.activeElement !== target) target.focus({preventScroll:true});
+            } else {
+                event.preventDefault();
+            }
+            return;
+        }
+        const all = entries();
+        if (!all.length) return;
+        const at = all.indexOf(document.activeElement as HTMLButtonElement);
+        const next = ({ArrowDown:at + 1,ArrowUp:at < 0 ? all.length - 1 : at - 1 + all.length,Home:0,End:all.length - 1} as Record<string,number>)[event.key];
         if (event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey) {
             // The first letters of a name lead to it, one letter again and again to each that begins with it.
             typed = event.timeStamp - typedAt < 700 && typed !== event.key ? typed + event.key : event.key;
@@ -83,25 +122,42 @@ export function menu(opener: HTMLButtonElement, items: () => MenuItem[], {choice
 
 /** One list of actions for many places. It hangs on a button of its own that nobody sees, because a line can be drawn again while its menu is open. */
 export function movingMenu() {
-    let items: MenuItem[] = [], back: () => HTMLElement | null = () => null;
-    const anchor = h("button",{type:"button",class:"ui-menu-anchor",tabIndex:-1,attrs:{"aria-hidden":"true"}}), list = menu(anchor,() => items);
+    let items: MenuItem[] = [], back: (() => HTMLElement | null) | undefined, layer: HTMLElement = document.body;
+    const anchor = h("button",{type:"button",class:"ui-menu-anchor",tabIndex:-1,attrs:{"aria-hidden":"true"}});
+    function validBack(): HTMLElement | null {
+        const restore = back;
+        back = undefined;
+        if (!restore) return null;
+        if (layer !== document.body && (!layer.isConnected || !layer.matches(":modal"))) return null;
+        const target = restore();
+        if (!target || !target.isConnected || target.checkVisibility?.() === false) return null;
+        if (layer !== document.body && !layer.contains(target)) return null;
+        return target;
+    }
+    const list = menu(anchor,() => items,{onDismiss:() => { back = undefined; },returnTarget:validBack});
     list.addEventListener("toggle",event => {
-        // Whoever chose something that has the focus now keeps it there.
-        if ((event as ToggleEvent).newState !== "open" && document.activeElement === document.body) back()?.focus({preventScroll:true});
+        if ((event as ToggleEvent).newState === "open" || list.matches(":popover-open")) return;
+        const active = document.activeElement;
+        const lost = !active || active === document.body || active === anchor || active === layer;
+        const target = lost ? validBack() : (back = undefined, null);
+        target?.focus({preventScroll:true});
     });
     return {
         /** `back`: what gets the focus when the menu closes. */
         open(place: {left: number; top: number; width: number; height: number}, wanted: MenuItem[], to: () => HTMLElement | null) {
             if (!wanted.length) return;
+            if (list.matches(":popover-open")) { back = undefined; closePopoverSilently(list); }
             // A dialog keeps everything outside of it from being used.
-            const layer = [...document.querySelectorAll<HTMLElement>("dialog[open]")].at(-1) ?? document.body;
+            layer = [...document.querySelectorAll?.<HTMLElement>("dialog:modal") ?? []].at(-1) ?? document.body;
             if (anchor.parentElement !== layer) layer.append(anchor,list);
             [items,back] = [wanted,to];
             for (const side of ["left","top","width","height"] as const) anchor.style[side] = place[side] + "px";
-            list.hidePopover();
             list.showPopover();
         },
-        close() { if (list.isConnected) list.hidePopover(); },
+        close() {
+            back = undefined;
+            if (list.isConnected) closePopoverSilently(list);
+        },
     };
 }
 let shared: ReturnType<typeof movingMenu> | undefined;

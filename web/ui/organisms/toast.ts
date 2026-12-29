@@ -18,18 +18,21 @@ const open = new Map<string,() => void>();
 
 /** While a dialog is open, everything outside of it is dead. So the messages live in the last one, and move on when it closes. */
 function place(messages: HTMLElement) {
-    const home = [...document.querySelectorAll<HTMLElement>("dialog:modal")].at(-1) ?? document.body;
-    if (messages.parentNode !== home) home.append(messages);
-    if (home !== document.body) home.addEventListener("close",moveOn,{once:true});
-    // Opened again so that it lies above a dialog that came later.
-    if (messages.matches(":popover-open")) messages.hidePopover();
-    messages.showPopover();
+    const home = [...document.querySelectorAll?.<HTMLElement>("dialog:modal") ?? []].at(-1) ?? document.body;
+    const moved = messages.parentNode !== home;
+    if (moved) {
+        if (messages.matches(":popover-open")) messages.hidePopover();
+        home.append(messages);
+        if (home !== document.body) home.addEventListener("close",moveOn,{once:true});
+    }
+    if (!messages.matches(":popover-open")) messages.showPopover();
     keepClear();
 }
 /** Above the field at the bottom, in which the user may be writing, and above what a page marks with `data-clear` beside it. */
 function keepClear() {
     if (!region?.matches(":popover-open")) return;
     region.style.bottom = "";
+    region.style.maxHeight = "";
     if (region.parentNode !== document.body) return;
     const {left,right,bottom} = region.getBoundingClientRect();
     // A field that is larger is no line to write in, but the work itself.
@@ -38,7 +41,10 @@ function keepClear() {
     let end = bottom;
     // From the bottom up, because what is above one line may lie over the next.
     for (const r of lines) if (r.top < end && r.bottom > end - 60) end = r.top - 20;
-    if (end !== bottom) region.style.bottom = String(Math.round(innerHeight - end)) + "px";
+    if (end !== bottom) {
+        region.style.bottom = String(Math.round(innerHeight - end)) + "px";
+        region.style.maxHeight = Math.max(80,Math.round(end - 16)) + "px";
+    }
 }
 let drawing = false;
 function soon() {

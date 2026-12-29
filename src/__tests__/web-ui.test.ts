@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { button, field, iconButton, input, notice, row, select, setButton, toggle, type NoticeKind } from "../../web/ui/index.js";
-import { inPage, standInPage } from "./helpers/page-elements.js";
+import { button, choice, clock, field, iconButton, input, notice, row, select, setButton, tabs, toggle, type NoticeKind } from "../../web/ui/index.js";
+import { focusKeeper } from "../../web/ui/atoms/rest.js";
+import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
 
 beforeEach(standInPage);
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -97,4 +98,64 @@ it("links a line only to a web page, in a new tab that knows nothing of this one
     const main = (href: string) => inPage(row({title:"x",href})).children[0] as ReturnType<typeof inPage>;
     expect(main("https://example.org/1")).toMatchObject({tag:"a",href:"https://example.org/1",target:"_blank",rel:"noopener noreferrer"});
     expect(main("javascript:alert(1)").tag).toBe("div");
+    expect(inPage(row({title:"x",href:"https://example.org/1",selected:true})).children[0]).toSatisfy((el: StandInElement) => el.getAttribute("aria-current") === "true");
+});
+
+it("attaches dim() aria-description to the radio input and keeps choice focusable", () => {
+    const made = choice("도구",[{value:"a",label:"A"},{value:"b",label:"B"}],{name:"tool",value:"a"});
+    made.dim("b","설치되지 않음");
+    const radioB = inPage(made.root).querySelectorAll("input")[1];
+    expect(radioB.getAttribute("aria-description")).toBe("설치되지 않음");
+});
+
+it("does not emit premature clock oninput for incomplete 4-character time like 12:3", () => {
+    const values: string[] = [];
+    const made = clock({value:"09:00",oninput:v => values.push(v)});
+    const el = inPage(made) as unknown as {value: string; oninput?(e: Event): void};
+    el.value = "12:3";
+    el.oninput?.({target:el} as unknown as Event);
+    expect(values).toEqual([]);
+    el.value = "12:30";
+    el.oninput?.({target:el} as unknown as Event);
+    expect(values).toEqual(["12:30"]);
+});
+
+it("wires select aria-controls to its listbox id and guards tabs edge cases", () => {
+    const s = select([{value:"a",label:"A"}]);
+    const list = inPage(s).all.find(e => e.getAttribute("role") === "listbox") ?? inPage(document.body).all.find(e => e.getAttribute("role") === "listbox");
+    const controls = inPage(s).getAttribute("aria-controls");
+    expect(controls).toBeTruthy();
+    if (list) expect((list as unknown as {id: string}).id).toBe(controls);
+
+    const emptyTabs = tabs("빈 탭",[],{onselect:() => undefined});
+    const kd = (inPage(emptyTabs.root) as unknown as {onkeydown?(e: unknown): void}).onkeydown;
+    expect(() => kd?.({key:"ArrowLeft",altKey:false,ctrlKey:false,metaKey:false,shiftKey:false,preventDefault() {}})).not.toThrow();
+
+    const panel = new StandInElement("div") as unknown as HTMLElement;
+    const t = tabs("목록",[{id:"one",label:"하나"},{id:"two",label:"둘"}],{selected:"missing",panel,onselect:() => undefined});
+    const btns = inPage(t.root).querySelectorAll("button");
+    expect((btns[0] as unknown as {tabIndex: number}).tabIndex).toBe(0);
+    expect((btns[0] as unknown as {id: string}).id).toBeTruthy();
+    expect(inPage(panel).getAttribute("aria-labelledby")).toBeTruthy();
+});
+
+it("scopes focusKeeper inside its page boundary and handles null safely", () => {
+    vi.stubGlobal("HTMLElement",StandInElement);
+    expect(() => focusKeeper(null)()).not.toThrow();
+    const pages = new StandInElement("div"); pages.className = "pages";
+    const pageA = new StandInElement("div"); pageA.className = "page";
+    const pageB = new StandInElement("div"); pageB.className = "page";
+    const btnA = new StandInElement("button"); btnA.dataset.key = "save";
+    const btnB = new StandInElement("button"); btnB.dataset.key = "save";
+    const focusB = vi.spyOn(btnB,"focus");
+    pageA.append(btnA); pageB.append(btnB); pages.append(pageA,pageB); document.body.append(pages);
+    for (const el of [pages,pageA,pageB,btnA,btnB]) {
+        el.matches = (sel: string) => sel.split(",").some(s => s.trim().startsWith(".") ? el.className.split(" ").includes(s.trim().slice(1)) : el.tag === s.trim());
+    }
+    const linkParent = (child: StandInElement, parent: StandInElement) => Object.defineProperty(child,"parentElement",{value:parent,configurable:true});
+    linkParent(btnA,pageA); linkParent(btnB,pageB); linkParent(pageA,pages); linkParent(pageB,pages); linkParent(pages,inPage(document.body));
+    const restore = focusKeeper(btnA as unknown as Element);
+    pageA.remove(); btnA.isConnected = false;
+    restore();
+    expect(focusB).not.toHaveBeenCalled();
 });

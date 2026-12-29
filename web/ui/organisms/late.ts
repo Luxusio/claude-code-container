@@ -4,7 +4,7 @@ import { isControl, restFocus } from "../atoms/rest";
 const working = (box: Element) => {
     const at = document.activeElement;
     if (!(at instanceof HTMLElement) || !box.contains(at)) return false;
-    if (at.matches("input:not([type=checkbox],[type=radio],[type=file]),textarea") || at.isContentEditable || at.ariaExpanded === "true") return true;
+    if (at.matches("input:not([type=checkbox],[type=radio],[type=file]),textarea") || at.isContentEditable || at.ariaExpanded === "true" || !!at.closest?.(".ui-menu:popover-open")) return true;
     return at !== box && (isControl(at) || at.tabIndex >= 0) && at.dataset.key === undefined;
 };
 /** Whether a press began in the box and goes on. What is drawn anew meanwhile never gets the click. `ended`: called after the click of a press has come. */
@@ -53,7 +53,7 @@ export function lateDrawing(box: HTMLElement, draw: () => void) {
         draw();
     }
     function late() {
-        if (!due || pressed() || working(box)) return;
+        if (!due || !box.isConnected || pressed() || working(box)) return;
         const wasInside = box.contains(document.activeElement);
         const key = wasInside ? (document.activeElement as HTMLElement).dataset.key : undefined;
         now();

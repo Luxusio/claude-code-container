@@ -1,6 +1,7 @@
 import type { Changed } from "../git/count";
 import type { PanelEntry } from "./contract";
 import { button, h, setButton, type MenuItem, setTip } from "../ui";
+import { closePopoverSilently, onDismiss } from "../ui/molecules/float";
 import { setText } from "./dom";
 import { moveFocus } from "./keys";
 
@@ -8,7 +9,7 @@ import { moveFocus } from "./keys";
 const always = ["git","files","terminal"];
 
 /** The tools of the session screen. Panels of plugins stand with the rarely used ones, so installing some does not crowd the bar. */
-export function createToolbar(tools: PanelEntry[], actions: {open(id: string): void; reset(): void; /** What can be done with the session or the project that is open. */ session(): MenuItem[]}) {
+export function createToolbar(tools: PanelEntry[], actions: {open(id: string): void; reset(): void; /** What can be done with the session or the project that is open. */ session(): MenuItem[]; /** Identifies the current project/session target so stale menu items cannot run after a switch. */ target?(): string}) {
     function make(name: string, label: string, run?: () => void, data: Record<string,string> = {}) {
         const made = button(label,run,{icon:name,kind:"quiet",data});
         made.classList.add("tool");
@@ -18,7 +19,14 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
     const toolOf = (tool: PanelEntry, run: () => void) => make(tool.id,tool.title,run,{tool:tool.id});
     const buttons = new Map<string,HTMLButtonElement>();
     const menu = h("div",{id:"more",popover:"auto",ariaLabel:"다른 도구"}), external = h("div",{}), own = h("div",{}), ending = h("div",{});
-    const pick = (run: () => void) => () => { menu.hidePopover(); run(); };
+    let turn = 0, stopDismiss: (() => void) | undefined;
+    function close() {
+        turn++;
+        stopDismiss?.();
+        stopDismiss = undefined;
+        closePopoverSilently(menu);
+    }
+    const pick = (run: () => void) => () => { if (root.hidden) return; menu.hidePopover(); run(); };
     for (const id of always) {
         const tool = tools.find(t => t.id === id);
         if (tool) buttons.set(id,toolOf(tool,() => actions.open(id)));
@@ -32,8 +40,12 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
     menu.append(own,...rare,external,h("hr",{}),make("layout","배치 초기화",pick(actions.reset),{action:"layout"}),ending);
     /** Asked for anew each time, and never changed while the menu is open. */
     function drawSession() {
+        const opened = ++turn, openedTarget = actions.target?.() ?? "";
         const items = actions.session(), made = (some: MenuItem[]) => some.map(item => {
-            const entry = button(item.label,pick(() => void item.run()),{kind:"quiet",blocked:item.blocked,data:item.data});
+            const entry = button(item.label,pick(() => {
+                if (opened !== turn || (actions.target?.() ?? "") !== openedTarget) return;
+                void item.run();
+            }),{kind:"quiet",blocked:item.blocked,data:item.data});
             entry.classList.toggle("ends",!!item.danger);
             setTip(entry,item.title);
             return entry;
@@ -43,8 +55,28 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
         ending.replaceChildren(...(last.length ? [h("hr",{}),...last] : []));
     }
     menu.addEventListener("beforetoggle",event => { if ((event as ToggleEvent).newState === "open") drawSession(); });
-    menu.addEventListener("keydown",event => { moveFocus(event,[...menu.querySelectorAll("button")]); });
-    menu.addEventListener("toggle",event => { if ((event as ToggleEvent).newState === "open") menu.querySelector("button")?.focus(); });
+    menu.addEventListener("keydown",event => {
+        if (event.isComposing || event.keyCode === 229) return;
+        if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            menu.hidePopover();
+            if (more.isConnected && more.checkVisibility?.() !== false) {
+                if (document.activeElement !== more) more.focus({preventScroll:true});
+            } else event.preventDefault();
+            return;
+        }
+        moveFocus(event,[...menu.querySelectorAll("button")]);
+    });
+    menu.addEventListener("toggle",event => {
+        if ((event as ToggleEvent).newState !== "open") {
+            if (menu.matches(":popover-open")) return;
+            stopDismiss?.();
+            stopDismiss = undefined;
+            return;
+        }
+        stopDismiss?.();
+        stopDismiss = onDismiss(close);
+        menu.querySelector("button")?.focus();
+    });
     const more = make("more","더보기",undefined,{action:"more"});
     more.classList.add("bare");
     more.popoverTargetElement = menu;
@@ -60,6 +92,7 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
     }
     return {
         root,
+        close,
         /** `id`: the panel that is in front now. */
         front(id: string) { front = id; press(); },
         /** A shell belongs to a session, so there is none beside the overview of a project. */
@@ -72,6 +105,7 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
         related(some: boolean) {
             if (!graph || (graph.parentElement === root) === some) return;
             if (some) more.before(graph); else own.after(graph);
+            press();
         },
         /** Whether the tool can be opened now. The command list offers the same. */
         offers: (id: string) => buttons.get(id)?.ariaDisabled !== "true" && !buttons.get(id)?.hidden,

@@ -1,8 +1,9 @@
 import type { MenuItem } from "./molecules/menu";
+import { onDismiss } from "./molecules/float";
 
 export type Items = () => MenuItem[] | Promise<MenuItem[]>;
 const isKey = (event: KeyboardEvent) => event.key === "ContextMenu" || event.key === "F10" && event.shiftKey;
-let asked = 0;
+let asked = 0, pending = 0, stopDismiss: (() => void) | undefined;
 /** Windows asks for the menu of the browser when the menu key goes up. By then the own one is open. */
 function quiet() {
     const stop = new AbortController(), {signal} = stop;
@@ -20,10 +21,22 @@ export function contextMenu<T extends HTMLElement>(element: T, items: Items): T 
         if (event.defaultPrevented || (event.target as Element).closest("input,textarea")) return;
         event.preventDefault();
         const active = document.activeElement, held = active instanceof HTMLElement && element.contains(active) ? active : element.querySelector<HTMLElement>("button") ?? element;
+        const scope = held.closest<HTMLElement>("dialog,.page,.dock-panel,aside,header,footer");
         const place = at ? {left:at.x,top:at.y,width:0,height:0} : held.getBoundingClientRect(), {key} = held.dataset, turn = ++asked;
-        const [{rowMenu},all] = await Promise.all([import("./molecules/menu"),items()]);
-        // The list can have been drawn anew meanwhile.
-        if (turn === asked) rowMenu().open(place,all,() => held.isConnected || key === undefined ? held : document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`));
+        if (++pending === 1) stopDismiss = onDismiss(() => { asked++; });
+        try {
+            const [{rowMenu},all] = await Promise.all([import("./molecules/menu"),items()]);
+            // The list can have been drawn anew or navigated away meanwhile.
+            if (turn !== asked || !element.isConnected || element.checkVisibility?.() === false) return;
+            rowMenu().open(place,all,() => {
+                if (held.isConnected && held.checkVisibility?.() !== false) return held;
+                if (key === undefined) return null;
+                if (scope && (!scope.isConnected || scope.checkVisibility?.() === false)) return null;
+                return (scope ?? document).querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
+            });
+        } finally {
+            if (--pending === 0) { stopDismiss?.(); stopDismiss = undefined; }
+        }
     }
     element.addEventListener("contextmenu",event => void show(event,{x:event.clientX,y:event.clientY}));
     // Before the browser makes an event of the mouse out of it, which would have no place.

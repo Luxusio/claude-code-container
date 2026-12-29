@@ -442,6 +442,7 @@ class GitPanel implements Panel, Git {
         folder.scope = scope;
         if (same) {
             if (scope.session !== session) {
+                this.rowMenu.close();
                 this.choices.change("session");
                 this.history.resetPoints();
                 this.review.follow();

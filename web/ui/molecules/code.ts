@@ -7,7 +7,9 @@ import { h } from "../element";
  *  `name`: what it is, for the button, such as "명령". */
 export function code(text: string, name: string) {
     const content = h("code",{},text), said = h("span",{class:"ui-said",attrs:{role:"status"}});
+    let reset: ReturnType<typeof setTimeout> | undefined;
     const copy: HTMLButtonElement = iconButton("copy",name + " 복사",async () => {
+        clearTimeout(reset);
         let done = true;
         try { await navigator.clipboard.writeText(text); }
         catch {
@@ -15,9 +17,9 @@ export function code(text: string, name: string) {
             getSelection()?.selectAllChildren(content);
         }
         said.textContent = done ? "복사했습니다." : "복사하지 못했습니다. 골라 둔 글을 직접 복사하세요.";
-        if (done) copy.querySelector("svg")?.replaceWith(icon("check"));
+        copy.querySelector("svg")?.replaceWith(icon(done ? "check" : "copy"));
         showTip(copy,said.textContent);
-        setTimeout(() => {
+        reset = setTimeout(() => {
             hideTip(copy);
             said.textContent = "";
             copy.querySelector("svg")?.replaceWith(icon("copy"));

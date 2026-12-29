@@ -338,4 +338,54 @@ export const parts = {
         await t.page.getByText("작업이 없습니다.",{exact:false}).waitFor();
         assert.equal(await t.page.evaluate(() => document.activeElement.textContent),"작업");
     },
+    async "toolbar more menu closes silently on navigation and ignores stale target actions"(t) {
+        await t.toolbar(["세션 닫기"]);
+        const more = t.page.getByRole("button",{name:"더보기"}), menu = t.page.locator("#more");
+        await more.click();
+        await menu.waitFor();
+        await t.page.waitForFunction(() => document.activeElement?.closest("#more"));
+        await t.page.evaluate(() => { globalThis.t.dismiss(); });
+        await menu.waitFor({state:"hidden"});
+        // Silent dismiss must NOT return focus back to the opener button.
+        assert.equal(await t.page.evaluate(() => document.activeElement === document.querySelector('[data-action="more"]')),false);
+        // Re-open, switch target behind the open menu, then click the stale item -> must be ignored.
+        await more.click();
+        await menu.waitFor();
+        await t.page.evaluate(() => { globalThis.t.setTarget("p2\0s2"); });
+        await menu.getByRole("button",{name:"세션 닫기"}).click();
+        assert.deepEqual(await t.page.evaluate(() => globalThis.t.toolbarRan),[]);
+    },
+    async "sidebar Escape clears non-empty search first before bubbling"(t) {
+        await left(t,[project("a","가게","/w/a"),project("b","창고","/w/b")],[]);
+        await t.page.evaluate(() => {
+            window.bubbledEscape = 0;
+            document.addEventListener("keydown",e => { if (e.key === "Escape") window.bubbledEscape++; });
+        });
+        const box = t.page.getByRole("searchbox",{name:"검색"});
+        await box.fill("가게");
+        await box.focus();
+        await t.page.keyboard.press("Escape");
+        assert.equal(await box.inputValue(),"");
+        assert.equal(await t.page.evaluate(() => window.bubbledEscape),0,"first Escape clears search without bubbling");
+        await t.page.keyboard.press("Escape");
+        assert.equal(await t.page.evaluate(() => window.bubbledEscape),1,"second Escape bubbles when search is empty");
+    },
+    async "dock honors enlarge(false) while narrow and calls enlarged(true) when widening back"(t) {
+        const saved = {id:"standard",revision:1,builtin:false,doc:{schemaVersion:1,id:"standard",title:"배치",root:{split:"row",sizes:[.5,.5],children:[{tabs:["session"]},{tabs:["one","two"],active:"two"}]}}};
+        await t.on("dashboardList",{answer:{items:[saved],selected:"standard"}});
+        await t.on("dashboardSave",{answer:{...saved,revision:2}});
+        await t.dock(["one","two"]);
+        await t.settle();
+        const width = async size => { await t.page.setViewportSize({width:size,height:700}); await t.settle(); await t.settle(); }, small = t.page.getByRole("button",{name:"원래 크기로"});
+        await t.page.locator(".dv-groupview",{has:t.page.locator('[data-tab="two"]')}).getByRole("button",{name:"크게 보기"}).click();
+        await width(380);
+        await width(1200);
+        await small.waitFor();
+        assert.deepEqual((await t.page.evaluate(() => globalThis.t.dockEnlarged)).at(-1),["two",true]);
+        // Narrow again, ask enlarge(false) while narrow, then widen -> must NOT re-maximize.
+        await width(380);
+        await t.page.evaluate(() => { globalThis.t.dockApps.two.enlarge(false); });
+        await width(1200);
+        assert.equal(await small.count(),0);
+    },
 };

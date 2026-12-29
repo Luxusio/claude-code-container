@@ -28,12 +28,13 @@ import { panels } from "./panels";
 import { ask, prepare } from "./questions";
 import { createSidebar } from "./sidebar";
 import { firstPlace, keepTask, remember, remembered, taskKept } from "./last";
-import { createStore, type Session } from "./store";
+import { createStore, parse, type Session } from "./store";
 import type { TaskRow } from "../tasks/words";
 import { startTheme } from "./theme";
 import { relations } from "./tree";
 import { workspacePanels } from "./workspace";
-import { setTip } from "../ui/atoms/tip";
+import { hideTip, setTip } from "../ui/atoms/tip";
+import { dismissFloats } from "../ui/molecules/float";
 import { restFocus } from "../ui/atoms/rest";
 
 startTheme();
@@ -48,6 +49,18 @@ window.addEventListener("focus",() => void findWritten());
 setBuild(build);
 const connection = createConnection({key,build});
 const events = createEvents(connection);
+/** Pages stay loaded after the first visit, hidden and silent. Synced before store's popstate/hashchange so draw() reads the popped task state. */
+const pageScopes = new Map<string,Scope>();
+function syncTaskFromHistory() {
+    const view = parse(location.hash);
+    if (!("page" in view) || view.page !== "tasks") return;
+    const kept = taskKept();
+    if (kept !== undefined) pageScopes.set("tasks",{task:kept}); else pageScopes.delete("tasks");
+}
+syncTaskFromHistory();
+window.addEventListener("popstate",syncTaskFromHistory);
+window.addEventListener("hashchange",syncTaskFromHistory);
+
 /** What the page reads by itself fails again with every poll. That is told once, and taken back when all of it can be read. */
 let closeLast: (() => void) | undefined, closeUnread: (() => void) | undefined;
 const store = createStore(connection,events,error => {
@@ -75,7 +88,10 @@ const app: App = {
         if (panel === "install") return void load(() => import("../sessions/install")).then(({askInstall}) => askInstall(app,scope?.tool ?? ""),failed);
         if (panel === "settings" || isPage(panel) && !(scope?.session && tools.some(t => t.id === panel)) || isSetting(panel)) {
             if (scope) {
+                const current = store.view();
+                const sameTasks = panel === "tasks" && "page" in current && current.page === "tasks" && (pageScopes.get("tasks")?.task || undefined) !== (scope.task || undefined);
                 pageScopes.set(panel,scope);
+                if (sameTasks) keepTask(scope.task,true);
                 pages.get(isSetting(panel) ? "settings" : panel)?.host.setScope(scope,true);
             }
             return store.show({page:panel});
@@ -196,9 +212,6 @@ const footer = h("footer",{},line,reload,message);
 document.body.append(sidebar.root,h("main",{},header,
     h("div",{class:"alerts"},gone,alert),h("div",{class:"content"},welcome,startRoot,pageRoot,dockWait,dockRoot)),footer);
 
-/** Pages stay loaded after the first visit, hidden and silent. */
-const pageScopes = new Map<string,Scope>();
-if (location.hash === "#v/tasks" && taskKept() !== undefined) pageScopes.set("tasks",{task:taskKept()});
 const pages = new Map<string,{root: HTMLElement; host: Host}>();
 const settings: Pick<PanelEntry,"id" | "load"> = {id:"settings",load:() => import("./settings")};
 let chosen = "", dock: Dock | undefined, loadingDock: Promise<void> | undefined, pending: [id: string, scope?: Scope][] = [], visits = 0;
@@ -216,7 +229,7 @@ function loadDock() {
             const {project,session} = store.scope(), s = store.session(project,session);
             const p = store.project(project);
             return s ? screen.sessionMenu(app,s) : p && !session ? screen.projectMenu(app,p) : [];
-        }});
+        },target:() => { const {project = "",session = ""} = store.scope(); return project + "\0" + session; }});
         bar.plugins(external);
         bar.root.prepend(screen.createTalkToggle());
         header.append((task ??= screen.createTaskPlace(app)).root,bar.root);
@@ -262,9 +275,18 @@ function drawStart(shown: boolean) {
         if (started) m.mountStart(startRoot,app,{open:path => creating().then(c => c.openProject(app,path)),newSession:() => newSession()});
     }).catch(error => { started = false; failed(error); }); // the next drawing tries again
 }
+function dismissOverlays() {
+    dismissFloats();
+    hideTip();
+}
 function draw() {
-    const used = document.activeElement, view = store.view(), choice = JSON.stringify([store.visits(),view]);
-    if (chosen !== choice) uncover();
+    const used = document.activeElement, view = store.view();
+    const taskKey = "page" in view && view.page === "tasks" ? pageScopes.get("tasks")?.task || undefined : undefined;
+    const choice = JSON.stringify([store.visits(),view,taskKey]);
+    if (chosen !== choice) {
+        dismissOverlays();
+        uncover();
+    }
     chosen = choice;
     const asked = "page" in view ? view.page : undefined;
     const known = store.known(), empty = known && store.projects().every(p => p.archived || p.loose && store.known(p.id) && !store.sessions(p.id).length), fresh = store.isFresh();
@@ -339,6 +361,12 @@ function draw() {
     usage?.show(session?.project,session?.id,session && Object.hasOwn(runtimes,session.refs.runtime) ? session.refs.runtime : undefined);
 }
 store.on(draw);
+for (const moved of ["popstate","hashchange"]) window.addEventListener(moved,() => {
+    const view = store.view();
+    // Same-hash task back/forward (store.ts did not see a hash change).
+    if (moved === "popstate" && "page" in view && view.page === "tasks") draw();
+    dismissOverlays();
+});
 /** Notices that wait for the user. The list itself belongs to the Inbox. */
 const readAttention = () => void app.request("inboxList").then(answer => {
     attention = answer.attention;
@@ -387,13 +415,19 @@ document.addEventListener("keydown",event => {
         // At once if it can be. Then the first letters are not lost.
         if (finder) open(finder); else loadFinder().then(open).catch(failed);
     }
-    if (event.key === "Escape" && !typing && !event.isComposing) {
-        const inside = sidebar.root.contains(document.activeElement);
-        uncover();
-        // In a wide window it stays, and so does the focus.
-        if (inside && !sidebar.root.checkVisibility()) cover.focus();
-    }
 },true);
+document.addEventListener("keydown",event => {
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (!document.body.classList.contains("menu")) return;
+    if (document.querySelector("dialog[open],[popover=auto]:popover-open,.ui-menu:popover-open,.ui-suggest:popover-open,.dv-tabs-overflow-container")) return;
+    const typing = (event.target as Element).closest?.(".term-screen,.cm-editor,.live-keys");
+    if (typing) return;
+    const inside = sidebar.root.contains(document.activeElement);
+    uncover();
+    event.preventDefault();
+    // In a wide window it stays, and so does the focus.
+    if (inside && !sidebar.root.checkVisibility()) cover.focus();
+});
 document.querySelector(".content")!.addEventListener("pointerdown",uncover);
 // A file that is let go where nothing takes it would be opened by the browser, in a new tab or in place of this page. The code editor takes one.
 document.addEventListener("dragover",event => {

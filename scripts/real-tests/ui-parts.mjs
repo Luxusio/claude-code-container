@@ -384,7 +384,13 @@ try {
     while (await toasts.count()) await toasts.first().getByRole("button",{name:"메시지 닫기"}).click();
     // The pointer that only passes over it does not end the time of whoever is in it with the keyboard.
     await part("toast").getByRole("button",{name:"알림",exact:true}).click(); await settle();
-    await toasts.getByRole("button",{name:"메시지 닫기"}).focus(); await toasts.hover(); await page.mouse.move(5,5);
+    await toasts.getByRole("button",{name:"메시지 닫기"}).focus();
+    // A second toast arriving in the same host keeps focus inside the first toast instead of blurring it.
+    await part("toast").getByRole("button",{name:"outside"}).evaluate(b => b.click());
+    await settle();
+    assert.equal(await toasts.first().evaluate(e => e.contains(document.activeElement)),true,"a second toast keeps focus inside the focused toast");
+    await toasts.nth(1).getByRole("button",{name:"메시지 닫기"}).evaluate(b => b.click());
+    await toasts.first().getByRole("button",{name:"메시지 닫기"}).focus(); await toasts.hover(); await page.mouse.move(5,5);
     await page.waitForTimeout(6500);
     assert.equal(await toasts.count(),1,"a message stays while the focus is in it");
     await page.keyboard.press("Enter"); await toasts.waitFor({state:"detached"});

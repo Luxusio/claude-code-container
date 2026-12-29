@@ -1,5 +1,5 @@
 import { button } from "../atoms/button";
-import { focusKeeper, restFocus } from "../atoms/rest";
+import { focusKeeper } from "../atoms/rest";
 import { showTip } from "../atoms/tip";
 import { h, newId, type Child } from "../element";
 import { leave } from "../leave";
@@ -26,12 +26,15 @@ export const firstFields = "input:not([hidden]),.ui-select,textarea";
 let answered = false, listening = false;
 function listen() {
     listening = true;
-    const pressed = (event: Event) => { answered = event instanceof KeyboardEvent && event.key === "Enter" && !!(event.target as Element | null)?.closest?.("dialog"); };
+    const pressed = (event: Event) => {
+        answered = event instanceof KeyboardEvent && !event.isComposing && event.keyCode !== 229
+            && event.key === "Enter" && !!(event.target as Element | null)?.closest?.("dialog");
+    };
     for (const event of ["keydown","pointerdown"]) document.addEventListener(event,pressed,{capture:true,passive:true});
 }
 /** Opens a box above the page. The one way to do that, so every dialog closes alike: with Escape and with a click beside it, but not
  *  when a press only ends there, for example after text was selected. `left` is true for these two and for `leaveDialog`. */
-export function openBox(box: HTMLDialogElement, closed: (left: boolean) => void) {
+export function openBox(box: HTMLDialogElement, closed: (left: boolean) => void, initial?: HTMLElement) {
     let left = false, began = false;
     const beside = (event: MouseEvent) => {
         const {left,right,top,bottom} = box.getBoundingClientRect();
@@ -40,7 +43,17 @@ export function openBox(box: HTMLDialogElement, closed: (left: boolean) => void)
     // A press beside an open list only closes the list.
     box.addEventListener("pointerdown",event => { began = beside(event) && !box.querySelector(".ui-menu:popover-open"); });
     // The key that opened it is still held down. It answers nothing, and does not open it again.
-    box.addEventListener("keydown",event => { if (event.repeat && event.key === "Enter" && !(event.target as Element).matches("textarea")) event.preventDefault(); });
+    box.addEventListener("keydown",event => {
+        if (event.isComposing || event.keyCode === 229) {
+            if (event.key === "Escape") event.preventDefault();
+            return;
+        }
+        if (event.repeat && event.key === "Enter" && !(event.target as Element).matches("textarea")) event.preventDefault();
+        if (event.key === "Escape" && held(box)) {
+            event.preventDefault();
+            showTip(box.querySelector("[aria-busy=true]") ?? box,sendingNow);
+        }
+    });
     box.addEventListener("mousedown",event => { if (event.detail === 1) keepDoubleClick(box); });
     box.addEventListener("click",event => {
         // The second half of a double click that opened the dialog is not meant for it.
@@ -50,15 +63,32 @@ export function openBox(box: HTMLDialogElement, closed: (left: boolean) => void)
         left = true;
         box.close();
     });
-    box.addEventListener("cancel",event => { if (event.target === box) left = true; });
+    box.addEventListener("cancel",event => {
+        if (event.target !== box) return;
+        if (held(box)) {
+            event.preventDefault();
+            showTip(box.querySelector("[aria-busy=true]") ?? box,sendingNow);
+            return;
+        }
+        left = true;
+    });
     box.addEventListener("close",event => {
         if (event.target !== box) return;
         leave(box);
         closed(left || box.returnValue === leftFor);
     });
+    const prevAuto = initial ? [...box.querySelectorAll<HTMLElement>("[autofocus]")].filter(e => e !== initial) : [];
+    for (const e of prevAuto) e.removeAttribute("autofocus");
+    const hadAuto = initial?.hasAttribute("autofocus") ?? false;
+    if (initial && !hadAuto) initial.setAttribute("autofocus","");
     if (!listening) listen();
     document.body.append(box);
-    box.showModal();
+    try { box.showModal(); }
+    finally {
+        if (initial && !hadAuto) initial.removeAttribute("autofocus");
+        for (const e of prevAuto) e.setAttribute("autofocus","");
+    }
+    if (initial && document.activeElement !== initial) initial.focus({preventScroll:true});
 }
 export interface DialogOptions {
     wide?: boolean;
@@ -74,29 +104,37 @@ export interface DialogOptions {
 }
 /** A modal dialog. `body` gets the way to close it. Resolves with the value it was closed with, and with nothing after Escape. */
 export function dialog<T>(title: string, body: (close: (value?: T) => void) => Child[], {wide = false,signal,back,sudden = answered || typing(),draft:drafted}: DialogOptions = {}): Promise<T | undefined> {
+    answered = false;
     if (signal?.aborted) return Promise.resolve(undefined);
     return new Promise(done => {
         let value: T | undefined;
-        const giveBack = focusKeeper(back ?? undefined), heading = h("h2",{id:newId()},title);
+        const giveBack = back === null ? () => {} : focusKeeper(back), heading = h("h2",{id:newId()},title);
         const box = h("dialog",{class:"ui-dialog" + (wide ? " wide" : ""),attrs:{"aria-labelledby":heading.id}},heading);
         for (const child of body(result => { value = result; box.close(); })) if (child) box.append(child);
         // Enter and Escape belong to the input method while a syllable is being composed. Nothing behind the dialog gets a key.
-        box.addEventListener("keydown",event => { if (event.isComposing && event.key === "Escape") event.preventDefault(); event.stopPropagation(); });
-        signal?.addEventListener("abort",() => { if (!held(box)) box.close(); },{once:true});
+        box.addEventListener("keydown",event => { if ((event.isComposing || event.keyCode === 229) && event.key === "Escape") event.preventDefault(); event.stopPropagation(); });
+        const onAbort = () => { if (!held(box)) box.close(leftFor); };
+        signal?.addEventListener("abort",onAbort,{once:true});
         const draft = drafted?.(title,box);
-        openBox(box,left => {
-            draft?.(left && value === undefined);
-            giveBack();
-            done(value);
-        });
-        // What asks for it goes before the first field. An Enter that was not meant for it would press a button unread, also 취소, or send the form of a box to tick.
+        // What asks for it goes before the first field. A sudden dialog rests on its title so a second Enter neither agrees nor submits unread.
         const first = box.querySelector<HTMLElement>("[autofocus]") ?? box.querySelector<HTMLElement>(firstFields);
-        if (sudden && (!first || first.matches("button:not(.ui-select),a[href],summary,[type=checkbox],[type=radio]"))) restFocus(heading); else first?.focus({preventScroll:true});
+        const initial = sudden ? heading : first ?? undefined;
+        if (initial === heading && !heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+        openBox(box,left => {
+            signal?.removeEventListener("abort",onAbort);
+            draft?.(left && value === undefined);
+            const active = document.activeElement;
+            if (!active || active === document.body || box.contains(active)) giveBack();
+            done(value);
+        },initial);
         // The browser has scrolled to the button with the focus, and below a long text the title and the question would be out of sight.
         box.scrollTop = 0;
     });
 }
-const typing = () => !!document.activeElement?.matches("input:not([type=checkbox],[type=radio]),textarea");
+const typing = () => {
+    const at = document.activeElement;
+    return at instanceof HTMLElement && (at.isContentEditable || at.matches("input:not([type=checkbox],[type=radio]),textarea"));
+};
 /** For everything that cannot be undone or that others notice. The safe answer has the focus if the action destroys something. */
 export function confirm({title,text,effects,action,keep = "취소",
     danger = false,sudden,signal,back}: {title: string; text?: string; effects?: Child; action: string; keep?: string; danger?: boolean; sudden?: boolean; signal?: AbortSignal;

@@ -146,14 +146,29 @@ globalThis.t = {calls,said,failures,named,opened,questions:[],agrees:true,
     async leaveMenu() { (await import("./web/app/keyboard")).leaveMenu(); },
     /** The free arrangement, with panels that have nothing in them. \`unsaved\`: what would be lost with one of them. */
     async dock(ids,unsaved = {}) {
-        const {mountDock} = await import("./web/app/dock"), area = h("div",{id:"docks"}), empty = id => async () => ({mount:() => ({setVisible() {},dispose() {},dirty:() => id in unsaved,unsaved:() => unsaved[id]})});
+        const {mountDock} = await import("./web/app/dock"), area = h("div",{id:"docks"}), enlarged = [], apps = {};
+        const empty = id => async () => ({mount:(_root,ownApp) => { apps[id] = ownApp; return {setVisible() {},dispose() {},enlarged(large) { enlarged.push([id,large]); },dirty:() => id in unsaved,unsaved:() => unsaved[id]}; }});
         area.style.flex = "1";
         root.append(area);
         dock = mountDock(area,app,ids.map(id => ({id,title:id,place:"right",load:empty(id)})),() => undefined);
+        globalThis.t.dockEnlarged = enlarged;
+        globalThis.t.dockApps = apps;
         await dock.restore();
         dock.show({},false);
     },
     dockOpen(id) { dock.open(id); },
+    async toolbar(items) {
+        const {createToolbar} = await import("./web/app/toolbar");
+        const {dismissFloats} = await import("./web/ui/molecules/float");
+        let target = "p1\\0s1";
+        const ran = [];
+        const bar = createToolbar([],{open() {},reset() {},target:() => target,session:() => items.map(label => ({label,run() { ran.push(label + ":" + target); }}))});
+        bar.root.hidden = false;
+        root.append(bar.root);
+        globalThis.t.toolbarRan = ran;
+        globalThis.t.setTarget = next => { target = next; };
+        globalThis.t.dismiss = () => dismissFloats();
+    },
     /** The conversation of a session is a part of the session screen and no panel. */
     talk() { talk = createTalk(app,{terminal() {},changed() {}}); root.append(talk.root); },
     /** The conversations of a project, also a part of it. */
@@ -179,7 +194,7 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","project","sidebar","go","toast","pluginView","terminal","newSession","middle","taskLine","relink","row","dock","dockOpen","settings","leaveMenu","bell","beside","projects","newHome","newProject","changed","surface"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","project","sidebar","go","toast","pluginView","terminal","newSession","middle","taskLine","relink","row","dock","dockOpen","toolbar","settings","leaveMenu","bell","beside","projects","newHome","newProject","changed","surface"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
             /** What the failures were said to be about. */
             named:() => page.evaluate(() => globalThis.t.named),

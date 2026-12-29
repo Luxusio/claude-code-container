@@ -15,7 +15,7 @@
 .ui-notice:is(.state,.outside,.unsure){background:var(--yellow-soft)}.ui-notice:is(.state,.outside,.unsure) strong{color:var(--yellow)}
 .ui-notice.defect{background:var(--alert);color:var(--on-alert)}.ui-notice.defect .ui-quiet{color:inherit}
 .ui-notice.strip{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-height:37px;padding:4px 12px;border-width:1px 0 0;border-radius:0;font-size:var(--size-small)}
-.ui-notice.strip p{flex:0 1 auto;margin:0}.ui-notice.strip .ui-actions{margin:0}
+.ui-notice.strip p{flex:0 1 auto;margin:0}.ui-notice.strip .ui-actions{margin:0}.ui-notice.strip .ui-actions:not(.end)>.ui-button.quiet:first-child{margin-left:0}
 /* All of it can be read without scrolling, so it breaks wherever the line ends. */
 .ui-code{position:relative;display:flex;align-items:flex-start;gap:6px;margin:10px 0;padding:6px 6px 6px 12px;border-radius:var(--radius);background:var(--ground)}
 .ui-code>code{flex:1;min-width:0;padding:4px 0;font:var(--size-small)/1.65 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}.ui-code>.ui-button{flex:none}
@@ -36,6 +36,7 @@
 .ui-skeleton:is([data-shape=form],[data-shape=talk]) i:after{width:100%;margin:0}.ui-skeleton[data-shape=form] i:before{width:18%;height:8px}.ui-skeleton[data-shape=form] i:after{height:28px}
 .ui-skeleton[data-shape=choices]{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 8px}.ui-skeleton[data-shape=choices] i{grid-column:1/-1;height:33px;padding:0}
 .ui-skeleton[data-shape=choices] i:nth-child(-n+4){grid-column:auto;height:73px}.ui-skeleton[data-shape=choices] i:nth-child(-n+4):before{width:100%;height:100%;border-radius:var(--radius-card)}.ui-skeleton[data-shape=choices] i:after{content:none}
+@media(max-width:480px){.ui-skeleton[data-shape=choices]{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .ui-skeleton[data-shape=fill],.ui-skeleton[data-shape=fill] i{height:100%;min-height:120px;padding:0}.ui-skeleton[data-shape=fill] i:before{width:100%;height:100%}
 @keyframes ui-breathe{to{background:var(--hover)}}
 .ui-loading{position:relative}.ui-loading>p{position:absolute;left:8px;bottom:0;margin:0;padding:2px 8px;border-radius:var(--radius-small);background:var(--bg-raised);color:var(--muted);font-size:var(--size-small);animation:ui-late 3s both}
