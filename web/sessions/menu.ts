@@ -7,7 +7,7 @@ import { archiveOver, archiveTold } from "./archive-told";
 import { forkBlocked, forkSession } from "./fork";
 import { renameProject, renameSession } from "./name";
 import { closes, closeSession, reopens, reopenSession, stopLabel, stopSession } from "./stop";
-import { archived } from "../app/tree";
+import { archived, waits as waiting } from "../app/tree";
 import { toolName } from "./parts/state";
 import type { FoundTalk } from "./past";
 import { whyNotHere } from "./talk-archive";
@@ -29,35 +29,47 @@ export async function complete(app: App, s: Session, completed: boolean, of: Sco
     } catch (error) { app.failed(error,{about:"‘" + s.title + "’ 세션 " + (completed ? "보관:" : "보관 해제:")}); }
     await page().store.loadSessions(s.project);
 }
-/** Picks the next active session (preferring non-archived parent, then neighbor, then loose sibling or home) without stranding on an empty loose project. */
+/** Loose sessions in the exact order shown in the sidebar ("최근"): waiting first, newest first. */
+function looseRows() {
+    const {store} = page();
+    const waits = (row: {work: {waiting: number}; session?: Session}) => row.work.waiting > 0 || !!row.session && waiting(row.session);
+    const parts = store.projects().filter(p => p.loose && !p.archived).map(p => ({p,rows:store.rows(p.id).active})).reverse();
+    return [...parts.filter(part => part.rows.some(waits)),...parts.filter(part => !part.rows.some(waits))]
+        .flatMap(({p,rows}) => rows.flatMap(row => row.session ? [{project:p.id,session:row.session}] : []));
+}
+function listedBefore(s: Session): string[] {
+    const {store} = page();
+    if (store.project(s.project)?.loose) return looseRows().map(({session}) => session.id);
+    return store.rows(s.project).active.flatMap(row => row.session ? [row.session.id] : []);
+}
+/** Picks the next running session (preferring running non-archived parent, then neighbor in list order) without jumping into dead or unrelated sessions. */
 function selectNext(app: App, s: Session, before: string[]) {
     const {store} = page(), view = store.view();
     if (!("project" in view) || view.project !== s.project || view.session !== s.id) return;
-    const parent = s.parent && s.parent !== s.id ? store.sessions(s.project).find(o => o.id === s.parent && !archived(o)) : undefined;
+    const parent = s.parent && s.parent !== s.id ? store.sessions(s.project).find(o => o.id === s.parent && !archived(o) && o.state === "running") : undefined;
     if (parent) return app.select({project:s.project,session:parent.id});
-    const after = store.rows(s.project).active.flatMap(row => row.session && row.session.id !== s.id ? [row.session] : []);
-    if (after.length) {
-        const index = before.indexOf(s.id);
-        const byId = new Map(after.map(item => [item.id,item]));
-        const next = (index >= 0 ? before.slice(index + 1).map(id => byId.get(id)).find(Boolean)
-            ?? before.slice(0,index).reverse().map(id => byId.get(id)).find(Boolean) : undefined) ?? after[0];
-        return app.select({project:s.project,session:next.id});
+    const index = before.indexOf(s.id), loose = !!store.project(s.project)?.loose;
+    if (index >= 0) {
+        const after = loose
+            ? looseRows().filter(({session}) => session.id !== s.id && session.state === "running")
+            : store.rows(s.project).active.flatMap(row => row.session && row.session.id !== s.id && row.session.state === "running" ? [{project:s.project,session:row.session}] : []);
+        const byId = new Map(after.map(item => [item.session.id,item]));
+        const next = before.slice(index + 1).map(id => byId.get(id)).find(Boolean)
+            ?? before.slice(0,index).reverse().map(id => byId.get(id)).find(Boolean)
+            ?? after[0];
+        if (next) return app.select({project:next.project,session:next.session.id});
     }
-    if (!store.project(s.project)?.loose) return app.select({project:s.project});
-    for (const p of store.projects()) if (p.loose && !p.archived) {
-        const other = store.rows(p.id).active.find(row => row.session && row.session.id !== s.id)?.session;
-        if (other) return app.select({project:p.id,session:other.id});
-    }
+    if (!loose) return app.select({project:s.project});
     store.show({page:"home"});
 }
 async function stop(app: App, s: Session) {
-    const before = page().store.rows(s.project).active.flatMap(row => row.session ? [row.session.id] : []);
+    const before = listedBefore(s);
     if (!await stopSession(app,s)) return;
     selectNext(app,s,before);
 }
 /** The next session of the list, as when a tab is closed. */
 async function close(app: App, s: Session) {
-    const before = page().store.rows(s.project).active.flatMap(row => row.session ? [row.session.id] : []);
+    const before = listedBefore(s);
     if (!await closeSession(app,s)) return;
     selectNext(app,s,before);
 }

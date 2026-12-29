@@ -123,3 +123,63 @@ it("names beside a session only a place that is not the usual one",() => {
     // The folder that CCC made for a session without a project has no name of the user.
     expect(at({environment:"docker"},{...project,loose:true})).toBe("Docker");
 });
+
+it("selects only running neighbors on close, avoids unrelated sessions on ended remove, and follows sidebar order for loose sessions (R2 L5, L6, L9)", async () => {
+    vi.stubGlobal("addEventListener",() => undefined);
+    const selected: object[] = [], shownViews: object[] = [];
+    const makeSession = (id: string, project: string, state: Session["state"] = "running", more: Partial<Session> = {}) =>
+        ({id,project,source:"ccc",title:id,label:id,state,mode:"pty",origin:"user",refs:{runtime:"claude"},...more}) as Session;
+    let projectsList: Project[] = [{id:"p",name:"shop",archived:false,checkouts:[]}];
+    let sessionsByProject = new Map<string,Session[]>();
+    let activeRowsByProject = new Map<string,{session: Session; work: {running: number; waiting: number}}[]>();
+    let currentView: Record<string,string> = {project:"p",session:"run"};
+    const store = {
+        projects:() => projectsList,
+        project:(id: string) => projectsList.find(p => p.id === id),
+        sessions:(id: string) => sessionsByProject.get(id) ?? [],
+        session:(p: string, id: string) => (sessionsByProject.get(p) ?? []).find(s => s.id === id),
+        rows:(id: string) => ({active:activeRowsByProject.get(id) ?? [],archived:[]}),
+        visits:() => 0,
+        view:() => currentView,
+        show:(v: object) => shownViews.push(v),
+        on:() => () => undefined,
+        loadSessions:async () => undefined,
+    };
+    setPage({store,terminal:{},connection:{reachable:async () => true,onChange:() => () => undefined}} as never);
+    const app = {failed:vi.fn(),confirm:async () => true,select:(s: object) => selected.push(s),request:async () => ({}),
+        change:async ({run}: Change<unknown>) => ({value:await run((async () => ({})) as Send),told:false}),onEvents:() => () => undefined} as unknown as App;
+
+    // L5: Closing running session beside a killed (exit 137) session in rows().active goes to project, NOT the dead session.
+    const running = makeSession("run","p","running",{refs:{runtime:"shell"}});
+    const dead = makeSession("dead","p","exited",{exitCode:137});
+    sessionsByProject.set("p",[running,dead]);
+    activeRowsByProject.set("p",[{session:running,work:{running:0,waiting:0}},{session:dead,work:{running:0,waiting:0}}]);
+    currentView = {project:"p",session:"run"};
+    sessionMenu(app,running).find(i => i.data!.action === "close")!.run();
+    await vi.waitFor(() => expect(selected).toEqual([{project:"p"}]));
+
+    // L6: Removing an ended session NOT in rows().active goes to project, NOT an unrelated running session!
+    selected.length = 0;
+    const oldEnded = makeSession("old","p","exited");
+    const otherRunning = makeSession("other","p","running");
+    sessionsByProject.set("p",[oldEnded,otherRunning]);
+    activeRowsByProject.set("p",[{session:otherRunning,work:{running:0,waiting:0}}]);
+    currentView = {project:"p",session:"old"};
+    sessionMenu(app,oldEnded).find(i => i.data!.action === "stop")!.run();
+    await vi.waitFor(() => expect(selected).toEqual([{project:"p"}]));
+
+    // L9: Loose sessions in sidebar order (newest first: 4, 3, 2, 1): closing 4 -> 3, closing 3 -> 2 (not oldest 1!).
+    selected.length = 0;
+    projectsList = ["1","2","3","4"].map(n => ({id:"lp" + n,name:"l" + n,archived:false,loose:true,checkouts:[]}));
+    const looseMap = new Map(["1","2","3","4"].map(n => [n,makeSession("ls" + n,"lp" + n,"running")]));
+    sessionsByProject = new Map(["1","2","3","4"].map(n => ["lp" + n,[looseMap.get(n)!]]));
+    activeRowsByProject = new Map(["1","2","3","4"].map(n => ["lp" + n,[{session:looseMap.get(n)!,work:{running:0,waiting:0}}]]));
+    currentView = {project:"lp4",session:"ls4"};
+    sessionMenu(app,looseMap.get("4")!).find(i => i.data!.action === "close")!.run();
+    await vi.waitFor(() => expect(selected).toEqual([{project:"lp3",session:"ls3"}]));
+    selected.length = 0;
+    activeRowsByProject.set("lp4",[]);
+    currentView = {project:"lp3",session:"ls3"};
+    sessionMenu(app,looseMap.get("3")!).find(i => i.data!.action === "close")!.run();
+    await vi.waitFor(() => expect(selected).toEqual([{project:"lp2",session:"ls2"}]));
+});

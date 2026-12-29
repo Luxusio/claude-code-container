@@ -3,6 +3,7 @@ import { failure } from "../app/failure";
 import { commandOf, installs, needsNpm } from "../app/installs";
 import { looseFolder } from "../app/loose";
 import { page } from "../app/page";
+import type { Session } from "../app/store";
 import { button, code, dialog, h, loading, restFocus } from "../ui";
 import { startSession } from "./start";
 
@@ -84,17 +85,26 @@ export async function askInstall(app: App, tool: string) {
     // A project may have a Node.js of its own. What mise installs there would be found only there.
     const readyCheckout = npmKind !== "mise" && "project" in view ? store.project(view.project)?.checkouts.find(c => c.state === "ready") : undefined;
     const here = readyCheckout && "project" in view ? {project:view.project,checkout:readyCheckout.id} : undefined;
-    let start: (() => Promise<Awaited<ReturnType<ReturnType<typeof startSession>>>>) | undefined;
     const before = store.visits();
+    let opened: Session;
     try {
-        const {value:session,told} = await app.change({about:name + " 설치",shown:() => store.visits() === before,done:() => "터미널 세션에서 설치를 시작했습니다. 프로젝트의 스레드 목록에서 여세요.",async run(send) {
-            const target = here ?? {project:(await looseFolder(send)).id};
-            start ??= startSession({...target,environment:"local",runtime:"shell"});
-            const opened = await start();
-            await send("sessionInput",{project:target.project,id:opened.id,client:page().terminal.client,data:command + "\r"});
-            await store.load();
-            return opened;
-        }});
-        if (!told) app.select({project:session.project,session:session.id});
-    } catch (error) { app.failed(error); }
+        const {value,told} = await app.change<Session>({about:name + " 설치",shown:() => store.visits() === before,
+            done:session => ({kind:"info",text:"설치 터미널을 열었습니다.",next:{label:"터미널 열기",run:() => app.select({project:session.project,session:session.id})}}),
+            async run(send) {
+                const target = here ?? {project:(await looseFolder(send)).id};
+                const session = await startSession({...target,environment:"local",runtime:"shell"})();
+                await store.load().catch(() => undefined);
+                return session;
+            }});
+        opened = value;
+        if (!told) app.select({project:opened.project,session:opened.id});
+    } catch (error) { app.failed(error); return; }
+    const viewing = () => { const now = store.view(); return "session" in now && now.project === opened.project && now.session === opened.id; };
+    const go = {label:"터미널 열기",run:() => app.select({project:opened.project,session:opened.id})};
+    const about = name + " 설치 (‘" + opened.title + "’ 터미널)";
+    try {
+        await app.change({about,of:{project:opened.project,session:opened.id},shown:viewing,go,
+            done:() => ({kind:"info",text:"설치 명령을 보냈습니다.",next:go}),
+            run:send => send("sessionInput",{project:opened.project,id:opened.id,client:page().terminal.client,data:command + "\r"})});
+    } catch (error) { app.failed(error,{about:about + ":",go}); }
 }

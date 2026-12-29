@@ -321,3 +321,52 @@ it("deduplicates double-clicks on the same talk, cancels on navigation, and neve
     await new Promise(done => setTimeout(done,30));
     expect(sent.filter(([a]) => a === "sessionStart")).toEqual([]);
 });
+
+it("keeps a starting talk coming to the front after a refused click on another talk or re-clicking itself after navigating away (R2 L7)", async () => {
+    const a = talk("a","하나"), b = talk("b","둘"), said: string[] = [];
+    answer = {folders:[{...folder("/scratch",a,b),loose:true}],unplaced:0,incomplete:false};
+    const {list,press} = await shown();
+    let releaseStart!: () => void;
+    let holdingStart = false;
+    const realLikeChange: App["change"] = async what => {
+        const value = await what.run((async (action: string, params?: object) => {
+            sent.push([action,(params ?? {}) as Record<string,unknown>]);
+            if (action === "projectOpen") return {id:"p",name:"b",checkouts:[{id:"c",path:"/scratch",state:"ready"}]};
+            return {id:"s",project:"p"};
+        }) as never);
+        const told = !(what.shown?.() ?? true);
+        return {value,told};
+    };
+    const baseSend = async (action: string, params: Record<string,unknown> = {}) => {
+        sent.push([action,params]);
+        if (action === "sessionStart") {
+            holdingStart = true;
+            await new Promise<void>(r => { releaseStart = r; });
+            holdingStart = false;
+            return {id:"s1",project:"p"};
+        }
+        return {id:"p",name:"b",checkouts:[{id:"c",path:"/scratch",state:"ready"}]};
+    };
+    Object.assign(app,{say:(t: string) => said.push(t),change:realLikeChange});
+    setPage({store:{visits:() => visits,view:() => ({page:"home"}),load:async () => undefined,loadSessions:async () => undefined,add() {},put() {},sessions:() => []},connection:{request:baseSend,reachable:async () => true},terminal:{client:"me"}} as never);
+
+    // Case 1: Press A, while A's sessionStart is in flight press B -> B is refused, A STILL opens in front (not told)!
+    press(list.loose(""),"t:a");
+    await vi.waitFor(() => expect(holdingStart).toBe(true),5000);
+    press(list.loose(""),"t:b");
+    expect(said).toEqual(["‘하나’ 대화를 여는 중입니다. 열린 뒤에 ‘둘’ 대화를 다시 누르세요."]);
+    releaseStart();
+    await vi.waitFor(() => expect(selected).toEqual([{project:"p",session:"s1"}]),5000);
+
+    // Case 2: Press A, navigate elsewhere (visits++), then press A again while still starting -> renews wish so A opens in front!
+    selected.length = 0;
+    press(list.loose(""),"t:a");
+    await vi.waitFor(() => expect(holdingStart).toBe(true),5000);
+    visits++; // user looked at another page
+    press(list.loose(""),"t:a"); // re-click A renews its wish
+    // Also calling openTalk(app, folder, b) directly without `given` (as archive.ts does) must not clobber A's wish!
+    const {openTalk} = await import("../../web/sessions/talks.js");
+    await openTalk(app,{path:"/scratch",loose:true,talks:[a,b]},b as never);
+    releaseStart();
+    await vi.waitFor(() => expect(selected).toEqual([{project:"p",session:"s1"}]),5000);
+});

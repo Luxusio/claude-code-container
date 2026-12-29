@@ -55,7 +55,7 @@ it("does not abort openPrepared when the user re-clicks the same session (visits
             throw new RequestError("environment-not-ready","not ready",undefined,{kind:"state"});
         },
     } as unknown as App;
-    await expect(openPrepared(app,{project:"p",checkout:"c",environment:"docker",runtime:"claude"},{title:"이어가기",action:"이어가기"},async () => ({}) as Session,{about:"test"}))
+    await expect(openPrepared(app,{project:"p",checkout:"c",environment:"docker"},{title:"이어가기",action:"이어가기"},async () => ({}) as Session,{about:"test"}))
         .rejects.toThrow("reached-container");
     expect(reachedContainer).toBe(true);
 
@@ -67,7 +67,32 @@ it("does not abort openPrepared when the user re-clicks the same session (visits
             throw new RequestError("environment-not-ready","not ready",undefined,{kind:"state"});
         },
     } as unknown as App;
-    await expect(openPrepared(appNav,{project:"p",checkout:"c",environment:"docker",runtime:"claude"},{title:"이어가기",action:"이어가기"},async () => ({}) as Session,{about:"test"}))
+    await expect(openPrepared(appNav,{project:"p",checkout:"c",environment:"docker"},{title:"이어가기",action:"이어가기"},async () => ({}) as Session,{about:"test"}))
         .rejects.toMatchObject({code:"environment-not-ready"});
     expect(reachedContainer).toBe(false);
+});
+
+it("withOpenSession only attaches goesOnIn when that session is still running (R2 L8)", async () => {
+    const failed = vi.fn();
+    let targetState: "running" | "exited" = "exited";
+    setPage({
+        store:{
+            visits:() => 0,
+            view:() => ({project:"p",session:"old"}),
+            session:(_p: string, id: string) => id === "next" ? {id:"next",project:"p",state:targetState} : undefined,
+            loadSessions:async () => undefined,
+        },
+        connection:{request:async () => { throw new RequestError("conversation-open","open",undefined,{kind:"state",action:"sessionStart"}); },reachable:async () => true},
+        terminal:{client:"me"},
+    } as never);
+    const app = {change:async ({run}: {run(): unknown}) => ({value:await run(),told:false}),failed} as unknown as App;
+    const ended = {id:"old",project:"p",title:"old",goesOnIn:"next",refs:{runtime:"claude",environment:"local"}} as Session;
+
+    await resumeSession(app,ended);
+    expect((failed.mock.calls[0][0] as RequestError).details).toBeUndefined();
+
+    failed.mockClear();
+    targetState = "running";
+    await resumeSession(app,ended);
+    expect((failed.mock.calls[0][0] as RequestError).details).toEqual({project:"p",session:"next"});
 });

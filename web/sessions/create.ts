@@ -280,7 +280,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         local() {
             wanted.environment = "local";
             useLocal(false);
-            environment.focus();
+            (further.open ? environment : further.querySelector<HTMLElement>("summary"))?.focus();
         },
     });
     function useLocal(instead: boolean) {

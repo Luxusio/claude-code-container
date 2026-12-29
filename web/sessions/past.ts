@@ -26,15 +26,17 @@ async function isWanted(app: App, project: Project, talk: Talk) {
         text:"다른 터미널에서 " + toolName(talk.runtime) + "가 실행 중입니다. 같은 대화를 두 곳에서 이어가면 기록이 섞일 수 있습니다.",action:"이어가기"});
 }
 /** Opens it in a new session. False if that failed, which the user has been told. `given`: whether the user wants something else by now. */
-export async function continueTalk(app: App, project: Project, talk: Talk, given = wish(), onOpened?: (session: Session) => void) {
+export async function continueTalk(app: App, project: Project, talk: Talk, given?: (() => boolean) & {renew?: () => void}, onOpened?: (session: Session) => void) {
     if (whyNotHere(talk)) return showWhyNot(app,talk);
-    if (!await isWanted(app,project,talk) || given() || isStarting(app,talk)) return true;
+    if (isStarting(app,talk)) return true;
+    const current = given ?? wish();
+    if (!await isWanted(app,project,talk) || current() || isStarting(app,talk)) return true;
     const {runtime,environment,profile,checkout} = talk, scope = {project:project.id,checkout,...(environment === "docker" ? {profile} : {})};
     const place = {project:project.id,checkout,environment,runtime,profile}, about = "‘" + (talk.title ?? toolName(runtime)) + "’ 대화 이어가기";
     const why = (error: unknown) => error instanceof RequestError && error.kind !== "defect" ? ownText(error,"past") : undefined;
     try {
         const {value:opened,told} = await starts(talk,() => openPrepared(app,place,{title:"대화 이어가기",action:"이어가기"},startSession({...place,conversation:talk.id}),{about,of:scope,why,
-            shown:() => !given(),done:() => "새 세션에서 열었습니다. 프로젝트의 스레드 목록에서 고르세요."}));
+            shown:() => !current(),done:() => "새 세션에서 열었습니다. 프로젝트의 스레드 목록에서 고르세요."}),current.renew);
         if (opened) {
             onOpened?.(opened);
             if (!told) app.select({project:opened.project,session:opened.id});

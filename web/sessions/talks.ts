@@ -8,7 +8,7 @@ import type { Project, Session } from "../app/store";
 import { iconButton } from "../ui/atoms/button";
 import { h } from "../ui/element";
 import { contextMenu } from "../ui/context";
-import { isStarting, wish } from "./opening";
+import { isStarting, wish, type Wish } from "./opening";
 import type { FoundTalk } from "./past";
 import { toolIcon } from "../ui/atoms/icon";
 import { indented, placeMark } from "./parts/session";
@@ -58,19 +58,20 @@ async function connected(app: App, {path,loose,project:own,origin,inner}: Pick<T
     return project;
 }
 /** Goes on in a conversation. Its folder becomes a project if it is none yet. */
-export async function openTalk(app: App, folder: TalkFolder, talk: FoundTalk, onOpened?: (session: Session) => void, given = wish(), onWish?: (next: () => boolean) => void) {
+export async function openTalk(app: App, folder: TalkFolder, talk: FoundTalk, onOpened?: (session: Session) => void, given?: Wish, onWish?: (next: Wish) => void) {
     if (isStarting(app,talk)) return true;
+    const current = given ?? wish();
     // Nothing is connected for something that cannot be opened.
     if (talk.app || talk.unopenable) {
         const {showWhyNot} = await load(() => import("./talk-archive"));
-        if (given()) return true;
+        if (current()) return true;
         return showWhyNot(app,talk);
     }
     // The first view does without it.
     const {continueTalk} = await load(() => import("./past"));
-    if (given()) return true;
+    if (current()) return true;
     const project = await connected(app,folder);
-    if (given()) return true;
+    if (current()) return true;
     const checkout = project.checkouts.find(c => c.path === folder.path) ?? project.checkouts[0];
     // If it cannot start, the project is there and lists the conversation.
     if (!folder.loose) app.select({project:project.id});
@@ -142,7 +143,7 @@ export function createTalks(app: App, changed: () => void) {
     const archive = (talk: FoundTalk) => doing(async () => (await load(() => import("./talk-archive"))).archiveTalk(app,talk),talk.id);
     const opened = new Map<string,string>();
     async function go(folder: TalkFolder, talk: FoundTalk) {
-        if (talk.archived) return;
+        if (talk.archived || isStarting(app,talk)) return;
         const key = "t:" + talk.id, prev = active.get(key);
         if (prev && !prev()) return;
         let current = wish(), made: string | undefined;

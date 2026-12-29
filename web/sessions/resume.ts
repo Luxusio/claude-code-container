@@ -59,7 +59,7 @@ function withOpenSession(session: Session, error: unknown): unknown {
     const details = (error.details ?? {}) as Record<string,unknown>;
     if (typeof details.session === "string") return error;
     const goesOnIn = page().store.session(session.project,session.id)?.goesOnIn ?? session.goesOnIn;
-    if (!goesOnIn) return error;
+    if (!goesOnIn || page().store.session(session.project,goesOnIn)?.state !== "running") return error;
     return new RequestError(error.code,error.original,{...details,project:session.project,session:goesOnIn},{kind:error.kind,action:error.action,about:error.about,incident:error.incident,uncertain:error.uncertain});
 }
 

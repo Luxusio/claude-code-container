@@ -15,12 +15,14 @@ function ending(s: Session) {
 }
 /** Extra shells next to a session. They are ordinary sessions that the list on the left leaves out. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
-    let scope: Scope = first, visible = false, drawn = "";
+    let scope: Scope = first, visible = false, disposed = false, drawn = "";
     const chosen = new Map<string,string>(), wanted = new Map<string,() => Promise<Session>>();
+    const opening = new Set<string>(), closing = new Set<string>();
+    const closingOwners = new Map<string,string>();
     const {store} = page();
     const surface = createSurface(app);
     const tabs = h("div",{class:"tabs",ariaLabel:"이 세션의 터미널"});
-    const add = button("새 터미널",() => open(),{icon:"plus",data:{action:"start"}});
+    const add = button("새 터미널",() => { void open(); },{icon:"plus",data:{action:"start"}});
     // Distinct buttons per action so a closing/exited transition never morphs "닫기" into "제거" under the user's key or pointer.
     const close = button("닫기",() => void stop("close"),{kind:"quiet",data:{action:"close"}});
     const end = button("종료",() => void stop("stop"),{kind:"quiet",data:{action:"stop"}});
@@ -32,7 +34,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const shells = () => scope.project ? store.sessions(scope.project).filter(s => s.source === "ccc" && s.refs.runtime === "shell" && !archived(s) && s.parent === scope.session && scope.session) : [];
     const modeOf = (s: Session): "close" | "stop" | "remove" => closes(s) ? "close" : stopLabel(s) === "종료" ? "stop" : "remove";
     function draw(focus = false) {
-        if (!visible) return;
+        if (!visible || disposed) return;
         const list = shells(), owner = scope.session ?? "";
         const selected = owner ? chosen.get(owner) : undefined;
         const current = list.find(s => s.id === selected) ?? list.at(-1);
@@ -51,21 +53,28 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                 if (again) again.focus({preventScroll:true}); else restFocus(list.length ? tabs : empty);
             }
         }
-        setButton(add,{blocked:scope.session ? "" : "터미널은 스레드 안에서 열립니다. 스레드의 ⋯ 메뉴에서 ‘터미널로 보기’를 누르세요."});
+        const key = scope.project && scope.session ? scope.project + "\0" + scope.session : "";
+        setButton(add,{busy:!!key && opening.has(key),blocked:scope.session ? "" : "터미널은 스레드 안에서 열립니다. 스레드의 ⋯ 메뉴에서 ‘터미널로 보기’를 누르세요."});
         empty.hidden = !!current;
         const mode = current ? modeOf(current) : undefined;
+        const ownerClosing = !!key && closingOwners.has(key);
+        const busyAction = !!current && (closing.has(current.id) || ownerClosing);
         const heldAction = actions.find(b => b === document.activeElement);
         close.hidden = mode !== "close";
         end.hidden = mode !== "stop";
         remove.hidden = mode !== "remove";
-        // If the focused action button went away (or changed kind), rest focus off actions so a repeated key never runs a different destructive action.
-        if (heldAction?.hidden) restFocus(current ? tabs : empty);
+        for (const action of actions) setButton(action,{busy:busyAction});
+        // If the focused action button went away, changed kind, or its closing shell was replaced by another shell, rest focus off actions.
+        if (heldAction && (heldAction.hidden || selected !== undefined && selected !== activeId && closing.has(selected))) restFocus(current ? tabs : empty);
         surface.show(current,focus);
     }
     async function open() {
         const {project,checkout,session} = scope;
-        if (!project || !session) return;
+        if (!project || !session || disposed) return;
         const key = project + "\0" + session;
+        if (opening.has(key)) return;
+        opening.add(key);
+        draw();
         // Pressing again after a lost answer repeats the same request instead of opening another shell.
         let run = wanted.get(key);
         if (!run) {
@@ -73,25 +82,40 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             wanted.set(key,run);
         }
         const before = store.visits();
-        const stillHere = () => visible && scope.project === project && scope.session === session && store.visits() === before;
+        const stillHere = () => !disposed && visible && scope.project === project && scope.session === session && store.visits() === before;
         try {
             const {value:started,told} = await app.change({about:"새 터미널",of:{project,session},shown:stillHere,done:() => "열었습니다.",run});
             if (wanted.get(key) === run) wanted.delete(key);
+            if (disposed) return;
             chosen.set(session,started.id);
             const focus = !told && stillHere() && !document.querySelector("dialog[open]") && (!document.activeElement || document.activeElement === document.body || root.contains(document.activeElement));
             if (scope.project === project && scope.session === session) draw(focus);
-        } catch (error) { app.failed(error); }
+        } catch (error) { if (!disposed) app.failed(error); }
+        finally { opening.delete(key); draw(); }
     }
     async function stop(expected: "close" | "stop" | "remove") {
         const owner = scope.session ?? "", currentId = owner ? chosen.get(owner) : undefined;
         const s = shells().find(item => item.id === currentId);
-        if (!s || modeOf(s) !== expected) return;
-        await (expected === "close" ? closeSession(app,s) : stopSession(app,s));
+        if (!s || disposed || modeOf(s) !== expected || closing.has(s.id)) return;
+        const ownerKey = s.project + "\0" + (s.parent ?? "");
+        closing.add(s.id);
+        closingOwners.set(ownerKey,s.id);
+        draw();
+        let ok = false;
+        try { ok = await (expected === "close" ? closeSession(app,s) : stopSession(app,s)); }
+        finally {
+            closing.delete(s.id);
+            if (closingOwners.get(ownerKey) === s.id) closingOwners.delete(ownerKey);
+            draw();
+            const stillAction = actions.some(b => b === document.activeElement);
+            const stillHere = !disposed && visible && scope.project === s.project && scope.session === s.parent && !document.querySelector("dialog[open]");
+            if (ok && stillHere && stillAction) restFocus(shells().length ? tabs : empty);
+        }
     }
     const off = store.on(() => draw());
     return {
         setVisible(next) { visible = next; surface.setVisible(next); draw(); },
         setScope(next) { scope = next; draw(); },
-        dispose() { off(); wanted.clear(); surface.dispose(); },
+        dispose() { disposed = true; visible = false; off(); opening.clear(); closing.clear(); closingOwners.clear(); wanted.clear(); surface.dispose(); },
     };
 };

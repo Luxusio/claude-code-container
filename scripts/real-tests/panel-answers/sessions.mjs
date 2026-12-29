@@ -402,4 +402,71 @@ export const parts = {
         await t.page.locator('[data-action="remove"]').waitFor();
         assert.notEqual(await t.page.evaluate(() => document.activeElement?.dataset?.action),"remove");
     },
+    async "extra shells tie 새 터미널 busy state per session and prevent double-Enter 닫기 from closing two shells (R2 L2 & L3)"(t) {
+        const s1a = {id:"a1",project:"p",source:"ccc",title:"터미널 1",state:"running",mode:"pty",parent:"s1",refs:{runtime:"shell",environment:"local",cwdRef:"c"}};
+        const s1b = {id:"a2",project:"p",source:"ccc",title:"터미널 2",state:"running",mode:"pty",parent:"s1",refs:{runtime:"shell",environment:"local",cwdRef:"c"}};
+        const s2a = {id:"b1",project:"p",source:"ccc",title:"터미널 B",state:"running",mode:"pty",parent:"s2",refs:{runtime:"shell",environment:"local",cwdRef:"c"}};
+        await t.on("sessionRead",{held:true});
+        await t.on("sessionStart",{held:true});
+        await t.on("sessionClose",{held:true});
+        await t.state({projects:[project],sessions:[s1a,s1b,s2a]});
+        await t.panel("terminal",{project:"p",checkout:"c",session:"s1"});
+
+        // L3: Start 새 터미널 in s1 (held) -> switch to s2 -> 새 터미널 is NOT busy and sends a second sessionStart for s2!
+        const addBtn = t.page.locator('[data-action="start"]');
+        await addBtn.click();
+        await t.open("sessionStart",0);
+        assert.equal(await addBtn.getAttribute("aria-busy"),"true");
+        await t.scope({project:"p",checkout:"c",session:"s2"});
+        assert.notEqual(await addBtn.getAttribute("aria-busy"),"true");
+        await addBtn.click();
+        const secondStart = await t.open("sessionStart",1);
+        assert.equal(secondStart.params.parent,"s2");
+
+        // L2: Back in s1 with two shells (a1, a2), focus 닫기 and press Enter twice -> only ONE sessionClose, and focus moves off 닫기!
+        await t.scope({project:"p",checkout:"c",session:"s1"});
+        const closeBtn = t.page.locator('[data-action="close"]');
+        await closeBtn.focus();
+        await t.page.keyboard.press("Enter");
+        const closeCall = await t.open("sessionClose");
+        assert.equal(await closeBtn.getAttribute("aria-busy"),"true");
+        await t.page.keyboard.press("Enter");
+        await t.settle();
+        assert.equal((await t.calls("sessionClose")).length,1,"second Enter while busy must not close another shell");
+        await t.state({sessions:[s1a,s2a]});
+        await t.answer(closeCall.number,{});
+        await t.changed();
+        await t.settle();
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.dataset?.action),"close","focus moves off 닫기 after close");
+        assert.equal((await t.calls("sessionClose")).length,1);
+    },
+    async "askInstall opens the created terminal even when sessionInput fails with unconfirmed (R2 L1)"(t) {
+        await t.state({projects:[project],options:{defaultTool:"claude",missing:["codex"],platform:"linux",profiles:[{id:"default",name:"기본"}]},view:{project:"p"},visits:0});
+        await t.on("toolNpm",{answer:{npm:"path"}});
+        await t.on("sessionStart",{answer:{id:"inst1",project:"p",title:"설치 셸",state:"running",source:"ccc",refs:{runtime:"shell",environment:"local",cwdRef:"c"}}});
+        await t.on("sessionInput",{failure:{code:"unconfirmed",kind:"unsure",text:"마지막 입력이 전달되었는지 확인하는 중입니다."}});
+        await t.askInstall("codex");
+        await t.page.getByRole("button",{name:"설치 시작"}).click();
+        await t.page.waitForFunction(() => globalThis.t.opened.some(([k,s]) => k === "select" && s.session === "inst1"));
+        assert.equal((await t.calls("sessionStart")).length,1);
+        await t.page.waitForFunction(() => globalThis.t.failures.length > 0);
+        assert.ok((await t.named()).some(n => String(n).includes("설치 셸")),"failure names the opened install terminal");
+    },
+    async "createSession 이 컴퓨터에서 실행 focuses 변경 summary when details is closed (R2 L4)"(t) {
+        await t.state({projects:[project],options:{defaultTool:"claude",missing:[],profiles:[{id:"default",name:"기본"}]}});
+        await t.on("environmentList",{answer:{effective:{environment:"docker",profile:"default"}}});
+        await t.on("pluginContributed",{answer:{contributions:{runtimes:[],environments:[]}}});
+        await t.on("environmentReady",{answer:{ready:false,reason:"stopped"}});
+        await t.on("environmentPrepare",{held:true});
+        await t.newSession("p");
+        await start(t).waitFor();
+        assert.equal(await t.page.locator("details.further").evaluate(d => d.open),false);
+        await start(t).click();
+        const localBtn = t.page.getByRole("button",{name:"이 컴퓨터에서 실행"});
+        await localBtn.waitFor();
+        await localBtn.click();
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.tagName),"SUMMARY");
+        await t.page.getByRole("button",{name:"취소"}).click();
+    },
 };

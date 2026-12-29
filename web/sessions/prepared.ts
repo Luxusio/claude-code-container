@@ -11,7 +11,7 @@ import { undecided } from "./start";
 export async function openPrepared(app: App, place: Place, dialog: {title: string; action: string},
     start: () => Promise<Session>, change: Omit<Change<Session>,"run">): Promise<{value?: Session; told: boolean}> {
     const before = JSON.stringify(page().store.view());
-    const left = () => !!change.shown && !change.shown() || JSON.stringify(page().store.view()) !== before;
+    const left = () => change.shown ? !change.shown() : JSON.stringify(page().store.view()) !== before;
     try { return await app.change({...change,run:start}); }
     catch (error) {
         if (place.environment !== "docker" || !lacksContainer((error as {code?: string}).code) || left()) throw error;
