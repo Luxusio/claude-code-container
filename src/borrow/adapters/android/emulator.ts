@@ -73,7 +73,7 @@ async function run(sdk: Sdk, args: string[], limit: number, gone: () => void, le
         if (over) return;
         await link?.close();
         await ask(port,"kill").catch(() => undefined);
-        await Promise.race([ended,wait(10_000)]);
+        await Promise.race([ended,wait(3000)]);
         if (!over) child.kill("SIGKILL");
         await Promise.race([ended,wait(5000)]);
     };
@@ -98,7 +98,7 @@ async function run(sdk: Sdk, args: string[], limit: number, gone: () => void, le
     void ended.then(gone);
     return {port,link:link!,close};
 }
-let preparing: Promise<void> | undefined;
+let preparing: Promise<void> | undefined, unwanted = new AbortController();
 /** Starts it once and keeps that state. Every later one begins there in seconds, and nothing of what it does stays. */
 function prepare(sdk: Sdk) {
     return preparing ??= (async () => {
@@ -106,7 +106,7 @@ function prepare(sdk: Sdk) {
         mkdirSync(folder(),{recursive:true,mode:0o700});
         writeFileSync(join(home(),name + ".ini"),"avd.ini.encoding=UTF-8\npath=" + folder() + "\n");
         writeFileSync(join(folder(),"config.ini"),describe(sdk));
-        const own = await run(sdk,["-no-snapshot-load","-no-snapshot-save"],firstBootMs,() => undefined);
+        const own = await run(sdk,["-no-snapshot-load","-no-snapshot-save"],firstBootMs,() => undefined,unwanted.signal);
         // Android has just started and can be too busy for an answer. Doing one of these twice does no harm.
         const settle = async (...args: string[]) => {
             for (let left = 5;; left--) try { await own.link.shell(args.join(" ")); return; } catch (error) { if (!left) throw error; await wait(2000); }
@@ -132,6 +132,12 @@ export const emulator = {
         // The first state is for everybody and goes on without the one who asked for it.
         if (preparing || !isPrepared(sdk)) await unlessLeft(prepare(sdk),left);
         return run(sdk,["-read-only","-snapshot",saved(sdk),"-no-snapshot-save"],bootMs,gone,left);
+    },
+    /** Ends a first start that goes on without anybody. */
+    async stop() {
+        unwanted.abort();
+        await preparing?.catch(() => undefined);
+        unwanted = new AbortController();
     },
     /** Those that a server left behind which ended suddenly. They are known by their folder. */
     async sweep() {

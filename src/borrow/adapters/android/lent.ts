@@ -5,9 +5,9 @@ import { isLooking, testPlace } from "../../domain/index.js";
 import { quoted, type Link } from "./link.js";
 import { cut, keys, launch, nodesOf } from "./phone.js";
 import { looksOf, pictureOf, readCapture } from "./picture.js";
-import { readScreen, type Place } from "./screen.js";
-import { type } from "./typing.js";
-import { askWindows, lookOf, readWindows, type Box } from "./windows.js";
+import { fieldIn, readScreen, sortOf, type Place } from "./screen.js";
+import { follow, type } from "./typing.js";
+import { askWindows, lookOf, meet, onlyAt, readWindows, sumOf, type Box, type Window } from "./windows.js";
 
 /** An app that CCC put on the phone. `first`: when. If somebody else installs an app of this name later, the time is another one. */
 export interface Own { app: string; first: string }
@@ -19,14 +19,13 @@ const allowed = new Set(["enter","escape","back","tab","delete","backspace","up"
 const nameOf = (text: string) => text.toLowerCase().replace(/[^a-z]/g,"");
 const pause = (ms: number) => new Promise<void>(done => { setTimeout(done,ms); });
 
-type Look = ReturnType<typeof lookOf> & {id: string; places: Map<string,Place>; text: string | undefined};
-/** A field has another name once something is in it. */
-const sort = (p: Place) => JSON.stringify([p.kind,p.id,p.kind.endsWith("EditText") ? "" : p.name]);
+type Look = ReturnType<typeof lookOf> & {id: string; sum: string; places: Map<string,Place>; text: string | undefined};
+const isKeyboard = (w: Window) => w.kind === "INPUT_METHOD", away = "input keyevent 111";
 const isIn = (x: number, y: number, box: Box) => x >= box.left && x < box.right && y >= box.top && y < box.bottom;
 const middle = (p: Box): [number,number] => [Math.round((p.left + p.right) / 2),Math.round((p.top + p.bottom) / 2)];
-/** Where a step goes. `body`: all of what is there, because `ref` can be one point of it. `looks`: what the user saw there on the card, if that has no name by which it could be known again. */
+/** Where a step goes. `body`: all of what is there, because `ref` can be one point of it. `looks`: what the user saw there on the card, if no name tells all of what is at that place. */
 type Target = Place & {body: Box; looks?: string};
-const isNameless = (p: Place) => !p.name && !p.kind.endsWith("EditText");
+const isField = (p: Place) => p.kind.endsWith("EditText"), isNameless = (p: Place) => !p.name && !isField(p), isPoint = (p: Place) => p.ref.includes(",");
 /** Where the finger starts and ends. Undefined if the way is so short that Android takes it for a press. */
 function swipe({left,top,right,bottom}: Box, isUp: boolean, screen: number): {x: number; from: number; to: number} | undefined {
     const x = Math.round((left + right) / 2), tall = bottom - top, [from,to] = (isUp ? [.3,.7] : [.7,.3]).map(part => Math.round(top + tall * part));
@@ -41,13 +40,17 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
     const firstOf = async (app: string) => /firstInstallTime=(.+)/.exec(await shell("dumpsys package " + quoted(app)))?.[1].trim();
     for (const {app,first} of owns.all()) if (await firstOf(app) === first) mine.add(app);
     const isMine = (app: string) => mine.has(app) && may(testPlace), mayApp: May = app => isMine(app) || may(app);
+    // They went on if the cable was pulled out or CCC ended suddenly.
+    const endMine = async () => { if (mine.size) await shell([...mine].map(app => "am force-stop " + quoted(app)).join("; "),endMs).catch(() => undefined); };
+    await endMine();
+    let isOver = false;
     // An agent thinks longer than a phone stays on.
     const awake = await link.keep("while input keyevent 0; do sleep 10; done");
 
     const windows = async () => {
         for (let tries = 0; tries < 5; tries++) {
-            const found = readWindows(await shell(askWindows,dumpMs));
-            if (found) return found;
+            const said = await shell(askWindows,dumpMs), found = readWindows(said);
+            if (found) return {...found,sum:sumOf(said)};
             await pause(pauseMs);
         }
         throw new Unfit("CCC cannot tell which app the phone shows.");
@@ -55,22 +58,22 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
     const lookAt = (found: Awaited<ReturnType<typeof windows>>) => { front = found.front?.app ?? ""; return lookOf(found,mayApp); };
     const same = (a: object, b: object) => JSON.stringify(a) === JSON.stringify(b);
     /** `take` happens between two looks at the windows that must be the same, so that nothing of another app gets in. */
-    async function steady<T>(take: () => Promise<T | undefined>): Promise<{at: ReturnType<typeof lookOf>; id: string; got: T}> {
+    async function steady<T>(take: () => Promise<T | undefined>): Promise<{at: ReturnType<typeof lookOf>; id: string; sum: string; got: T}> {
         for (const until = Date.now() + settleMs; Date.now() < until;) {
             const before = await windows(), at = lookAt(before), got = await take();
-            if (got !== undefined && same(before,await windows())) return {at,id:before.front!.id,got};
+            if (got !== undefined && same(before,await windows())) return {at,id:before.front!.id,sum:before.sum,got};
             await pause(pauseMs);
         }
         throw new Unfit("The screen does not keep still. Try again in a moment.");
     }
     async function read(): Promise<Look> {
-        const {at,id,got} = await steady(async () => {
+        const {at,id,sum,got} = await steady(async () => {
             const xml = await nodesOf(link);
             // While something moves Android cannot name what is there. The picture shows it all the same.
             if (!xml) return {places:new Map<string,Place>(),text:undefined};
             return [...xml.matchAll(/\bpackage="([^"]*)"/g)].every(([,app]) => mayApp(app)) ? readScreen(xml) : undefined;
         });
-        return {...at,id,places:got.places,text:got.text};
+        return {...at,id,sum,places:got.places,text:got.text};
     }
     const capture = async () => {
         const {at,id,got} = await steady(() => link.bytes("screencap",dumpMs)), raw = readCapture(got), front = at.seen.find(w => w.id === id)!;
@@ -78,7 +81,7 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
     };
     const nothingYet: View = {address:testPlace,title:"",text:"No app of yours is on the phone yet. Install one with borrowed_install."};
     /** Nothing but apps of the agent can be seen, so nothing of the user can be met. */
-    const isFreeAt = (now: Look) => isMine(now.app) && now.seen.every(w => isMine(w.app));
+    const isFreeAt = (now: ReturnType<typeof lookOf>) => isMine(now.app) && now.seen.every(w => isMine(w.app));
     const wholeOf = (now: Look): Target => { const {app,left,top,right,bottom} = now.seen.find(w => w.id === now.id)!, box = {left,top,right,bottom}; return {kind:"",name:"",id:"",app,row:"",isFocused:false,ref:"",...box,body:box}; };
     const placeOf = (ref: string, now: Look): Target => {
         const all = now.places;
@@ -91,78 +94,94 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
     };
     /** Where that place is now. A point stays one, if whatever is there will do. In an app with the account of the user also what stands beside it must be the same. */
     const again = (was: Place, now: Look, isFree: boolean): Target | undefined => {
-        if (/,/.test(was.ref)) {
+        if (isPoint(was)) {
             const is = placeOf(was.ref,now);
-            return isFree || sort(is) === sort(was) && is.row === was.row ? is : undefined;
+            return isFree || sortOf(is) === sortOf(was) && is.row === was.row ? is : undefined;
         }
-        const alike = [...now.places.values()].filter(p => sort(p) === sort(was) && (isFree || p.row === was.row));
+        const alike = [...now.places.values()].filter(p => sortOf(p) === sortOf(was) && (isFree || p.row === was.row));
         const is = alike.length === 1 ? alike[0] : alike.find(p => p.left === was.left && p.top === was.top && (isFree || p.right === was.right && p.bottom === was.bottom));
         return is && {...is,body:is};
     };
     const focused = (all: Map<string,Place>) => [...all.values()].find(p => p.isFocused);
 
-    /** Only while the same window is in front, asked in the same breath. */
-    async function into(id: string, command: string) {
-        if (!(await shell("dumpsys window | grep -q 'mCurrentFocus=Window{" + id + " ' && " + command + " && echo ccc-did")).includes("ccc-did")) throw new Unfit("Another window came in front.");
+    /** Only while the windows are still those of this look. False if they are not. */
+    async function into(now: Look, command: string): Promise<boolean> {
+        if (isOver) throw new Unfit("The phone was given back.");
+        const said = await shell(onlyAt(now.sum,command));
+        if (said.includes("ccc-failed")) throw new Unfit("Android did not do it.");
+        return said.includes("ccc-did");
     }
     async function carryOut({do:action,text = ""}: Step, was: Target | undefined, app: string, isFree: boolean) {
-        const changed = "The screen is not as it was before.";
-        let now = await read();
-        const check = () => { if (isFree ? !isFreeAt(now) : now.app !== app) throw new Unfit("Another app is on the screen now."); };
-        check();
-        const find = () => { const found = was && again(was,now,isFree || action === "scroll"); if (was && !found) throw new Unfit(changed); return found; };
-        const way = () => {
+        const looks = action === "scroll" ? undefined : was?.looks, until = Date.now() + settleMs;
+        const isStill = (now: ReturnType<typeof lookOf>) => isFree ? isFreeAt(now) : now.app === app;
+        let now: Look, place: Target | undefined;
+        for (let isHidden = false;; await pause(pauseMs)) {
+            now = await read();
+            if (!isStill(now)) throw new Unfit("Another app is on the screen now.");
+            place = was && again(was,now,isFree || action === "scroll");
+            if (was && !place) throw new Unfit("The screen is not as it was before.");
             const own = wholeOf(now), isUp = text === "up", screen = Math.max(...now.seen.concat(now.over).map(w => w.bottom));
             // What is too small to move in, like a button or a point, moves with the window.
-            const found = place && swipe(place.body,isUp,screen) || swipe(own,isUp,screen);
-            if (!found) throw new Unfit("This window is too small to scroll.");
-            return found;
-        };
-        /** Where the finger touches the screen first. */
-        const touched = (): [number,number] | undefined => { if (action !== "scroll") return place && middle(place); const {x,from} = way(); return [x,from]; };
-        let place = find(), at = touched(), isHidden = false;
-        const over = () => at ? now.over.filter(o => isIn(...at!,o)) : [];
-        for (const until = Date.now() + settleMs; over().length;) {
-            if (Date.now() > until) throw new Unfit("Something lies over that place.");
-            // The keyboard lies over the lower half, and over all of it as long as it moves. A short message goes by itself.
-            if (!isHidden && over().some(o => o.kind === "INPUT_METHOD")) { isHidden = true; await into(now.id,"input keyevent 111"); }
-            await pause(pauseMs);
-            now = await read(); check(); place = find(); at = touched();
-        }
-        // The topmost window gets it, whichever app has the keys.
-        if (at && now.seen.find(w => isIn(...at!,w))?.app !== now.app) throw new Unfit("That place is not in the app in front.");
-        if (place && was?.looks !== undefined && action !== "scroll") { const {looksAt} = await capture(); if (looksAt(place.body) !== was.looks) throw new Unfit(changed); }
-        const tap = "input tap " + at?.join(" ");
-        switch (action) {
-            case "tap": await into(now.id,tap); return;
-            case "back": await into(now.id,"input keyevent 4"); return;
-            case "key": await into(now.id,"input keyevent " + keys[nameOf(text)]); return;
-            case "scroll": { const {x,from,to} = way(); await into(now.id,"input swipe " + [x,from,x,to,400].join(" ")); return; }
-            case "type": {
-                await into(now.id,tap);
-                const field = async () => { const all = await read(), own = focused(all.places); return all.app === now.app && own && sort(own) === sort(place!) ? own : undefined; };
-                for (const until = Date.now() + settleMs / 2; !await field();) if (Date.now() > until) throw new Unfit("That place takes no text.");
-                await type(link,text,async () => (await field())?.holds,true); return;
+            const way = action === "scroll" ? place && swipe(place.body,isUp,screen) || swipe(own,isUp,screen) : undefined;
+            if (action === "scroll" && !way) throw new Unfit("This window is too small to scroll.");
+            /** Where the finger touches the screen first. */
+            const at: [number,number] | undefined = way ? [way.x,way.from] : place && middle(place);
+            // What counts by its looks has to be seen as a whole.
+            const over = now.over.filter(o => at && isIn(...at,o) || looks !== undefined && isKeyboard(o) && meet(o,place!.body));
+            if (over.length) {
+                if (Date.now() > until) throw new Unfit("Something lies over that place.");
+                // The keyboard lies over the lower half, and over all of it as long as it moves. A short message goes by itself.
+                if (!isHidden && over.some(isKeyboard)) isHidden = await into(now,away);
+                continue;
             }
-            default: throw new Unfit("A phone knows tap, type, key, scroll and back.");
+            // The topmost window gets it, whichever app has the keys.
+            if (at && now.seen.find(w => isIn(...at,w))?.app !== now.app) throw new Unfit("That place is not in the app in front.");
+            if (looks !== undefined && (await capture()).looksAt(place!.body) !== looks) throw new Unfit("The screen is not as it was before.");
+            const command = way ? "input swipe " + [way.x,way.from,way.x,way.to,400].join(" ") : action === "tap" || action === "type" ? "input tap " + at!.join(" ")
+                : "input keyevent " + (action === "back" ? 4 : keys[nameOf(text)]);
+            if (await into(now,command)) break;
+            if (Date.now() > until) throw new Unfit("Another window came in front.");
         }
+        if (action !== "type") return;
+        let field = "";
+        for (const until = Date.now() + settleMs / 2;;) {
+            const all = await read(), own = focused(all.places);
+            if (all.app === now.app && own && sortOf(own) === sortOf(place!)) { field = all.id; break; }
+            if (Date.now() > until) throw new Unfit("That place takes no text.");
+        }
+        await type(link,text,follow(async () => { const all = await read(); return all.id === field ? fieldIn(all.places) : undefined; }),async () => {
+            const found = await windows(), at = lookAt(found);
+            if (isOver || found.front!.id !== field || !isStill(at)) throw new Unfit("Another window came in front.");
+        });
     }
     async function plan(steps: Step[]): Promise<Plan> {
         for (const {do:action,text = ""} of steps) {
             if (action === "choose" || action === "answer") throw new Unfit("A phone knows tap, type, key, scroll and back.");
             if (action === "key" && !allowed.has(nameOf(text))) throw new Unfit("Keys are: " + [...allowed].join(", ") + ".");
         }
-        const now = await read(), isFree = isFreeAt(now), app = now.app, last = {...now,places};
-        const targets = steps.map(({do:action,ref}): Target | undefined => {
+        let now = await read();
+        const last = places, asks = !isFreeAt(now) && !isLooking(steps), find = () => steps.map(({do:action,ref}): Target | undefined => {
             if (ref === undefined) return undefined;
-            const was = placeOf(ref,last), is = again(was,now,isFree || action === "scroll");
+            const was = placeOf(ref,{...now,places:last}), is = again(was,now,isFreeAt(now) || action === "scroll");
             if (!is) throw new Unfit("The screen changed. Look again with borrowed_see.");
             return {...is,ref};
         });
+        let targets = find();
+        const isUnder = () => now.over.some(o => isKeyboard(o) && targets.some(t => t && meet(o,t.body)));
+        // The user has to see all of what they agree to.
+        if (asks && isUnder()) {
+            for (let until = Date.now() + settleMs, isHidden = false; now.over.some(isKeyboard); now = await read()) {
+                if (Date.now() > until) throw new Unfit("The keyboard lies over that place and does not go away.");
+                isHidden ||= await into(now,away);
+                await pause(pauseMs);
+            }
+            targets = find();
+        }
+        const isFree = isFreeAt(now), {app} = now;
         // The user has to see what a tap means.
-        const seen = isFree || isLooking(steps) ? undefined : await capture(), {width,height} = seen ?? {width:1,height:1}, picture = await seen?.picture();
-        // What has no name they know only by that picture.
-        for (const target of targets) if (target && seen && isNameless(target)) target.looks = seen.looksAt(target.body);
+        const seen = isFree || !asks ? undefined : await capture(), {width,height} = seen ?? {width:1,height:1}, picture = await seen?.picture();
+        // What has no name they know only by that picture, and so what is at a point of a map. In a field that is written into only the cursor blinks.
+        for (const [i,target] of targets.entries()) if (target && seen && (isNameless(target) || isPoint(target) && !(steps[i].do === "type" && isField(target)))) target.looks = seen.looksAt(target.body);
         const planned = steps.map(({do:action,text: given},i): Planned => {
             const place = targets[i], text = action === "key" ? nameOf(given!) : given, name = place?.name || place?.id || (action === "key" ? focused(now.places)?.name : undefined);
             return {do:action,...(text === undefined ? {} : {text}),...(name ? {name} : {}),
@@ -175,7 +194,7 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
                     // The user saw where a key goes. Later ones go where the step before left the focus.
                     if (step.do === "key" && !isFree && done === 0) {
                         const now = await read(), own = focused(now.places);
-                        if ((own && sort(own)) !== (keyed && sort(keyed)) || keyedLooks !== undefined && (await capture()).looksAt(own ?? wholeOf(now)) !== keyedLooks) throw new Unfit("The focus is elsewhere now.");
+                        if ((own && sortOf(own)) !== (keyed && sortOf(keyed)) || keyedLooks !== undefined && (await capture()).looksAt(own ?? wholeOf(now)) !== keyedLooks) throw new Unfit("The focus is elsewhere now.");
                     }
                     await carryOut(step,targets[done],app,isFree);
                 } catch (error) {
@@ -235,8 +254,9 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
             return cut(said.join("\n")).split("\n").filter(Boolean);
         },
         async close() {
+            isOver = true;
             // They would go on with the network of the user. A phone that is gone already needs nothing.
-            if (mine.size) await shell([...mine].map(app => "am force-stop " + quoted(app)).join("; "),endMs).catch(() => undefined);
+            await endMine();
             awake.end();
             await link.close();
         },

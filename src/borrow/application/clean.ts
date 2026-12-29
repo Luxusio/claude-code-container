@@ -9,12 +9,16 @@ const words = (error: unknown) => (error instanceof Error ? error.message : Stri
 /** Devices that are new for each agent and thrown away afterwards. Nobody is asked, because nothing of the user is on them. */
 export function createClean(ports: CleanPorts, name: "Android" | "Windows" = "Android") {
     const starting: Answer = {state:"starting",next:(name === "Android" ? "The first Android of this computer takes some minutes." : "A new Windows takes a minute or two.") + " Go on with something else, or end your turn. CCC tells you when it runs."};
-    const all = new Map<string,Own>();
+    const all = new Map<string,Own>(), ending = new Set<Promise<void>>();
     /** Also one that is still starting has to be gone afterwards, or nobody could get another one. */
     async function close(own: Own) {
         own.left.abort();
-        const device = await own.start?.catch(() => undefined);
-        try { await device?.close(); } catch (error) { ports.report(error); }
+        const gone = (async () => {
+            const device = await own.start?.catch(() => undefined);
+            try { await device?.close(); } catch (error) { ports.report(error); }
+        })();
+        ending.add(gone);
+        try { await gone; } finally { ending.delete(gone); }
     }
     async function end(own: Own, said?: string) {
         if (own.over) return;
@@ -90,6 +94,6 @@ export function createClean(ports: CleanPorts, name: "Android" | "Windows" = "An
         async giveBack(session: string): Promise<Answer> { const own = all.get(session); if (own) await end(own); return {state:"returned"}; },
         async takeBack(session: string) { const own = all.get(session); if (own) await end(own,"The user turned your " + name + " off. Do not start another one unless they want it."); },
         list:() => [...all.values()].map(({project,session,device}) => ({project,session,...(device ? {} : {waits:true as const})})),
-        async stop() { await Promise.all([...all.values()].map(async own => { own.over = true; own.rest?.(); await close(own); })); all.clear(); },
+        async stop() { await Promise.all([...all.values()].map(async own => { own.over = true; own.rest?.(); await close(own); })); all.clear(); await Promise.all(ending); },
     };
 }

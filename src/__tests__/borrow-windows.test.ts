@@ -1,7 +1,8 @@
 // How CCC starts and ends the Sandbox of Windows, with a stand-in for its program `wsb`. The real helper inside is in scripts/real-tests/borrow-windows.mjs.
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { leadWindows } from "../borrow/adapters/windows/guest.js";
 import { describe, windows } from "../borrow/adapters/windows/sandbox.js";
 import type { Device } from "../borrow/ports/index.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
@@ -10,11 +11,11 @@ vi.mock("node:os",async original => ({...await original<typeof import("node:os")
 const isWindows = process.platform === "win32", platform = Object.getOwnPropertyDescriptor(process,"platform")!;
 /** One file for each Sandbox that runs. A file `slow` holds a start back, `stuck` lets no stop through. */
 const program = (state: string) => `#!${process.execPath}
-const fs = require("node:fs"), path = require("node:path"), at = name => path.join(${JSON.stringify(state)},name), [what,,given] = process.argv.slice(2);
+const fs = require("node:fs"), path = require("node:path"), at = name => path.join(${JSON.stringify(state)},name), [what,,given,,config] = process.argv.slice(2);
 const running = () => fs.readdirSync(at("run"));
 if (what === "list") console.log(JSON.stringify({WindowsSandboxEnvironments:running().map(Id => ({Id}))}));
 if (what === "start") {
-    const id = require("node:crypto").randomUUID(), wait = () => { if (fs.existsSync(at("slow"))) return setTimeout(wait,10); fs.writeFileSync(at("run/" + id),""); fs.writeFileSync(path.join(/<HostFolder>([^<]*take)</.exec(given)[1],"ready.json"),'{"ok":true}'); console.log(JSON.stringify({Id:id})); };
+    const id = fs.existsSync(at("other")) ? require("node:crypto").randomUUID() : given, wait = () => { if (fs.existsSync(at("slow"))) return setTimeout(wait,10); fs.writeFileSync(at("run/" + id),""); fs.writeFileSync(path.join(/<HostFolder>([^<]*take)</.exec(config)[1],"ready.json"),'{"ok":true}'); console.log(JSON.stringify({Id:id})); };
     fs.writeFileSync(at("asked"),""); wait();
 }
 if (what === "stop") { if (fs.existsSync(at("stuck"))) { console.error("busy"); process.exit(1); } fs.rmSync(at("run/" + given)); }
@@ -69,6 +70,34 @@ it.skipIf(isWindows)("keeps what it needs to turn one off that did not end, and 
     expect(running()).not.toContain(id);
     expect([running().length,kept().length]).toEqual([1,1]);
 });
+it.skipIf(isWindows)("knows one that was still starting when the server ended, and turns it off as soon as it is there", async () => {
+    const root = join(home,".ccc","server","borrow","windows"), id = "0d0d0d0d-0000-4000-8000-000000000000", put = () => { mkdirSync(join(root,"a"),{recursive:true}); writeFileSync(join(root,"a","id"),id); };
+    put();
+    expect([await windows.sweep(),kept()]).toEqual([1,["a"]]);
+    await expect(start()).rejects.toThrow("still starting");
+    writeFileSync(at("run/" + id),"");
+    expect([await windows.sweep(),running(),kept()]).toEqual([0,[],[]]);
+    // Nothing takes that long.
+    put();
+    utimesSync(join(root,"a","id"),1,1);
+    expect([await windows.sweep(),kept()]).toEqual([0,[]]);
+});
+it.skipIf(isWindows)("turns off the one that Windows started, also under another name", async () => {
+    writeFileSync(at("other"),"");
+    const own = await start();
+    expect(running()).toHaveLength(1);
+    await own.close();
+    expect([running(),kept()]).toEqual([[],[]]);
+});
+it.skipIf(isWindows)("has the name of the Sandbox before Windows starts it", async () => {
+    writeFileSync(at("slow"),"");
+    const first = start();
+    await vi.waitFor(() => { expect(existsSync(at("asked"))).toBe(true); });
+    const id = readFileSync(join(home,".ccc","server","borrow","windows",kept()[0],"id"),"utf8");
+    rmSync(at("slow"));
+    await first;
+    expect(running()).toEqual([id]);
+});
 it.skipIf(isWindows)("does not touch a Sandbox of the user", async () => {
     writeFileSync(at("run/0a0a0a0a-0000-4000-8000-000000000000"),"");
     await expect(start()).rejects.toThrow("Ask the user to close it");
@@ -76,7 +105,7 @@ it.skipIf(isWindows)("does not touch a Sandbox of the user", async () => {
 });
 it.skipIf(isWindows)("cleans up after a server that ended suddenly, one after the other", async () => {
     const root = join(home,".ccc","server","borrow","windows"), id = "0b0b0b0b-0000-4000-8000-000000000000";
-    for (const [name,own] of [["a","0c0c0c0c-0000-4000-8000-000000000000"],["b",id],["c",undefined]] as const) { mkdirSync(join(root,name),{recursive:true}); if (own) writeFileSync(join(root,name,"id"),own); }
+    for (const [name,own] of [["a","0c0c0c0c-0000-4000-8000-000000000000"],["b",id],["c",undefined]] as const) { mkdirSync(join(root,name),{recursive:true}); if (own) for (const [file,words] of [["id",own],["settled",""]]) writeFileSync(join(root,name,file),words); }
     writeFileSync(at("run/" + id),"");
     // The first one is gone already.
     await windows.sweep();
@@ -86,4 +115,14 @@ it("gives the Sandbox nothing of the computer but its folders and the network", 
     const said = describe("C:\\a & b");
     for (const part of ["<VGpu>Disable</VGpu>","<Networking>Enable</Networking>","<ClipboardRedirection>Disable</ClipboardRedirection>","C:\\a &amp; b"]) expect(said).toContain(part);
     expect(said.match(/<ReadOnly>\w+/g)).toEqual(["<ReadOnly>true","<ReadOnly>true","<ReadOnly>false"]);
+});
+it("says so if a window has more than could be read in time", async () => {
+    const folder = join(home,"guest"), [give,take] = ["give","take"].map(n => join(folder,n));
+    for (const f of [give,take]) mkdirSync(f,{recursive:true});
+    const {device} = leadWindows({give,take},() => Promise.resolve()), seen = device.see();
+    await vi.waitFor(() => { expect(readdirSync(give).filter(n => n.endsWith(".json"))).toHaveLength(1); });
+    const [name] = readdirSync(give);
+    writeFileSync(join(take,name + ".part"),JSON.stringify({ok:true,got:{app:"a",title:"t",lines:[],others:[],isCut:true,picture:{width:1,height:1,data:""}}}));
+    renameSync(join(take,name + ".part"),join(take,name));
+    expect((await seen).text).toContain("(cut:");
 });

@@ -43,17 +43,13 @@ function met(element: Element): Element {
     const button = way.find(e => e.matches(press));
     return button ?? (element.matches(press) ? element : way.find(e => (e as HTMLElement).innerText?.trim() || e.getAttribute("aria-label") || e.getAttribute("alt")) ?? element);
 }
-/** Runs in the page. All parts of other pages in it, wherever they are. */
-function framesIn(element: Element): Element[] {
-    const found: Element[] = [], look = (root: Element | ShadowRoot) => {
-        for (const one of [...root instanceof Element ? [root] : [],...root.querySelectorAll("*")]) {
-            if (/^(?:iframe|frame|object|embed|fencedframe)$/i.test(one.localName)) found.push(one);
-            if (one.shadowRoot) look(one.shadowRoot);
-        }
-    };
-    look(element);
-    return found;
+/** Runs in the page. From the inside also a closed part of the page tells what it is in. */
+function isIn(inner: Element, outer: Element): boolean {
+    for (let e: Node | null = inner; e; e = e.parentNode ?? (e instanceof ShadowRoot ? e.host : null)) if (e === outer) return true;
+    return false;
 }
+/** Runs in the page. In a closed part of it only that part itself knows what has the focus. */
+const hasFocus = (element: Element) => (element.getRootNode() as Document | ShadowRoot).activeElement === element;
 const isSame = (a: Place, b: Place, around: boolean) => a.name === b.name && a.kind === b.kind && a.row === b.row && (!around || a.around === b.around);
 const within = <T>(work: Promise<T>, milliseconds: number, why: string) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -66,6 +62,15 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
     /** A page that asks waits for the answer. Another tab may ask meanwhile. */
     const questions = new Map<Page,Dialog>(), question = () => questions.get(current);
     const border = createBorder(may);
+    /** Only the browser itself says in which part of a page an error happened. */
+    async function realms(page: Page) {
+        const talk = await context.newCDPSession(page), origins = new Map<number,string>();
+        talk.on("Runtime.executionContextCreated",({context}) => { origins.set(context.id,context.origin); });
+        talk.on("Runtime.exceptionThrown",({exceptionDetails:{executionContextId:id,exception,text}}) => {
+            border.failed(page,"exception: " + (exception?.description?.split("\n    at ")[0] ?? (exception && "value" in exception ? String(exception.value) : text)),id === undefined ? "" : origins.get(id) ?? "");
+        });
+        await talk.send("Runtime.enable");
+    }
     function watch(page: Page) {
         current = page;
         page.setDefaultTimeout(stepMs);
@@ -73,7 +78,8 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
         const note = (line: string) => { border.note(placeOf(page.mainFrame()),line); };
         page.on("dialog",d => { questions.set(page,d); if (page === current) asked?.(); });
         page.on("console",m => { void border.said(page,m); });
-        page.on("pageerror",error => { border.words(page,/\bhttps?:\/\/[^\s)]+/.exec(error.stack ?? "")?.[0],"exception: " + error.message); });
+        page.on("pageerror",error => { border.failed(page,"exception: " + error.message); });
+        void realms(page).catch(() => undefined);
         page.on("requestfailed",r => { border.request(page,r,"no answer: " + r.method() + " " + r.url() + " " + (r.failure()?.errorText ?? "")); });
         page.on("response",r => { if (r.status() >= 400) border.request(page,r.request(),r.status() + ": " + r.request().method() + " " + r.url()); });
         // Otherwise a window of the computer opens that nobody closes.
@@ -122,13 +128,16 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
     }
     /** A press on something can meet a part of another site in it. */
     async function strangerIn(element: Spot): Promise<string | undefined> {
-        const all = await element.evaluateHandle(framesIn), closed = (frame: Frame): Frame | undefined => border.isOpen(frame) ? frame.childFrames().map(closed).find(Boolean) : frame;
-        try {
-            for (const one of (await all.getProperties()).values()) {
-                const inner = await one.asElement()?.contentFrame(), found = inner && closed(inner);
-                if (found) return placeOf(found) ?? "another site";
-            }
-        } finally { await all.dispose(); }
+        const own = await element.ownerFrame();
+        // The browser knows every part of another site. The page can hide where it is.
+        for (const stranger of current.frames().filter(f => !border.isOpen(f))) {
+            let outer: Frame | null = stranger;
+            while (outer && outer.parentFrame() !== own) outer = outer.parentFrame();
+            if (!outer) continue;
+            // One that went meanwhile is nowhere. Of any other that cannot be asked nobody knows.
+            const isHere = await outer.frameElement().then(e => e.evaluate(isIn,element)).catch(() => !stranger.isDetached());
+            if (isHere) return placeOf(stranger) ?? "another site";
+        }
         return undefined;
     }
     /** What a page asks, as far as the agent may know it. */
@@ -136,8 +145,8 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
     /** What a key would go to. */
     async function focused(): Promise<Spot | null> {
         for (let frame = current.mainFrame();;) {
-            const own = (await frame.evaluateHandle(() => { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; return e ?? document.body; })).asElement(), inner = await own?.contentFrame();
-            if (!own || !inner) return own;
+            const all = await Promise.all(frame.childFrames().map(async inner => ({inner,has:await inner.frameElement().then(e => e.evaluate(hasFocus)).catch(() => !inner.isDetached())}))), inner = all.find(f => f.has)?.inner;
+            if (!inner) return (await frame.evaluateHandle(() => { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; return e ?? document.body; })).asElement();
             if (!border.isOpen(inner)) throw new Unfit("What has the focus is a part of " + (placeOf(inner) ?? "another site") + ", which the user has not agreed to.");
             frame = inner;
         }
@@ -222,8 +231,8 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
                 if (done && question()) return {done,stopped:askedBy(current,question()!.message())};
                 if (done && (current !== page || !border.isOpen(page.mainFrame()) || !await still(one,false))) return {done,stopped:changed};
                 if (done && !await isThere(one)) return {done,stopped:"Step " + (done + 1) + ": the focus is somewhere else now, so the key was not pressed. Look again with borrowed_see."};
-                // It could have come meanwhile.
-                if (one.element && await strangerIn(one.element).catch(() => "")) return {done,stopped:changed};
+                // It could have come meanwhile. Where a key goes was asked just now.
+                if (one.element && one.step.do !== "key" && await strangerIn(one.element).catch(() => "")) return {done,stopped:changed};
                 try { await unlessAsked(carryOut(one).catch((error: unknown) => { throw new Unfit((error as Error).message.split("\n")[0]); })); }
                 catch (error) { return {done,stopped:"Step " + (done + 1) + " did not work: " + (error as Error).message}; }
                 await settle();

@@ -11,7 +11,7 @@ const allowMs = 60_000, oldest = 30;
 /** Read only when somebody wants a phone, because it is a program for each system. `isBarred`: there is something on USB that this computer does not let CCC open. It could be the phone. */
 async function connected(): Promise<{phones: AdbDaemonWebUsbDevice[]; isBarred: boolean}> {
     // The other one that it has, `webusb`, knows only what somebody chose in a dialog before.
-    const [{usb},{AdbDaemonWebUsbDeviceManager}] = await Promise.all([import("usb"),import("@yume-chan/adb-daemon-webusb")]);
+    const [{usb},{AdbDaemonWebUsbDeviceManager}] = await Promise.all([import("usb").catch(() => { throw new ServerError("phone-unsupported","This CCC lacks the part with which this computer reads phones on a cable. Tell the user: install CCC again. Until then a new Android can stand in for the phone."); }),import("@yume-chan/adb-daemon-webusb")]);
     const phones: AdbDaemonWebUsbDevice[] = [];
     let isBarred = false;
     // One after the other: a device tells what it is only when it is opened, and one that refuses that hides no other.

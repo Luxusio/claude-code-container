@@ -62,7 +62,7 @@ $wanted.TreeScope = [Windows.Automation.TreeScope]::Element -bor [Windows.Automa
 # Everything of one window as flat lines with their depth. The host decides what an agent reads.
 # A long list has thousands that nobody sees. Each has to be asked, and that takes time, so the time ends it too.
 function Read-Window($element,[int]$depth,$lines,$time) {
-    if ($lines.Count -ge 1500 -or $depth -gt 40 -or $time.ElapsedMilliseconds -gt 8000) { return }
+    if ($lines.Count -ge 1500 -or $depth -gt 40 -or $time.ElapsedMilliseconds -gt 8000) { $script:isCut = $true; return }
     try { $own = $element.GetUpdatedCache($wanted) } catch { return }
     $at = $own.Cached; $box = $at.BoundingRectangle
     if (-not $box.IsEmpty -and -not $at.IsOffscreen) {
@@ -84,12 +84,12 @@ function Get-Picture {
 function Invoke-One($ask) {
     switch ($ask.do) {
         'see' {
-            $front = [Guest]::GetForegroundWindow(); $lines = [Collections.Generic.List[object]]::new(); $process = [uint32]0
+            $front = [Guest]::GetForegroundWindow(); $lines = [Collections.Generic.List[object]]::new(); $process = [uint32]0; $script:isCut = $false
             [void][Guest]::GetWindowThreadProcessId($front,[ref]$process)
             if ($front -ne [IntPtr]::Zero) { try { Read-Window ($ui::FromHandle($front)) 0 $lines ([Diagnostics.Stopwatch]::StartNew()) } catch { } }
             $others = @(Get-Process | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowHandle -ne $front -and $_.MainWindowTitle } | ForEach-Object { $_.MainWindowTitle })
             $name = if ($process) { (Get-Process -Id $process -ErrorAction SilentlyContinue).ProcessName } else { '' }
-            return [ordered]@{app=[string]$name;title=[Guest]::Title($front);lines=$lines.ToArray();others=$others;picture=(Get-Picture)}
+            return [ordered]@{app=[string]$name;title=[Guest]::Title($front);lines=$lines.ToArray();others=$others;isCut=$script:isCut;picture=(Get-Picture)}
         }
         'tap' { [Guest]::Tap($ask.x,$ask.y) }
         'write' { [Guest]::Write($ask.text) }

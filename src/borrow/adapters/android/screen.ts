@@ -1,6 +1,14 @@
 /** One place on the screen of Android. */
 export interface Place { ref: string; kind: string; name: string; id: string; app: string; /** What is written beside it, which tells one row of a list from another. */ row: string; isFocused: boolean; /** What the field that has the focus holds now. Of a password only how long it is. */ holds?: string | number; left: number; top: number; right: number; bottom: number }
 
+/** What tells a place from others. A field has another name once something is in it. */
+export const sortOf = (p: Place) => JSON.stringify([p.kind,p.id,p.kind.endsWith("EditText") ? "" : p.name]);
+/** The field that has the focus, and which one that is. Fields without a name of their own, like the boxes for the digits of a code, are told apart by their order. */
+export function fieldIn(places: Map<string,Place>): {holds?: string | number; which: string} | undefined {
+    const all = [...places.values()], own = all.find(p => p.isFocused && p.kind.endsWith("EditText"));
+    return own && {holds:own.holds,which:sortOf(own) + all.filter(p => sortOf(p) === sortOf(own)).indexOf(own)};
+}
+
 const entities: Record<string,string> = {amp:"&",lt:"<",gt:">",quot:'"',apos:"'"};
 const plain = (text: string) => text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi,(all,hex?: string,number?: string,name?: string) => hex ? String.fromCodePoint(parseInt(hex,16)) : number ? String.fromCodePoint(Number(number)) : entities[name!] ?? all);
 const longest = 40_000;

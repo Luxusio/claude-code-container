@@ -15,6 +15,7 @@ export const android = {
         try { findSdk(); return {}; }
         catch (error) { if (error instanceof ServerError) return {missing:error.code}; throw error; }
     },
+    stop:() => emulator.stop(),
     /** Turns off what a server left that ended suddenly. */
     async sweep() { if (emulator.wasUsed()) await emulator.sweep(); },
 };

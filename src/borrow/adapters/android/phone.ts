@@ -2,8 +2,8 @@ import type { Step } from "../../domain/index.js";
 import { Unfit, type Device, type Screen } from "../../ports/index.js";
 import { randomUUID } from "node:crypto";
 import { quoted, type Link } from "./link.js";
-import { readScreen, type Place } from "./screen.js";
-import { type } from "./typing.js";
+import { fieldIn, readScreen, type Place } from "./screen.js";
+import { follow, type } from "./typing.js";
 
 const lookMs = 15_000, installMs = 180_000, shellMs = 60_000, mostSaid = 30_000;
 export const keys: Record<string,number> = {enter:66,escape:111,back:4,home:3,tab:61,delete:112,backspace:67,search:84,recents:187,up:19,down:20,left:21,right:22,space:62,volumeup:24,volumedown:25};
@@ -56,7 +56,7 @@ export function leadAndroid(link: Link, close: () => Promise<void>): Device {
             case "type": {
                 const [x,y] = middle(ref!);
                 await shell("input tap " + x + " " + y);
-                await type(link,text,async () => [...(await read())?.places.values() ?? []].find(p => p.holds !== undefined && p.kind.endsWith("EditText"))?.holds); return;
+                await type(link,text,follow(async () => { const now = await read(); return now ? fieldIn(now.places) : false; })); return;
             }
             case "key": {
                 const code = keys[text.toLowerCase().replace(/[^a-z]/g,"")];

@@ -5,10 +5,10 @@
 import { build } from "esbuild-wasm";
 import { packager } from "@electron/packager";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { list, pack, thin, usbPart } from "./pack.mjs";
+import { list, load, pack, thin, usbPart } from "./pack.mjs";
 
 const desktop = dirname(import.meta.dirname), root = dirname(desktop), work = join(desktop,".work"), out = join(desktop,"out");
 const node = {version:"24.24.0",files:{
@@ -43,15 +43,6 @@ function installation() {
     }
     return to;
 }
-async function load(url, sum) {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(url + ": HTTP " + response.status);
-    const bytes = Buffer.from(await response.arrayBuffer());
-    // npm writes its sums in another way.
-    const found = sum.startsWith("sha512-") ? "sha512-" + createHash("sha512").update(bytes).digest("base64") : createHash("sha256").update(bytes).digest("hex");
-    if (found !== sum) throw new Error("This is not the expected file: " + url);
-    return bytes;
-}
 async function nodeProgram(target) {
     const [name,sum] = node.files[target], file = `node-v${node.version}-${name}`, archive = join(work,file), folder = join(work,"node-" + node.version + "-" + target);
     if (existsSync(folder)) return folder;
@@ -73,12 +64,11 @@ async function nodeProgram(target) {
 
 /** Only the one that this app can load. */
 async function usbFor(target, ccc) {
-    const {name,url,sum} = usbPart(json(join(root,"package-lock.json")),target), folder = join(ccc,name), archive = join(work,"usb-" + target + ".tgz");
+    const {name,url,sum} = usbPart(json(join(root,"package-lock.json")),target), folder = join(ccc,name), archive = join(work,name.split("/").at(-1) + "-" + sum.slice(-12).replace(/\W/g,"") + ".tgz");
     rmSync(dirname(folder),{recursive:true,force:true});
     mkdirSync(folder,{recursive:true});
-    writeFileSync(archive,await load(url,sum));
+    await load(url,sum,archive);
     execFileSync(tar,["-xzf",archive,"-C",folder,"--strip-components=1"]);
-    rmSync(archive);
 }
 /** The program that makes installers. */
 async function makensis() {

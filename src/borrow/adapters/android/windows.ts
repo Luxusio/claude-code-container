@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Elsewhere, Unfit, type May } from "../../ports/index.js";
 
 export interface Box { left: number; top: number; right: number; bottom: number }
@@ -6,6 +7,11 @@ export interface Window extends Box { id: string; app: string; kind: string }
 
 /** Which windows there are, and which one gets the keys. Android tells that in two places. */
 export const askWindows = "dumpsys window windows; dumpsys window displays | grep mCurrentFocus=";
+/** Every line that `readWindows` goes by. */
+const telling = "^ *(Window #|#[0-9]+ Window[{]|isVisible=|mOwnerUid=|mAttrs=[{]|Frames: |mGivenContentInsets=|mCurrentFocus=)|SkRegion[(]", isTelling = new RegExp(telling);
+export const sumOf = (said: string) => createHash("sha256").update(said.split("\n").filter(l => isTelling.test(l)).map(l => l + "\n").join("")).digest("hex");
+/** Runs a command only if the windows are still those of `sum`, asked in the same breath. Says `ccc-did` or `ccc-failed` if it ran. */
+export const onlyAt = (sum: string, command: string) => "if [ \"$( { " + askWindows + "; } | grep -aE '" + telling + "' | sha256sum | cut -c1-64)\" = " + sum + " ]; then " + command + " && echo ccc-did || echo ccc-failed; fi";
 /** What Android answers to that, the topmost window first. Undefined if it cannot be read for sure: an app may write what it wants into the title of its window. */
 export function readWindows(said: string): {all: Window[]; front?: Window} | undefined {
     const all: Window[] = [], ids = new Set<string>(), from = said.search(/^ {2}Window #/m), listed = from < 0 ? "" : said.slice(from), end = listed.search(/^ {0,2}(?!Window #)\S/m);
@@ -32,7 +38,7 @@ export function readWindows(said: string): {all: Window[]; front?: Window} | und
     if (!all.length || front.length > 1) return undefined;
     return {all,front:all.find(w => w.id === front[0])};
 }
-const meet = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+export const meet = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 const system = "com.android.systemui";
 /** Which app the agent may see now, and what lies over it. Throws if the user has not agreed to what is there. */
 export function lookOf({all,front}: NonNullable<ReturnType<typeof readWindows>>, may: May): {app: string; seen: Window[]; over: Window[]} {

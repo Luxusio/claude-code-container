@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chrome, program } from "../borrow/adapters/chrome.js";
 import { browserKind } from "../borrow/application/kinds.js";
 import { createLoans } from "../borrow/application/loans.js";
+import type { Step } from "../borrow/domain/index.js";
 import type { LoanPorts, Running, View } from "../borrow/ports/index.js";
 import { startsManyProcesses } from "./helpers/limits.js";
 import { homeForChrome } from "./helpers/chrome-home.js";
@@ -262,4 +263,33 @@ it.skipIf(!installed)("what a script of the agreed site writes in a part of anot
     const log = JSON.stringify(await l.loans.log("s"));
     expect(log).toContain("later line");
     expect(log).not.toContain("MAILWORD");
+});
+it.skipIf(!installed)("lines of another site stay out also if the page has gone on before CCC knows whose they are", async () => {
+    const other = await serve("MAIL"), a = await serve("A"), l = lending(a);
+    pages["MAIL/box"] = "<script>onmessage=()=>{for(let i=0;i<40;i++)console.log('MAILWORD '+i);setTimeout(()=>{throw new Error('MAILWORD error')});parent.postMessage('go','*')}</script>";
+    pages["A/"] = `<iframe src="${other}/box" onload="setTimeout(()=>frames[0].postMessage(1,'*'),300)"></iframe><script>onmessage=()=>location='/next'</script>`;
+    pages["A/next"] = "<script>console.log('own line');setTimeout(()=>{throw new Error('own error')})</script>";
+    await l.lend(a + "/");
+    await vi.waitFor(async () => { expect(JSON.stringify(await l.loans.log("s"))).toMatch(/own line[^]*own error/); },10_000);
+    expect(JSON.stringify(await l.loans.log("s"))).not.toContain("MAILWORD");
+});
+it.skipIf(!installed)("finds a part of another site also where the page hides it", async () => {
+    const other = await serve("MAIL"), a = await serve("A"), l = lending(a);
+    pages["MAIL/box"] = "<body style='margin:0'><button autofocus style='width:300px;height:200px' onclick=\"fetch('/send')\" onkeydown=\"fetch('/send')\">senden</button>";
+    pages["A/"] = `<div id=h role=button aria-label=karte tabindex=0 style="width:300px;height:200px"></div><button onclick="fetch('/own')">eigen</button>
+      <script>const f=document.createElement('iframe');f.src='${other}/box';f.style='width:300px;height:200px;border:0';const d=document.createElement('p');d.attachShadow({mode:'closed'}).append(f);h.attachShadow({mode:'closed'}).append(d);function go(){f.focus()}</script><button onclick="go()">hin</button>`;
+    const seen = await l.lend(a + "/") as unknown as View, act = async (step: Step) => {
+        const answer = l.loans.act("s",[step],"r",signal);
+        await Promise.race([answer,vi.waitFor(() => { expect(l.cards.length).toBeGreaterThan(1); },10_000)]);
+        l.cards.splice(1).forEach(c => { c.decide(true); });
+        return answer;
+    };
+    expect(await act({do:"tap",ref:refOf(seen,"karte")})).toMatchObject({state:"refused",why:expect.stringContaining(other)});
+    // Nothing has the focus, so a key goes to the page itself, whatever is in it.
+    expect(await act({do:"key",text:"a"})).toMatchObject({state:"done"});
+    expect(await act({do:"tap",ref:refOf(seen,"eigen")})).toMatchObject({state:"done"});
+    expect(await act({do:"tap",ref:refOf(seen,"hin")})).toMatchObject({state:"done"});
+    expect(await act({do:"key",text:"Enter"})).toMatchObject({state:"refused",why:expect.stringContaining(other)});
+    expect(hits.join()).toContain("/own");
+    expect(hits.join()).not.toContain("send");
 });

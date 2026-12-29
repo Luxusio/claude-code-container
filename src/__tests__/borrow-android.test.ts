@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { emulator } from "../borrow/adapters/android/emulator.js";
 import { newestImage } from "../borrow/adapters/android/sdk.js";
 import { readScreen } from "../borrow/adapters/android/screen.js";
 import { withCopy } from "../borrow/adapters/files.js";
@@ -10,6 +11,7 @@ import { Unfit, type CleanPorts, type Device } from "../borrow/ports/index.js";
 import { placeInContainer } from "../folder-access.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
+vi.mock("node:os",async original => ({...await original<typeof import("node:os")>(),freemem:() => 64 * 1024 ** 3}));
 it("takes the newest Android that this processor runs, and one with the shop only if there is no other", () => {
     const image = (api: string, tag = "google_apis", abi = "x86_64") => ({api,tag,abi});
     const all = [image("android-34"),image("android-36","google_apis_playstore"),image("android-35","google_apis","arm64-v8a"),image("android-9"),image("android-36.1","android-wear"),image("android-Next")];
@@ -133,4 +135,18 @@ it("hands over a copy of a file of the project only, under the path that the age
     if (process.platform === "win32") return;
     symlinkSync(join(home,"other.apk"),join(root,"link.apk"));
     expect(await withCopy(root,"","link.apk",read)).toMatchObject({state:"refused"});
+});
+it.skipIf(process.platform === "win32")("ends a first start that is still going on when the server ends", async () => {
+    const home = temporaryHome(), pid = join(home,"pid"), program = join(home,"emulator");
+    writeFileSync(program,`#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(pid)},String(process.pid)); setInterval(() => {},1000);\n`,{mode:0o755});
+    for (const name of ["HOME","USERPROFILE"]) vi.stubEnv(name,home);
+    const isAlive = () => { try { process.kill(Number(readFileSync(pid,"utf8")),0); return true; } catch { return false; } };
+    try {
+        const started = emulator.start({root:home,emulator:program,version:"1",image:"system-images/android-36/google_apis/x86_64"} as Parameters<typeof emulator.start>[0],() => undefined);
+        started.catch(() => undefined);
+        await vi.waitFor(() => { expect(isAlive()).toBe(true); });
+        await emulator.stop();
+        expect(isAlive()).toBe(false);
+        await expect(started).rejects.toThrow("Nobody wants");
+    } finally { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); }
 });

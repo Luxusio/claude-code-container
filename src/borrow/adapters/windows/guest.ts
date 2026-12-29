@@ -13,7 +13,7 @@ export const inside = {give:"C:\\ccc\\give",take:"C:\\ccc\\take",tools:"C:\\ccc\
 
 const answerMs = 30_000, runMs = 60_000, installMs = 180_000, largest = 60_000_000, mostSaid = 30_000, longest = 40_000;
 const line = z.object({depth:z.number(),kind:z.string(),name:z.string(),id:z.string(),value:z.string().nullable(),left:z.number(),top:z.number(),right:z.number(),bottom:z.number(),isFocused:z.boolean(),isOff:z.boolean(),isPassword:z.boolean()});
-const seen = z.object({app:z.string(),title:z.string(),lines:z.array(line),others:z.array(z.string()),picture:z.object({width:z.number(),height:z.number(),data:z.string()})});
+const seen = z.object({app:z.string(),title:z.string(),lines:z.array(line),others:z.array(z.string()),isCut:z.boolean(),picture:z.object({width:z.number(),height:z.number(),data:z.string()})});
 type Line = z.infer<typeof line>;
 const answered = z.union([z.object({ok:z.literal(true),got:z.unknown().optional()}),z.object({ok:z.literal(false),why:z.string()})]);
 const wait = (ms: number) => new Promise<void>(done => { setTimeout(done,ms); });
@@ -89,10 +89,10 @@ export function leadWindows({give,take}: Folders, stop: () => Promise<void>, the
     }
     const device: Device = {
         async see(): Promise<Screen> {
-            const {app,title,lines,others,picture} = seen.parse(await ask({do:"see"})), found = readLines(lines);
+            const {app,title,lines,others,isCut,picture} = seen.parse(await ask({do:"see"})), found = readLines(lines);
             ({places} = found);
             size = picture;
-            return {app,text:(title ? "Window " + JSON.stringify(title) + "\n" : "No window is in front. Tap by the place in the picture, such as ref \"360,800\".\n") + found.text + (others.length ? "\nOther windows: " + others.map(o => JSON.stringify(o)).join(", ") : ""),picture:Buffer.from(picture.data,"base64")};
+            return {app,text:(title ? "Window " + JSON.stringify(title) + "\n" : "No window is in front. Tap by the place in the picture, such as ref \"360,800\".\n") + found.text + (isCut ? "\n(cut: this window has more than CCC can name in time. The picture shows it. Tap by the place in the picture, such as ref \"360,800\".)" : "") + (others.length ? "\nOther windows: " + others.map(o => JSON.stringify(o)).join(", ") : ""),picture:Buffer.from(picture.data,"base64")};
         },
         async act(steps) {
             for (const [done,step] of steps.entries()) {
