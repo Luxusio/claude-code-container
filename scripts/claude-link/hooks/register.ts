@@ -5,6 +5,13 @@ type Order = { op: 'prompt'; ids: string[]; text: string; asUser: boolean } | { 
 
 /** What the model was told about here. */
 const told = new Set<string>()
+/** The output style that it was told last, which is the one that counts for it. */
+let toldStyle = ''
+
+/** A folder may hold links that lead back up, so looking through it needs an end. */
+const maxDepth = 4, maxFolders = 100, maxFiles = 300
+/** So long the prompt of the user waits for the list of what the session has. */
+const setupMs = 5000
 
 /** One value of the lines between `---` at the top of a file. It may go on in indented lines. */
 function valueOf(head: string, key: string) {
@@ -13,16 +20,19 @@ function valueOf(head: string, key: string) {
 }
 
 /** What the user and the project put into this folder of their settings. The project comes first, because its files count before those of the user. */
-async function filesIn($: EngineInterface, folder: string) {
+async function filesIn($: EngineInterface, folder: string, isOver: () => boolean) {
   const home = (await $.env.get('CLAUDE_CONFIG_DIR')) || (await $.env.get('HOME') || await $.env.get('USERPROFILE')) + '/.claude'
   const found: { name: string; about: string; text: string }[] = []
-  const paths = ['.claude/' + folder, home + '/' + folder]
-  for (const path of paths) {
+  const folders = ['.claude/' + folder, home + '/' + folder].map((path) => ({ path, depth: 0 }))
+  let files = 0
+  for (const { path, depth } of folders) {
     // Either may be missing.
     const entries = await $.fs.list(path).catch(() => [])
     for (const { name: file, kind } of entries) {
-      if (kind !== 'file') paths.push(path + '/' + file)
-      else if (file.endsWith('.md')) {
+      if (isOver()) return found
+      if (kind !== 'file') {
+        if (depth < maxDepth && folders.length < maxFolders) folders.push({ path: path + '/' + file, depth: depth + 1 })
+      } else if (file.endsWith('.md') && files++ < maxFiles) {
         const text = (await $.fs.read(path + '/' + file).catch(() => '')).replace(/\r\n/g, '\n')
         const [top = '', head = ''] = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(text) ?? []
         const name = valueOf(head, 'name') || file.slice(0, -3)
@@ -34,19 +44,22 @@ async function filesIn($: EngineInterface, folder: string) {
 }
 
 /** The output style that the user chose. Of one that is not in a file, only its name can be told. */
-async function styleOf($: EngineInterface) {
+async function styleOf($: EngineInterface, isOver: () => boolean) {
   const name = await $.settings.read({ key: 'outputStyle' })
-  if (typeof name !== 'string' || !name || name === 'default' || told.has('style ' + name)) return undefined
-  const own = (await filesIn($, 'output-styles')).find((f) => f.name === name)
+  if (typeof name !== 'string' || !name || name === 'default' || toldStyle === name) return undefined
+  const own = (await filesIn($, 'output-styles', isOver)).find((f) => f.name === name)
   return { name, text: 'The user chose this output style for all your answers: ' + name + (own?.text ? '\n' + own.text : '') }
 }
 
 /** Tells the model which tools, skills and agents it can use, and how the user wants its answers. Claude Code does that for what is typed, but
  *  not for a prompt of a plugin until the first tool was used, so the model would say that it has none and answer in its own style. */
-async function tellSetup($: EngineInterface) {
+async function tellSetup($: EngineInterface, isOver: () => boolean) {
   const rows = await $.session.messages()
   // A cleared conversation knows nothing of it any more.
-  if (!rows.length) told.clear()
+  if (!rows.length) {
+    told.clear()
+    toldStyle = ''
+  }
   // Claude Code has listed them itself.
   if (rows.some((row) => row.toolUses.length)) return
   const tools = await $.tool.list()
@@ -55,19 +68,20 @@ async function tellSetup($: EngineInterface) {
   // Without these two the model has every tool in front of it, or may use no skills.
   const loaded = fresh(tools.some((t) => t.name === 'ToolSearch') ? tools.filter((t) => t.mcp) : [])
   const skills = fresh(tools.some((t) => t.name === 'Skill') ? (await $.command.list()).filter((c) => c.source !== 'builtin') : [])
-  const agents = tools.some((t) => t.name === 'Agent') ? (await filesIn($, 'agents').catch(() => [])).filter((a) => a.about && !told.has('agent ' + a.name)) : []
-  const style = await styleOf($).catch(() => undefined)
+  const agents = tools.some((t) => t.name === 'Agent') ? (await filesIn($, 'agents', isOver).catch(() => [])).filter((a) => a.about && !told.has('agent ' + a.name)) : []
+  const style = await styleOf($, isOver).catch(() => undefined)
   const text = [
     ...(style ? [style.text] : []),
     ...(loaded.length ? ['Further tools of this session. Load one with ToolSearch before you call it:', ...loaded.map((t) => line(t.name, t.description))] : []),
     ...(skills.length ? ['Skills of this session, to be used with the Skill tool:', ...skills.map((c) => line(c.name, c.description))] : []),
     ...(agents.length ? ['Agent types of the user, for the Agent tool:', ...agents.map((a) => line(a.name, a.about))] : []),
   ].join('\n')
-  if (!text) return
+  // Said later, it would stand behind the prompt. The next prompt brings it.
+  if (!text || isOver()) return
   await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
   for (const { name } of [...loaded, ...skills]) told.add(name)
   for (const { name } of agents) told.add('agent ' + name)
-  if (style) told.add('style ' + style.name)
+  if (style) toldStyle = style.name
 }
 
 /** Ends a turn as Esc does. For a plugin Claude Code writes no mark into the conversation, so the page could not tell that the user stopped it. The model does not read this one. */
@@ -115,6 +129,8 @@ export const register: Register = (on) => {
     const key = await $.env.get('CCC_AGENT_KEY')
     if (!url || !key) return result
     let isAsking = false
+    /** Lets a prompt go that has waited long enough for `tellSetup`. */
+    let hurry: (() => void) | undefined
     const ask = (path: string, data: object, timeoutMs = 5000) => $.http.fetch(url + '/link/' + path, {
       method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: JSON.stringify(data), timeoutMs,
     })
@@ -137,7 +153,10 @@ export const register: Register = (on) => {
       isStopped = false
       prompts++
       // The prompt matters more than the list.
-      await tellSetup($).catch(() => undefined)
+      const until = Date.now() + setupMs
+      const isOver = () => Date.now() >= until
+      await Promise.race([tellSetup($, isOver).catch(() => undefined), new Promise<void>((done) => { hurry = () => { if (isOver()) done() } })])
+      hurry = undefined
       // It waits until the session is idle, so it must not keep a later stop from getting through.
       $.prompt.submit({ text, ...(asUser ? { asUser: true as const } : {}) }).then(
         async (entered) => {
@@ -149,7 +168,7 @@ export const register: Register = (on) => {
       ).catch(() => undefined)
     }
     $.clock.every(300, async () => {
-      if (isAsking) return
+      if (isAsking) return hurry?.()
       isAsking = true
       // CCC answers at once if there is something, and after 20 seconds at the latest.
       try {
