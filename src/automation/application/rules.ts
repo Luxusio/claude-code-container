@@ -1,5 +1,5 @@
-import { AutomationError, type Json, type JsonObject } from "../domain/json.js";
-import { activeVersion, check, countsFrom, needsProject, needsTrust, reachesComputer, trustText, reviews, scope, type Catalog, type Definition, type Origin, type Rule } from "../domain/rule.js";
+import { AutomationError, canonical, type Json, type JsonObject } from "../domain/json.js";
+import { activeVersion, check, clockBehind, countsFrom, needsProject, needsTrust, reachesComputer, trustText, reviews, scope, type Catalog, type Definition, type Origin, type Rule } from "../domain/rule.js";
 import { madeByAgent, nextRule, type RuleEvent } from "../domain/rule-state.js";
 import { holds } from "../domain/template.js";
 
@@ -19,8 +19,6 @@ export interface RulePorts {
 }
 export interface Incoming { id: string; type: string; project?: string; data: Json }
 const maxChain = 5, maxRules = 500;
-/** So far the clock of a service may be ahead of one that is right. */
-const skew = 60000;
 
 export function createRules(ports: RulePorts) {
     const {store,hash,now,maxQueued} = ports;
@@ -49,6 +47,11 @@ export function createRules(ports: RulePorts) {
         if (rule.project === undefined) return false;
         const known = archived();
         return known ? known.has(rule.project) : !!rule.resting;
+    };
+    /** Without this a rule would hear nothing until a clock that was ahead is as late again. */
+    const clocked = (rule: Rule, at: number, newest?: number): RuleEvent[] => {
+        const behind = rule.enabled ? clockBehind(rule,at,newest) : undefined;
+        return canonical((behind ?? null) as Json) === canonical((rule.behind ?? null) as Json) ? [] : [{type:"clock",behind}];
     };
     /** Asks at most once. */
     const once = () => { let asked: {archived: ReadonlySet<string> | undefined} | undefined; return () => (asked ??= {archived:ports.archived()}).archived; };
@@ -168,18 +171,16 @@ export function createRules(ports: RulePorts) {
         rest() {
             const archived = once(), at = now();
             const follow = (r: Rule): RuleEvent[] => r.deleted ? [] : [...(!!r.resting !== isResting(r,archived) ? [{type:"rested" as const,on:!r.resting}] : []),
-                ...(!r.enabled || Math.max(r.since,r.on ?? 0) <= at ? r.behind ? [{type:"clock" as const}] : []
-                    // Without this it would hear nothing until the clock is as late again.
-                    : !r.behind || r.behind.at > at ? [{type:"clock" as const,behind:{...r.behind,at}}] : [])];
+                ...clocked(r,at)];
             const found = store.read().filter(r => follow(r).length);
             if (found.length) store.update(rules => rules.forEach((r,i) => { rules[i] = follow(r).reduce((rule,event) => nextRule(rule,event,at),r); }));
             return found.some(r => r.enabled);
         },
-        /** Whether what a service dates so is from before the user turned the rule on. */
-        isOld(rule: Rule, dated: number) {
-            const from = rule.on ?? rule.since, at = now();
-            if (from > at && dated > at + skew && !rule.behind?.wrong) rule = change(rule.id,r => [{type:"clock",behind:{at,...r.behind,wrong:true}}]);
-            return dated < (rule.behind?.wrong ? from : countsFrom(rule,from,at));
+        /** Whether what a service dates so is from before the user turned the rule on. `newest`: the newest date in the same report. */
+        isOld(rule: Rule, dated: number, newest: number) {
+            const at = now();
+            if (clocked(rule,at,newest).length) rule = change(rule.id,r => clocked(r,at,newest));
+            return dated < countsFrom(rule,rule.on ?? rule.since);
         },
         /** Open runs keep going. Only new events are affected. */
         enable:(id: string, enabled: boolean) => change(id,rule => switched(rule,enabled)),

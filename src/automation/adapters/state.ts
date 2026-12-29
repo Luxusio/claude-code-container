@@ -38,7 +38,7 @@ export const name = z.string().trim().min(1).max(200);
 export const origin: z.ZodType<Origin> = z.strictObject({plugin:z.string().min(1).max(64),automation:z.string().min(1).max(64),version:z.string().max(60)});
 const rule: z.ZodType<Rule> = z.strictObject({
     id:z.uuid(),name,project:z.uuid().optional(),enabled:z.boolean(),revision:z.int(),draft:definition.optional(),active:z.int().optional(),
-    versions:z.array(z.strictObject({version:z.int(),at:z.number(),definition})),reviewed:z.array(z.string()),since:z.number(),on:z.number().optional(),behind:z.strictObject({at:z.number(),wrong:z.literal(true).optional()}).optional(),
+    versions:z.array(z.strictObject({version:z.int(),at:z.number(),definition})),reviewed:z.array(z.string()),since:z.number(),on:z.number().optional(),behind:z.strictObject({at:z.array(z.number()),told:z.number().optional()}).optional(),
     by:z.strictObject({session:z.uuid(),words:z.string().max(1000),at:z.number(),before:z.strictObject({active:z.int().optional(),enabled:z.boolean(),name,draft:definition.optional()}).optional(),wrote:z.literal(true).optional()}).optional(),
     stopped:z.string().max(1000).optional(),resting:z.literal(true).optional(),origin:origin.optional(),deleted:z.boolean().optional(),
 });
@@ -53,8 +53,11 @@ const fromThird = (content: unknown) => !Array.isArray(content) ? content : (con
     const first = r.versions?.[0]?.at;
     return r.enabled && r.on !== undefined && r.on < first ? {...r,since:Math.max(r.since,first),on:first} : r;
 });
+/** Version 4 kept one time only. */
+const fromFourth = (content: unknown) => !Array.isArray(content) ? content : (content as (Omit<Rule,"behind"> & {behind?: {at: number; wrong?: true}})[]).map(({behind,...r}) =>
+    behind ? {...r,behind:{at:behind.wrong ? [] : [behind.at]}} : r);
 export function ruleStore() {
-    const store = jsonStore<Rule[]>({file:"automation/rules.json",version:4,schema:z.array(rule),initial:() => [],migrate:(content,version) => fromThird(version < 2 ? fromFirst(content) : content)});
+    const store = jsonStore<Rule[]>({file:"automation/rules.json",version:5,schema:z.array(rule),initial:() => [],migrate:(content,version) => version > 3 ? fromFourth(content) : fromThird(version < 2 ? fromFirst(content) : content)});
     let known: {stamp: string; rules: Rule[]} | undefined;
     return {
         /** Read for every event, so an unchanged file is not parsed again. Do not change what it returns. */

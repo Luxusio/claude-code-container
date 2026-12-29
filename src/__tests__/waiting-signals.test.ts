@@ -57,6 +57,29 @@ it.skipIf(process.platform === "win32")("gives up a long call of an engine that 
     expect(result.ms).toBeLessThan(12_000);
 }, 40_000);
 
+it.skipIf(process.platform === "win32")("starts no other call after one that Ctrl+C ended, until the handler has run, which may call the engine", async () => {
+    const result = await interrupted("exec sleep 60", `
+        const codes = [], call = options => codes.push(engine(options).error?.code);
+        process.once("SIGINT", () => { const { error } = engine({ timeout: 300 }); console.log(codes.join() + " " + error.code); process.exit(130); });
+        setTimeout(() => {
+            call({ timeout: 600_000 });
+            const from = Date.now();
+            for (const options of [{ timeout: 120_000 }, { timeout: 5000 }, { timeout: 600_000, stdio: ["ignore", 2, 2] }]) call(options);
+            try { engine(); } catch (error) { codes.push(error.constructor.name); }
+            codes.push(Date.now() - from < 1000);
+        }, 10);`);
+    expect(result).toMatchObject({ said: "ECANCELED,ECANCELED,ECANCELED,ECANCELED,ContainerEngineUnavailableError,true ETIMEDOUT\n", code: 130 });
+    expect(result.ms).toBeLessThan(12_000);
+}, 40_000);
+
+it.skipIf(process.platform === "win32")("gives all calls after Ctrl+C together the time of one, also if the first one still ended by itself", async () => {
+    const result = await interrupted(`[ -e "$0.next" ] && exec sleep 60; : > "$0.next"; sleep 1; echo made`, `
+        listen();
+        setTimeout(() => { for (let n = 0; n < 3; n++) { const { stdout, error } = engine({ timeout: 600_000 }); console.log(stdout.trim() + (error?.code ?? "")); } }, 10);`);
+    expect(result).toMatchObject({ said: "made\nECANCELED\nECANCELED\nended\n", code: 130, isLeft: false });
+    expect(result.ms).toBeLessThan(12_000);
+}, 40_000);
+
 it.skipIf(process.platform === "win32")("lets a long call end by itself after Ctrl+C if the engine works, and takes its answer", async () => {
     expect(await interrupted("sleep 1; echo made; exit 3", `listen(); setTimeout(() => { const { status, stdout } = engine({ timeout: 600_000 }); console.log(status + " " + stdout.trim()); }, 10);`))
         .toMatchObject({ said: "3 made\nended\n", code: 130 });
@@ -66,14 +89,15 @@ it.skipIf(process.platform === "win32")("leaves no call behind when Ctrl+C ends 
     expect(await interrupted("exec sleep 60", "engine({ timeout: 5000 });")).toMatchObject({ said: "", isLeft: false });
 }, 40_000);
 
-it.skipIf(process.platform === "win32")("makes a long call all the same if Ctrl+C comes just before it", () => {
+it.skipIf(process.platform === "win32")("makes a long call all the same if Ctrl+C comes just before it", async () => {
     const folder = mkdtempSync(join(tmpdir(), "ccc-held-")), early = join(folder, "early.cjs"), listener = () => undefined;
-    // The first program that starts with it gets the signal before anything of it runs.
-    writeFileSync(early, `const { existsSync, writeFileSync } = require("node:fs"); if (!existsSync(__dirname + "/pressed")) { writeFileSync(__dirname + "/pressed", ""); process.kill(process.pid, "SIGINT"); }`);
+    // The first program that starts with it gets the signal before anything of it runs, and so does this one.
+    writeFileSync(early, `const { existsSync, writeFileSync } = require("node:fs"); if (!existsSync(__dirname + "/pressed")) { writeFileSync(__dirname + "/pressed", ""); process.kill(process.ppid, "SIGINT"); process.kill(process.pid, "SIGINT"); }`);
     process.on("SIGINT", listener);
     try {
         const { status, stdout } = callEngine("docker", "/bin/echo", ["made"], { encoding: "utf8", timeout: 600_000, env: { ...process.env, NODE_OPTIONS: `--require ${early}` } });
         expect([status, stdout]).toEqual([0, "made\n"]);
+        await new Promise(next => { setTimeout(next, 50); });
     } finally { process.removeListener("SIGINT", listener); rmSync(folder, { recursive: true }); }
 }, 40_000);
 

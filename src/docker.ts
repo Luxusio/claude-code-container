@@ -2052,8 +2052,8 @@ function startProjectContainerLocked(
         },
         beforeCreating: prepareRetainedState,
         // The engine answered, so nothing is being created any more. After a timeout it may still be.
-        afterRefusedCreate: () => {
-            if (!creation || !getListedContainerId(containerName).known) return;
+        afterRefusedCreate: (isUntouched) => {
+            if (!creation || !isUntouched && !getListedContainerId(containerName).known) return;
             settleRuntimeBindCreation(bindGuard, creation);
             creation = undefined;
         },
