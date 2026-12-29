@@ -1,6 +1,5 @@
 // One panel of the page with a stand-in for the server.
 import { build } from "esbuild-wasm";
-import { resolve } from "node:path";
 import { pageStyles } from "../../lib/page-styles.mjs";
 
 /** Runs in the page. `held` has what the server was asked and has not answered. */
@@ -150,10 +149,8 @@ globalThis.t = {calls,said,failures,opened,agrees:true,
 
 export async function openPanels(browser) {
     const common = {bundle:true,write:false,target:"es2022",logLevel:"error"};
-    const [script,style] = await Promise.all([
-        build({...common,stdin:{contents:entry,resolveDir:resolve("."),loader:"ts"},platform:"browser",format:"iife",plugins:[pageStyles]}),
-        build({...common,entryPoints:["web/app/app.css"]}),
-    ]);
+    const script = await build({...common,stdin:{contents:entry,resolveDir:".",loader:"ts"},platform:"browser",format:"iife",plugins:[pageStyles]});
+    const style = await build({...common,entryPoints:["web/app/app.css"]});
     const html = `<!doctype html><html lang="ko"><meta charset="utf-8"><style>${style.outputFiles[0].text}</style><div id="panel" style="position:fixed;inset:0;display:flex;flex-direction:column"></div></html>`;
     return async () => {
         const page = await browser.newPage({viewport:{width:1200,height:800}}), errors = [];
