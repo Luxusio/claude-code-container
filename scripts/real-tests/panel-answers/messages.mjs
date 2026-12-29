@@ -38,6 +38,7 @@ export const parts = {
         assert.equal(first,again);
         assert.notEqual(first,other);
         assert.equal(await message.inputValue(),"둘");
+        assert.equal((await t.named())[0],"‘메시지’:");
     },
     async "what CCC wrote for the agent says why it is not in the language of the user"(t) {
         await begin(t);

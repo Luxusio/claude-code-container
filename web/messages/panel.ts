@@ -306,7 +306,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             done:typeof done === "string" ? () => done : done,run:send => run(send,{project,session})}).finally(() => working.delete(id));
         try { return await conversation.during(once); }
         catch (error) {
-            app.failed(error,{check:conversation.refresh});
+            app.failed(error,{about:"‘" + what + "’:",check:conversation.refresh});
             return undefined;
         }
         finally { draw(); }

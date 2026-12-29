@@ -86,7 +86,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
                 run:send => found.during(() => run(send).finally(() => sending.delete(id)))});
             return true;
         } catch (error) {
-            app.failed(error,{check:found.refresh});
+            app.failed(error,{about:"‘" + title + "’:",check:found.refresh});
             return false;
         } finally { draw(); }
     }

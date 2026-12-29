@@ -118,7 +118,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const change = async (what: string, action: string, params: object) => {
         const of = {project:project!.id};
         try { await threads.during(() => app.change({about:what,of,done:() => undefined,run:send => action === "talkAnswer" ? answerAsk(app,send,{...of,...params}) : send(action,{...of,...params})})); return true; }
-        catch (error) { app.failed(error); return false; }
+        catch (error) { app.failed(error,{about:"‘" + what + "’:"}); return false; }
     };
     /** Its container does not run. It is prepared here, or the user chooses this computer. Resolves with that choice. */
     const showPrepared = () => { for (const box of preparing.children) (box as HTMLElement).hidden = (box as HTMLElement).dataset.project !== project?.id; };

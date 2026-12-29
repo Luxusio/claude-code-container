@@ -182,6 +182,7 @@ export const parts = {
         await t.page.waitForTimeout(300);
         await t.settle();
         assert.equal(await goesOn.isChecked(),false,"it was saved, only the answer got lost");
+        assert.deepEqual(await t.named(),["‘스스로 이어서 일하기’:"],"the message stays, and says what it is about");
         await goesOn.click();
         const {number} = await t.open("threadStop");
         await page("q");

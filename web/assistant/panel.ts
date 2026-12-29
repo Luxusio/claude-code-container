@@ -112,7 +112,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         busy = true;
         draw();
         try { await app.change({about:"메인 에이전트 " + about,done:() => undefined,run:send => reader.during(() => run(send))}); }
-        catch (error) { app.failed(error,{check:reader.refresh}); }
+        catch (error) { app.failed(error,{about:"‘" + about + "’:",check:reader.refresh}); }
         finally { busy = false; draw(); }
     }
     /** What is typed or on its way outlives the page. */
