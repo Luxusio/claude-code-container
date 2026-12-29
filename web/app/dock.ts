@@ -7,6 +7,7 @@ import { connectArrangement } from "../dashboard/arrangement";
 import type { App, PanelEntry, Scope } from "./contract";
 import { h, icon, keepPut } from "./dom";
 import { createHost, type Host } from "./host";
+import { hold } from "./keyboard";
 import "./icons";
 import { setTip } from "../ui/atoms/tip";
 import { bare } from "../ui/atoms/bare";
@@ -50,8 +51,12 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     }
     async function close(id: string) {
         if (parts.get(id)?.host.dirty() && !await app.confirm({title:"저장하지 않은 변경이 있습니다",text:"이 탭을 닫으면 저장하지 않은 변경을 잃습니다.",action:"변경을 버리고 닫기",danger:true})) return;
+        const had = document.activeElement, isLost = had !== null && (parts.get(id)?.root.contains(had) || had.closest("[data-tab]")?.getAttribute("data-tab") === id);
         remove(id);
         if (narrow) edited(removePanel(desktop,id));
+        // The keys go to what is in front now.
+        const next = isLost && dock.activePanel && parts.get(dock.activePanel.id)?.root;
+        if (next) hold(next);
     }
     function remove(id: string) {
         const panel = dock.getPanel(id);
@@ -69,9 +74,15 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         createTabComponent:({id}) => {
             const element = h("div",{class:"dv-default-tab",data:{tab:id}},known.get(id)?.title ?? "");
             if (id !== sessionPanel.id) {
-                const button = bare({class:"icon",ariaLabel:(known.get(id)?.title ?? "탭") + " 닫기",onclick:event => { event.stopPropagation(); void close(id); }},icon("close"));
+                const button = bare({class:"icon",ariaLabel:(known.get(id)?.title ?? "탭") + " 닫기",onclick(event) {
+                    // The list of the tabs that have no room closes with every click in it. This says that the click does not mean the tab.
+                    event.preventDefault();
+                    void close(id);
+                }},icon("close"));
                 // Dockview starts a drag on pointerdown.
                 button.addEventListener("pointerdown",event => event.stopPropagation());
+                // Whoever types in another panel goes on there.
+                button.addEventListener("mousedown",event => event.preventDefault());
                 element.append(button);
             }
             return {element,init() {}};
@@ -104,6 +115,13 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         },
     });
     releaseMeasured(dock);
+    // Dockview closes its list of the tabs that have no room only for a press outside of it.
+    document.addEventListener("keydown",event => {
+        if (event.key !== "Escape" || !root.querySelector(".dv-tabs-overflow-container")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        root.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}));
+    },true);
     /** Brings each panel to its place, once Dockview has put that into the document. */
     function settlePlaces() {
         for (const [id,place] of places) {

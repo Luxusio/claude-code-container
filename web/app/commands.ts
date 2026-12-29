@@ -3,6 +3,7 @@ import { toolIcon } from "../ui/atoms/icon";
 import { box, openBox } from "../ui/organisms/dialog";
 import "./commands.css";
 import type { PanelEntry } from "./contract";
+import { hold } from "./keyboard";
 import { isLetter } from "./keys";
 import { runtimes, sessionState } from "./labels";
 import { panels } from "./panels";
@@ -51,14 +52,6 @@ export function pageCommands(store: Pick<Store,"show">, {tools,external,openTool
         ...panels.filter(p => p.entry === "settings").map(p => ({label:p.title,hint:"설정",icon:"account",run:go(p.id)}))];
 }
 
-/** Gives the focus to a part of the page that is no control. It can have it only until it goes on. */
-function hold(place: HTMLElement) {
-    if (!place.hasAttribute("tabindex")) {
-        place.tabIndex = -1;
-        place.addEventListener("blur",() => { place.removeAttribute("tabindex"); },{once:true});
-    }
-    place.focus({preventScroll:true});
-}
 /** The largest part that scrolls. */
 function scrolling(place: HTMLElement) {
     const area = (e: HTMLElement) => e.clientWidth * e.clientHeight;

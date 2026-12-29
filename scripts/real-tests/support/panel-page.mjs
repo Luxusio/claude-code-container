@@ -79,6 +79,15 @@ globalThis.t = {calls,said,failures,opened,agrees:true,
         await real.load();
     },
     go(view) { real.show(view); },
+    /** The settings page at its general section, over the real store. */
+    async settings() {
+        real = createStore({request:send,online:() => true},{on:app.onEvents},fail);
+        setPage({...shared,store:real});
+        real.show({page:"settings"});
+        host = createHost({id:"settings",load:() => import("./web/app/settings")},root,app,{});
+        host.setVisible(true);
+        await host.ready;
+    },
     toast(text) { toast(text,{stay:true}); },
     pluginView(plugin,scope) { host = mountPluginView(root,app,{plugin,view:"v",title:"화면"},scope); host.setVisible(true); },
     /** One terminal on its own. */
@@ -93,9 +102,13 @@ globalThis.t = {calls,said,failures,opened,agrees:true,
     relink(id,checkout) { void connectFolder(app,store.project(id),checkout); },
     /** A button with a menu of its own, as in every list. */
     row() { const own = h("button",{},"줄"); root.append(contextMenu(h("div",{},own),() => [{label:"이름 바꾸기",run() {}}])); own.focus(); },
+    /** The bell beside the name of the app. What it says comes with its kind. */
+    async bell() { root.append((await import("./web/app/attention")).noticeSwitch({...app,say:(text,kind = "info") => say(kind + ": " + text)},real)); },
+    /** What the page does before it opens its list of commands. */
+    async leaveMenu() { (await import("./web/app/keyboard")).leaveMenu(); },
     /** The free arrangement, with panels that have nothing in them. */
     async dock(ids) {
-        const {mountDock} = await import("./web/app/dock"), area = h("div",{class:"dock"}), empty = async () => ({mount:() => ({setVisible() {},dispose() {}})});
+        const {mountDock} = await import("./web/app/dock"), area = h("div",{id:"docks"}), empty = async () => ({mount:() => ({setVisible() {},dispose() {}})});
         area.style.flex = "1";
         root.append(area);
         dock = mountDock(area,app,ids.map(id => ({id,title:id,place:"right",load:empty})),() => undefined);
@@ -128,7 +141,7 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","toast","pluginView","terminal","newSession","relink","row","dock","dockOpen"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","toast","pluginView","terminal","newSession","relink","row","dock","dockOpen","settings","leaveMenu","bell"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
             agrees:yes => page.evaluate(value => { globalThis.t.agrees = value; },yes),
             /** The next one that waits for its answer. */

@@ -1,3 +1,4 @@
+import { mayBeDone } from "./change";
 import type { App, Panel, PanelEntry, Scope } from "./contract";
 import { button, details, field, h, input, loading, select, setOptions, toggle, isSelect, type Select, bare } from "../ui";
 import { setText } from "./dom";
@@ -88,7 +89,8 @@ function general(root: HTMLElement, app: App): Panel {
         } catch (error) {
             // What is shown must be what is stored. Without an answer it stays, and the notice offers to look again.
             await app.request<Settings>("pageSettings").then(stored => fill(stored,false),() => undefined);
-            say("저장하지 못했습니다.");
+            // The notice says that nobody knows.
+            say(mayBeDone(error) ? "" : "저장하지 못했습니다.");
             trouble.replaceChildren(failure(app,error,{check:() => queue(load)}) ?? "");
         }
     }
