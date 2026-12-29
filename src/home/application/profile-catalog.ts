@@ -53,7 +53,11 @@ export function createProfileCatalog(ports: ProfileCatalogPorts, defaultProfileN
             if (!ports.hasBuiltinProfile(name)) {
                 throw new Error(`Profile "${name}" does not exist. Create it with: ccc profile add ${name}`);
             }
-            create(name, ports.readBuiltinSettings(name));
+            try { create(name, ports.readBuiltinSettings(name)); }
+            catch (error) {
+                if ((error as NodeJS.ErrnoException)?.code === "EEXIST") return false;
+                throw error;
+            }
             return true;
         },
 

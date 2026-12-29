@@ -512,7 +512,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             const seen = ["changed","file-missing","file-unreadable"].includes(code);
             d.refused = seen ? undefined : reasonOf(error);
             d.reason = code;
-            if (seen) await check(d,decided,send);
+            if (seen) {
+                const before = d.outside;
+                const ok = await check(d,decided,send);
+                if (!ok && !d.unread && !d.refused && d.outside === before) d.refused = reasonOf(error);
+            }
         }
     }
     /** Compares with the disk. Unsaved text is never replaced without a decision of the user. */

@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Conflict, GraphRow, Outcome, Preview, References, Request, Status } from "../git/domain/model.js";
 import { Choices } from "../../web/git/choices.js";
+import { Branches } from "../../web/git/branches.js";
 import { drawLabels, labelsOf } from "../../web/git/labels.js";
 import { Undo, backOf } from "../../web/git/undo.js";
 import { Drag } from "../../web/git/drag.js";
 import { ConflictView, blocks } from "../../web/git/conflict.js";
 import { requestText } from "../../web/git/review.js";
 import { agreedTo, isAgreed } from "../../web/git/agreed.js";
-import { StandInElement, standInPage } from "./helpers/page-elements.js";
+import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -251,5 +252,68 @@ describe("ConflictView focus and drawLabels deferred overflow guard (Batch 7)",(
         more.remove();
         vi.runAllTimers();
         expect(menuSpy).not.toHaveBeenCalled();
+    });
+
+    it("cancels narrow-mode delayed branch jump on leave(), reset(), or tab/visibility change (Step 4 D#2)",() => {
+        vi.useFakeTimers();
+        standInPage();
+        vi.stubGlobal("HTMLElement",StandInElement);
+        vi.stubGlobal("ResizeObserver",class { observe() {} disconnect() {} });
+        vi.stubGlobal("requestAnimationFrame",(fn: () => void) => { fn(); return 1; });
+        vi.stubGlobal("cancelAnimationFrame",() => undefined);
+        vi.stubGlobal("window",{setTimeout,clearTimeout});
+        const choices = new Choices(() => undefined);
+        const locate = vi.fn();
+        const folder = {
+            visible:true,
+            blocked:"",
+            status:status("main","a".repeat(40)),
+            refs:{
+                branches:[{name:"feat",ref:"refs/heads/feat",sha:"b".repeat(40),subject:"s",current:false}],
+                remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:[],truncated:false,
+            } as unknown as References,
+        };
+        const main = Object.assign(new StandInElement("div"),{dataset:{tab:"refs"}});
+        const git = {
+            choices,
+            narrow:true,
+            folder,
+            main,
+            drag:{join:() => undefined},
+            history:{locate},
+            branchActions:{},
+            stashes:{items:() => []},
+            menu:vi.fn(),
+        };
+        const branches = new Branches(git as never);
+        Object.defineProperty(branches.body,"clientHeight",{get:() => 300,configurable:true});
+        Object.defineProperty(branches.body,"scrollTop",{value:0,writable:true,configurable:true});
+        branches.draw();
+        const clickBranch = () => {
+            const row = inPage(branches.body).all.find(e => e.getAttribute("role") === "option" && e.textContent.includes("feat")) as unknown as {onclick(e: object): void};
+            expect(row).toBeDefined();
+            row.onclick({detail:1});
+        };
+        // 1) leave() cancels before 250ms.
+        clickBranch();
+        branches.leave();
+        vi.advanceTimersByTime(300);
+        expect(locate).not.toHaveBeenCalled();
+        // 2) reset() cancels before 250ms.
+        clickBranch();
+        branches.reset();
+        vi.advanceTimersByTime(300);
+        expect(locate).not.toHaveBeenCalled();
+        // 3) Tab switch before 250ms blocks delayed jump even without leave().
+        clickBranch();
+        main.dataset.tab = "work";
+        vi.advanceTimersByTime(300);
+        expect(locate).not.toHaveBeenCalled();
+        // 4) Uninterrupted click on refs tab while visible DOES locate.
+        main.dataset.tab = "refs";
+        clickBranch();
+        vi.advanceTimersByTime(300);
+        expect(locate).toHaveBeenCalledWith("b".repeat(40));
+        branches.dispose();
     });
 });

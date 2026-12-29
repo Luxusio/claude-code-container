@@ -29,10 +29,16 @@ export class Operation {
         if (status.running) return this.show("Git 실행 중",
             (o ? operations[o.kind] + " 작업이" : "이 폴더의 Git 작업이") + " 아직 끝나지 않았습니다. 훅이 있으면 시간이 걸릴 수 있습니다. 끝나면 자동으로 다시 표시합니다.");
         const {kept} = status;
-        if (kept && !o && !status.conflicts) return this.show("적용하지 않은 결과",
-            "CCC가 꺼진 동안 저장소가 바뀌어서 Git이 하던 작업의 결과를 적용하지 않았습니다. "
-                + (kept.commit ? "그때 만든 커밋: " + kept.commit.slice(0,8) : "그때 만든 커밋이 필요하면 터미널에서 git reflog로 찾으세요."),
-            [...(kept.commit ? [button("브랜치로 남기기…",() => this.git.branchActions.create(kept.commit!),{data:{key:"keep " + kept.id}})] : []),button("알림 지우기",() => void this.forget(kept.id),{data:{key:"forget " + kept.id}})]);
+        if (kept && !o && !status.conflicts) {
+            if (!this.git.full) return this.show("적용하지 않은 결과",
+                "CCC가 꺼진 동안 저장소가 바뀌어서 이전 작업 결과를 적용하지 않았습니다.",
+                [button("Git 전체 보기에서 확인",() => this.git.showFull(true),{data:{key:"full"}}),
+                    button("알림 지우기",() => void this.forget(kept.id),{data:{key:"forget " + kept.id}})]);
+            return this.show("적용하지 않은 결과",
+                "CCC가 꺼진 동안 저장소가 바뀌어서 Git이 하던 작업의 결과를 적용하지 않았습니다. "
+                    + (kept.commit ? "그때 만든 커밋: " + kept.commit.slice(0,8) : "그때 만든 커밋이 필요하면 터미널에서 git reflog로 찾으세요."),
+                [...(kept.commit ? [button("브랜치로 남기기…",() => this.git.branchActions.create(kept.commit!),{data:{key:"keep " + kept.id}})] : []),button("알림 지우기",() => void this.forget(kept.id),{data:{key:"forget " + kept.id}})]);
+        }
         const conflicts = status.conflicts ? `충돌 ${status.conflicts}개` : "충돌 없음";
         if (!this.git.full) return this.show(status.conflicts ? "합치지 못한 파일 " + status.conflicts + "개" : "진행 중인 작업",
             status.conflicts ? "같은 곳이 서로 다르게 바뀌었습니다. 어느 쪽을 남길지 골라야 합니다." : "변경을 합치는 작업이 끝나지 않았습니다.",

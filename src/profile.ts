@@ -48,19 +48,27 @@ function profileCatalog() {
             return existsSync(join(profilesDir(), name));
         },
         writeProfile(name, settings) {
-            const profileDir = join(profilesDir(), name);
+            const root = profilesDir();
+            mkdirSync(root, { recursive: true, mode: 0o700 });
+            const profileDir = join(root, name);
             const claudeDir = join(profileDir, "claude");
 
-            mkdirSync(claudeDir, { recursive: true, mode: 0o700 });
-            mkdirSync(join(profileDir, "codex"), { recursive: true, mode: 0o700 });
-            writeFileSync(join(profileDir, "claude.json"), "{}", { mode: 0o600 });
+            mkdirSync(profileDir, { mode: 0o700 });
+            try {
+                mkdirSync(claudeDir, { mode: 0o700 });
+                mkdirSync(join(profileDir, "codex"), { mode: 0o700 });
+                writeFileSync(join(profileDir, "claude.json"), "{}", { flag: "wx", mode: 0o600 });
 
-            if (settings) {
-                writeFileSync(
-                    join(claudeDir, "settings.json"),
-                    JSON.stringify(settings, null, 2),
-                    { mode: 0o600 },
-                );
+                if (settings) {
+                    writeFileSync(
+                        join(claudeDir, "settings.json"),
+                        JSON.stringify(settings, null, 2),
+                        { flag: "wx", mode: 0o600 },
+                    );
+                }
+            } catch (error) {
+                rmSync(profileDir, { recursive: true, force: true });
+                throw error;
             }
         },
         removeProfileDirectory(name) {

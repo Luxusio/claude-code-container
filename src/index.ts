@@ -1238,9 +1238,17 @@ export async function main(): Promise<void> {
                         console.error(`Error: Profile "${name}" already exists.`);
                         process.exit(1);
                     }
+                    try { createProfile(name, BUILTIN_PROFILES[name]?.settings); }
+                    catch (error) {
+                        if ((error as NodeJS.ErrnoException)?.code === "EEXIST") {
+                            console.error(`Error: Profile "${name}" already exists.`);
+                            process.exit(1);
+                        }
+                        throw error;
+                    }
                     // The folder of an earlier profile of this name may have been deleted by hand.
-                    forgetProfile(name);
-                    createProfile(name, BUILTIN_PROFILES[name]?.settings);
+                    try { forgetProfile(name); }
+                    catch (error) { removeProfile(name); throw error; }
                     console.log(`Profile "${name}" created.`);
                     console.log(`Use with: CCC_PROFILE=${name} ccc`);
                     break;

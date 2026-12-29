@@ -112,11 +112,26 @@ function create(root: string, path: string, wanted: Buffer, mode?: number) {
     }
 }
 
+function hasLoneSurrogate(text: string): boolean {
+    for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        if (code >= 0xD800 && code <= 0xDBFF) {
+            const next = text.charCodeAt(i + 1);
+            if (next >= 0xDC00 && next <= 0xDFFF) i++;
+            else return true;
+        } else if (code >= 0xDC00 && code <= 0xDFFF) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /** Replaces the file in one step, only while it still has the revision the user edited. Null means that there is no file.
  *  Repeating the same save is harmless: the file then already has the wanted content. `mode`: the permissions of a file that is made. */
 export function writeText(root: string, path: string, text: string, expected: string | null, mode?: number) {
+    if (Buffer.byteLength(text,"utf8") > maxBytes) throw new ServerError("file-large","Only text files up to 2 MB can be saved.");
+    if (text.includes("\0") || hasLoneSurrogate(text)) throw new ServerError("file-binary","Only valid UTF-8 text without NUL bytes can be saved.");
     const wanted = Buffer.from(text,"utf8"), revision = digest(wanted);
-    if (wanted.length > maxBytes) throw new ServerError("file-large","Only text files up to 2 MB can be saved.");
     if (expected === null) create(root,path,wanted,mode); else replace(root,path,wanted,expected);
     let confirmed: Buffer;
     try { confirmed = open(root,path).bytes; }

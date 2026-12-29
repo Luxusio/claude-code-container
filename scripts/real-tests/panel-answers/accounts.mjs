@@ -344,4 +344,38 @@ export const parts = {
         await t.visible(false);
         await t.page.locator("dialog[open]").waitFor({state:"detached"});
     },
+    async "system unchanged-server notice renders working 다시 시도 and accounts shows inline Korean rule on invalid-name (Step 4 D#9 & D#10)"(t) {
+        // D#9: system panel "서버가 바뀌지 않았습니다" renders retry button (retryable: true) and clicking it restarts again.
+        const now = Date.now();
+        await t.on("systemState",{answer:{id:"s1",release:"1.0.0",startedAt:now,now,pid:1,node:"24",system:"linux",owner:{state:"running",release:"1.0.0",protocol:1},sessions:[],ended:0,login:"off"}});
+        await t.on("systemRestart",{answer:{}});
+        await t.panel("system",{});
+        await t.agrees(true);
+        await t.page.evaluate(() => {
+            const origNow = Date.now.bind(Date);
+            let calls = 0;
+            window.__restoreNow = () => { Date.now = origNow; };
+            Date.now = () => origNow() + (++calls > 2 ? 45_000 : 0);
+        });
+        await t.page.getByRole("button",{name:"다시 시작",exact:true}).click();
+        const retryBtn = t.page.locator(".sys-wrong").getByRole("button",{name:"다시 시도"});
+        await retryBtn.waitFor({timeout:3000});
+        await t.page.getByText("서버가 바뀌지 않았습니다").waitFor();
+        assert.equal((await t.calls("systemRestart")).length,1);
+        await t.page.evaluate(() => { window.__restoreNow?.(); });
+        await t.on("systemRestart",{held:true});
+        await retryBtn.click();
+        await t.open("systemRestart");
+        assert.equal((await t.calls("systemRestart")).length,2,"clicking 다시 시도 must invoke restart() again");
+
+        // D#10: accounts create profile with invalid-name shows inline Korean field error mentioning 예약어/점으로.
+        await begin(t,{real:[],accounts:[],logins:[],profiles:[profile("default")]},"docker");
+        await t.page.getByText("고급",{exact:true}).click();
+        await t.page.getByRole("button",{name:"프로필 만들기"}).click();
+        await t.on("accountPreview",{failure:{code:"invalid-name",kind:"input",text:"Use up to 64 lowercase letters"}});
+        const nameInput = t.page.locator("dialog[open] input").first();
+        await nameInput.fill("con");
+        await t.page.locator("dialog[open]").getByRole("button",{name:"계속",exact:true}).click();
+        await t.page.locator("dialog[open] .ui-problem").getByText(/예약어/).waitFor();
+    },
 };

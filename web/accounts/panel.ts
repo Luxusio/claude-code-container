@@ -26,7 +26,7 @@ interface Preview { stamp: string; effects: Fact[] }
 type Change = {kind: string} & Record<string,unknown>;
 interface Folder { id: string; name: string; checkouts: {id: string}[] }
 
-const fixInField = ["invalid","name-taken"];
+const fixInField = ["invalid","invalid-name","name-taken"];
 /** Only decides when a number is marked. It applies where the setting cannot be read. */
 const usualLimit = 20;
 const all: Runtime[] = ["claude","codex","antigravity"];

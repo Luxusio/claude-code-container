@@ -474,3 +474,27 @@ it("keeps the settings of a shared profile that it cannot read before it writes 
     expect(JSON.parse(readFileSync(file,"utf8")).mcpServers).toBeDefined();
     expect(kept().map(name => readFileSync(join(folder,name),"utf8"))).toEqual(['{"projects":{"/project/app":{"history":[1']);
 });
+
+it("rejects Windows reserved and trailing-dot profile names with Korean guidance, keeps alias errors intact, and preserves winning profile on concurrent create race (Step 4 D#10 & D#11)", async () => {
+    // D#10: reserved names and trailing dot return clear Korean guidance at presentation boundary.
+    for (const bad of ["con","nul","com1","lpt9.a","foo."]) {
+        const res = await request("accountPreview",{change:{kind:"create",profile:bad}});
+        expect(res,bad).toMatchObject({status:400,body:{code:"invalid",kind:"input",message:expect.stringMatching(/예약어|점으로/)}});
+    }
+    // Alias error message must stay intact (not clobbered by profile rule).
+    expect(await request("accountPreview",{change:{kind:"rename",account:randomUUID(),alias:" "}}))
+        .toMatchObject({status:400,body:{code:"invalid",kind:"input",message:expect.stringContaining("별칭")}});
+
+    // D#11: concurrent create race rejects loser with name-taken and leaves winner's claude.json + connections intact.
+    const change = {kind:"create" as const,profile:"race-prof"};
+    const {stamp} = (await request("accountPreview",{change})).body;
+    await request("accountApply",{change,stamp,requestId:randomUUID()});
+    const claudeJson = join(home,".ccc/profiles/race-prof/claude.json");
+    writeFileSync(claudeJson,'{"winner":true}');
+    // Simulate stale second writer reaching nativeAccountPorts.profiles.create("race-prof") directly (past examine check):
+    const { nativeAccountPorts } = await import("../account/composition/native.js");
+    const ports = nativeAccountPorts(() => undefined);
+    expect(() => ports.profiles.create("race-prof")).toThrow(expect.objectContaining({code:"name-taken"}));
+    expect(readFileSync(claudeJson,"utf8")).toBe('{"winner":true}');
+    expect(await profileOf("race-prof")).toMatchObject({separate:true});
+});

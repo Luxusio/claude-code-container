@@ -533,3 +533,40 @@ it("uses accurate clean-file conflict/closeQuestion wording (R5 L12) and reconne
     expect(confirms[1].text).toContain("a.txt (2/2) (/w/second)");
     panel2.dispose();
 });
+
+it("keeps a visible save refusal when follow-up check() fails with offline or aborted after changed/file-missing/file-unreadable (Step 4 D#6)", async () => {
+    const at = {project:"p",checkout:"c"};
+    setPage({store:{scope:() => at,project:() => ({id:"p",name:"가게",checkouts:[{id:"c",path:"/w/shop",state:"ready"}]}),on:() => () => undefined},connection:{reachable:async () => true}} as never);
+    let current = "처음", onChange: (() => void) | undefined;
+    const editorMod = await import("../../web/editor");
+    vi.spyOn(editorMod,"edit").mockImplementation(((_root: HTMLElement, _path: string, text: string, changed: () => void) => {
+        current = text;
+        onChange = changed;
+        return {text:() => current,replace(next: string) { current = next; },focus() {},dispose() {},setReadOnly() {}};
+    }) as never);
+    for (const writeCode of ["changed","file-missing","file-unreadable"] as const) {
+        for (const checkCode of ["offline","aborted"] as const) {
+            const request = async (action: string) => {
+                if (action === "fileRead") return {revision:"r1",mode:0o644,text:"처음"};
+                throw new Error("unexpected " + action);
+            };
+            const change: App["change"] = async ({run}) => ({value:await run((async (action: string) => {
+                if (action === "fileWrite") throw new RequestError(writeCode,"write failed",undefined,{kind:"state",action:"fileWrite"});
+                if (action === "fileRead") throw new RequestError(checkCode,"",undefined,{kind:"outside",action:"fileRead"});
+                throw new Error("unexpected " + action);
+            }) as never),told:false});
+            const root = inPage(document.createElement("div"));
+            const panel = mount(root as unknown as HTMLElement,{request,change,failed:vi.fn()} as unknown as App,at);
+            panel.setVisible(true);
+            openFile({...at,path:"a.txt",from:at});
+            await settle();
+            current = "수정됨";
+            onChange?.();
+            root.all.find(e => e.tag === "button" && e.textContent === "저장")!.press();
+            await settle();
+            const notices = root.all.filter(e => (e as unknown as {className?: string}).className?.includes("ui-notice")).map(e => e.textContent).join("\n");
+            expect(notices.length,`${writeCode}+${checkCode}`).toBeGreaterThan(0);
+            panel.dispose();
+        }
+    }
+});

@@ -14,4 +14,5 @@ const fileTexts = register("file",{
 });
 register("fileWrite",{...fileTexts,
     busy:"다른 프로그램이 이 파일을 열고 있어 저장하지 않았습니다. 그 프로그램에서 파일을 닫은 뒤 다시 저장하세요.",
+    "file-binary":"텍스트로 저장할 수 없는 문자가 들어 있어 저장하지 않았습니다. 해당 문자를 지운 뒤 다시 저장하세요.",
 });

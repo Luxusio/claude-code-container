@@ -1504,4 +1504,69 @@ export const parts = {
         assert.doesNotMatch(simpleText,/커밋할 파일/);
         await t.page.keyboard.press("Escape");
     },
+    async "git clears stale state when last repo disconnects, cancels narrow branch jump, clears amend filled state, and hides full-mode kept jargon in simple mode (Step 4 D#1-D#4)"(t) {
+        // D#3: amend auto-fill resets on folder switch and commit completion so typing the same text later stays dirty.
+        const {message,commit,now} = await begin(t);
+        const amend = t.page.getByRole("checkbox",{name:"마지막 커밋 고치기"});
+        await t.on("gitCommitDetail",{answer:{sha:"1".repeat(40),parents:[],subject:"지난 일",body:"",files:[]}});
+        await amend.check();
+        await t.page.waitForFunction(() => document.querySelector(".git-commit textarea")?.value === "지난 일");
+        await t.page.locator(".git-bar .ui-select").first().click();
+        await t.page.getByRole("option",{name:"two"}).click();
+        await t.settle();
+        await message.fill("지난 일");
+        assert.equal(await t.dirty(),true,"typing text equal to previous folder's amend auto-fill must be dirty");
+        // Switch back to one, check amend, complete commit, then type "지난 일" again -> must be dirty!
+        await t.page.locator(".git-bar .ui-select").first().click();
+        await t.page.getByRole("option",{name:"one"}).click();
+        await t.settle();
+        await amend.check();
+        await t.page.waitForFunction(() => document.querySelector(".git-commit textarea")?.value === "지난 일");
+        await commit.click();
+        const amendRun = await t.open("gitRun");
+        await now({one:status("one",{head:"2".repeat(40)})});
+        await t.answer(amendRun.number,{state:"done",head:"2".repeat(40)});
+        await t.settle();
+        await message.fill("지난 일");
+        assert.equal(await t.dirty(),true,"typing text equal to completed amend message must be dirty");
+        await message.fill("");
+
+        // D#4: simple mode kept banner hides "git reflog" and "브랜치로 남기기…", and "Git 전체 보기에서 확인" switches to full mode.
+        await simple(t);
+        await now({one:status("one",{kept:{id:"k1",commit:"a".repeat(40)}})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        const op = t.page.locator(".git-op");
+        await op.getByText("적용하지 않은 결과").waitFor();
+        const opText = await op.innerText();
+        assert.doesNotMatch(opText,/git reflog|브랜치로 남기기|aaaaaaaa/);
+        await op.getByRole("button",{name:"알림 지우기"}).waitFor();
+        await op.getByRole("button",{name:"Git 전체 보기에서 확인"}).click();
+        await op.getByRole("button",{name:"브랜치로 남기기…"}).waitFor();
+
+        // D#2: narrow viewport branch click followed immediately by tab switch cancels delayed history.locate().
+        await t.page.setViewportSize({width:500,height:800});
+        await t.on("gitReferences",{answer:{branches:[{name:"main",ref:"refs/heads/main",sha:"1".repeat(40),subject:"m",current:true},{name:"feat",ref:"refs/heads/feat",sha:"f".repeat(40),subject:"f",current:false}],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}});
+        await now({one:status("one",{refs:"r-br",kept:undefined})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.getByRole("tab",{name:"브랜치"}).click();
+        const featRow = t.page.locator(".git-refs [role='option']",{hasText:"feat"});
+        await featRow.waitFor();
+        const detailBefore = (await t.calls("gitCommitDetail")).length;
+        await featRow.click();
+        await t.page.getByRole("tab",{name:"변경"}).click();
+        await t.page.waitForTimeout(400);
+        assert.equal(await t.page.locator(".git-main").getAttribute("data-tab"),"work","tab must stay on work after leaving refs");
+        assert.equal((await t.calls("gitCommitDetail")).length,detailBefore,"cancelled delayed jump must not query old branch commit");
+
+        // D#1: disconnecting last repository clears stale state, shows "연결된 폴더가 없습니다.", and stops polling old checkout.
+        await t.page.setViewportSize({width:1200,height:800});
+        await t.on("gitRepositories",{answer:{repositories:[]}});
+        const statusBefore = (await t.calls("gitStatus")).length;
+        await t.tell("project.changed",{project});
+        await t.page.getByText("연결된 폴더가 없습니다.").waitFor();
+        await t.settle();
+        assert.equal(await t.page.locator(".git-work .git-row").count(),0,"stale file rows must clear when last repo disconnects");
+        await t.page.waitForTimeout(250);
+        assert.equal((await t.calls("gitStatus")).length,statusBefore,"must not poll disconnected checkout");
+    },
 };

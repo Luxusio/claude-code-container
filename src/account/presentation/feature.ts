@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { runtimeFacts } from "../../agent/domain/index.js";
+import { validateProfileName } from "../../home/application/profile-catalog.js";
 import { nobodyCanTell } from "../../server/application/operations.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { createAccounts } from "../application/index.js";
@@ -8,7 +9,8 @@ import type { Change, Runtime } from "../domain/index.js";
 import type { AccountPorts } from "../ports/index.js";
 
 // The page offers the profiles that exist. Only the name of a new one is typed.
-const profile = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/), newProfile = typed(profile,"소문자, 숫자, 점, 하이픈, 밑줄로 64자까지 쓸 수 있습니다.");
+const profileRule = "소문자나 숫자로 시작해 소문자, 숫자, 점, 하이픈, 밑줄로 64자까지 쓸 수 있습니다. 점으로 끝나거나 Windows 예약어(con, prn, aux, nul, com0–9, lpt0–9)는 빼고 입력하세요.";
+const profile = z.string().refine(validateProfileName), newProfile = typed(profile,profileRule);
 const runtime = z.enum(["claude","codex","antigravity"]), account = z.uuid();
 const alias = typed(z.string().trim().min(1).max(60),"별칭은 1자부터 60자까지 쓸 수 있습니다.");
 const change: z.ZodType<Change> = z.discriminatedUnion("kind",[

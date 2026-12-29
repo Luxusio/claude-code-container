@@ -62,6 +62,8 @@ export class CommitBox {
     private follow() {
         const {checkout,scope} = this.git.folder, project = "project " + scope.project, place = checkout ?? scope.checkout ?? project;
         if (place === this.place) return;
+        this.dropFilled();
+        this.amended = "";
         // Typed before the folder of this project was known. A folder that was chosen since then is not the one it was meant for.
         if (this.place === project && !scope.checkout) this.drafts.move(project,place);
         const text = this.drafts.known(place) ?? "";
@@ -141,6 +143,7 @@ export class CommitBox {
     private untick() {
         this.amend.checked = false;
         this.dropFilled();
+        this.amended = "";
         this.git.choices.change("draft");
     }
     /** The last message was only there to be corrected. */
@@ -334,6 +337,8 @@ export class CommitBox {
         if (this.place !== place) return;
         if (isSent) this.message.value = "";
         this.amend.checked = false;
+        this.filled = "";
+        this.amended = "";
         this.git.choices.change("draft");
         this.draw();
     }

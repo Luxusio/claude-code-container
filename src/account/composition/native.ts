@@ -6,7 +6,7 @@ import { earlierLogins, returnEarlierLogin } from "../../credentials/adapters/ea
 import { antigravityLogin, claudeLogin, claudeWithoutLogin, codexLogin, codexLoginAt, codexSettings, computerLogin, profileIdentity, shownEmail, type OwnLogin } from "../../credentials/adapters/login.js";
 import { sharedTools } from "../../credentials/adapters/tool-folders.js";
 import { hasOtherModelProvider } from "../../mcp/domain/mcp-managed-toml.js";
-import { createProfile, listProfiles, validateProfileName } from "../../profile.js";
+import { createProfile, listProfiles, removeProfile, validateProfileName } from "../../profile.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { dropUsage, forgetProfile } from "../adapters/forget.js";
 import { ownToolFolder } from "../../home-layout.js";
@@ -41,7 +41,17 @@ export function nativeAccountPorts(changed: () => void): AccountPorts {
     }
     return {
         connections:connectionStore,bindings:bindingStore,conversations:conversationStore,
-        profiles:{list:listProfiles,valid:validateProfileName,create(name) { forgetProfile(name); createProfile(name); },
+        profiles:{list:listProfiles,valid:validateProfileName,create(name) {
+            try { createProfile(name); }
+            catch (error) {
+                if ((error as NodeJS.ErrnoException)?.code === "EEXIST") {
+                    throw new ServerError("name-taken","This profile name is already in use.");
+                }
+                throw error;
+            }
+            try { forgetProfile(name); }
+            catch (error) { removeProfile(name); throw error; }
+        },
             homeServers:homeMcpServers,servers:mcpServersOf,dropHomeServers:dropHomeMcpServers},
         logins:{
             find(runtime,profile) {

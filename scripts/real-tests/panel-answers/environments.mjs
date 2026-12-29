@@ -184,4 +184,51 @@ export const parts = {
         assert.equal(await stopBtn.isVisible(),false);
         assert.equal((await t.calls("environmentReview")).filter(c => c.params.project === "q").length,0);
     },
+    async "environments refreshes on environment.chosen, resyncs Docker switch after cancelled dialog on same project, and updates problem notice on socket/message changes (Step 4 D#12, D#14, D#15)"(t) {
+        const running = {state:"running",id:"c".repeat(64),kept:true,socket:true};
+        const base = {container:running,sessions:[],mise:null,newSocket:false,socketAlways:false,folders:[],operation:null};
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/p",state:"ready"}]}]}});
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:base});
+        await t.panel("environments",{project:"p"});
+        await t.settle();
+        const sock = t.page.getByRole("switch");
+        assert.equal(await sock.isChecked(),false);
+
+        // D#12: environment.chosen refreshes environmentState (newSocket & opened folders).
+        await t.on("environmentState",{answer:{...base,newSocket:true,folders:[{path:"/shared"}]}});
+        await t.tell("environment.chosen",{project:"p"});
+        await t.page.getByText("/shared").waitFor();
+        assert.equal(await sock.isChecked(),true,"environment.chosen must refresh Docker switch");
+
+        // D#14: cancelling allowSocket(true) dialog while server state changed to newSocket:true, socketAlways:true resyncs switch on SAME project!
+        await t.on("environmentState",{answer:{...base,newSocket:false,socketAlways:false}});
+        await t.tell("environment.changed",{project:"p"});
+        await t.page.waitForFunction(() => !document.querySelector('.environments input[role="switch"]')?.checked);
+        await sock.click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await t.on("environmentState",{answer:{...base,newSocket:true,socketAlways:true}});
+        await t.tell("environment.changed",{project:"p"});
+        await t.settle();
+        await dlg.getByRole("button",{name:"취소"}).click();
+        await dlg.waitFor({state:"detached"});
+        await t.settle();
+        assert.equal(await sock.isChecked(),true,"switch must resync to checked=true after cancelled dialog on same project");
+        assert.equal(await sock.isDisabled(),true,"switch must resync to disabled=true after cancelled dialog on same project");
+
+        // D#15: problem notice updates when newSocket flips (un-suppressing replace-needed) and when operation.message changes.
+        const op1 = {id:"op1",action:"prepare",state:"failed",phase:"setup",code:"replace-needed",message:"첫 메시지"};
+        await t.on("environmentState",{answer:{container:{state:"stopped",id:"c".repeat(64),socket:true},sessions:[],mise:null,newSocket:false,socketAlways:false,folders:[],operation:op1}});
+        await t.tell("environment.changed",{project:"p"});
+        await t.settle();
+        assert.equal(await t.page.getByRole("button",{name:"교체 내용 확인"}).count(),0,"suppressed while refused(state) is true");
+        await t.on("environmentState",{answer:{container:{state:"stopped",id:"c".repeat(64),socket:true},sessions:[],mise:null,newSocket:true,socketAlways:false,folders:[],operation:op1}});
+        await t.tell("environment.changed",{project:"p"});
+        await t.page.getByRole("button",{name:"교체 내용 확인"}).waitFor();
+        await t.on("environmentState",{answer:{container:{state:"stopped",id:"c".repeat(64),socket:true},sessions:[],mise:null,newSocket:true,socketAlways:false,folders:[],operation:{...op1,message:"바뀐 메시지"}}});
+        await t.tell("environment.changed",{project:"p"});
+        await t.page.getByText(/바뀐 메시지/).waitFor();
+    },
 };

@@ -131,6 +131,12 @@ class GitPanel implements Panel, Git {
                 this.history.stall();
             },
             gone:next => {
+                if (next === undefined) {
+                    this.leave();
+                    this.message.say("연결된 폴더가 없습니다.");
+                    this.history.stall();
+                    return;
+                }
                 this.openFolder(next);
                 const name = this.folder.repositories.find(r => r.checkout === next)?.name;
                 this.message.say(`보던 폴더가 더 이상 연결되어 있지 않아 ‘${name}’ 저장소를 보여 줍니다.`);
@@ -226,7 +232,10 @@ class GitPanel implements Panel, Git {
         const left = this.main.dataset.tab !== tab;
         this.main.dataset.tab = tab;
         this.tabs.select(tab);
-        if (left) this.detail.leave();
+        if (left) {
+            this.branches.leave();
+            this.detail.leave();
+        }
         this.history.graph.redraw();
     }
     menu: Git["menu"] = (at,items) => this.rowMenu.open(at,items);
@@ -497,7 +506,7 @@ class GitPanel implements Panel, Git {
         const was = this.folder.visible;
         this.folder.show(visible);
         if (visible === was) return;
-        if (visible) void this.review.refresh(); else this.rowMenu.close();
+        if (visible) void this.review.refresh(); else { this.rowMenu.close(); this.branches.leave(); }
     }
     setScope(scope: Scope) {
         const {folder} = this, {project,session} = folder.scope;

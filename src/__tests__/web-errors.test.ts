@@ -169,12 +169,18 @@ it("explains a code that a finished operation left like the same failure of a re
     expect(explainCode("interrupted")).toMatchObject({kind:"unsure",text:expect.stringContaining("현재 상태를 확인하세요")});
     expect(explainCode("engine-missing")).toMatchObject({kind:"outside",title:"Docker를 사용할 수 없습니다"});
     expect(explain(failure("name-taken",{kind:"input",action:"accountPreview"}))?.text).toMatch(/^이미 쓰는 프로필 이름입니다/);
+    expect(explain(failure("invalid-name",{kind:"input",action:"accountPreview"}))?.text).toMatch(/예약어.*입력하세요\.$/);
+    expect(explain(failure("file-binary",{kind:"input",action:"fileWrite"}))?.text).toMatch(/저장하지 않았습니다.*다시 저장하세요\.$/);
+    expect(explain(failure("remains",{action:"repositoryClean"}))?.text).toMatch(/정리가 중간에 끊겨/);
+    expect(explain(failure("remains",{action:"repositoryClean"}))?.text).not.toContain("(remains)");
+    expect(explain(failure("environment-unknown",{action:"repositoryClean"}))?.text).toMatch(/Docker 컨테이너/);
+    expect(explain(failure("environment-unknown",{action:"repositoryClean"}))?.text).not.toContain("(environment-unknown)");
 });
 
 /** They show the general sentence of their kind and the code, until their feature registers a text. The list may only become shorter. */
 const withoutText = `
     cancelled code confirm conflicts contribution-refused delivery-missing diverged duplicate ended exists fetch-first
-    gone held here hidden id-changed inbox-full incompatible input integrity invalid-name lost-commits main manifest-invalid merge-commit
+    gone held here hidden id-changed inbox-full incompatible input integrity lost-commits main manifest-invalid merge-commit
     missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote not-a-repository not-allowed not-configured
     not-connected not-linked nothing nothing-staged options others-staged output outside overlap overwrites package-invalid
     package-too-large package-unsafe permission-review place-unknown plugin-missing project-needed raced replay repository-invalid

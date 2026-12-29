@@ -233,7 +233,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (next) told = next.id;
         const newer = next && next.release !== release ? " 새 버전의 화면을 쓰려면 이 페이지를 새로고침하세요." : "";
         if (next && next.id !== id) return say("서버를 다시 시작했습니다." + newer);
-        if (next) return tell({kind:"state",title:"서버가 바뀌지 않았습니다",text:"지금 서버는 계속 실행 중입니다. 잠시 뒤 다시 시도하거나 터미널에서 서버를 직접 다시 시작하세요."},() => restart());
+        if (next) return tell({kind:"state",retryable:true,title:"서버가 바뀌지 않았습니다",text:"지금 서버는 계속 실행 중입니다. 잠시 뒤 다시 시도하거나 터미널에서 서버를 직접 다시 시작하세요."},() => restart());
         tell({kind:"unsure",title:"서버가 다시 연결되지 않습니다",text:startAgain + " 그리고 출력된 링크를 여세요. 세션은 계속 실행 중입니다."});
     }
     return reading.panel({

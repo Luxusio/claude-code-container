@@ -351,3 +351,35 @@ describe("selected CCC Claude permission defaults", () => {
         expect(readFileSync(file, "utf8")).toBe('{"keep":"unsafe-mode"}');
     });
 });
+
+describe("atomic profile creation (Step 4 D#11)", () => {
+    beforeEach(() => {
+        for (const entry of readdirSync(mockProfilesDir)) {
+            rmSync(join(mockProfilesDir, entry), { recursive: true, force: true });
+        }
+    });
+
+    it("throws EEXIST on duplicate createProfile without clobbering existing claude.json", () => {
+        createProfile("work");
+        const claudeJson = join(mockProfilesDir, "work", "claude.json");
+        writeFileSync(claudeJson, '{"custom":true}', { mode: 0o600 });
+        let caught: NodeJS.ErrnoException | undefined;
+        try { createProfile("work"); }
+        catch (err) { caught = err as NodeJS.ErrnoException; }
+        expect(caught?.code).toBe("EEXIST");
+        expect(readFileSync(claudeJson, "utf8")).toBe('{"custom":true}');
+    });
+
+    it("ensureProfile returns false cleanly if writeProfile races with EEXIST", async () => {
+        const { createProfileCatalog } = await import("../home/application/profile-catalog.js");
+        const catalog = createProfileCatalog({
+            listProfileDirectoryNames: () => [],
+            profileEntryExists: () => false,
+            writeProfile() { throw Object.assign(new Error("exists"), { code: "EEXIST" }); },
+            removeProfileDirectory() {},
+            hasBuiltinProfile: name => name === "local-llm",
+            readBuiltinSettings: () => ({}),
+        }, "default");
+        expect(catalog.ensure("local-llm")).toBe(false);
+    });
+});

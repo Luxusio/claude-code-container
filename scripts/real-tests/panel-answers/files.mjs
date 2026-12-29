@@ -403,4 +403,47 @@ export const parts = {
         await t.page.locator(".editor .file-bar strong").getByText("b.txt").waitFor();
         await t.page.locator(".file-problem .ui-notice").waitFor({timeout:1500});
     },
+    async "files drops out-of-order fileList answers/errors and closes copies popover cleanly when checkouts shrink to one (Step 4 D#5 & D#8)"(t) {
+        // D#5: stale refresh #1 resolving or failing after newer refresh #2 must not overwrite entries, drop focus, or show error notice.
+        await begin(t);
+        await t.on("fileList",{held:true});
+        await t.page.getByRole("button",{name:"파일 목록 새로고침"}).click();
+        const r1 = await t.open("fileList",0);
+        await t.page.getByRole("button",{name:"파일 목록 새로고침"}).click();
+        const r2 = await t.open("fileList",1);
+        await t.answer(r2.number,{entries:[{name:"a.txt",kind:"file"},{name:"new.txt",kind:"file"}],truncated:false});
+        await row(t,"new.txt").waitFor();
+        await row(t,"new.txt").focus();
+        await t.answer(r1.number,{entries:[{name:"a.txt",kind:"file"}],truncated:false});
+        await t.settle();
+        assert.equal(await row(t,"new.txt").count(),1,"newer fileList must not be overwritten by stale response");
+        assert.equal(await row(t,"new.txt").evaluate(e => e === document.activeElement),true,"focus stays on new.txt");
+
+        // Stale refresh #1 failing after newer refresh #2 succeeded must stay silent.
+        await t.page.getByRole("button",{name:"파일 목록 새로고침"}).click();
+        const f1 = await t.open("fileList",0);
+        await t.page.getByRole("button",{name:"파일 목록 새로고침"}).click();
+        const f2 = await t.open("fileList",1);
+        await t.answer(f2.number,{entries:[{name:"a.txt",kind:"file"},{name:"new.txt",kind:"file"}],truncated:false});
+        await t.settle();
+        await t.fail(f1.number,{code:"folder-missing",kind:"outside",text:"없음"});
+        await t.settle();
+        assert.equal(await t.page.locator(".file-problem .ui-notice").count(),0,"stale refresh failure must not display error banner");
+
+        // D#8: open copies popover closes silently and restores focus to .file-bar strong when checkouts drop from 2 to 1.
+        await t.on("fileList",{answer:{entries:[{name:"a.txt",kind:"file"}],truncated:false}});
+        const two = [{id:"c",path:"/home/me/shop"},{id:"d",path:"/home/me/shop--two"}];
+        await t.state({projects:[{id:"p",name:"가게",checkouts:two}]});
+        await t.projects();
+        const picker = t.page.locator(".files .ui-select");
+        await picker.waitFor();
+        await picker.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[two[0]]}]});
+        await t.projects();
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"open copies popover must close when hidden");
+        assert.equal(await picker.isHidden(),true);
+        assert.equal(await t.page.locator(".files .file-bar strong").evaluate(e => e === document.activeElement),true,"focus moves to visible folder name");
+    },
 };

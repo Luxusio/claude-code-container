@@ -54,13 +54,17 @@ export class Branches {
         const remote = kind === "remote", branch = refs?.[remote ? "remotes" : "branches"].find(b => b.name === name);
         return branch && {branch,remote};
     }
+    /** Cancels any pending narrow-mode delayed jump to history. */
+    leave() { clearTimeout(this.leaving); }
     /** What a double click does: work on this branch. */
     open(item: Reference) {
+        this.leave();
         if (!("branch" in item) || item.branch.current) return;
         const {branchActions} = this.git;
         void (item.remote ? branchActions.follow(item.branch) : branchActions.switchTo(item.branch));
     }
     reset() {
+        this.leave();
         this.list.home();
         this.draw();
     }
@@ -115,7 +119,12 @@ export class Branches {
             if ("tree" in item) return this.menu(item,this.list.row(i) ?? more);
             const go = () => void this.git.history.locate("branch" in item ? item.branch.sha : "tag" in item ? item.tag.sha : item.stash.sha);
             // Behind tabs the history takes the place of this list, so a second click has to be waited for.
-            if (branch && this.git.narrow) this.leaving = window.setTimeout(go,250); else go();
+            if (branch && this.git.narrow) {
+                const here = this.git.choices.now("folder");
+                this.leaving = window.setTimeout(() => {
+                    if (here() && this.git.folder.visible && this.git.main.dataset.tab === "refs") go();
+                },250);
+            } else go();
         },oncontextmenu:event => {
             event.preventDefault();
             this.menu(item,more);
@@ -124,6 +133,7 @@ export class Branches {
         return line;
     }
     private toggle(key: string) {
+        this.leave();
         if (!this.closed.delete(key)) this.closed.add(key);
         this.draw();
     }
@@ -137,6 +147,7 @@ export class Branches {
         event.preventDefault();
     }
     menu(item: Reference, at: HTMLElement) {
+        this.leave();
         if (!this.git.folder.status) return;
         this.git.menu(at,"branch" in item ? this.ofBranch(item.branch,item.remote) : "tag" in item ? this.ofTag(item.tag)
             : "stash" in item ? this.git.stashes.items(item.stash) : this.ofTree(item.tree));
@@ -172,7 +183,7 @@ export class Branches {
         return items;
     }
     dispose() {
-        clearTimeout(this.leaving);
+        this.leave();
         this.list.dispose();
     }
 }

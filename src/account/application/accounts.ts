@@ -147,7 +147,7 @@ export function createAccounts(ports: AccountPorts) {
             if (own.length) effects.push({fact:"own-servers-stay",values:own});
             effects.push({fact:"own-folders"},...(change.separate ? [{fact:"antigravity-separate" as const}] : []),{fact:"container-replaced"},{fact:"running-stay"});
         } else {
-            if (!profiles.valid(change.profile)) throw refuse("invalid","Use up to 64 lowercase letters, digits, dots, hyphens or underscores.");
+            if (!profiles.valid(change.profile)) throw refuse("invalid-name","Use up to 64 lowercase letters, digits, dots, hyphens or underscores, not ending with a dot and not a Windows reserved name.");
             if (change.profile === "mac" || profiles.list().includes(change.profile)) throw refuse("name-taken","This profile name is already in use.");
             effects.push({fact:"folder-created"},{fact:"antigravity-separate"});
         }
@@ -164,7 +164,13 @@ export function createAccounts(ports: AccountPorts) {
         const before = JSON.stringify(state), id = ports.id();
         // Before the state is locked, because this also drops what is left of an earlier profile of that name. From here on nothing refuses:
         // a new profile without its record would share the settings of the home folder. Nothing else in the state matters to it.
-        if (change.kind === "create") profiles.create(change.profile);
+        if (change.kind === "create") {
+            try { profiles.create(change.profile); }
+            catch (error) {
+                if ((error as NodeJS.ErrnoException)?.code === "EEXIST") throw refuse("name-taken","This profile name is already in use.");
+                throw error;
+            }
+        }
         connections.update(saved => {
             if (change.kind !== "create" && JSON.stringify(existing(oneEach(saved),profiles.list())) !== before) throw stale();
             if (change.kind === "separate" && change.separate) profiles.dropHomeServers(change.profile);

@@ -185,3 +185,18 @@ it.skipIf(process.getuid?.() !== 0 && !process.getgroups?.().some(g => g !== pro
     await call("fileWrite",{...at,path,text:"mine",revision});
     expect([readFileSync(file,"utf8"),statSync(file).uid,statSync(file).gid]).toEqual(["mine",uid,gid]);
 });
+
+it("rejects NUL bytes and lone UTF-16 surrogates on fileWrite while round-tripping valid UTF-8 and surrogate pairs (Step 4 D#7)", async () => {
+    const {call,at} = setup();
+    const path = "src/한글.ts", file = join(home,"a",path);
+    const {revision,text:original} = await call("fileRead",{...at,path});
+    for (const bad of ["abc\0def","a\uD800b","a\uDC00b","\uDC00\uD800"]) {
+        await expect(call("fileWrite",{...at,path,text:bad,revision})).rejects.toMatchObject({code:"file-binary"});
+        expect(readFileSync(file,"utf8")).toBe(original);
+        await expect(call("fileWrite",{...at,path:"src/new-bad.txt",text:bad,revision:null})).rejects.toMatchObject({code:"file-binary"});
+        expect(readdirSync(join(home,"a/src"))).not.toContain("new-bad.txt");
+    }
+    const good = "😀 한글 \uFFFD\n";
+    const saved = await call("fileWrite",{...at,path,text:good,revision});
+    expect(await call("fileRead",{...at,path})).toMatchObject({revision:saved.revision,text:good});
+});

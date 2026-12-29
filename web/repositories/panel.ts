@@ -28,7 +28,7 @@ interface Facts {
     files: string[]; commits: {sha: string; subject: string}[]; ignored: string[]; ignoredCount: number; tags: string[]; /** They stand still and go with the folder. */ containers?: string[]; contents: string; release?: string;
     /** Sessions that may work in the folder: CCC cannot find a folder that they were started with. */
     unlocated: {title: string; project: string}[];
-    objections: {code: string}[];
+    objections: {code: string; message?: string}[];
 }
 /** The folder that a working copy is merged into. */
 interface Target { checkout: string; branch: string; source: string }
@@ -386,7 +386,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
 
     /** All reasons at once, each with what it is about. */
     function refused({objections,commits,unpushed,files,submoduleWork,users,unreadable,nested,release}: Facts, project?: string, folder?: Folder): Refusal {
-        const lines = objections.map(({code}) => explain(new RequestError(code,"",undefined,{action:"repositoryClean"}))!.text);
+        const lines = objections.map(({code,message = ""}) => explain(new RequestError(code,message,undefined,{action:"repositoryClean"}))!.text);
         const subjects = commits.slice(0,5).map(c => c.sha.slice(0,8) + " " + c.subject).join(", ");
         if (commits.length) lines.push("커밋: " + subjects + (unpushed > 5 ? " 외 " + (unpushed - 5) + "개" : ""));
         if (files.length) lines.push("파일: " + some(files));

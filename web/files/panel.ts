@@ -3,6 +3,7 @@ import type { PanelModule, RequestError, Scope } from "../app/contract";
 import { explain, placeOfNext, type Explained } from "../app/errors";
 import { page } from "../app/page";
 import { empty, h, iconButton, loading, notice, row, select, setOptions, restFocus, type Child, setTip } from "../ui";
+import { closePopoverSilently } from "../ui/molecules/float";
 import { pressing } from "../ui/organisms/late";
 import { copyName } from "./copies";
 import { openFile } from "./selection";
@@ -27,8 +28,10 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     let missed = false, missedProblem = false;
     let pendingProblem: {has: boolean; error?: unknown} | undefined;
     const turns = new WeakMap<HTMLElement,number>();
+    let refreshTurn = 0;
     const nextTurn = (target: HTMLElement) => { const n = (turns.get(target) ?? 0) + 1; turns.set(target,n); return n; };
-    const copiesOpen = () => copies.getAttribute("aria-expanded") === "true";
+    const copiesMenu = () => copies.popoverTargetElement as HTMLElement | null;
+    const copiesOpen = () => copies.getAttribute("aria-expanded") === "true" || Boolean(copiesMenu()?.matches?.(":popover-open"));
     head.addEventListener("toggle",event => { if ((event as ToggleEvent).newState === "closed") queueMicrotask(() => { if (!copiesOpen()) draw(); }); },true);
     const flushProblem = () => {
         if (!missedProblem || pressed() || pressedProblem()) return;
@@ -63,23 +66,25 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const line = row({title:name,tip:path,data:{path},expanded:false,async open() {
             children.hidden = !children.hidden;
             line.firstElementChild!.setAttribute("aria-expanded",String(!children.hidden));
-            const mine = nextTurn(children);
             if (children.hidden) {
+                nextTurn(children);
                 shown.delete(children);
                 children.replaceChildren();
                 return;
             }
-            try { await list(path,children); }
+            const mine = nextTurn(children);
+            try { await list(path,children,mine); }
             catch (error) { if (!signal.aborted && !children.hidden && (turns.get(children) ?? 0) === mine) tell(error); }
         }});
         return h("div",{},line,children);
     }
     /** Shows one folder. It says itself why it cannot be read. Throws what is no matter of this folder, or no news about it. */
-    async function list(folder: string, target: HTMLElement) {
-        const {signal} = abort, mine = turns.get(target) ?? 0;
-        try { await read(folder,target,mine); }
+    async function list(folder: string, target: HTMLElement, mine = nextTurn(target), stale = () => false) {
+        const {signal} = abort;
+        const isStale = () => signal.aborted || target.hidden || (turns.get(target) ?? 0) !== mine || stale();
+        try { await read(folder,target,isStale); }
         catch (error) {
-            if (signal.aborted || target.hidden || (turns.get(target) ?? 0) !== mine) return;
+            if (isStale()) return;
             const before = shown.get(target), code = codeOf(error);
             if (before?.failed === code) return;
             // What was read stays while the server is away. A folder that was closed to CCC has nothing to show.
@@ -94,12 +99,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         }
     }
     /** Entries that are still there keep their element, so open folders, the focus and the place in the list stay. */
-    async function read(folder: string, target: HTMLElement, mine: number) {
+    async function read(folder: string, target: HTMLElement, isStale: () => boolean) {
         const {project,checkout} = scope, {signal} = abort;
         if (!project || !checkout) return;
         const {entries,truncated} = await app.request<{entries: Entry[]; truncated: boolean}>("fileList",{project,checkout,folder},signal);
-        // The user moved to another folder, or closed this one.
-        if (signal.aborted || target.hidden || (turns.get(target) ?? 0) !== mine) return;
+        // The user moved to another folder, closed this one, or a newer read superseded this one.
+        if (isStale()) return;
         const state = JSON.stringify([entries,truncated]), before = shown.get(target);
         // Under the mouse nothing moves. The next look shows it.
         if (before && before.state === state) return;
@@ -148,6 +153,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     async function load() {
         if (!visible) return;
+        refreshTurn++;
         abort.abort();
         abort = new AbortController();
         loaded = scope.project + "/" + scope.checkout;
@@ -158,20 +164,22 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     /** Shells and other programs change files too. Reads what is open again and draws only what is different. */
     async function refresh(asked = false) {
         if (!loaded) return load();
-        const {signal} = abort;
+        const {signal} = abort, myRefresh = ++refreshTurn;
+        const stale = () => signal.aborted || myRefresh !== refreshTurn;
         try {
-            await list("",tree);
+            await list("",tree,nextTurn(tree),stale);
+            if (stale()) return;
             for (const button of tree.querySelectorAll<HTMLElement>('[aria-expanded="true"]')) {
-                if (signal.aborted) return;
+                if (stale()) return;
                 if (!button.isConnected) continue;
                 const children = button.parentElement!.nextElementSibling as HTMLElement;
                 // It may be gone since the list above it was read. The next round shows that.
-                await list(button.dataset.path!,children).catch((error: unknown) => { if (codeOf(error) !== "file-missing") throw error; });
+                await list(button.dataset.path!,children,nextTurn(children),stale).catch((error: unknown) => { if (codeOf(error) !== "file-missing") throw error; });
             }
-            if (!signal.aborted) tell();
+            if (!stale()) tell();
         } catch (error) {
             // The page itself says that the server is away.
-            if (!signal.aborted && (asked || codeOf(error) !== "offline")) tell(error);
+            if (!stale() && (asked || codeOf(error) !== "offline")) tell(error);
         }
     }
     function watch() {
@@ -186,13 +194,19 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             scope = {...scope,checkout:(all.find(c => c.id === asked.checkout) ?? all[0])?.id};
         const own = all.find(c => c.id === scope.checkout);
         known = own?.id;
+        const hideCopies = all.length < 2;
+        const menuEl = copiesMenu();
+        const chosen = copies.contains(document.activeElement) || Boolean(menuEl?.contains(document.activeElement));
+        if (hideCopies && copiesOpen()) {
+            if (menuEl) closePopoverSilently(menuEl);
+            copies.setAttribute("aria-expanded","false");
+        }
         const state = JSON.stringify(all);
         if (state !== drawn && !copiesOpen()) {
             drawn = state;
             setOptions(copies,all.map(c => ({value:c.id,label:copyName(all,c)})));
         }
-        const chosen = copies.contains(document.activeElement);
-        copies.hidden = all.length < 2;
+        copies.hidden = hideCopies;
         name.hidden = !copies.hidden;
         if (chosen && copies.hidden) restFocus(name);
         name.textContent = own ? copyName(all,own) : "파일";
@@ -221,6 +235,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         setScope(next) {
             asked = next;
             if (next.project === scope.project && next.checkout === scope.checkout) { scope = next; return; }
+            refreshTurn++;
             abort.abort();
             clear();
             loaded = "";

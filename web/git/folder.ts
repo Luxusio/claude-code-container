@@ -37,8 +37,8 @@ interface Host {
     readable(): void;
     /** It was not. */
     failed(error: unknown): void;
-    /** The folder that was shown is not connected any more. `next` takes its place. */
-    gone(next: string): void;
+    /** The folder that was shown is not connected any more. `next` takes its place, or none is left. */
+    gone(next?: string): void;
     attempt: Git["attempt"];
     /** There is no folder to show, or the message says already why. */
     none(why?: string): void;
@@ -225,9 +225,9 @@ export class Folder {
             if (!current()) return;
             this.repositories = repositories;
             const wanted = this.checkout ?? this.scope.checkout;
-            const next = (repositories.find(r => r.checkout === wanted) ?? repositories.find(r => !r.problem) ?? repositories[0])?.checkout ?? this.checkout;
+            const next = (repositories.find(r => r.checkout === wanted) ?? repositories.find(r => !r.problem) ?? repositories[0])?.checkout;
             // The one that was shown is not connected any more. The user hears of that, and nothing of it stays.
-            if (this.checkout !== undefined && next !== this.checkout) return this.host.gone(next!);
+            if (this.checkout !== undefined && next !== this.checkout) return this.host.gone(next);
             this.checkout = next;
             this.host.draw();
         },{again:() => this.loadRepositories()});

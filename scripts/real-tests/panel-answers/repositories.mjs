@@ -239,4 +239,26 @@ export const parts = {
         assert.equal(await t.page.locator("dialog[open]").count(),0,"switching project must abort open confirm dialog");
         assert.equal((await t.calls("repositoryClean")).length,0,"aborted confirm must not send repositoryClean");
     },
+    async "repository clean shows Korean wording for remains and environment-unknown objections on a fresh panel without raw codes (Step 4 D#13)"(t) {
+        const folders = [{checkout:"c1",path:"/w/r1",state:"ready",sessions:0,repository:"r",copy:"cp1",branch:"main",changes:0}];
+        await t.on("repositoryList",{answer:{folders,repositories:[{id:"r",kind:"managed",name:"shop",url:"https://host/a.git"}],others:[]}});
+        await t.on("repositoryProviders",{answer:{providers:[]}});
+        await t.panel("repositories",{project:"p"});
+        await t.settle();
+        await t.on("repositoryInspect",{answer:{
+            path:"/w/r1",branch:"main",contents:"h",missing:false,
+            objections:[
+                {code:"remains",message:"정리가 중간에 끊겼습니다."},
+                {code:"environment-unknown",message:"Docker did not reply."},
+            ],
+            commits:[],unpushed:0,files:[],submoduleWork:[],users:[],unreadable:[],nested:[],ignored:[],ignoredCount:0,tags:[],unlocated:[],
+        }});
+        await t.page.getByRole("button",{name:"정리",exact:true}).click();
+        const notice = t.page.locator(".repos-status .ui-notice");
+        await notice.waitFor();
+        const text = await notice.innerText();
+        assert.match(text,/정리가 중간에 끊겨/);
+        assert.match(text,/Docker 컨테이너/);
+        assert.doesNotMatch(text,/\(remains\)|\(environment-unknown\)/);
+    },
 };

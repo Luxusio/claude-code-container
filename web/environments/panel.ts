@@ -135,24 +135,26 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function allowSocket(allowed: boolean) {
         const at = target(), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => shows(at),done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
             run:request => request("environmentSocket",{...at,allowed})});
-        if (!allowed) {
-            let ok = false;
-            try { await send(); ok = true; }
-            catch (error) { app.failed(error,{check:here(load,at)}); }
-            finally { await load(); }
-            if (!ok && shows(at)) return false;
-            if (!shows(at)) setTimeout(() => { if (!disposed) draw(); });
-            return;
+        try {
+            if (!allowed) {
+                let ok = false;
+                try { await send(); ok = true; }
+                catch (error) { app.failed(error,{check:here(load,at)}); }
+                finally { await load(); }
+                if (!ok && shows(at)) return false;
+                return;
+            }
+            const signal = nextQuestion(project);
+            const agreed = await form({signal,title:"컨테이너에서 Docker를 쓰게 할까요?",about:"",action:"켜기",danger:true,
+                body:[h("p",{},"컨테이너 안의 AI와 프로그램이 이 컴퓨터의 Docker 전체를 제어할 수 있습니다. 그러면 프로젝트 밖의 파일도 허락 없이 읽고 고칠 수 있습니다."),
+                    h("p",{},"믿을 수 있는 프로젝트에서 docker 명령이 꼭 필요할 때만 켜세요."),
+                    h("p",{class:"ui-quiet"},"새로 만드는 컨테이너부터 적용됩니다. 이미 있는 컨테이너는 교체해야 합니다.")],
+                failed(error) { const about = explain(error); return about && notice(about); },submit:send});
+            if (!agreed && !signal.aborted && shows(at)) docker.querySelector("input")!.checked = false;
+            await load();
+        } finally {
+            setTimeout(() => { if (!disposed) draw(); });
         }
-        const signal = nextQuestion(project);
-        const agreed = await form({signal,title:"컨테이너에서 Docker를 쓰게 할까요?",about:"",action:"켜기",danger:true,
-            body:[h("p",{},"컨테이너 안의 AI와 프로그램이 이 컴퓨터의 Docker 전체를 제어할 수 있습니다. 그러면 프로젝트 밖의 파일도 허락 없이 읽고 고칠 수 있습니다."),
-                h("p",{},"믿을 수 있는 프로젝트에서 docker 명령이 꼭 필요할 때만 켜세요."),
-                h("p",{class:"ui-quiet"},"새로 만드는 컨테이너부터 적용됩니다. 이미 있는 컨테이너는 교체해야 합니다.")],
-            failed(error) { const about = explain(error); return about && notice(about); },submit:send});
-        if (!agreed && !signal.aborted && shows(at)) docker.querySelector("input")!.checked = false;
-        await load();
-        if (!shows(at)) setTimeout(() => { if (!disposed) draw(); });
     }
     const more = details("자세히",[h("div",{class:"env-body"},calm,notes)]);
     const box = h("div",{class:"env-body env-container"},h("div",{class:"env-row env-state"},h("strong",{},"컨테이너"),status.root),profileField,problem,facts,access,opened,actions,more);
@@ -270,9 +272,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const engineCode = trouble && (all === "docker" || here === "docker" || profile !== undefined) ? now.reason?.startsWith("engine-") ? now.reason : "engine-unavailable" : undefined;
         update(engine,[engineCode,project],() => engine.replaceChildren(...engineCode && project ? [notice(explainCode(engineCode),
             {again:load,...(repairable(engineCode) ? {next:{label:repairLabel,run:() => repair(project!)}} : {})})] : []));
-        const {id,state:step} = state?.operation ?? {};
+        const operation = state?.operation, {id,state:step} = operation ?? {};
         if (id && step !== "running") preparing.ended(id);
-        update(problem,[!!lists.value(),projects.length,id,step,now?.state,now?.reason],() => problem.replaceChildren(...problems()));
+        update(problem,[!!lists.value(),projects.length,id,step,operation?.action,operation?.code,operation?.phase,operation?.message,
+            now?.state,now?.reason,now?.id,now?.socket,state?.newSocket],() => problem.replaceChildren(...problems()));
         update(nothing,!!lists.value() && !projects.length,() => nothing.replaceChildren(...lists.value() && !projects.length ? [h("p",{class:"ui-quiet"},"먼저 프로젝트를 추가하세요.")] : []));
         box.hidden = !projects.length || !step && (trouble || here === "local" && now?.state === "none" && profile === undefined);
         const lines = state ? told(state) : [];
@@ -397,7 +400,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             draw();
         }});
     const states: Reader<State> = reading.reader({of:() => lists.value() && project ? target() : undefined,place:wrong,waiting:"",
-        events:["environment.changed","session.started","session.ended","project.changed"],about:own,
+        events:["environment.changed","environment.chosen","session.started","session.ended","project.changed"],about:own,
         read:(at,signal) => app.request<State>("environmentState",at,signal),
         draw(state) {
             if (askedEnd && asked === project && state && (askedEnd === "stop" ? state.container.state !== "running" : !state.container.id)) endQuestion();
