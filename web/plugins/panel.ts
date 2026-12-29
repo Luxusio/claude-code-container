@@ -83,7 +83,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             const shown = !ended && explain(error);
             // Only settings are entered here. Everything else that is wrong stands in the files of the plugin.
             if (shown && shown.kind === "input" && action !== "pluginSettings" && error instanceof RequestError)
-                app.failed(new RequestError(error.code,error.message,error.details,{...error,kind:"outside"}),{check:refresh,why:error.original + (/[.!?]$/.test(error.original) ? " " : ". ") + "플러그인을 고친 뒤 다시 시도하세요."});
+                app.failed(new RequestError(error.code,error.original,error.details,{...error,kind:"outside"}),{check:refresh,why:error.original + (/[.!?]$/.test(error.original) ? " " : ". ") + "플러그인을 고친 뒤 다시 시도하세요."});
             else if (shown) app.failed(error,{check:refresh});
             return false;
         } finally {
