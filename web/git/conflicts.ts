@@ -70,10 +70,14 @@ export class Conflicts {
     /** Puts an edit that is not finished into the file on screen. What does not fit there is given back. */
     private takeUp(kept: Edit | undefined) {
         if (!kept) return;
-        const {edit} = this.view, fits = kept.seen === edit.seen, rest = [...kept.rest ?? [],...(fits ? [] : [kept.text])];
+        const {edit,editable} = this.view, fits = editable && kept.seen === edit.seen, rest = [...kept.rest ?? [],...(fits ? [] : [kept.text])];
         if (fits && kept.text !== edit.text) this.view.edit = kept;
-        if (rest.length) this.git.message.giveBack(fits ? "이 파일을 다른 창에서도 고치고 있었습니다. 마지막에 고친 내용을 넣었습니다. 나머지는 필요하면 아래에서 복사하세요."
-            : "이 파일이 그 사이 바뀌어 이전 편집 내용을 자동으로 넣지 않았습니다. 아래에서 복사하세요.",rest.join("\n\n"));
+        if (rest.length) {
+            if (!fits) this.edits.forget(this.key(this.view.id!));
+            this.git.message.giveBack(fits ? "이 파일을 다른 창에서도 고치고 있었습니다. 마지막에 고친 내용을 넣었습니다. 나머지는 필요하면 아래에서 복사하세요."
+                : !editable ? "이 파일은 이제 여기서 편집할 수 없어 이전 편집 내용을 자동으로 넣지 않았습니다. 아래에서 복사하세요."
+                : "이 파일이 그 사이 바뀌어 이전 편집 내용을 자동으로 넣지 않았습니다. 아래에서 복사하세요.",rest.join("\n\n"));
+        }
     }
     private async resolve(conflict: Conflict, how: Resolution, target = this.git.folder.target()): Promise<void> {
         const {app,folder,message,compare} = this.git, here = this.git.choices.now("folder");

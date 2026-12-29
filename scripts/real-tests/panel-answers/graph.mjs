@@ -45,4 +45,65 @@ export const parts = {
         // No half of a letter is left where the name is cut.
         assert.ok((await node(two).locator("text").first().textContent()).isWellFormed());
     },
+    async "open project select is not overwritten while open, plugin runtime hides raw id, talks deduplicates, Escape stops bubbling, and dispose mid-press is safe (Batch 7)"(t) {
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"p1"}]}});
+        const customSession = {...session(one,"플러그인 세션"),runtime:"my-plugin.secret-agent"};
+        await t.on("dashboardQuery",{answer:{
+            sessions:[customSession,session(two,"상대 세션")],
+            checkouts:[],
+            edges:[{kind:"talks",from:one,to:two},{kind:"talks",from:two,to:one}],
+            unread:[],
+        }});
+        await t.panel("graph",{});
+        // 1) Plugin runtime shows "플러그인" (never raw ID), bidirectional talks renders once, Escape does not bubble.
+        await t.page.evaluate(() => {
+            window.__graphEscaped = 0;
+            window.__graphEscListener = e => { if (e.key === "Escape") window.__graphEscaped++; };
+            document.body.addEventListener("keydown",window.__graphEscListener);
+        });
+        const node1 = t.page.locator(`.node[data-id="${one}"]`);
+        await node1.click();
+        const side = t.page.locator(".graph-side");
+        await side.waitFor();
+        const sideText = await side.innerText();
+        assert.match(sideText,/플러그인/);
+        assert.doesNotMatch(sideText,/my-plugin\.secret-agent/);
+        assert.equal(await side.locator(".ui-row",{hasText:"상대 세션"}).count(),1,"bidirectional talks deduplicated");
+        await node1.focus();
+        await t.page.keyboard.press("Escape");
+        await side.waitFor({state:"hidden"});
+        assert.equal(await t.page.evaluate(() => {
+            document.body.removeEventListener("keydown",window.__graphEscListener);
+            return window.__graphEscaped;
+        }),0,"Escape consumed when clearing selection");
+
+        // 2) Open project select dropdown is not overwritten by project.changed until closed & blurred.
+        const combo = t.page.getByRole("combobox",{name:"보여 줄 범위"});
+        await combo.click();
+        await t.page.getByRole("option",{name:"p1"}).waitFor();
+        const beforeList = (await t.calls("projectList")).length;
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"p1-새이름"},{id:"p2",name:"p2"}]}});
+        await t.tell("project.changed",{});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "projectList").length > n,beforeList);
+        await t.settle();
+        assert.equal(await t.page.getByRole("option",{name:"p1"}).isVisible(),true,"popover stays intact while open");
+        // Selecting an option while pendingOffer is true must not drop the deferred project update.
+        await t.page.getByRole("option",{name:"p1"}).click();
+        await t.page.getByRole("searchbox",{name:"세션 관계에서 찾기"}).focus();
+        await t.settle();
+        await combo.click();
+        await t.page.getByRole("option",{name:"p1-새이름"}).waitFor();
+        await t.page.getByRole("option",{name:"p2"}).waitFor();
+        await t.page.keyboard.press("Escape");
+
+        // 3) Disposing mid-press with pending update causes zero errors.
+        const {x,y,width,height} = await node1.boundingBox();
+        await t.page.mouse.move(x + width / 2,y + height / 2);
+        await t.page.mouse.down();
+        await t.tell("session.changed",{project:"p"});
+        await t.settle();
+        await t.close();
+        await t.page.mouse.up();
+        await t.settle();
+    },
 };

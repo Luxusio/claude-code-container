@@ -50,7 +50,7 @@ export class CommitBox {
     constructor(private readonly git: Git) {
         this.amendLabel.dataset.clear = "";
         this.message.addEventListener("keydown",event => {
-            if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.isComposing) return;
+            if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.isComposing || event.keyCode === 229) return;
             event.preventDefault();
             this.commitButton.click();
         });
@@ -167,7 +167,8 @@ export class CommitBox {
                     const rest = initial.changes.filter(r => r.layer !== "staged" && isWork(r) && paths.has(r.path));
                     if (!rest.length) return initial;
                     // A file that had a staged part before cannot get back the border between both.
-                    fresh = new Set(rest.map(r => r.path).filter(path => !before.has(path)));
+                    const stagedBefore = new Set([...before,...initial.changes.filter(r => r.layer === "staged").map(r => r.path)]);
+                    fresh = new Set(rest.map(r => r.path).filter(path => !stagedBefore.has(path)));
                     await folder.runStep({request:{kind:"stage",files:rest.map(r => r.id)},seen:Object.fromEntries(rest.map(r => [r.id,r.seen]))},send,at);
                     staged = true;
                     return send<Status>("gitStatus",at);
@@ -256,6 +257,7 @@ export class CommitBox {
             ended:ctx?.ended,
             title,
             action:full ? "커밋" : "저장",
+            plain:!full,
             ...(full ? {} : {says:() => ({text:"변경을 이 컴퓨터에 저장했습니다."
                 + (status.unlisted ? ` 이름을 읽을 수 없는 파일 ${status.unlisted}개는 제외했습니다. 터미널에서 저장하세요.` : "")})}),
             request:() => ({kind:"commit",message,...(amend ? {amend} : {})}),

@@ -5,6 +5,7 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Conflict, ConflictSide, Outcome } from "../domain/model.js";
 import { parsePatch, selectLines } from "../domain/patch.js";
+import { operations } from "../domain/words.js";
 import { canSplit, patchId, rawDiff } from "./diff.js";
 import { alsoIn, digest } from "./files.js";
 import { compare, stashList } from "./history.js";
@@ -145,7 +146,7 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
             const known = now.head ? await positions(repo,50) : [];
             const before = amend ? await parentsOf(repo,now.head) : [now.head].filter(Boolean);
             const written = await write(repo,["commit","--file=-","--cleanup=whitespace",...(amend ? ["--amend"] : [])],{input:message,env,answer:true});
-            const failed = () => refused("commit-failed","커밋하지 못했습니다. 메시지는 그대로 남아 있습니다."
+            const failed = () => refused("commit-failed","메시지는 그대로 남아 있습니다."
                 + (written.output || written.timedOut ? "" : " 막은 훅이 이유를 적지 않았으니 pre-commit이나 commit-msg 훅의 내용을 확인하세요."),written);
             // Git answers 1 only if it stopped before the commit. Whatever is there then was made by a hook.
             if (written.code === 1) throw failed();
@@ -175,8 +176,8 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
             const altered = content === tree ? undefined : (await compare(repo,tree,content)).files;
             return {state:"done",head,...(altered ? {altered} : {})};
         } finally { await rm(copy,{force:true}); await rm(copy + ".lock",{force:true}); }
-    },{...reason,warnings:open ? [`이 커밋은 남은 ${active!.kind}에 속하지 않습니다. 커밋한 뒤 이 패널의 '계속'을 누르세요. 터미널에서 git ${active!.kind} --continue를 실행하면 Git이 다음 커밋을 빼고 넘어갑니다: ${open.sha.slice(0,8)} ${open.subject}`]
-        : more ? [`${active!.kind}할 커밋이 ${more}개 더 남아 있습니다. 커밋한 뒤 '계속'을 누르세요.`] : [],...(shared ? {confirm:{field:"rewrite",message:"이 커밋은 이미 원격에 있습니다. 바꾸면 다음 push에서 원격 이력을 다시 써야 합니다."}} : {})});
+    },{...reason,warnings:open ? [`이 커밋은 남은 ${operations[active!.kind]} 작업에 속하지 않습니다. 커밋한 뒤 이 패널의 '계속'을 누르세요. 터미널에서 git ${active!.kind} --continue를 실행하면 Git이 다음 커밋을 빼고 넘어갑니다: ${open.sha.slice(0,8)} ${open.subject}`]
+        : more ? [`${operations[active!.kind]} 작업에 커밋이 ${more}개 더 남아 있습니다. 커밋한 뒤 '계속'을 누르세요.`] : [],...(shared ? {confirm:{field:"rewrite",message:"이 커밋은 이미 원격에 있습니다. 바꾸면 다음 push에서 원격 이력을 다시 써야 합니다."}} : {})});
 }
 const messageOf = (repo: Repository, sha: string) => text(repo,["log","-1","--no-show-signature","--format=%B",sha,"--"]);
 function sameMessage(one: string, other: string) {
@@ -231,7 +232,7 @@ export async function stash({repo,now}: Context, {message,untracked,files:chosen
     const clash = now.all.filter(row => (row.layer === "staged" ? row.code !== "D" : announced(row)) && gone.some(path => under(path,row.path) || under(row.path,path))).map(row => row.path);
     const run = async (undo?: () => Promise<unknown>): Promise<Outcome> => {
         const before = await maybe(repo,["rev-parse","--verify","--quiet","refs/stash"]);
-        const written = await write(repo,["stash","push","--message",message || "CCC",...(untracked || (picked && loose.size) ? ["--include-untracked"] : []),
+        const written = await write(repo,["stash","push","--message",message || (now.branch ? `${now.branch}에서 작업 중` : "임시 저장"),...(untracked || (picked && loose.size) ? ["--include-untracked"] : []),
             ...(picked ? ["--pathspec-from-file=-","--pathspec-file-nul"] : [])],picked ? {input:literal([...paths])} : {});
         const head = await maybe(repo,["rev-parse","--verify","--quiet","refs/stash"]);
         // A file that only the index had left is as it was before by now, so there was nothing to keep.
@@ -295,7 +296,24 @@ export async function stashApply({repo,now}: Context, request: Of<"stash-apply" 
         let written = await write(repo,["stash","apply","--quiet",...(staging && !apart ? ["--index"] : []),found!.sha]), plain = false;
         if (apart && written.code === 0) {
             const moved = new Set([...others.flatMap(row => row.from ? [row.path,row.from] : [row.path]),...(await files(repo,base,before.head)).map(target => target.path)]);
-            plain = part.some(({path}) => moved.has(path)) || (await write(repo,["update-index","-z","--index-info"],{input:part.map(({line}) => line).join("")})).code !== 0;
+            const movedDirs = new Set<string>();
+            for (const p of moved) for (let at = dirname(p); at !== "."; at = dirname(at)) movedDirs.add(at);
+            const clash = part.some(({path,line}) => {
+                if (moved.has(path)) return true;
+                if (line.startsWith("0 ")) return false;
+                if (movedDirs.has(path)) return true;
+                for (let at = dirname(path); at !== "."; at = dirname(at)) if (moved.has(at)) return true;
+                return false;
+            });
+            if (clash) plain = true;
+            else {
+                const post = await indexHash(repo), copy = join(repo.gitDir,"ccc-index-" + randomUUID());
+                try {
+                    await copyFile(join(repo.gitDir,"index"),copy);
+                    const applied = (await write(repo,["update-index","-z","--index-info"],{env:{GIT_INDEX_FILE:copy},input:part.map(({line}) => line).join("")})).code === 0;
+                    plain = !applied || !await installIndex(repo,copy,post);
+                } finally { await rm(copy,{force:true}); await rm(copy + ".lock",{force:true}); }
+            }
         }
         // Git tries the staged part first and stops before it touches a file if that does not fit.
         if (staging && !apart && written.code !== 0 && (await snapshot(repo)).stamp === before.stamp) { written = await write(repo,["stash","apply","--quiet",found!.sha]); plain = true; }

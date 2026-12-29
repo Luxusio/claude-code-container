@@ -39,6 +39,7 @@ export class Drag {
             event.dataTransfer.setData(kind,"");
             event.dataTransfer.setData("text/plain",this.source.branch.name);
         });
+        node.addEventListener("dragend",() => { this.source = undefined; });
         node.addEventListener("dragover",event => {
             if (!over(event)) return;
             event.preventDefault();

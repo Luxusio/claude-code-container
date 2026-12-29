@@ -174,12 +174,12 @@ export class Changes {
     }
     /** The menu of one of the picked files is about all of them. */
     private menu(row: Row, at: HTMLElement) {
-        const rows = this.picked.has(row.id) ? this.chosen : [row], many = rows.length > 1 ? `파일 ${rows.length}개 ` : "";
+        const rows = this.picked.has(row.id) ? this.chosen : [row], usable = rows.filter(r => r.layer !== "conflict"), many = usable.length > 1 ? `파일 ${usable.length}개 ` : "";
         if (this.git.folder.locked()) return;
         this.git.menu(at,[
-            ...(row.layer === "conflict" ? [] : !this.git.full ? [{label:many + "변경 되돌리기",run:() => this.git.stashes.takeBack(rows)}] : [{label:many + (row.layer === "staged" ? "스테이징 해제" : "스테이징"),run:() => this.stage(rows)},
-                {label:many + "변경 되돌리기",run:() => this.git.stashes.takeBack(rows)},
-                {label:many + "stash에 넣기…",run:() => this.git.stashes.create(rows)}]),
+            ...(row.layer === "conflict" || !usable.length ? [] : !this.git.full ? [{label:many + "변경 되돌리기",run:() => this.git.stashes.takeBack(usable)}] : [{label:many + (row.layer === "staged" ? "스테이징 해제" : "스테이징"),run:() => this.stage(usable)},
+                {label:many + "변경 되돌리기",run:() => this.git.stashes.takeBack(usable)},
+                {label:many + "stash에 넣기…",run:() => this.git.stashes.create(usable)}]),
             {label:"변경 내용 보기",run:() => this.git.compare.openRow(row)},
             {label:"경로 복사",run:() => navigator.clipboard.writeText(rows.map(r => r.path).join("\n")).catch(() => this.git.message.say(row.path))},
         ]);

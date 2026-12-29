@@ -77,7 +77,7 @@ class GitPanel implements Panel, Git {
     private readonly remotes = new Remotes(this);
     private readonly operation = new Operation(this);
     private readonly rowMenu: ReturnType<typeof createMenu>;
-    private sheet: {close(): void} | undefined;
+    private sheet: {readonly open: boolean; close(): void} | undefined;
     private readonly stopEvents: () => void;
     /** How often each thing was read. */
     private readonly turns = new Map<string,number>();
@@ -164,8 +164,13 @@ class GitPanel implements Panel, Git {
         this.stopEvents = app.onEvents(topics,(events,gap) => {
             if (gap || events.some(e => e.type.startsWith("session."))) void this.review.refresh();
             if (!gap && !events.some(e => e.project === undefined || e.project === this.folder.scope.project)) return;
-            const common = this.folder.status?.common;
-            const touched = events.some(e => e.type === "git.changed" && e.data?.repository === common);
+            if (gap || events.some(e => e.type === "git.changed" && e.data?.points === true && (!this.folder.scope.session || e.data?.session === this.folder.scope.session)))
+                this.history.refreshPoints();
+            const common = this.folder.status?.common ?? this.folder.repositories.find(r => r.checkout === this.folder.checkout)?.common;
+            const touched = events.some(e => e.type === "git.changed" && e.data?.points !== true
+                && (common !== undefined
+                    ? e.data?.repository === undefined || e.data?.repository === common
+                    : e.data?.checkout === undefined || e.data?.checkout === this.folder.checkout));
             this.folder.news(gap || events.some(e => e.type !== "git.changed"),gap || touched);
         });
         this.draw();
@@ -270,9 +275,32 @@ class GitPanel implements Panel, Git {
         if (isCancelled(error)) this.message.say(why ?? error.original,why ? {kind:"state"} : undefined); else this.message.fail(error,{why});
     }
     private readonly start = {label:"변경 기록 시작",run:() => this.begin()};
+    private closeSheet() {
+        const open = this.sheet;
+        this.sheet = undefined;
+        open?.close();
+    }
     /** That nothing is recorded here is no failure of what was asked, and the way on is the same whoever learns it first. */
     private unrecorded(error: unknown) {
         if (!(error instanceof RequestError) || error.code !== "not-a-repository") return false;
+        const current = this.folder.repositories.find(r => r.checkout === this.folder.checkout);
+        if (this.folder.status || this.folder.refs || this.history.graph.known || (current && current.problem !== "not-a-repository")) {
+            this.closeSheet();
+            this.rowMenu.close();
+            this.wished = undefined;
+            // Clear status before compare.close() so conflicts.put() does not keep stale rows; hand back any unsaved edit.
+            this.folder.status = undefined;
+            this.folder.refs = undefined;
+            this.folder.missed = false;
+            this.compare.close();
+            this.compare.conflicts.keep([]);
+            this.detail.close();
+            if (current) Object.assign(current,{problem:"not-a-repository",branch:undefined,detached:undefined,head:undefined,changes:0,truncated:false,operation:undefined});
+            this.changes.reset();
+            this.history.clear();
+            this.branches.reset();
+            this.draw();
+        }
         const above = insideOf(error);
         if (above) this.message.say(`이 폴더의 변경은 위에 있는 저장소가 이미 기록합니다: ${above} 그 폴더를 프로젝트로 열면 여기서 볼 수 있습니다.`,
             {kind:"state",about:"state",stays:true,next:{label:"이 폴더만 따로 기록",run:() => this.apart()}});
@@ -347,8 +375,8 @@ class GitPanel implements Panel, Git {
         } catch (error) {
             if (wasTold(error)) return false;
             // The user wanted it to end.
-            const cancelled = "가져오기를 취소했습니다.";
             if (isCancelled(error)) {
+                const cancelled = error.original || "작업을 취소했습니다.";
                 const text = more(cancelled) ?? cancelled;
                 if (here() && this.folder.isShown(at)) this.message.say(text); else this.tell(at,what,text,{kind:"info",open:false});
             } else if (this.folder.isShown(at)) this.message.fail(error,{why:why(error)});
@@ -362,6 +390,10 @@ class GitPanel implements Panel, Git {
         const {project,checkout} = target, what = options.what ?? options.title, here = this.choices.now("folder");
         const before = options.before ?? (folder.isAt(target) ? folder.status : undefined);
         let told = false, unsure = false, toldError = false;
+        if (!options.quick && this.sheet?.open) {
+            await options.ended?.(false);
+            return;
+        }
         if (options.quick && folder.isBusy(target)) {
             await options.ended?.(false);
             return void this.tell(target,what,"다른 변경을 처리하는 중입니다. 끝난 뒤 다시 누르세요.",{kind:"info",open:false});
@@ -399,7 +431,8 @@ class GitPanel implements Panel, Git {
                 try {
                     const ended = await folder.write([{request,seen}],{done:outcome => toldOf(outcome,options.says?.(outcome),this.openGit(target))},target);
                     ({told} = ended);
-                    this.undo.note(checkout,request,prev,ended.value);
+                    if (options.plain) this.undo.note(checkout,request,prev,ended.value,true);
+                    else this.undo.note(checkout,request,prev,ended.value);
                     return ended.value;
                 } catch (error) {
                     if (maybeDone(error)) unsure = true;
@@ -417,7 +450,7 @@ class GitPanel implements Panel, Git {
                 return without ? [without] : diff.lines.slice(diff.lines.findIndex(line => line.startsWith("@@ ")));
             },
         };
-        let sheet: {close(): void} | undefined;
+        let sheet: {readonly open: boolean; close(): void} | undefined;
         const all = {...options,done:(outcome: Outcome) => {
             if (!told && folder.isShown(target)) this.report(outcome,settled,options.says?.(outcome));
             options.done?.(outcome);
@@ -427,12 +460,13 @@ class GitPanel implements Panel, Git {
             if (here()) goOn?.();
             return options.ended?.(unsure);
         }};
+        let open: DirectResult | undefined;
         if (options.quick) {
             const known = (preview: Preview) => !!common && isAgreed(common,preview);
-            const open = await folder.hold(async () => {
+            open = await folder.hold(async () => {
                 const asked = await runDirectly({...host,preview:previewQuick},all,known);
                 // Only open the modal dialog if the user is still looking at this folder.
-                if (asked && here() && folder.isShown(target)) return asked;
+                if (asked && here() && folder.isShown(target) && !this.sheet?.open) return asked;
                 // Run cleanup while the target lock is still held, then notify if confirmation was needed.
                 await options.ended?.(unsure);
                 if (asked && !toldError) this.needConfirm(target,what,asked);
@@ -441,9 +475,9 @@ class GitPanel implements Panel, Git {
             if (!open) return;
             all.shown = open.shown;
         }
-        if (!here() || !folder.isShown(target)) {
+        if (!here() || !folder.isShown(target) || this.sheet?.open) {
             await options.ended?.(unsure);
-            this.needConfirm(target,what,{reason:"confirm"});
+            this.needConfirm(target,what,open ?? {reason:"confirm"});
             return;
         }
         sheet = this.sheet = openSheet(host,all);
@@ -498,7 +532,7 @@ class GitPanel implements Panel, Git {
         void this.folder.poll();
     }
     private leave(checkout?: string) {
-        this.sheet?.close();
+        this.closeSheet();
         this.rowMenu.close();
         this.wished = undefined;
         // Before the folder changes, because an unfinished edit is kept under its name.
@@ -598,7 +632,7 @@ class GitPanel implements Panel, Git {
     dispose() {
         this.setVisible(false);
         this.folder.dispose();
-        this.sheet?.close();
+        this.closeSheet();
         this.stopEvents();
         this.root.removeEventListener("pointerenter",this.enter);
         this.commit.end();

@@ -7,7 +7,11 @@ import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { surviving } from "../git/adapters/lock.js";
-import { closed } from "../git/adapters/links.js";
+import { closed, straysIn } from "../git/adapters/links.js";
+import { arranged } from "../git/adapters/hooks.js";
+import { hostGit } from "../git/adapters/host-git.js";
+import { receiverAt } from "../git/adapters/receivers.js";
+import { restIn } from "../git/adapters/stopped.js";
 import { change } from "../git/adapters/process.js";
 import type { CommitDetail, DiffResult, LostCommit, References, Request, Status } from "../git/domain/model.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
@@ -542,4 +546,141 @@ it("does not go on with a rebase while something is not staged, and says what", 
     expect((await f.preview({kind:"continue"})).blocked).toMatchObject({code:"unstaged",message:expect.stringContaining(": a")});
     await f.stage(await f.rows("a"));
     expect((await f.go({kind:"continue"})).state).toBe("done"); expect(box.git("show","HEAD:a")).toBe("edited");
+});
+
+it("protects stashApply apart on D/F overlaps, formats Korean git guidance cleanly, and handles malformed receivers, CRLF files, and Windows case-insensitivity (Batch 7)", async () => {
+    // 1) stashApply apart D/F overlap — Case 1: file "d" staged in others, "d/new" staged in stash index (MD: deleted from worktree before stash).
+    save("d/new","1\n");
+    box.put("d/new","2\n"); box.git("add","d/new");
+    rmSync(join(box.root,"d/new"));
+    box.git("stash","push","-qm","part-dir");
+    const stash1 = box.git("rev-parse","stash@{0}");
+    box.git("rm","-rq","d"); box.put("d","my-staged-file\n"); box.git("add","d");
+    const res1 = await f.go({kind:"stash-apply",stash:stash1,drop:true});
+    expect(res1.state).toBe("done");
+    expect(res1.note).toContain("스테이징한 상태는 되살리지 못했습니다");
+    expect(box.git("show",":d")).toBe("my-staged-file");
+    expect(box.git("stash","list")).toContain("part-dir");
+
+    // Case 2: "d/x" staged in others, file "d" staged in stash index (MD: deleted from worktree before stash).
+    box.git("reset","-q","--hard"); box.git("clean","-fdq"); box.git("stash","clear");
+    box.git("rm","-rq","d"); box.git("commit","-qm","no-d");
+    save("d","1\n");
+    box.put("d","2\n"); box.git("add","d");
+    rmSync(join(box.root,"d"));
+    box.git("stash","push","-qm","part-file");
+    const stash2 = box.git("rev-parse","stash@{0}");
+    box.git("rm","-q","d"); box.put("d/x","my-staged-child\n"); box.git("add","d/x");
+    const res2 = await f.go({kind:"stash-apply",stash:stash2,drop:true});
+    expect(res2.state).toBe("done");
+    expect(res2.note).toContain("스테이징한 상태는 되살리지 못했습니다");
+    expect(box.git("show",":d/x")).toBe("my-staged-child");
+    expect(box.git("stash","list")).toContain("part-file");
+
+    // 2) Hex SHA instructions quote 'git ...' + 명령을/명령으로 (no particle directly on SHA) & cherry-pick warning uses localized operation name.
+    box.git("reset","-q","--hard"); box.git("clean","-fdq"); box.git("stash","clear");
+    const rootSha = box.git("rev-list","--max-parents=0","HEAD");
+    box.git("switch","-qc","side"); save("s","1\n");
+    box.git("switch","-q","main"); save("m","1\n");
+    box.git("merge","-q","--no-ff","-m","m","side");
+    const mergeSha = box.git("rev-parse","HEAD");
+    expect((await f.preview({kind:"cherry-pick",commit:mergeSha})).blocked?.message).toMatch(/'git cherry-pick -m 1 [0-9a-f]{8}' 명령을 실행하세요/);
+    expect((await f.preview({kind:"revert",commit:rootSha})).blocked?.message).toMatch(/'git revert [0-9a-f]{8}' 명령으로 처리하세요/);
+    // Series cherry-pick waiting on merge commit & with -x options + commit warning wording.
+    box.git("switch","-qc","pick-test",rootSha);
+    save("c1","1\n");
+    const c1 = box.git("rev-parse","HEAD");
+    box.git("switch","-q","main");
+    save("c2","2\n");
+    const c2 = box.git("rev-parse","HEAD");
+    // Construct a stopped sequencer with two commits (mergeSha + c1) to test proceed() merge-commit, options, and commit() warning.
+    const seq = join(box.root,".git/sequencer");
+    mkdirSync(seq,{recursive:true});
+    writeFileSync(join(seq,"todo"),`pick ${mergeSha} m\npick ${c1} c1\n`);
+    writeFileSync(join(seq,"head"),c2 + "\n");
+    writeFileSync(join(seq,"opts"),"[options]\r\n\tstrategy = ort\r\n");
+    expect(restIn(join(box.root,".git")).strange).toBeUndefined();
+    expect((await f.preview({kind:"continue"})).blocked?.message).toMatch(/'git cherry-pick <옵션> [0-9a-f]{8}' 명령으로 적용하고/);
+    rmSync(join(seq,"opts"));
+    expect((await f.preview({kind:"continue"})).blocked?.message).toMatch(/'git cherry-pick -m 1 [0-9a-f]{8}' 명령을 실행하고/);
+    box.put("extra","1\n"); box.git("add","extra");
+    const commitWarn = (await f.preview({kind:"commit",message:"m"})).warnings.join(" ");
+    expect(commitWarn).toContain("Cherry-pick 작업");
+    expect(commitWarn).not.toContain("cherry-pick에");
+    rmSync(seq,{recursive:true,force:true});
+    box.git("reset","-q","--hard");
+
+    // 3) Deleted remote note has no 이(가) and CRLF MERGE_MSG strips scissors & # Conflicts:.
+    const created = await f.go({kind:"branch-create",name:"restored",from:c2,restore:{remote:"gone-remote",merge:"refs/heads/restored"}});
+    expect(created.note).toContain("‘gone-remote’ 저장소가");
+    expect(created.note).not.toContain("이(가)");
+    save("mmsg","base\n"); box.git("switch","-qc","side-msg"); save("mmsg","side\n"); box.git("switch","-q","main"); save("mmsg","main\n");
+    expect((await f.go({kind:"merge",source:"refs/heads/side-msg",mode:"ff"})).state).toBe("conflict");
+    const [conflictRow] = (await f.status()).changes.filter(r => r.layer === "conflict");
+    await f.run({kind:"resolve",file:conflictRow.id,choice:"theirs"},{[conflictRow.id]:conflictRow.seen});
+    writeFileSync(join(box.root,".git/MERGE_MSG"),"# keep-comment\r\nbody\r\n# Conflicts:\r\n#\tmmsg\r\n");
+    expect((await f.go({kind:"continue"})).state).toBe("done");
+    const mergedMsg = box.git("log","-1","--format=%B");
+    expect(mergedMsg).toContain("# keep-comment");
+    expect(mergedMsg).not.toContain("Conflicts:");
+    // And CRLF scissors cut line strips everything after it while preserving # comment lines before it.
+    save("mmsg2","base\n"); box.git("switch","-qc","side-cut"); save("mmsg2","side\n"); box.git("switch","-q","main"); save("mmsg2","main\n");
+    expect((await f.go({kind:"merge",source:"refs/heads/side-cut",mode:"ff"})).state).toBe("conflict");
+    const [cutRow] = (await f.status()).changes.filter(r => r.layer === "conflict");
+    await f.run({kind:"resolve",file:cutRow.id,choice:"theirs"},{[cutRow.id]:cutRow.seen});
+    writeFileSync(join(box.root,".git/MERGE_MSG"),"# keep-before-cut\r\n# ------------------------ >8 ------------------------\r\n# after-scissors\r\n");
+    expect((await f.go({kind:"continue"})).state).toBe("done");
+    const cutMsg = box.git("log","-1","--format=%B");
+    expect(cutMsg).toContain("# keep-before-cut");
+    expect(cutMsg).not.toContain("after-scissors");
+
+    // 4) receivers.ts throws ServerError("not-readable") on malformed file:///%ZZ and missing local folder.
+    await expect(receiverAt("file:///%ZZ",box.root)).rejects.toMatchObject({code:"not-readable"});
+    await expect(receiverAt(join(box.home,"does-not-exist-repo"),box.root)).rejects.toMatchObject({code:"not-readable"});
+
+    // 5) CRLF rebase-merge/update-refs populates worktree holds without trailing \r.
+    const rebaseMerge = join(box.root,".git/rebase-merge");
+    mkdirSync(rebaseMerge,{recursive:true});
+    writeFileSync(join(rebaseMerge,"head-name"),"refs/heads/main\r\n");
+    writeFileSync(join(rebaseMerge,"update-refs"),"refs/heads/side\r\nrefs/heads/restored\r\n");
+    const wts = await list();
+    expect(wts[0].holds).toEqual(expect.arrayContaining(["refs/heads/main","refs/heads/side","refs/heads/restored"]));
+    expect(wts[0].holds?.some(h => h.includes("\r"))).toBe(false);
+    rmSync(rebaseMerge,{recursive:true,force:true});
+
+    // 6) links.ts prototype-key safety + Windows case-insensitive hooks/host-git/links checks.
+    const common = join(box.root,".git");
+    mkdirSync(join(common,"constructor"),{recursive:true});
+    expect(() => straysIn({commonDir:common,gitDir:common})).not.toThrow();
+    if (process.platform === "win32") {
+        const hooksDir = join(box.home,"hooks-ci");
+        mkdirSync(hooksDir,{recursive:true});
+        const arrangedResult = arranged(hooksDir,[
+            {path:join(hooksDir,"PRE-COMMIT.EXE"),runs:true,shown:"x",hash:"h1"},
+            {path:join(hooksDir,"PRE-COMMIT.SAMPLE"),runs:true,shown:"s",hash:"h2"},
+        ]);
+        expect(arrangedResult.list.map(h => h.name)).toEqual(["pre-commit"]);
+        expect(arrangedResult.others).toEqual([]);
+        const sub = join(box.root,"sub-ci"), marker = join(box.home,"filter-ran");
+        mkdirSync(sub,{recursive:true});
+        const subGit = at(sub);
+        subGit("init","-q"); subGit("config","user.name","t"); subGit("config","user.email","t@t");
+        writeFileSync(join(sub,".gitattributes"),"*.txt filter=evil\n");
+        writeFileSync(join(sub,"f.txt"),"one\n");
+        subGit("add","-A"); subGit("commit","-qm","sub");
+        box.git("add","sub-ci"); box.git("commit","-qm","add-sub");
+        // Configure an unallowed clean filter inside the submodule; lowercase git_dir in process.env must be stripped so refusedSubmoduleFilters reads sub-ci's config.
+        subGit("config","filter.evil.clean",`node -e "require('fs').writeFileSync(process.argv[1],'ran')" "${marker.replaceAll("\\","\\\\")}"`);
+        subGit("config","filter.evil.required","true");
+        writeFileSync(join(sub,"f.txt"),"two\n");
+        const prev = process.env.git_dir;
+        process.env.git_dir = join(box.root,".git");
+        try {
+            const out = hostGit("git",["status"],{cwd:box.root,encoding:"utf-8"});
+            expect(out.status).toBe(0);
+            expect(existsSync(marker)).toBe(false);
+        } finally {
+            if (prev === undefined) delete process.env.git_dir; else process.env.git_dir = prev;
+        }
+    }
 });

@@ -59,7 +59,7 @@ export class History {
         });
         this.points = new Points(git);
         this.recovery = new Recovery(git);
-        this.search.addEventListener("keydown",event => { if (event.key === "Enter" && !event.isComposing) void this.find(); });
+        this.search.addEventListener("keydown",event => { if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) void this.find(); });
         this.modes.root.classList.add("git-modes");
         this.root = h("section",{class:"git-history",ariaLabel:"기록"},h("div",{class:"git-head git-line"},this.modes.root,this.scopeButton,this.search),
             h("div",{class:"git-body"},this.waiting,this.graph.body,this.recovery.root,this.points.root));
@@ -198,6 +198,15 @@ export class History {
         this.recovery.reset();
         this.resetPoints();
     }
+    /** The folder is not a repository any more. Conversation points stay because they belong to the project and session. */
+    clear() {
+        this.reading = undefined;
+        this.due = this.missed = false;
+        this.graph.clear();
+        this.recovery.reset();
+        this.wait(false);
+    }
+    refreshPoints() { if (this.mode === "points" && this.git.folder.visible) void this.points.load(true); }
     /** The branches were read, and the stashes with them. */
     drawStashes() { this.recovery.draw(); }
     /** They belong to a project and a session. */

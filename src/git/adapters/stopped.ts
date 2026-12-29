@@ -42,7 +42,7 @@ export function restIn(directory: string): Rest {
     const strategy = read("rebase-merge/strategy")?.trim(), patch = read("rebase-apply/apply-opt"), options = read("sequencer/opts");
     if (strategy && !strategies.has(strategy)) return {commands,strange:"strategy " + strategy};
     if (patch && !patchOptions.test(patch)) return {commands,strange:patch.trim()};
-    for (const entry of options?.split("\n") ?? []) {
+    for (const entry of options?.split(/\r?\n/) ?? []) {
         const found = /^\t([a-z-]+) = (.*)$/.exec(entry), isKnown = found ? found[1] !== "strategy" || strategies.has(found[2]) : entry === "" || entry === "[options]";
         if (!isKnown) return {commands,strange:entry.trim()};
     }

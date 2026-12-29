@@ -22,7 +22,9 @@ const windows = process.platform === "win32", drive = /^[a-z]:/i;
 function pathOf(address: string) {
     const file = /^file:\/\/(.*)$/is.exec(address)?.[1];
     if (file !== undefined) {
-        const path = decodeURIComponent(file), rest = path.startsWith("/") || drive.test(path) ? path : "//" + path;
+        let path: string;
+        try { path = decodeURIComponent(file); } catch { path = file; }
+        const rest = path.startsWith("/") || drive.test(path) ? path : "//" + path;
         return windows ? rest.replace(/^\/(?=[a-z]:)/i,"") : rest;
     }
     const isOther = /^[a-z][a-z0-9+.-]*:\/\//i.test(address) || (/^[^/\\]+:/.test(address) && !(windows && drive.test(address)));
@@ -40,10 +42,13 @@ export async function receiverAt(address: string, cwd: string): Promise<Seen | u
     const unreadable = () => new ServerError("not-readable","원격이 이 컴퓨터의 폴더인데, 그 폴더의 저장소를 읽을 수 없습니다: " + path);
     const place = placeAt(resolve(cwd,path)), settings = place && await settingsOf(place);
     if (!settings) throw unreadable();
-    const folder = realpathSync(place), {out,code} = await read({cwd:folder},["rev-parse","--path-format=absolute","--git-dir","--git-common-dir"],{codes:[0,128]});
-    const [directory,common] = out.toString("utf8").trimEnd().split("\n");
+    let folder: string;
+    try { folder = realpathSync(place); } catch { throw unreadable(); }
+    const {out,code} = await read({cwd:folder},["rev-parse","--path-format=absolute","--git-dir","--git-common-dir"],{codes:[0,128]});
+    const [directory,common] = out.toString("utf8").trimEnd().split(/\r?\n/);
     if (code !== 0 || !common) throw unreadable();
-    const gitDir = realpathSync(directory), commonDir = realpathSync(common);
+    let gitDir: string, commonDir: string;
+    try { gitDir = realpathSync(directory); commonDir = realpathSync(common); } catch { throw unreadable(); }
     return {cwd:folder,gitDir,commonDir,settings,hooks:hooksOf(settings,folder,commonDir,gitDir),refused:notAllowed(commonDir,commandsIn(settings))};
 }
 /** Undefined: the user has allowed everything that a push would start or change there. */

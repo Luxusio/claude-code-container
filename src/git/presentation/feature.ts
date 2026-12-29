@@ -227,13 +227,17 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         if (earlier) return earlier;
         const states = await Promise.all(used.slice(0,20).map(c => pointState(c.id,basename(c.path),c.path)));
         const point: Point = {id:requestId,project,session,at:Date.now(),note,states};
-        return pointStore.update(points => {
+        let added = false;
+        const saved = pointStore.update(points => {
             const known = points.find(p => p.id === requestId);
             if (known) return known;
             if (points.length >= pointLimit) throw new ServerError("limit","기록이 너무 많습니다. 필요 없는 기록을 지우세요.");
             points.push(point);
+            added = true;
             return point;
         });
+        if (added) events.publish({type:"git.changed",project,data:{points:true,session}});
+        return saved;
     }
 
     context.services.git = {async summary(project,checkout) {
@@ -324,10 +328,14 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
             gitRun:action(schemas.gitRun,gitRun),
             gitPointAdd:action(schemas.gitPointAdd,gitPointAdd),
             gitPointList:reading(schemas.gitPointList,({project,session}) => ({points:pointStore.read().filter(p => p.project === project && (!session || p.session === session)).reverse()})),
-            gitPointRemove:action(schemas.gitPointRemove,({project,id}) => pointStore.update(points => {
-                const found = points.findIndex(p => p.id === id && p.project === project);
-                if (found >= 0) points.splice(found,1);
-            })),
+            gitPointRemove:action(schemas.gitPointRemove,({project,id}) => {
+                const removed = pointStore.update(points => {
+                    const found = points.findIndex(p => p.id === id && p.project === project);
+                    if (found < 0) return undefined;
+                    return points.splice(found,1)[0].session;
+                });
+                if (removed !== undefined) events.publish({type:"git.changed",project,data:{points:true,session:removed}});
+            }),
         },
     };
 };

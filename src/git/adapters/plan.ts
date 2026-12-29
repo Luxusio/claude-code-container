@@ -78,7 +78,7 @@ export async function must(repo: Trusted, args: Args<"change" | "note">, code: s
 export async function follow(repo: Trusted, branch: string, remote: string, ref: string): Promise<string | undefined> {
     for (const [key,value] of [["remote",remote],["merge",ref]])
         if ((await write(repo,["config","--replace-all","branch." + branch + "." + key,value])).code !== 0)
-            return `브랜치 ${branch}을(를) 원격 브랜치와 연결하지 못했습니다. 앞섬·뒤처짐과 Pull이 보이지 않을 수 있습니다. `
+            return `‘${branch}’ 브랜치를 원격 브랜치와 연결하지 못했습니다. 앞섬·뒤처짐과 Pull이 보이지 않을 수 있습니다. `
                 + "다른 프로그램이 Git 설정을 바꾸고 있지 않은지 확인하고, 업스트림으로 설정해 다시 Push하세요.";
     return undefined;
 }

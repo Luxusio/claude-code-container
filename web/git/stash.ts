@@ -106,16 +106,20 @@ export class Stashes {
         const status = prep.status;
         away = prep.away;
         /** Puts them there again, except what somebody has changed meanwhile. Runs even if the user left or hid the panel. */
-        const ended = async () => {
+        const ended = async (unsure?: boolean) => {
             if (!away.size) return;
             const putBack = away, affected = new Set(names);
             away = new Map();
+            if (unsure) {
+                reportUnstaged(affected,true,() => restore(r => putBack.get(r.id) === r.seen,true));
+                return;
+            }
             const ok = await restore(r => putBack.get(r.id) === r.seen,false);
             if (!ok) reportUnstaged(affected,false,() => restore(r => putBack.get(r.id) === r.seen,true));
         };
         const rows = of(status).filter(r => r.layer !== "conflict");
         if (!rows.length) return ended();
-        await git.ask({title:what,what,target,before:status,action:"되돌리기",quick:true,
+        await git.ask({title:what,what,target,before:status,action:"되돌리기",quick:true,plain:!full,
             request:() => ({kind:"stash",message:"되돌린 변경",untracked:rows.some(r => r.layer === "untracked"),files:rows.map(r => r.id)}),
             shown:{files:rows,ids:{}},ended,
             says:() => ({text:paths.size > 1 ? `파일 ${paths.size}개를 바뀌기 전으로 되돌렸습니다.` : [...paths][0] + " 파일을 바뀌기 전으로 되돌렸습니다."})});

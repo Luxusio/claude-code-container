@@ -71,6 +71,8 @@ export class Review {
     /** The remarks in the list. Drawn anew without need, it would take a press and the keys away. */
     private listed: readonly Note[] = [];
     private reading = 0;
+    private pendingReceivers = false;
+    private loadFailed = false;
     private readonly spot = h("p",{class:"ui-quiet"});
     private readonly words = textarea({label:"의견",placeholder:"무엇을 어떻게 고칠지 적으세요",rows:2,oninput:() => { this.type(); this.enable(); }});
     private readonly add = button("의견 추가",() => this.keep(),{kind:"main"});
@@ -79,19 +81,27 @@ export class Review {
     private readonly target = select([],{label:"요청을 받을 세션"});
     private readonly send = button("수정 요청 보내기",() => this.request(),{kind:"main"});
     private readonly none = h("span",{class:"ui-quiet"});
-    private readonly foot = h("div",{class:"git-line"},this.target,this.send,this.none,
+    private readonly retry = button("다시 확인",() => void this.refresh(),{kind:"quiet"});
+    private readonly foot = h("div",{class:"git-line"},this.target,this.send,this.none,this.retry,
         button("복사",() => this.copy(),{kind:"quiet"}));
     readonly root = h("section",{class:"git-review",ariaLabel:"코드 리뷰 의견",hidden:true},this.list,this.editor,this.foot);
     constructor(private readonly git: Git) {
         this.words.addEventListener("keydown",event => {
-            if (event.isComposing) return;
+            if (event.isComposing || event.keyCode === 229) return;
             if (event.key === "Escape") this.leave();
             else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) this.keep();
             else return;
             event.preventDefault();
             event.stopPropagation();
         });
+        this.target.addEventListener("focusout",() => setTimeout(() => {
+            if (this.pendingReceivers && !this.targetBusy() && this.root.isConnected) {
+                this.pendingReceivers = false;
+                this.draw();
+            }
+        }));
     }
+    private targetBusy() { return this.target.getAttribute("aria-expanded") === "true" || document.activeElement === this.target; }
     private get folder() { return this.git.folder.checkout ?? ""; }
     /** The request about the shown folder. The session may work in several ones. */
     private get text() { return requestText(this.notes,this.git.folder.repositories.find(r => r.checkout === this.folder)); }
@@ -192,9 +202,17 @@ export class Review {
             iconButton("close","의견 지우기",() => this.remove(note)))));
         this.listed = notes;
         const known = receivers?.map(id => ({value:id,label:scope.project && app.sessionName?.(scope.project,id) || "세션"})) ?? [];
-        setOptions(this.target,known,known.some(o => o.value === this.target.value) ? this.target.value : known[0]?.value);
-        this.target.hidden = this.send.hidden = !known.length;
-        this.none.textContent = known.length ? "" : !scope.session ? "세션을 열면 그 세션에 보낼 수 있습니다." : receivers ? "메시지를 받을 수 있는 Claude·Codex 세션이 없습니다." : "";
+        if (this.targetBusy()) this.pendingReceivers = true;
+        else {
+            this.pendingReceivers = false;
+            setOptions(this.target,known,known.some(o => o.value === this.target.value) ? this.target.value : known[0]?.value);
+            this.target.hidden = this.send.hidden = !known.length;
+        }
+        const shownList = !this.target.hidden;
+        this.retry.hidden = shownList || !scope.session || !this.loadFailed;
+        this.none.textContent = shownList ? "" : !scope.session ? "세션을 열면 그 세션에 보낼 수 있습니다."
+            : this.loadFailed ? "요청을 받을 세션을 확인하지 못했습니다."
+            : receivers ? "메시지를 받을 수 있는 Claude·Codex 세션이 없습니다." : "";
         this.enable();
         this.git.compare.mark();
     }
@@ -202,14 +220,20 @@ export class Review {
     async refresh() {
         const {app,folder} = this.git, {project,session} = folder.scope, turn = ++this.reading;
         if (!folder.visible || !this.notes.length) return;
-        let found: string[] | undefined;
+        let found: string[] | undefined, failed = false;
         if (project && session) {
             try {
                 const known = await app.request<Known>("messageList",{project,session},folder.signal);
                 found = [known.session,...known.others].filter(s => s.receives).map(s => s.id);
-            } catch (error) { if (turn === this.reading && !folder.signal.aborted) app.failed(error,{about:"요청을 받을 세션을 읽지 못했습니다."}); }
+            } catch (error) {
+                if (turn === this.reading && !folder.signal.aborted) {
+                    failed = true;
+                    app.failed(error,{about:"요청을 받을 세션을 읽지 못했습니다."});
+                }
+            }
         }
         if (turn !== this.reading) return;
+        this.loadFailed = failed;
         this.receivers = found;
         this.draw();
     }
@@ -218,24 +242,26 @@ export class Review {
         // A line of the earlier folder. What was typed for it stays there.
         if (this.place && this.of !== this.folder) { this.keep(false); this.leave(false); }
         this.receivers = undefined;
+        this.loadFailed = false;
+        this.pendingReceivers = false;
         this.draw();
         void this.refresh();
     }
     private async request() {
-        const {app,folder:{scope:{project}}} = this.git, {folder,notes} = this, session = this.target.value, {text} = this;
+        const {app,folder:{scope:{project}}} = this.git, target = this.git.folder.target(), {folder,notes} = this, session = this.target.value, {text} = this;
         if (this.sending || !project || !session) return;
-        const name = app.sessionName?.(project,session) ?? "세션", said = `‘${name}’에 수정 요청을 보냈습니다.`;
+        const name = app.sessionName?.(project,session) ?? "세션", about = `‘${name}’ 세션의 수정 요청`, said = `‘${name}’에 수정 요청을 보냈습니다.`;
         this.sending = true;
         this.enable();
         try {
-            const {told} = await app.change({about:`‘${name}’ 세션의 수정 요청`,of:{project,session},shown:() => this.git.folder.visible && this.folder === folder,
+            const {told} = await app.change({about,of:{project,session},shown:() => this.git.folder.visible && this.folder === folder,
                 done:() => said,run:send => this.asking.run([session,text],requestId => send("messageSend",{project,session,text,requestId}))});
             // The user may have added something meanwhile.
             this.setNotes(folder,this.notesOf(folder).filter(note => !notes.includes(note)));
             if (!told) this.git.message.say(said);
         } catch (error) {
             // In the panel, because a message of the page would lie over the button to send it again.
-            this.git.failed(error);
+            this.git.failed(error,target,about);
             void this.refresh();
         } finally {
             this.sending = false;

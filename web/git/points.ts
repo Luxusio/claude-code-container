@@ -1,8 +1,9 @@
 import type { Point, PointState } from "../../src/git/domain/model";
 import { createIntent } from "../app/change";
-import { explain } from "../app/errors";
+import { explain, wasTold } from "../app/errors";
 import { button, empty, field, form, h, input, lateDrawing, loading, notice } from "../ui";
 import { tinted } from "./facts";
+import { maybeDone } from "./folder";
 import type { Git } from "./git";
 import { short, when } from "./words";
 
@@ -18,7 +19,7 @@ export class Points {
     private get place() { return this.git.folder.scope; }
 
     async record() {
-        const {project,session} = this.place, {app,history,message} = this.git;
+        const {project,session} = this.place, {app,history,message} = this.git, here = this.git.choices.now("session");
         if (!session) return;
         const note = input({max:500}), recording = createIntent();
         let told = false;
@@ -38,7 +39,7 @@ export class Points {
                 return shown && notice(shown);
             },
         });
-        if (!recorded || told) return;
+        if (!recorded || told || !here()) return;
         this.git.showTab("graph");
         history.show("points");
         message.done("recorded");
@@ -73,8 +74,16 @@ export class Points {
     private card(point: Point) {
         const {project} = point, about = "기록한 Git 상태 " + (point.note || when(point.at / 1000));
         const remove = async () => {
-            try { await this.git.app.change({about,of:{project},done:() => "삭제했습니다.",run:send => send("gitPointRemove",{project,id:point.id})}); }
-            catch (error) { this.git.failed(error); }
+            const here = this.git.choices.now("session"), target = this.git.folder.target();
+            try {
+                await this.git.app.change({about,of:{project},shown:() => here() && this.git.folder.visible,done:() => "삭제했습니다.",run:send => send("gitPointRemove",{project,id:point.id})});
+            } catch (error) {
+                if (here()) this.git.failed(error,target,about);
+                else if (!wasTold(error)) this.git.app.failed(error,{about:about + ":",scope:{project}});
+                if (here() && maybeDone(error)) await this.load();
+                return;
+            }
+            if (!here()) return;
             // It may have been about this one.
             this.git.message.done("recorded");
             await this.load();

@@ -137,6 +137,7 @@ export class Compare {
         this.note.textContent = "읽지 못했습니다";
         this.drawn = "";
         this.view.show();
+        this.conflicts.clear();
     }
     private async loadRow(shown: {row: Row}, current: Choice, news: string) {
         const {folder} = this.git, data = await folder.read<DiffResult>("gitDiff",{id:shown.row.id,whitespace:this.exact});

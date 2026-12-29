@@ -16,7 +16,7 @@
 .git-branch{max-width:240px}.git-branch>span{overflow:hidden;text-overflow:ellipsis}
 .git-op{padding:7px 9px;background:var(--yellow-soft);border-bottom:1px solid var(--yellow-line)}.git-op b{color:var(--yellow)}.git-op>span{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}
 .git-notice,.git-returned{flex:none;padding:7px 9px;border-bottom:1px solid var(--border);max-height:45%;overflow:auto}.git-notice .git-output,.git-returned .git-output,.git-returned>div+div{margin-top:6px}
-.git-notice .ui-notice,.git-returned .ui-notice{padding:6px 11px}.git-notice .ui-notice.info{display:flex;align-items:center;gap:10px}.git-notice .ui-notice.info>p{flex:1;margin:0;min-width:0}.git-notice .ui-notice.info>.ui-actions{flex:none;margin:0}
+.git-notice .ui-notice,.git-returned .ui-notice{padding:6px 11px}.git-notice .ui-notice.info{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}.git-notice .ui-notice.info>p{flex:1 1 180px;margin:0;min-width:0}.git-notice .ui-notice.info>.ui-actions{flex:0 1 auto;margin:0}
 .git-panel2 .git-tabs{display:none;flex:none}.git-tabs .ui-tab{flex:1;justify-content:center}
 .git-panel2 .git-modes{flex:none}
 

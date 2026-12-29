@@ -6,7 +6,7 @@ const lines = {lines:["@@ -1 +1 @@","-one","+two"],binary:false,truncated:false,
 /** Two folders, of which `one` is shown. */
 async function begin(t,states = {}) {
     await t.state({projects:[{id:project,name:"p",checkouts:[{id:"one"},{id:"two"}]}]});
-    const repositories = [{checkout:"one",name:"one",path:"/one",sessions:0},{checkout:"two",name:"two",path:"/two",sessions:0}];
+    const repositories = [{checkout:"one",name:"one",path:"/one",common:"one",sessions:0},{checkout:"two",name:"two",path:"/two",common:"two",sessions:0}];
     /** What Git says of a folder from now on. */
     const now = async more => { Object.assign(states,more); await t.on("gitStatus",{answer:"=>(" + JSON.stringify(states) + ")[asked.checkout]"}); };
     await now({one:states.one ?? status("one"),two:states.two ?? status("two")});
@@ -1369,5 +1369,139 @@ export const parts = {
         await turn2("two");
         await t.answer(blocked.number,{ids:{},warnings:[],blocked:{code:"no-author",message:"커밋할 이름이 설정되어 있지 않습니다."},facts:{files:[row("a.txt")]}});
         await t.page.locator(".ui-toast",{hasText:/커밋할 이름이 설정되어 있지 않습니다/}).getByRole("button",{name:"Git 열기"}).waitFor();
+    },
+    async "disappearing .git clears stale UI and recovers when .git returns (Batch 7)"(t) {
+        const {now} = await begin(t);
+        await t.on("gitGraph",{answer:{graph:"g",total:1,capped:false,from:0,rows:[{sha:"1".repeat(40),parents:[],lane:0,in:[],out:[],subject:"첫 커밋",author:"나",at:1,refs:[]}]}});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.getByText("a.txt",{exact:true}).first().click();
+        await t.page.locator(".git-code").getByText("two",{exact:true}).waitFor();
+        await t.on("gitStatus",{failure:{code:"not-a-repository",text:"Git 저장소가 아닙니다."}});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.getByRole("button",{name:"변경 기록 시작"}).waitFor();
+        assert.equal(await t.page.locator(".git-work .git-row").count(),0);
+        assert.equal(await t.page.locator(".git-refs .git-row").count(),0);
+        assert.equal(await t.page.locator(".git-graph .git-row").count(),0);
+        assert.equal(await t.page.locator(".git-main.nofile").count(),1);
+        assert.equal(await t.page.getByRole("button",{name:"Push",exact:true}).getAttribute("aria-disabled"),"true");
+        assert.match(await t.page.getByRole("combobox",{name:"저장소"}).textContent(),/Git 저장소가 아님/);
+        await now({one:status("one")});
+        const statusCalls = (await t.calls("gitStatus")).length;
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "gitStatus").length > n,statusCalls,{timeout:1500});
+        await t.page.getByText("a.txt",{exact:true}).first().waitFor();
+    },
+    async "recovery find defers redraw while held and translates reflog labels, points syncs across tabs and preserves state on remove failure (Batch 7)"(t) {
+        await begin(t);
+        const move = {sha:"a".repeat(40),name:"HEAD@{0}",action:"checkout: moving from main to feat",at:10,subject:"이동 1",lost:false};
+        await t.on("gitReflog",{answer:{entries:[move]}});
+        await t.on("gitLost",{held:true});
+        await t.page.getByRole("tab",{name:"복구",exact:true}).click();
+        await t.page.getByText(/브랜치 이동: main → feat/).waitFor();
+        await t.page.getByRole("button",{name:"찾기",exact:true}).click();
+        const lostReq = await t.open("gitLost");
+        const look = t.page.locator(".git-card",{hasText:"이동 1"}).getByRole("button",{name:"내용 보기"});
+        const {x,y,width,height} = await look.boundingBox();
+        await t.page.mouse.move(x + width / 2,y + height / 2);
+        await t.page.mouse.down();
+        await t.answer(lostReq.number,{entries:[{sha:"b".repeat(40),subject:"버린 작업",author:"나",at:20,stash:false}],truncated:false});
+        await t.settle();
+        assert.equal(await t.page.getByText("버린 작업").count(),0,"deferred while held");
+        await t.page.mouse.up();
+        await t.open("gitCommitDetail");
+        await t.page.getByRole("tab",{name:"복구",exact:true}).click();
+        await t.page.getByText("버린 작업").waitFor();
+
+        // Points: cross-tab git.changed {points:true,session} refreshes list & remove failure does not refetch.
+        await t.scope({project,checkout:"one",session:"s1"});
+        await t.on("gitPointList",{answer:{points:[{id:"pt1",project,session:"s1",at:1000,note:"첫 기록",states:[]}]}});
+        await t.page.getByRole("tab",{name:"대화 시점",exact:true}).click();
+        await t.page.getByText("첫 기록").waitFor();
+        await t.on("gitPointList",{answer:{points:[{id:"pt1",project,session:"s1",at:1000,note:"첫 기록",states:[]},{id:"pt2",project,session:"s1",at:2000,note:"다른 탭 기록",states:[]}]}});
+        await t.tell("git.changed",{project,data:{points:true,session:"s1"}});
+        await t.page.getByText("다른 탭 기록").waitFor();
+        const beforeList = (await t.calls("gitPointList")).length;
+        await t.on("gitPointRemove",{failure:{code:"git-failed",text:"삭제 실패"}});
+        await t.page.getByRole("button",{name:"기록 삭제"}).first().click();
+        await t.settle();
+        assert.equal((await t.calls("gitPointList")).length,beforeList,"no redundant reload on failure");
+    },
+    async "sheet run error keeps focus off 닫기, far.stop failure re-enables Push 취소, non-editable conflict focuses title, simple sheet uses 저장할 파일, and narrow viewport has no overflow (Batch 7)"(t) {
+        const {message,now} = await begin(t);
+        await message.fill("테스트");
+        await t.on("gitPreview",{answer:{ids:{},warnings:[],facts:{files:[row("a.txt")]}}});
+        await t.page.getByRole("button",{name:"확인 후 커밋…"}).click();
+        const dialog = t.page.getByRole("dialog");
+        await dialog.getByRole("button",{name:"커밋",exact:true}).click();
+        const run = await t.open("gitRun");
+        await t.fail(run.number,{code:"commit-failed",kind:"outside",original:"메시지는 그대로 남아 있습니다.",details:{output:"lint failed"}});
+        await dialog.getByText("커밋하지 못했습니다").waitFor();
+        const bodyText = await dialog.innerText();
+        assert.equal(bodyText.split("커밋하지 못했습니다").length,2,"title not duplicated in body");
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.textContent),"닫기");
+        await t.page.keyboard.press("Enter");
+        await t.settle();
+        assert.equal(await dialog.isVisible(),true,"second Enter keeps dialog open");
+        await t.page.keyboard.press("Escape");
+        await dialog.waitFor({state:"hidden"});
+
+        // far.stop failure re-enables "Push 취소".
+        await t.on("gitReferences",{answer:{branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}});
+        await now({one:status("one",{refs:"r2",branch:"fix",upstream:undefined,ahead:1,behind:0})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+        await t.on("gitPreview",{answer:{ids:{address:"a",remote:"",head:"1".repeat(40),branch:"fix"},warnings:[],facts:{branch:"fix",target:"origin/fix"}}});
+        await t.page.getByRole("button",{name:"Push",exact:true}).click();
+        await dialog.getByRole("button",{name:"Push",exact:true}).click();
+        const pushRun = await t.open("gitRun");
+        await t.on("gitCancel",{failure:{code:"offline",kind:"outside"}});
+        const cancelPush = dialog.getByRole("button",{name:"Push 취소"});
+        await cancelPush.click();
+        await t.settle();
+        assert.notEqual(await cancelPush.getAttribute("aria-disabled"),"true");
+        await t.answer(pushRun.number,done);
+        await dialog.waitFor({state:"hidden"});
+
+        // Non-editable conflict after editable conflict focuses connected "결과" title (not BODY).
+        const both = ["a.txt","b.txt"].map(p => row(p,"conflict","UU")), side = text => ({exists:true,text,label:"x"});
+        const markers = "<<<<<<< HEAD\n1\n=======\n2\n>>>>>>> b\n";
+        await t.on("gitConflict",{answer:"=>({id:asked.id,path:asked.id.slice(8),seen:'1',base:" + JSON.stringify(side("0")) + ",ours:" + JSON.stringify(side("1")) + ",theirs:" + JSON.stringify(side("2")) + ",result:{editable:asked.id.endsWith('a.txt'),text:" + JSON.stringify(markers) + "}})"});
+        await now({one:status("one",{changes:both,conflicts:2})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.getByText("a.txt",{exact:true}).first().click();
+        await t.settle();
+        await t.page.getByRole("button",{name:"위쪽 사용"}).click();
+        const solve = t.page.getByRole("button",{name:"이 내용으로 해결"});
+        await solve.focus();
+        await t.page.keyboard.press("Enter");
+        const solveRun = await t.open("gitRun");
+        await now({one:status("one",{changes:[both[1]],conflicts:1})});
+        await t.answer(solveRun.number,done);
+        await t.page.waitForFunction(() => document.activeElement?.textContent === "결과" && document.activeElement.isConnected,{timeout:8000});
+
+        // Narrow viewport layout: info notice wraps & toolbar stays within width.
+        await t.page.setViewportSize({width:380,height:500});
+        await now({one:status("one",{refs:"r3",upstream:"origin/main",ahead:12,behind:3,changes:[row("a.txt","unstaged")]})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+        const actsOverflow = await t.page.locator(".git-acts").evaluate(e => e.scrollWidth > e.clientWidth);
+        assert.equal(actsOverflow,false);
+        const barOverflow = await t.page.locator(".git-bar").evaluate(e => e.scrollWidth > e.clientWidth + 1);
+        assert.equal(barOverflow,false);
+
+        // Simple-mode sheet shows "저장할 파일" (not "커밋할 파일").
+        await t.page.setViewportSize({width:1200,height:800});
+        await simple(t);
+        await t.page.locator(".git-commit textarea").fill("간단 저장");
+        await t.on("gitPreview",{answer:{ids:{},warnings:["경고"],facts:{files:[row("a.txt","staged")]}}});
+        await t.page.getByRole("button",{name:"변경 저장",exact:true}).click();
+        const stage = await t.open("gitRun");
+        await now({one:status("one",{changes:[row("a.txt","staged")]})});
+        await t.answer(stage.number,done);
+        await dialog.waitFor();
+        const simpleText = await dialog.innerText();
+        assert.match(simpleText,/저장할 파일/);
+        assert.doesNotMatch(simpleText,/커밋할 파일/);
+        await t.page.keyboard.press("Escape");
     },
 };

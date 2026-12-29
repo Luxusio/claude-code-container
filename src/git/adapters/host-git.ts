@@ -47,8 +47,9 @@ const startProgram = ((command: string, args: string[], options: GitOptions) => 
 }) as typeof spawnSync;
 
 /** What the caller's own Git repository set for itself does not apply to another one. */
-const SELECTORS = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_WORK_TREE"];
-const environmentOfNoRepository = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !SELECTORS.includes(name)));
+const SELECTORS = new Set(["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_WORK_TREE"]);
+const isSelector = (name: string) => SELECTORS.has(process.platform === "win32" ? name.toUpperCase() : name);
+const environmentOfNoRepository = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !isSelector(name)));
 /** A name out of a repository, so that a terminal shows it instead of obeying it. */
 const shown = (name: string) => JSON.stringify(name).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) => {
     const code = character.codePointAt(0)!;

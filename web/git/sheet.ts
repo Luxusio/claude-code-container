@@ -24,6 +24,8 @@ export interface SheetOptions {
     about?: string;
     action: string;
     danger?: boolean;
+    /** Hides Git terms such as "커밋" and "stash" in sheet facts. */
+    plain?: boolean;
     /** For what can take as long as it wants: says what it waits for, and ends it. */
     far?: {says: string; label: string; stop(): unknown};
     /** Aborted as soon as the user does not want it any more, before it has begun. */
@@ -142,8 +144,17 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
     const allow = () => setButton(go,{busy,blocked:busy ? "" : reason()});
     function leave() {
         if (!busy) return close();
+        const {far} = options;
+        if (!far) return;
         setButton(cancel,{blocked:"멈추는 중입니다."});
-        void options.far?.stop();
+        void Promise.resolve().then(() => far.stop()).then(ok => {
+            if (ok === false && busy && open) setButton(cancel,{label:far.label,blocked:""});
+        },error => {
+            if (busy && open) setButton(cancel,{label:far.label,blocked:""});
+            if (!open) return host.failed(error);
+            const shown = explain(error);
+            if (shown) message.replaceChildren(notice(shown));
+        });
     }
 
     /** Shows the present content of what changed. Until it is there, nothing can be confirmed. */
@@ -184,7 +195,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             }
         }
         const root = h("div",{class:"git-author",onkeydown(event: KeyboardEvent) {
-            if (event.key !== "Enter" || event.isComposing || event.target === save) return;
+            if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.target === save) return;
             event.preventDefault();
             void keep();
         }},h("p",{},"Git은 변경을 저장할 때마다 누가 했는지 이름과 이메일을 함께 적습니다. 이 컴퓨터에서 한 번만 입력하면 됩니다."),
@@ -203,7 +214,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             return allow();
         }
         body.replaceChildren(...(changed ? [changed.note,contents] : []));
-        for (const fact of request ? factsOf(request,preview) : []) if (fact) body.append(fact);
+        for (const fact of request ? factsOf(request,preview,options.plain) : []) if (fact) body.append(fact);
         if (changed && request?.kind === "commit" && changed.read.length) void show(changed.read,contents);
         if (blocked?.code === "no-author") body.append(askAuthor());
         else if (blocked) {
@@ -237,7 +248,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
                 if (mine !== generation) return;
                 const isSame = contentOf(result) === contentOf(before);
                 preview = result;
-                if (!isSame || result.blocked && result.blocked.code !== "closing") return draw();
+                if (!isSame || result.blocked && result.blocked.code !== "closing") return draw(!isSame ? newsOf({ids:before.ids,files:before.facts.files},result) : undefined);
                 if (result.blocked) return lookAgain();
                 waiting?.remove();
                 allow();
@@ -304,7 +315,6 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         let finish!: () => void;
         running = new Promise<void>(resolve => { finish = resolve; });
         try {
-            host.agreed?.(preview);
             const seen = preview, full = seen.confirm ? {...request,[seen.confirm.field]:true} as Request : request;
             let missed = false;
             busy = true;
@@ -331,11 +341,12 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
                     if (missed) body.replaceChildren();
                     preview = undefined;
                     tell(error);
-                    if (open) cancel.focus();
+                    if (open) restFocus(message.childElementCount ? message : body);
                 }
             }
             if (outcome) {
                 busy = false;
+                host.agreed?.(seen);
                 close();
                 options.done?.(outcome);
             }
@@ -351,7 +362,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
     const fields = options.fields?.(change) ?? [];
     cancel.autofocus = !fields.length;
     void dialog(options.title,done => {
-        close = done;
+        close = () => { open = false; done(); };
         const form = h("form",{class:"git-sheet",method:"dialog",onsubmit(event: Event) {
             event.preventDefault();
             void run();
@@ -366,8 +377,9 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         asking?.abort();
         clearTimeout(timer);
         await running;
-        void options.ended?.();
-    });
+        try { await options.ended?.(); }
+        catch (error) { host.failed(error); }
+    },error => { host.failed(error); });
     void look();
-    return {close:() => close()};
+    return {get open() { return open; },close:() => close()};
 }

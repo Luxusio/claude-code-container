@@ -12,6 +12,7 @@ const names = ["applypatch-msg","pre-applypatch","post-applypatch","pre-commit",
 const receiving = ["pre-receive","update","proc-receive","post-receive","post-update","push-to-checkout","reference-transaction","post-index-change"] as const;
 export type HookName = typeof names[number] | typeof receiving[number];
 const windows = process.platform === "win32", sizeLimit = 64 * 1024 * 1024, countLimit = 500;
+const fold = (value: string) => windows ? value.toLowerCase() : value;
 
 /** A file that runs as a hook or that a hook finds next to itself. */
 export interface HookFile {
@@ -113,15 +114,15 @@ function walk(folder: string, own: string | undefined, found: Found, above = [re
     try { entries = readdirSync(folder,{withFileTypes:true}); } catch { return true; }
     for (const entry of entries) {
         const path = join(folder,entry.name);
-        if (path === own) continue;
-        if (entry.name !== ".git" && (entry.isDirectory() || entry.isSymbolicLink() && isFolder(path))) {
+        if (own !== undefined && fold(path) === fold(own)) continue;
+        if (fold(entry.name) !== ".git" && (entry.isDirectory() || entry.isSymbolicLink() && isFolder(path))) {
             const real = realOf(path);
             // A link back up shows nothing new.
             if (!above.includes(real) && !walk(path,own,found,[...above,real])) return false;
             continue;
         }
         found.paths.push(path);
-        if (entry.name === ".git") found.repositories.push(...placesOf(path));
+        if (fold(entry.name) === ".git") found.repositories.push(...placesOf(path));
         if (found.paths.length > countLimit) return false;
     }
     return true;
@@ -155,13 +156,13 @@ const realOf = (path: string) => { try { return realpathSync(path); } catch { re
 export const folderAbove = (folder: string, base: string) => basename(folder) === "_" && folder !== base ? dirname(folder) : undefined;
 /** Git for Windows also takes a program with the usual ending. */
 const filesFor = (folder: string, name: HookName) => [name,...(windows ? [name + ".exe"] : [])].map(name => join(folder,name));
-const examplesIn = (folders: string[]) => new Set(folders.flatMap(at => samples.map(name => join(at,name))));
+const examplesIn = (folders: string[]) => new Set(folders.flatMap(at => samples.map(name => fold(join(at,name)))));
 /** Which of these files are hooks, and which only lie next to them. */
 export function arranged(folder: string, files: HookFile[]): Pick<Hooks,"list" | "others"> {
-    const at = new Map(files.map(file => [file.path,file])), examples = examplesIn([folder]);
-    const list = names.flatMap((name): Hook[] => { const file = filesFor(folder,name).map(path => at.get(path)).find(file => file?.runs); return file ? [{...file,name}] : []; });
-    const used = new Set(list.map(({path}) => path));
-    return {list,others:files.filter(({path}) => !used.has(path) && !examples.has(path)).map(file => ({...file,way:slashes(relative(folder,file.path))}))};
+    const at = new Map(files.map(file => [fold(file.path),file])), examples = examplesIn([folder]);
+    const list = names.flatMap((name): Hook[] => { const file = filesFor(folder,name).map(path => at.get(fold(path))).find(file => file?.runs); return file ? [{...file,name}] : []; });
+    const used = new Set(list.map(({path}) => fold(path)));
+    return {list,others:files.filter(({path}) => !used.has(fold(path)) && !examples.has(fold(path))).map(file => ({...file,way:slashes(relative(folder,file.path))}))};
 }
 /** The hooks that Git would run in this working tree at this moment. `receiver`: those that it runs in this Git directory when a push arrives. */
 export function hooksOf({hooksPath}: Settings, cwd: string, common: string, receiver?: string): Hooks {
@@ -175,13 +176,13 @@ export function hooksOf({hooksPath}: Settings, cwd: string, common: string, rece
         return file ? [{...file,name}] : [];
     });
     if (own || !list.length) return {...noHooks,own,list};
-    const main = basename(common) === ".git" ? dirname(common) : common, base = [cwd,main].find(top => within(top,folder)) ?? folder;
+    const main = fold(basename(common)) === ".git" ? dirname(common) : common, base = [cwd,main].find(top => within(top,folder)) ?? folder;
     const over = folderAbove(folder,base), above = over ? readFiles(over) : [];
     // This one is asked about by its settings, also when the hooks are beside it.
-    const git = join(folder,".git"), top = folder === cwd || folder === main, {here,there,repositories} = filesAround(folder,top ? git : undefined,[common,...(top ? [git] : [])]) ?? {here:undefined,there:[],repositories:[]};
-    const used = new Set(list.map(({path}) => path)), examples = examplesIn([folder,...repositories.map(place => join(place,"hooks"))]), others: Neighbour[] = [];
+    const git = join(folder,".git"), top = fold(folder) === fold(cwd) || fold(folder) === fold(main), {here,there,repositories} = filesAround(folder,top ? git : undefined,[common,...(top ? [git] : [])]) ?? {here:undefined,there:[],repositories:[]};
+    const used = new Set(list.map(({path}) => fold(path))), examples = examplesIn([folder,...repositories.map(place => join(place,"hooks"))]), others: Neighbour[] = [];
     for (const path of [...here ?? [],...there,...above.map(name => join(dirname(folder),name))]) {
-        const file = used.has(path) || examples.has(path) ? undefined : look(path,inside);
+        const file = used.has(fold(path)) || examples.has(fold(path)) ? undefined : look(path,inside);
         if (file) others.push({...file,way:slashes(relative(folder,path))});
     }
     // As `find` names them in that folder (hook-start.ts).

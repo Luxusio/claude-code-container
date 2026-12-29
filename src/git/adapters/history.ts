@@ -123,13 +123,14 @@ export async function graphPage(repo: Repository, {graph:wanted,scope = "all",fr
         rows:rows.map(r => ({...r,...(details.get(r.sha) ?? {subject:"",author:"",at:0}),refs:names.get(r.sha) ?? []}))};
 }
 async function labels(repo: Repository) {
-    const [raw,current,stashes] = await Promise.all([
+    const [raw,current,remotes,stashes] = await Promise.all([
         text(repo,["for-each-ref","--format=%(refname)%00%(objectname)%00%(*objectname)%00","refs/heads","refs/remotes","refs/tags"],{limit:32 * 1024 * 1024}),
-        maybe(repo,["symbolic-ref","--quiet","HEAD"]),stashList(repo)]);
+        maybe(repo,["symbolic-ref","--quiet","HEAD"]),text(repo,["remote"]),stashList(repo)]);
+    const remoteHeads = new Set(remotes.split(/\r?\n/).filter(Boolean).map(r => `refs/remotes/${r}/HEAD`));
     const loose = current === undefined ? await maybe(repo,["rev-parse","--verify","--quiet","HEAD"]) : undefined;
     const map = new Map<string,GraphRow["refs"]>(stashes.map(({sha,name}) => [sha,[{name,kind:"stash"}]]));
     for (const [ref,sha,peeled] of records(raw,3)) {
-        if (/^refs\/remotes\/[^/]+\/HEAD$/.test(ref)) continue;
+        if (remoteHeads.has(ref) || /^refs\/remotes\/[^/]+\/HEAD$/.test(ref)) continue;
         const kind = ref.startsWith("refs/heads/") ? "head" as const : ref.startsWith("refs/remotes/") ? "remote" as const : "tag" as const;
         const target = peeled || sha, list = map.get(target) ?? [];
         list.push({name:ref.replace(/^refs\/(heads|remotes|tags)\//,""),kind,...(ref === current ? {current:true} : {})});
@@ -191,10 +192,11 @@ export async function references(repo: Repository): Promise<Omit<References,"wor
     // Thousands of newer branches of colleagues must not push the user's own ones out.
     const [heads,others,remotes,stashes] = await Promise.all([
         refs("refs/heads"),refs("refs/remotes","refs/tags"),text(repo,["remote"]),stashList(repo)]);
+    const remoteNames = remotes.split(/\r?\n/).filter(Boolean), remoteHeads = new Set(remoteNames.map(r => `refs/remotes/${r}/HEAD`));
     const branches: Branch[] = [], remote: Branch[] = [], tags: Tag[] = [];
     for (const [ref,sha,peeled,head,upstream,worktree,at,subject,symref] of [...heads.slice(0,refLimit),...others.slice(0,refLimit)]) {
         if (ref.startsWith("refs/tags/")) { tags.push({name:ref.slice(10),ref,sha:peeled || sha,annotated:peeled !== ""}); continue; }
-        if (/^refs\/remotes\/[^/]+\/HEAD$/.test(ref)) continue;
+        if (remoteHeads.has(ref) || /^refs\/remotes\/[^/]+\/HEAD$/.test(ref)) continue;
         const branch: Branch = {name:ref.replace(/^refs\/(heads|remotes)\//,""),ref,sha,at:Number(at),subject:subject.slice(0,300),current:head === "*",...(upstream ? {upstream} : {}),...(worktree ? {worktree} : {}),
             ...(symref ? {alias:symref.replace(/^refs\/(heads|remotes)\//,"")} : {})};
         (ref.startsWith("refs/heads/") ? branches : remote).push(branch);
@@ -202,7 +204,7 @@ export async function references(repo: Repository): Promise<Omit<References,"wor
     // Counting is only worth its time for the branches a person looks at.
     const tracked = await read(repo,["for-each-ref","--sort=-committerdate","--count=100","--format=%(refname)%00%(upstream:track,nobracket)%00","refs/heads"],{timeout:8000}).then(r => new Map(records(r.out.toString("utf8"),2) as [string,string][]),() => new Map<string,string>());
     for (const b of branches) { const track = tracked.get(b.ref); if (track) b.track = track; }
-    return {branches,remotes:remote,tags,stashes,remoteNames:remotes.split("\n").filter(Boolean),truncated:heads.length > refLimit || others.length > refLimit};
+    return {branches,remotes:remote,tags,stashes,remoteNames,truncated:heads.length > refLimit || others.length > refLimit};
 }
 export async function stashList(repo: Repository): Promise<Stash[]> {
     const isThere = async () => await maybe(repo,["rev-parse","--verify","--quiet","refs/stash"]) !== undefined;

@@ -37,7 +37,8 @@ export function straysIn({commonDir:common,gitDir}: Directories): Stray[] {
         // Git can still write in a folder that nobody may list.
         catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") strays.push({path:folder}); continue; }
         for (const entry of entries) {
-            const path = join(folder,entry.name), depth = folder === common ? depths[entry.name] ?? Infinity : left - 1;
+            const key = process.platform === "win32" ? entry.name.toLowerCase() : entry.name;
+            const path = join(folder,entry.name), depth = folder === common ? (Object.hasOwn(depths,key) ? depths[key] : Infinity) : left - 1;
             if (depth < 0 && folder === common) continue;
             if (entry.isDirectory()) { if (depth > 0) open.push({folder:path,left:depth,root}); }
             // Some file systems do not tell of what kind an entry is.

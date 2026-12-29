@@ -54,7 +54,8 @@ export function drawLabels(git: Git, refs: readonly Ref[], most: number) {
     if (!rest.length) return drawn;
     const more = bare({class:"ref rest",tabIndex:-1,tip:rest.map(l => l.name).join("\n"),onclick(event) {
         event.stopPropagation();
-        git.menu(more,rest.map(label => ({label:label.name,icon:signs[label.refs[0].kind][0],run:() => { setTimeout(() => openMenu(more,label)); }})));
+        const here = git.choices.now("folder");
+        git.menu(more,rest.map(label => ({label:label.name,icon:signs[label.refs[0].kind][0],run:() => { setTimeout(() => { if (here() && more.isConnected) openMenu(more,label); }); }})));
     }},"+" + rest.length);
     return [...drawn,more];
 }

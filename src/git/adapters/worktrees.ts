@@ -5,6 +5,7 @@ import { drives } from "../../project/adapters/drives.js";
 import { realPathAsync } from "../../real-path.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Worktree } from "../domain/model.js";
+import { operations } from "../domain/words.js";
 import { awaited, dropBranch, realBranch, usedBy } from "./branches.js";
 import type { LookOptions, Seen } from "../../repository/application/working-copies.js";
 import { leftText, objections } from "../../repository/domain/index.js";
@@ -24,7 +25,7 @@ const content = (file: string) => readFile(file,"utf8").then(value => value.trim
 async function holds(directory: string) {
     const files = ["rebase-merge/head-name","rebase-apply/head-name","BISECT_START","rebase-merge/update-refs","HEAD"];
     const [merge,apply,bisect,more,head] = await Promise.all(files.map(name => content(join(directory,name))));
-    const refs = [merge,apply,head.replace(/^ref: /,""),bisect && "refs/heads/" + bisect,...more.split("\n")];
+    const refs = [merge,apply,head.replace(/^ref: /,""),bisect && "refs/heads/" + bisect,...more.split(/\r?\n/)];
     return refs.filter(ref => ref.startsWith("refs/heads/") && !ref.startsWith("refs/heads/."));
 }
 /** What the registrations say, by folder. CCC marks copies that containers use too. */
@@ -210,6 +211,7 @@ const tagText = ({tags}: Seen) => `다른 곳에 없는 커밋이 함께 지워�
 const unlocatedText = ({unlocated}: Seen) => unlocated.length ? ["작업 폴더를 찾을 수 없는 세션이 이 사본에서 작업하고 있을 수 있습니다: "
     + names(unlocated.map(({title,projectName}) => `${title} (프로젝트 ${projectName})`)) + ". 그렇다면 제거하지 말고 먼저 그 세션을 끝내세요."] : [];
 const containerText = ({containers}: Seen) => containers.length ? ["이 사본에서 쓰던 멈춘 컨테이너도 함께 지웁니다. 그 안에 따로 설치한 프로그램과 파일은 사라집니다: " + names(containers)] : [];
+const worktreeOps: Record<string,string> = {...operations,bisect:"Bisect"};
 /** The words of this panel for what the shared check found. */
 function wording({code,message}: {code: string; message: string}, {facts,hidden,status,sessions,release,onlyOf}: Seen, changes: number) {
     switch (code) {
@@ -218,7 +220,7 @@ function wording({code,message}: {code: string; message: string}, {facts,hidden,
             if (running) return blocked("sessions",`실행 중인 세션 ${running}개를 먼저 끝내세요.`);
             if (sessions.length) return blocked("closing","방금 닫은 세션이 끝나기를 기다리는 중입니다. 30초쯤 걸리고, 끝나면 여기서 바로 제거할 수 있습니다.");
             return blocked(code,"이 폴더나 그 안의 폴더를 쓰는 세션 또는 컨테이너가 있습니다. 먼저 끝내세요.");
-        case "operation": return blocked("unfinished","끝나지 않은 " + facts.operation + " 작업이 있습니다.");
+        case "operation": return blocked("unfinished","끝나지 않은 " + (facts.operation && Object.hasOwn(worktreeOps,facts.operation) ? worktreeOps[facts.operation] : "Git") + " 작업이 있습니다.");
         case "files-open": return blocked(code,"다른 프로그램이 이 사본의 파일을 열고 있습니다. 그 프로그램에서 닫은 뒤 다시 시도하세요: " + names(facts.open ?? []));
         case "dirty": return changes || !hidden.length ? blocked(code,`커밋하지 않은 변경 ${changes || facts.changes}개가 있습니다. 먼저 커밋하거나 stash에 넣으세요.`)
             : blocked("hidden",`Git에 숨긴 수정(assume-unchanged, skip-worktree) ${hidden.length}개가 있습니다. 숨김을 풀고 커밋하거나 파일을 다른 곳으로 옮기세요: ` + names(hidden));

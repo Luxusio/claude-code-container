@@ -13,7 +13,7 @@ const mergeWays = [{value:"ff",label:"가능하면 빨리 감기"},{value:"no-ff
 
 /** The remote branch was chosen for the branch of that time and belongs to no other. Tells why it cannot be used any more. */
 export const otherBranch = ({branch}: Record<string,string>, {branch:old}: Status, undone: string, press: string) => branch === undefined || branch === old ? undefined
-    : `그 사이 현재 브랜치가 ${old}에서 ${toward(branch || "브랜치 없는 상태")} 바뀌어 ${undone} 않았습니다. 이 창을 닫고 ${press} 다시 누르세요.`;
+    : `그 사이 현재 브랜치가 ${old || "브랜치 없는 상태"}에서 ${toward(branch || "브랜치 없는 상태")} 바뀌어 ${undone} 않았습니다. 이 창을 닫고 ${press} 다시 누르세요.`;
 
 /** What can be done with branches and working copies. Everything is shown before it runs. */
 export class BranchActions {
@@ -96,11 +96,14 @@ export class BranchActions {
     }
     /** Brings the work of a copy into the folder that it came from. */
     bring(branch: string) {
-        const {app,folder,message} = this.git, {project} = folder.scope, {checkout} = folder, note = h("p",{hidden:true});
+        const {app,folder,message} = this.git, {project} = folder.scope, {checkout} = folder, here = this.git.choices.now("folder"), note = h("p",{hidden:true});
         // What this panel knows of the other folders is older than the copy, or than the work in it.
-        void app.request<{repositories: RepositorySummary[]}>("gitRepositories",{project}).then(({repositories}) => {
+        void app.request<{repositories: RepositorySummary[]}>("gitRepositories",{project},folder.signal).then(({repositories}) => {
+            if (!here()) return;
             // Another repository of the project can have a branch of the same name.
-            const own = repositories.find(r => r.checkout === checkout)?.common, copy = repositories.find(r => r.branch === branch && r.common === own && r.checkout !== checkout);
+            const own = repositories.find(r => r.checkout === checkout)?.common;
+            if (!own) return;
+            const copy = repositories.find(r => r.branch === branch && r.common === own && r.checkout !== checkout);
             if (!copy?.changes) return;
             note.textContent = `${copy.name} 폴더에서 아직 커밋하지 않은 변경 ${copy.changes}개는 합쳐지지 않습니다. 함께 합치려면 그 폴더에서 먼저 커밋하세요.`;
             note.hidden = false;

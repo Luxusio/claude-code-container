@@ -8,10 +8,12 @@ interface Step {
     request: Request;
     /** Where the branch has to be. Undefined: anywhere. */
     at?: {head: string; branch: string};
+    /** Created from simple mode, where stash represents revert rather than an explicit stash. */
+    plain?: boolean;
 }
 const local = "refs/heads/";
 /** Undefined for what this panel cannot take back. */
-export function backOf(request: Request, before: Status, {head,branch,upstream}: Outcome): Step | undefined {
+export function backOf(request: Request, before: Status, {head,branch,upstream}: Outcome, plain = false): Step | undefined {
     const {branch:old,detached} = before;
     const back = !detached && old ? {label:old + " 브랜치로 돌아가기",request:{kind:"switch" as const,branch:local + old}} : undefined;
     switch (request.kind) {
@@ -25,7 +27,7 @@ export function backOf(request: Request, before: Status, {head,branch,upstream}:
         case "branch-delete": return head && branch ? {label:"삭제한 브랜치 " + branch + " 되살리기",request:{kind:"branch-create",name:branch,from:head,...(upstream ? {restore:upstream} : {})}} : undefined;
         case "branch-rename": return {label:"브랜치 이름을 " + toward(request.branch.slice(local.length)) + " 되돌리기",
             request:{kind:"branch-rename",branch:local + request.name,name:request.branch.slice(local.length)}};
-        case "stash": return head ? {label:"Stash에 넣은 변경 다시 꺼내기",request:{kind:"stash-apply",stash:head,drop:true}} : undefined;
+        case "stash": return head ? {label:"Stash에 넣은 변경 다시 꺼내기",request:{kind:"stash-apply",stash:head,drop:true},...(plain ? {plain:true} : {})} : undefined;
         default: return undefined;
     }
 }
@@ -50,7 +52,7 @@ export class Undo {
     private readonly steps = new Map<string,Step[]>();
     constructor(private readonly git: Git) {}
     /** Something was done, from the state `before`. What takes back the last action also removes it, whoever asked for it. */
-    note(checkout: string | undefined, request: Request, before: Status | undefined, outcome: Outcome) {
+    note(checkout: string | undefined, request: Request, before: Status | undefined, outcome: Outcome, plain = false) {
         if (!checkout || !before) return;
         const steps = this.steps.get(checkout) ?? [], last = steps.at(-1);
         this.steps.set(checkout,steps);
@@ -64,7 +66,7 @@ export class Undo {
             steps.pop();
             return;
         }
-        const step = backOf(request,before,outcome);
+        const step = backOf(request,before,outcome,plain);
         if (step) steps.push(step);
         if (steps.length > kept) steps.shift();
     }
@@ -76,14 +78,17 @@ export class Undo {
     get label() { return this.step?.label; }
     /** The same for who does not see Git. Undefined for what was done with all of Git in view. */
     get plain() {
-        const kind = this.step?.request.kind;
-        return kind === "uncommit" ? "마지막 저장 취소" : kind === "stash-apply" ? "되돌린 변경 다시 가져오기" : undefined;
+        const {step} = this;
+        if (!step) return undefined;
+        const {kind} = step.request;
+        return kind === "uncommit" ? "마지막 저장 취소" : kind === "stash-apply" && step.plain ? "되돌린 변경 다시 가져오기" : undefined;
     }
     run() {
         const {step} = this;
         if (!step) return undefined;
         const {request,label} = step;
         if (request.kind === "uncommit") return this.git.commit.takeBack(request.commit);
-        return this.git.ask({title:label,action:"되돌리기",quick:true,request:() => request});
+        const title = !this.git.full && step.plain ? "되돌린 변경 다시 가져오기" : label;
+        return this.git.ask({title,action:"되돌리기",quick:true,plain:!this.git.full,request:() => request});
     }
 }

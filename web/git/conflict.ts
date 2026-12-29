@@ -43,6 +43,7 @@ export class ConflictView {
     private readonly saveButton = button("이 내용으로 해결",() => this.save());
     constructor(readonly root: HTMLElement, private readonly resolve: (conflict: Conflict, how: Resolution) => Promise<void>, private readonly changed: () => void) {}
     get dirty() { return this.data !== undefined && this.data.result.editable && this.text.value !== this.original; }
+    get editable() { return this.data?.result.editable ?? false; }
     get edit() { return {path:this.data!.path,seen:this.data!.seen,text:this.text.value}; }
     set edit({text}) {
         this.text.value = text;
@@ -95,7 +96,7 @@ export class ConflictView {
         return node;
     }
     /** Where the work on it begins. No button: the key that solved the file before can come a second time. */
-    focus() { restFocus(this.choices.childElementCount ? this.choices : this.title); }
+    focus() { if (this.title.isConnected) restFocus(this.choices.isConnected && this.choices.childElementCount ? this.choices : this.title); }
     private save() {
         const {data} = this;
         if (!data) return undefined;
@@ -103,8 +104,9 @@ export class ConflictView {
         return this.resolve(data,{choice:"content",content:data.result.crlf ? text.replaceAll("\n","\r\n") : text});
     }
     private count() {
-        const list = blocks(this.text.value,this.data?.markers);
-        this.note.textContent = !this.data?.result.editable ? "" : list.length ? `남은 충돌 ${list.length}곳` : "남은 충돌 표시 없음";
+        const editable = this.data?.result.editable ?? false;
+        const list = editable ? blocks(this.text.value,this.data?.markers) : [];
+        this.note.textContent = !editable ? "" : list.length ? `남은 충돌 ${list.length}곳` : "남은 충돌 표시 없음";
         this.resetButton.hidden = !this.dirty;
         if (this.data) this.changed();
         this.choices.replaceChildren(...list.slice(0,100).map((block,i) => this.choice(block,i)));

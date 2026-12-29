@@ -1,11 +1,15 @@
-import { describe, expect, it } from "vitest";
-import type { GraphRow, Outcome, Preview, References, Request, Status } from "../git/domain/model.js";
-import { labelsOf } from "../../web/git/labels.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Conflict, GraphRow, Outcome, Preview, References, Request, Status } from "../git/domain/model.js";
+import { Choices } from "../../web/git/choices.js";
+import { drawLabels, labelsOf } from "../../web/git/labels.js";
 import { Undo, backOf } from "../../web/git/undo.js";
 import { Drag } from "../../web/git/drag.js";
-import { blocks } from "../../web/git/conflict.js";
+import { ConflictView, blocks } from "../../web/git/conflict.js";
 import { requestText } from "../../web/git/review.js";
 import { agreedTo, isAgreed } from "../../web/git/agreed.js";
+import { StandInElement, standInPage } from "./helpers/page-elements.js";
+
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 type Ref = GraphRow["refs"][number];
 const ref = (kind: Ref["kind"], name: string, current?: boolean): Ref => ({kind,name,...(current ? {current} : {})});
@@ -172,5 +176,80 @@ describe("a branch dropped on another one",() => {
     it("switches before it merges",() => {
         drag.offers(branch("main",true),branch("a"))[0].run();
         expect(log).toEqual(["switch a","merge refs/heads/main"]);
+    });
+});
+
+describe("ConflictView focus and drawLabels deferred overflow guard (Batch 7)",() => {
+    it("focuses connected title (not detached choices) after editable -> non-editable conflict and no-ops on undefined",() => {
+        standInPage();
+        vi.stubGlobal("HTMLElement",StandInElement);
+        const root = document.createElement("div") as unknown as StandInElement;
+        const setTree = (nodes: (StandInElement | string)[], on: boolean) => {
+            for (const n of nodes) if (typeof n !== "string") { n.isConnected = on; setTree(n.children,on); }
+        };
+        const rawReplace = root.replaceChildren.bind(root), rawAppend = root.append.bind(root);
+        root.replaceChildren = (...nodes: (StandInElement | string)[]) => { setTree(root.children,false); rawReplace(...nodes); setTree(nodes,true); };
+        root.append = (...nodes: (StandInElement | string)[]) => { rawAppend(...nodes); setTree(nodes,true); };
+        document.body.append(root as unknown as Node);
+        const view = new ConflictView(root as unknown as HTMLElement,async () => undefined,() => undefined);
+        const choices = (view as unknown as {choices: StandInElement}).choices;
+        const title = (view as unknown as {title: StandInElement}).title;
+        Object.defineProperty(choices,"childElementCount",{get:() => choices.children.filter(c => typeof c !== "string").length,configurable:true});
+        for (const el of [choices,title]) el.focus = () => { Object.assign(document,{activeElement:el}); };
+        const markerText = "<<<<<<< HEAD\n1\n=======\n2\n>>>>>>> b\n";
+        const mk = (editable: boolean): Conflict => ({
+            id:"c",seen:"1",path:"a.txt",kind:"UU",
+            base:{label:"b",exists:true,text:"0\n"},ours:{label:"o",exists:true,text:"1\n"},theirs:{label:"t",exists:true,text:"2\n"},
+            result:{label:"r",exists:true,text:markerText,editable,crlf:false},
+        });
+        view.show(mk(true));
+        expect(choices.children.length).toBe(1);
+        expect(choices.isConnected).toBe(true);
+        view.focus();
+        expect(document.activeElement).toBe(choices);
+        view.show(mk(false));
+        expect(choices.isConnected).toBe(false);
+        expect(choices.children.length).toBe(0);
+        expect(title.isConnected).toBe(true);
+        view.focus();
+        expect(document.activeElement).toBe(title);
+        Object.assign(document,{activeElement:null});
+        view.show(undefined);
+        expect(title.isConnected).toBe(false);
+        view.focus();
+        expect(document.activeElement).toBeNull();
+    });
+
+    it("ignores deferred overflow menu callback after folder switch or button detachment",() => {
+        vi.useFakeTimers();
+        standInPage();
+        vi.stubGlobal("HTMLElement",StandInElement);
+        const choices = new Choices(() => undefined);
+        const menuSpy = vi.fn();
+        let overflowItems: {run(): void}[] = [];
+        const git = {
+            choices,
+            folder:{refs:{remoteNames:[]}},
+            drag:{join:() => undefined},
+            branches:{find:() => ({tag:{name:"t2"}}),menu:menuSpy},
+            menu:(_at: unknown, items: {run(): void}[]) => { overflowItems = items; },
+        };
+        const nodes = drawLabels(git as never,[ref("tag","t1"),ref("tag","t2")],1);
+        const more = nodes.at(-1)! as unknown as StandInElement;
+        document.body.append(more as unknown as Node);
+        const click = new Event("click");
+        Object.assign(click,{stopPropagation:vi.fn()});
+        // Folder changes before timeout fires -> must not open branch menu.
+        (more as unknown as {onclick(e: Event): void}).onclick(click);
+        overflowItems[0].run();
+        choices.change("folder");
+        vi.runAllTimers();
+        expect(menuSpy).not.toHaveBeenCalled();
+        // Button detached before timeout fires -> must not open branch menu.
+        (more as unknown as {onclick(e: Event): void}).onclick(click);
+        overflowItems[0].run();
+        more.remove();
+        vi.runAllTimers();
+        expect(menuSpy).not.toHaveBeenCalled();
     });
 });

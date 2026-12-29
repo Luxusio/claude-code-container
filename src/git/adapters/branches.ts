@@ -113,7 +113,7 @@ export async function createBranch({repo,now,around}: Context, request: Of<"bran
             const first = isHere ? await begin(repo,now,from!) : undefined;
             // The settings of a branch can also hold an address instead of a name.
             const isGone = restore && restore.remote !== "." && !remotes.includes(restore.remote) && !/[/\\:]/.test(restore.remote);
-            const note = isGone ? `이 브랜치가 따라가던 원격 ${restore.remote}이(가) 더 이상 없어 지금은 원격 브랜치를 따라가지 않습니다.`
+            const note = isGone ? `이 브랜치가 따라가던 원격 ‘${restore.remote}’ 저장소가 더 이상 없어 지금은 원격 브랜치를 따라가지 않습니다.`
                 : restore ? await follow(repo,name,restore.remote,restore.merge)
                 : remote && await follow(repo,name,remote,"refs/heads/" + there!.slice(remote.length + 1));
             return withNote(first ? {...first,branch:name} : request.switch ? await switchTo(repo,ref,"브랜치는 만들었지만 전환하지 못했습니다. ") : {state:"done",head:from,branch:name},note);
@@ -238,8 +238,8 @@ export async function pick({repo,now,around}: Context, {kind,commit}: Of<"cherry
     const ids = {head:now.head,branch:now.branch,index:now.index,source:sha ?? "gone"}, facts = {branch:now.branch,head:now.head,targetSha:sha};
     const change = async (repo: Context["repo"]) => settle(repo,await write(repo,[kind,...(back ? ["--no-edit"] : []),sha!],apart),undefined,now), run = () => change(repo);
     if (!sha || !now.head) return plan(ids,facts,run,blocked("missing","커밋이 없습니다."));
-    if (second) return plan(ids,facts,run,blocked("merge-commit",`병합 커밋은 어느 부모를 기준으로 할지 정해야 합니다. 터미널에서 git ${kind} -m 1 ${sha.slice(0,8)}을 실행하세요.`));
-    if (!parent) return plan(ids,facts,run,blocked("root-commit",`첫 커밋은 터미널에서 git ${kind} ${sha.slice(0,8)}로 처리하세요.`));
+    if (second) return plan(ids,facts,run,blocked("merge-commit",`병합 커밋은 어느 부모를 기준으로 할지 정해야 합니다. 터미널에서 'git ${kind} -m 1 ${sha.slice(0,8)}' 명령을 실행하세요.`));
+    if (!parent) return plan(ids,facts,run,blocked("root-commit",`첫 커밋은 터미널에서 'git ${kind} ${sha.slice(0,8)}' 명령으로 처리하세요.`));
     const changes = (await compare(repo,parent,sha)).files, touched = new Set(changes.flatMap(f => f.from ? [f.path,f.from] : [f.path]));
     const overlap = [...new Set(now.all.flatMap(row => touched.has(row.path) || row.from && touched.has(row.from) ? [row.path] : []))];
     const known = unfinished(now) ?? (back && !await isAncestor(repo,sha,now.head) ? blocked("elsewhere","현재 브랜치에 없는 커밋입니다.")
@@ -266,7 +266,7 @@ async function ownStep(repo: Context["repo"], kind: string) {
     if (kind === "am" || (rebasing && (!existsSync(at("rebase-merge")) || ["message-squash","message-fixup","amend","cdate_is_adate","ignore_date"].some(name => existsSync(at("rebase-merge/" + name)))))) return undefined;
     const sign = lastValue(repo.settings,"core.commentstring") ?? lastValue(repo.settings,"core.commentchar") ?? "#", mark = sign === "auto" ? "#" : sign;
     let message;
-    try { message = fileText(at("MERGE_MSG"),1024 * 1024).split("\n"); } catch { return undefined; }
+    try { message = fileText(at("MERGE_MSG"),1024 * 1024).split(/\r?\n/); } catch { return undefined; }
     // With `commit.cleanup=scissors` everything after this line is help. So is the request for a reason.
     const cut = message.indexOf(mark + " ------------------------ >8 ------------------------");
     message = message.slice(0,cut < 0 ? undefined : cut).filter(entry => !entry.startsWith(mark + " *** SAY WHY WE ARE REVERTING"));
@@ -364,8 +364,8 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
         : kind === "skip" && done ? blocked("invalid","멈췄던 커밋은 이미 처리했습니다. 계속하거나 중단하세요.")
         : (kind === "continue" || kind === "skip" && committed) && waiting && now.all.some(row => row.layer === "staged") ? blocked("staged","스테이징한 변경을 먼저 커밋하거나 해제하세요.")
         : retry && !coming!.first ? blocked("missing",`다음 커밋을 찾을 수 없습니다. 터미널에서 git ${active.kind} --continue나 --abort로 끝내세요.`)
-        : retry && !options ? blocked("options",`추가 옵션(-x 등)으로 시작한 작업이라 여기서는 이 커밋을 적용할 수 없습니다. 터미널에서 git ${active.kind} <옵션> ${name}으로 적용하고, 이어서 git ${active.kind} --continue를 실행하세요.${ofMerge ? " 병합 커밋이라 -m 옵션도 있어야 합니다." : ""} 빼려면 건너뛰기를 누르세요.`)
-        : ofMerge ? blocked("merge-commit",`병합 커밋은 어느 부모를 기준으로 할지 정해야 해서 여기서는 적용할 수 없습니다: ${title}. 터미널에서 git ${active.kind} -m 1 ${name}을 실행하고, 이어서 git ${active.kind} --continue를 실행하세요. 빼거나 이미 적용했다면 건너뛰기를 누르세요.`)
+        : retry && !options ? blocked("options",`추가 옵션(-x 등)으로 시작한 작업이라 여기서는 이 커밋을 적용할 수 없습니다. 터미널에서 'git ${active.kind} <옵션> ${name}' 명령으로 적용하고, 이어서 git ${active.kind} --continue를 실행하세요.${ofMerge ? " 병합 커밋이라 -m 옵션도 있어야 합니다." : ""} 빼려면 건너뛰기를 누르세요.`)
+        : ofMerge ? blocked("merge-commit",`병합 커밋은 어느 부모를 기준으로 할지 정해야 해서 여기서는 적용할 수 없습니다: ${title}. 터미널에서 'git ${active.kind} -m 1 ${name}' 명령을 실행하고, 이어서 git ${active.kind} --continue를 실행하세요. 빼거나 이미 적용했다면 건너뛰기를 누르세요.`)
         : unsafe ?? (kind === "abort" && committed ? {warnings:["남은 커밋을 적용하지 않고 끝냅니다. 이미 만든 커밋과 작업 파일은 그대로 둡니다."]}
         : kind === "abort" ? {...confirm,warnings:["작업을 시작하기 전 커밋으로 돌아갑니다. 되돌아가는 파일에서 커밋하지 않은 해결 내용과 수정은 사라집니다." + others,...unnamed(now)]}
         : kind === "skip" && committed ? {warnings:["이 커밋을 적용하지 않고 계속합니다: " + title]}

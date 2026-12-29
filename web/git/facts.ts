@@ -62,10 +62,12 @@ function commits(request: Request, f: Facts): Child[] {
         !!f.commits?.length && listed(title,f.commits.map(commitText),{total:f.commitCount}),
     ];
 }
-function files(request: Request, f: Facts): Child[] {
+function files(request: Request, f: Facts, plain = false): Child[] {
     if (!f.files?.length) return [];
     const back = request.kind === "abort" || request.kind === "skip";
-    const title = request.kind === "commit" || request.kind === "continue" ? "커밋할 파일" : request.kind === "stash" ? "stash에 넣을 변경"
+    const title = request.kind === "commit" ? (plain ? "저장할 파일" : "커밋할 파일")
+        : request.kind === "continue" ? "커밋할 파일"
+        : request.kind === "stash" ? (plain ? "되돌릴 파일" : "stash에 넣을 변경")
         : back ? "되돌아가는 파일" : "바뀌는 파일";
     const total = f.fileCount ?? f.files.length, more = total - Math.min(f.files.length,shownFiles);
     return [
@@ -74,8 +76,8 @@ function files(request: Request, f: Facts): Child[] {
     ];
 }
 /** Everything that a request will do, before the user agrees to it. */
-export function factsOf(request: Request, {facts,warnings}: Preview): Child[] {
-    return [...subject(request,facts),shape(request,facts),...commits(request,facts),...files(request,facts),
+export function factsOf(request: Request, {facts,warnings}: Preview, plain = false): Child[] {
+    return [...subject(request,facts),shape(request,facts),...commits(request,facts),...files(request,facts,plain),
         !!facts.ignored?.length && listed("함께 사라지고 되돌릴 수 없는 파일",facts.ignored,{open:true}),
         !!facts.tags?.length && listed("함께 사라지는 태그와 커밋",facts.tags,{open:true}),
         ...warnings.map(text => tinted("warn",text))];

@@ -1,9 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { CommitDetail, Conflict, DiffResult, GraphPage, Point, References, ReflogEntry } from "../git/domain/model.js";
+import { RequestError } from "../../web/app/contract.js";
+import { explain } from "../../web/app/errors.js";
+import "../../web/app/messages.js";
 import { guard } from "../repository/adapters/store.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
@@ -62,7 +65,7 @@ it("shows a failing hook, commits nothing and stores neither message nor output"
     expect((await f.status()).changes.map(r => r.layer)).toEqual(["staged"]);
     const records = readFileSync(join(box.home,".ccc/server/operations/records.json"),"utf8");
     expect(records).not.toMatch(/비밀|검사/);
-    expect(execFileSync("ls",[join(box.root,".git")],{encoding:"utf8"})).not.toContain("ccc-index");
+    expect(readdirSync(join(box.root,".git")).join("\n")).not.toContain("ccc-index");
 });
 
 it("amends only with confirmation once a commit is on a remote, and repeats a request without a second commit", async () => {
@@ -193,7 +196,7 @@ it("creates, protects and removes working copies", async () => {
     writeFileSync(join(path,"new"),"x");
     expect(await code(f.run(remove,ids))).toBe("changed"); expect(await code(f.go(remove))).toBe("dirty");
     expect(existsSync(join(path,"new"))).toBe(true);
-    execFileSync("rm",[join(path,"new")]);
+    rmSync(join(path,"new"));
     box.running.push({id:randomUUID(),title:"Shell",state:"running",refs:{checkouts:[f.base.checkout,made.checkout],cwdRef:f.base.checkout}});
     expect(await code(f.go(remove))).toBe("sessions"); box.running.pop();
     box.outside.add(path); expect(await code(f.go(remove))).toBe("in-use"); box.outside.clear();
@@ -313,4 +316,55 @@ it("names the present commit also without a branch", async () => {
     box.git("switch","-q","--detach",first);
     const {rows} = await f.api<GraphPage>("gitGraph",{scope:"all",from:0,count:10});
     expect(rows.map(r => r.refs.filter(ref => ref.current).map(ref => ref.name))).toEqual([[],["HEAD"]]);
+});
+
+it("avoids duplicated commit-failed title, uses branch-based default stash message, hides slash-remote HEAD, and publishes point events only on mutation (Batch 7)", async () => {
+    // 1) commit-failed title vs body & silent hook guidance.
+    save("a","1\n"); box.put("a","2\n"); await f.stage(await f.rows("a"));
+    hook("commit-msg","echo '검사 실패' >&2; exit 1\n");
+    const err1 = await f.go(commit("msg")).catch(e => e);
+    const shown1 = explain(new RequestError(err1.code,err1.message,err1.details,{kind:"outside",original:err1.message}))!;
+    expect(shown1.title).toBe("커밋하지 못했습니다");
+    expect(shown1.text).not.toContain("커밋하지 못했습니다");
+    expect(shown1.text).toContain("메시지는 그대로 남아 있습니다");
+    hook("commit-msg","exit 1\n");
+    const err2 = await f.go(commit("msg")).catch(e => e);
+    const shown2 = explain(new RequestError(err2.code,err2.message,err2.details,{kind:"outside",original:err2.message}))!;
+    expect(shown2.text.startsWith("메시지는 그대로 남아 있습니다.")).toBe(true);
+    expect(shown2.text).toContain("pre-commit");
+    rmSync(join(box.root,".git/hooks/commit-msg"),{force:true});
+
+    // 2) Default stash message uses "<branch>에서 작업 중" (never "CCC").
+    box.git("reset","-q","--hard");
+    box.put("a","changed\n");
+    await f.go({kind:"stash",message:"",untracked:false});
+    const stashTitle = box.git("stash","list","--format=%gs");
+    expect(stashTitle).toBe("On main: main에서 작업 중");
+    expect(stashTitle).not.toContain("CCC");
+
+    // 3) references() and graphPage() hide refs/remotes/team/origin/HEAD for slash-containing remote.
+    const head = box.git("rev-parse","HEAD");
+    box.git("remote","add","team/origin","https://example.test/team.git");
+    box.git("update-ref","refs/remotes/team/origin/main",head);
+    box.git("symbolic-ref","refs/remotes/team/origin/HEAD","refs/remotes/team/origin/main");
+    const refs = await f.api<References>("gitReferences");
+    expect(refs.remotes.map(r => r.ref)).toEqual(["refs/remotes/team/origin/main"]);
+    const page = await f.api<GraphPage>("gitGraph",{scope:"all",from:0,count:10});
+    expect(page.rows[0].refs.some(r => r.name.endsWith("/HEAD"))).toBe(false);
+
+    // 4) gitPointAdd & gitPointRemove publish git.changed {points:true,session} only on actual add/remove.
+    const session = randomUUID();
+    box.running.push({id:session,title:"Claude",state:"running",refs:{checkouts:[f.base.checkout],cwdRef:f.base.checkout}});
+    box.seen.length = 0;
+    const reqId = randomUUID();
+    const pt = await f.api<Point>("gitPointAdd",{session,requestId:reqId,note:"시점"});
+    expect(box.seen).toEqual([expect.objectContaining({type:"git.changed",data:{points:true,session}})]);
+    box.seen.length = 0;
+    await f.api<Point>("gitPointAdd",{session,requestId:reqId,note:"시점"}); // idempotent replay -> no event
+    expect(box.seen).toEqual([]);
+    await f.api("gitPointRemove",{id:pt.id});
+    expect(box.seen).toEqual([expect.objectContaining({type:"git.changed",data:{points:true,session}})]);
+    box.seen.length = 0;
+    await f.api("gitPointRemove",{id:randomUUID()}); // unknown id -> no event
+    expect(box.seen).toEqual([]);
 });

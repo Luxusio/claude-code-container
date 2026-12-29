@@ -5,8 +5,7 @@ import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { runtimes } from "../app/labels";
 import { createReading } from "../app/reading";
 import { unreadLine } from "../app/unread";
-import { button, dot, empty, h, iconButton, input, restFocus, row, select, setButton, setOptions, toggle, type Child } from "../ui";
-import { pressing } from "../ui/organisms/late";
+import { button, dot, empty, h, iconButton, input, lateDrawing, restFocus, row, select, setButton, setOptions, toggle, type Child } from "../ui";
 import { drawGraph, stateOf } from "./draw";
 import "../app/icons";
 import "./icons";
@@ -29,15 +28,15 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const kinds = new Set<EdgeKind>(["created","talks"]);
     const canvas = h("div",{class:"graph-canvas"}), problem = h("div"), missing = unreadLine(app);
     const side = h("div",{class:"graph-side",hidden:true,ariaLabel:"선택한 항목",attrs:{role:"complementary"}});
-    const search = input({type:"search",placeholder:"세션, 프로젝트, 폴더 찾기",label:"세션 관계에서 찾기",oninput:() => draw()});
+    const search = input({type:"search",placeholder:"세션, 프로젝트, 폴더 찾기",label:"세션 관계에서 찾기",oninput:() => drawing.now()});
     const project = select([everyProject],{label:"보여 줄 범위",onchange:turnTo});
-    const ended = toggle("끝난 세션 표시",{onchange(on) { showEnded = on; draw(); }});
+    const ended = toggle("끝난 세션 표시",{onchange(on) { showEnded = on; drawing.now(); }});
     const count = h("span",{class:"ui-quiet",attrs:{role:"status"}});
     const filters = relations.map(([kind,label]) => {
         const made: HTMLButtonElement = button(label,() => {
             if (!kinds.delete(kind)) kinds.add(kind);
             setButton(made,{pressed:kinds.has(kind)});
-            draw();
+            drawing.now();
         },{pressed:kinds.has(kind)});
         // The line explains the drawing at the same time.
         made.prepend(h("i",{class:"graph-line " + kind,attrs:{"aria-hidden":"true"}}));
@@ -49,8 +48,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         h("div",{class:"graph-bar"},project,search,h("div",{attrs:{role:"group","aria-label":"표시할 관계"}},...filters),ended,count,zooms),problem,missing.root,
         h("div",{class:"graph-body"},canvas,side)));
     /** News that came while the user held something here. Drawn anew, it would never get the click. */
-    let due = false;
-    const body = canvas.parentElement!, pressed = pressing(body,() => { if (due) draw(); });
+    const body = canvas.parentElement!;
+    let disposed = false;
+    const drawing = lateDrawing(body,() => { if (!disposed) draw(); });
+    const selectBusy = () => project.getAttribute("aria-expanded") === "true" || document.activeElement === project;
+    let pendingOffer = false;
+    const flushOffer = () => {
+        if (disposed || !pendingOffer || selectBusy()) return;
+        pendingOffer = false;
+        offer(chosen);
+    };
+    project.addEventListener("focusout",() => setTimeout(flushOffer));
 
     function size({svg,drawing}: ReturnType<typeof drawGraph>) {
         // As a style: the page gives every svg the size of an icon, and that wins over attributes.
@@ -78,14 +86,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (!some) return empty("세션을 시작하면 세션끼리의 관계가 여기에 나타납니다.",{title:"아직 세션이 없습니다"});
         if (search.value.trim()) return empty("찾는 말에 맞는 세션이 없습니다.",{action:{label:"찾는 말 지우기",run() {
             search.value = "";
-            draw();
+            drawing.now();
             search.focus();
         }}});
         return empty("실행 중인 세션이 없습니다.",{action:{label:"끝난 세션 표시",run() { ended.querySelector("input")!.click(); }}});
     }
     function draw() {
-        due = false;
-        if (!relationsOf.value()) return;
+        if (disposed || !relationsOf.value()) return;
         const focused = document.activeElement?.closest?.(".node")?.getAttribute("data-id");
         const {scrollLeft,scrollTop} = canvas;
         drawn = drawGraph(graph,{kinds,hideEnded:!showEnded,search:search.value,projects:projects ?? new Map(),...(aboutOwn() ? {own} : {})});
@@ -124,13 +131,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         return session ? session.title + " " + id.slice(0,7) : graph.checkouts.find(c => c.id === id)?.name ?? id.slice(0,7);
     };
     function related(title: string, ids: string[]) {
-        return ids.length > 0 && h("div",{},h("h3",{},title),...ids.map(id => row({title:nameOf(id),
+        return ids.length > 0 && h("div",{},h("h3",{},title),...ids.map(id => row({title:nameOf(id),data:{key:`rel ${title} ${id}`},
             open() { choose(id); find(id)?.focus({preventScroll:true}); find(id)?.scrollIntoView({block:"nearest",inline:"nearest"}); }})));
     }
     function drawSide() {
         const session = graph.sessions.find(s => s.id === selected), checkout = graph.checkouts.find(c => c.id === selected);
         side.hidden = !session && !checkout;
-        const close = iconButton("close","선택 해제",() => { const id = selected; choose(""); find(id)?.focus(); });
+        const close = iconButton("close","선택 해제",() => { const id = selected; choose(""); find(id)?.focus(); },{data:{key:"close"}});
         const facts = (...lines: [string, Child][]) => h("dl",{},...lines.flatMap(([label,value]) => [h("dt",{},label),h("dd",{},value)]));
         const helpers = (session?.subagents ?? []).map(a => {
             const {tone,label} = helperWords(a);
@@ -145,13 +152,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (session) {
             const {tone,label,text} = stateOf(session);
             content.push(h("header",{},h("h2",{},session.title),close),
-                facts(["상태",h("span",{class:"graph-state"},dot(tone),label)],["도구",runtimes[session.runtime] ?? "플러그인 · " + session.runtime],
+                facts(["상태",h("span",{class:"graph-state"},dot(tone),label)],["도구",Object.hasOwn(runtimes,session.runtime) ? runtimes[session.runtime] : "플러그인"],
                     ["프로젝트",projects?.get(session.project)]),
                 session.external ? h("p",{class:"ui-quiet"},text)
-                    : session.id !== own && button("세션 열기",() => app.select({project:session.project,session:session.id}),{kind:"main"}),
+                    : session.id !== own && button("세션 열기",() => app.select({project:session.project,session:session.id}),{kind:"main",data:{key:"open"}}),
                 related("만든 세션",pick("created","to")),related("여기서 만든 세션",pick("created","from")),
-                related("메시지를 주고받은 세션",[...pick("talks","from"),...pick("talks","to")]),
-                related("메시지 연결됨 (주고받은 기록 없음)",[...pick("talks","from",true),...pick("talks","to",true)]),
+                related("메시지를 주고받은 세션",[...new Set([...pick("talks","from"),...pick("talks","to")])]),
+                related("메시지 연결됨 (주고받은 기록 없음)",[...new Set([...pick("talks","from",true),...pick("talks","to",true)])]),
                 related("작업 사본",pick("uses","from")),
                 helpers.length > 0 && h("div",{},h("h3",{},"AI 도구가 알린 보조 에이전트"),...helpers));
         }
@@ -171,7 +178,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const current = (event.target as Element).closest<SVGGElement>(".node"), id = current?.dataset.id;
         if (!current || !id) return;
         if (event.key === "Enter" || event.key === " ") { event.preventDefault(); return choose(id); }
-        if (event.key === "Escape") return choose("");
+        if (event.key === "Escape" && selected) { event.preventDefault(); event.stopPropagation(); return choose(""); }
         const [dx,dy] = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key] ?? [0,0], here = drawn?.drawing.nodes.find(n => n.id === id);
         if (!here || !dx && !dy) return;
         event.preventDefault();
@@ -210,12 +217,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const names = new Map(now.projects.map(p => [p.id,p.name]));
             const changed = !projects || JSON.stringify([...names]) !== JSON.stringify([...projects]);
             projects = names;
-            if (changed || now.from !== project.value) offer(now.from);
             chosen = now.from;
+            if (changed || now.from !== project.value || pendingOffer) {
+                if (selectBusy()) pendingOffer = true;
+                else offer(now.from);
+            }
             graph = now.graph;
-            if (pressed()) due = true; else draw();
+            drawing.late();
         }});
     function offer(value: string) {
+        pendingOffer = false;
         setOptions(project,[...(own ? [{value:only(own),label:"이 세션"}] : []),everyProject,...[...projects ?? []].map(([value,label]) => ({value,label}))],value);
     }
     function turnTo(next: string) {
@@ -240,6 +251,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             project.value = next;
             turnTo(next);
         },
-        dispose() { root.replaceChildren(); },
+        dispose() { disposed = true; root.replaceChildren(); },
     });
 };

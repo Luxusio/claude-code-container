@@ -185,3 +185,136 @@ it("does not misreport a throwing done() as a failed run, and forwards changed-w
     await vi.advanceTimersByTimeAsync(0);
     expect(failed2).toHaveBeenCalledTimes(1);
 });
+
+it("defers host.agreed until host.run succeeds, recovers cancel on far.stop failure, warns on closing-wait changes, keeps focus off cancel on error, guards IME 229, and catches ended() rejection (Batch 7)", async () => {
+    // 1) host.agreed is NOT called when host.run fails, and IS called once when host.run succeeds.
+    const agreed = vi.fn(), failed = vi.fn();
+    let shouldFail: unknown;
+    const host1 = {
+        about:"/w",
+        preview:async () => ({ids:{address:"a1"},facts:{remoteUrl:"https://example.test/r.git"},warnings:[]}) as unknown as Preview,
+        run:async () => { if (shouldFail) throw shouldFail; return {state:"done" as const}; },
+        after:async () => undefined,
+        agreed,
+        failed,
+    } as unknown as SheetHost;
+    for (const err of [new RequestError("changed","c"),new RequestError("push-refused","r"),new RequestError("cancelled","x")]) {
+        shouldFail = err;
+        const s = openSheet(host1,{title:"Push",action:"Push",request:() => ({kind:"push",remote:"origin",target:"main"})});
+        await vi.advanceTimersByTimeAsync(0);
+        const f = inPage(document.body).querySelectorAll("form").at(-1)!;
+        (f as unknown as {onsubmit(e: Event): void}).onsubmit(new Event("submit"));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(agreed).not.toHaveBeenCalled();
+        // Focus must NOT land on cancel ("닫기"), so a second Enter does not close the dialog and hide the error.
+        const cancelBtn = f.querySelectorAll("button")[0];
+        expect(document.activeElement).not.toBe(cancelBtn);
+        expect(s.open).toBe(true);
+        s.close();
+        await vi.advanceTimersByTimeAsync(0);
+    }
+    // Aborted error leaves message empty -> focuses body (not cancel).
+    shouldFail = new RequestError("aborted","Aborted");
+    const sAborted = openSheet(host1,{title:"Push",action:"Push",request:() => ({kind:"push",remote:"origin",target:"main"})});
+    await vi.advanceTimersByTimeAsync(0);
+    const fAborted = inPage(document.body).querySelectorAll("form").at(-1)!;
+    (fAborted as unknown as {onsubmit(e: Event): void}).onsubmit(new Event("submit"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.activeElement).not.toBe(fAborted.querySelectorAll("button")[0]);
+    expect(sAborted.open).toBe(true);
+    sAborted.close();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Success calls agreed once.
+    shouldFail = undefined;
+    openSheet(host1,{title:"Push",action:"Push",request:() => ({kind:"push",remote:"origin",target:"main"})});
+    await vi.advanceTimersByTimeAsync(0);
+    const fOk = inPage(document.body).querySelectorAll("form").at(-1)!;
+    (fOk as unknown as {onsubmit(e: Event): void}).onsubmit(new Event("submit"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(agreed).toHaveBeenCalledTimes(1);
+
+    // 2) leave() when far.stop() returns false OR rejects re-enables cancel without unhandled rejection.
+    const rejections: unknown[] = [];
+    const onUnhandled = (e: unknown) => { rejections.push(e); };
+    process.on("unhandledRejection",onUnhandled);
+    try {
+        for (const mode of ["false","reject"] as const) {
+            let resolveRun!: (v: {state: "done"}) => void;
+            const host2 = {
+                about:"/w",
+                preview:async () => ({ids:{},facts:{},warnings:[]}) as unknown as Preview,
+                run:() => new Promise<{state: "done"}>(ok => { resolveRun = ok; }),
+                after:async () => undefined,
+                diff:async () => [],
+                failed:vi.fn(),
+            } as unknown as SheetHost;
+            const s = openSheet(host2,{
+                title:"Push",action:"Push",
+                far:{says:"보내는 중",label:"Push 취소",stop:async () => { if (mode === "reject") throw new RequestError("offline","offline"); return false; }},
+                request:() => ({kind:"push",remote:"origin",target:"main"}),
+            });
+            await vi.advanceTimersByTimeAsync(0);
+            const f = inPage(document.body).querySelectorAll("form").at(-1)!;
+            const cancelBtn = f.querySelectorAll("button")[0];
+            (f as unknown as {onsubmit(e: Event): void}).onsubmit(new Event("submit"));
+            await vi.advanceTimersByTimeAsync(0);
+            cancelBtn.press();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(cancelBtn.getAttribute("aria-disabled")).not.toBe("true");
+            expect(cancelBtn.textContent).toBe("Push 취소");
+            resolveRun({state:"done"});
+            await vi.advanceTimersByTimeAsync(0);
+            expect(s.open).toBe(false);
+        }
+
+        // 3) lookAgain() when "closing" clears with changed files/ids renders newsOf notice.
+        let step = 0;
+        const host3 = {
+            about:"/w",
+            preview:async () => (step++ === 0
+                ? {ids:{head:"1"},facts:{files:[{id:"a",path:"a.txt",code:"M",seen:"1"}]},warnings:[],blocked:{code:"closing",message:"방금 닫은 세션"}}
+                : {ids:{head:"2"},facts:{files:[{id:"a",path:"a.txt",code:"M",seen:"2"}]},warnings:[]}) as unknown as Preview,
+            run:async () => ({state:"done" as const}),
+            after:async () => undefined,
+            diff:async () => [],
+            failed:vi.fn(),
+        } as unknown as SheetHost;
+        const s3 = openSheet(host3,{title:"저장",action:"저장",request:() => ({kind:"commit",message:"m"})});
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(2100);
+        const f3 = inPage(document.body).querySelectorAll("form").at(-1)!;
+        expect(f3.textContent).toContain("확인한 뒤 바뀐 내용이 있습니다");
+        s3.close();
+        await vi.advanceTimersByTimeAsync(0);
+
+        // 4) askAuthor ignores Enter when keyCode === 229; ended() rejection forwards to host.failed.
+        const author = vi.fn(async () => undefined), failed4 = vi.fn();
+        const host4 = {
+            about:"/w",
+            preview:async () => ({ids:{},facts:{},warnings:[],blocked:{code:"no-author",message:"이름 없음"}}) as unknown as Preview,
+            run:async () => ({state:"done" as const}),
+            author,
+            after:async () => undefined,
+            diff:async () => [],
+            failed:failed4,
+        } as unknown as SheetHost;
+        const s4 = openSheet(host4,{
+            title:"커밋",action:"커밋",
+            request:() => ({kind:"commit",message:"m"}),
+            ended:async () => { throw new Error("cleanup-failed"); },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        const f4 = inPage(document.body).querySelectorAll("form").at(-1)!;
+        const authorBox = f4.all.find(e => e.className.includes("git-author"))!;
+        const imeEvent = new Event("keydown");
+        Object.assign(imeEvent,{key:"Enter",isComposing:false,keyCode:229,preventDefault:vi.fn()});
+        Object.defineProperty(imeEvent,"target",{value:authorBox.querySelectorAll("input")[0]});
+        (authorBox as unknown as {onkeydown?(e: Event): void}).onkeydown?.(imeEvent);
+        expect(author).not.toHaveBeenCalled();
+        s4.close();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(failed4).toHaveBeenCalledTimes(1);
+        expect(rejections).toEqual([]);
+    } finally { process.removeListener("unhandledRejection",onUnhandled); }
+});

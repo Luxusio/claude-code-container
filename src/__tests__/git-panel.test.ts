@@ -2,21 +2,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Preview, Row, Status } from "../git/domain/model.js";
 import { RequestError, type App } from "../../web/app/contract.js";
 import { createChange } from "../../web/app/change.js";
-import { BranchActions } from "../../web/git/branch-actions.js";
+import { BranchActions, otherBranch } from "../../web/git/branch-actions.js";
+import { Branches } from "../../web/git/branches.js";
 import { Changes } from "../../web/git/changes.js";
 import { Choices } from "../../web/git/choices.js";
 import { CommitBox } from "../../web/git/commit.js";
+import { Compare } from "../../web/git/compare.js";
+import { Conflicts } from "../../web/git/conflicts.js";
 import { spotsOf } from "../../web/git/diff.js";
-import { newsOf } from "../../web/git/facts.js";
+import { Drag } from "../../web/git/drag.js";
+import { factsOf, newsOf } from "../../web/git/facts.js";
 import { Folder } from "../../web/git/folder.js";
 import type { Git } from "../../web/git/git.js";
 import { Message } from "../../web/git/message.js";
 import { Points } from "../../web/git/points.js";
 import { mount as mountGitPanel } from "../../web/git/panel.js";
 import { Remotes } from "../../web/git/remotes.js";
-import { relocateNotes } from "../../web/git/review.js";
+import { Review, relocateNotes } from "../../web/git/review.js";
 import { runDirectly, type SheetHost, type SheetOptions } from "../../web/git/sheet.js";
 import { Stashes } from "../../web/git/stash.js";
+import { Undo } from "../../web/git/undo.js";
 import { markTold } from "../../web/app/errors.js";
 import { gitSandbox } from "./helpers/git-repository.js";
 import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
@@ -924,4 +929,365 @@ it("marks the commit area with data-clear and relocates shifted uncommitted revi
     const {notes:moved,changed} = relocateNotes(notes,"아직 커밋하지 않은 변경","메뉴.txt",spots);
     expect(changed).toBe(true);
     expect(moved.map(n => n.line)).toEqual([5,6,9,3]);
+});
+
+it("covers Batch 7 git UI fixes: plain facts, partial stage protection, IME 229, stash unsure ended, overlapping sheets, runAll cancel copy, compare/conflicts, review, points, branches, branch-actions, changes, dragend, undo", async () => {
+    vi.stubGlobal("HTMLElement",StandInElement);
+    vi.stubGlobal("ResizeObserver",class { observe() {} disconnect() {} });
+    vi.stubGlobal("cancelAnimationFrame",() => undefined);
+    vi.stubGlobal("window",{setTimeout:() => 0});
+    Object.assign(document,{removeEventListener:() => undefined});
+    Object.defineProperty(StandInElement.prototype,"removeEventListener",{value:() => undefined,configurable:true,writable:true});
+    Object.defineProperty(StandInElement.prototype,"checkVisibility",{value:() => false,configurable:true,writable:true});
+
+    // 1) factsOf plain vs full wording.
+    const preview = {ids:{},warnings:[],facts:{files:[{id:"a",path:"a.txt",code:"M",seen:"1"}]}} as unknown as Preview;
+    const textOf = (nodes: unknown[]) => nodes.filter(Boolean).map(n => inPage(n as StandInElement).textContent).join(" ");
+    expect(textOf(factsOf({kind:"commit",message:"m"},preview,true))).toContain("저장할 파일");
+    expect(textOf(factsOf({kind:"commit",message:"m"},preview,true))).not.toContain("커밋할 파일");
+    expect(textOf(factsOf({kind:"commit",message:"m"},preview,false))).toContain("커밋할 파일");
+    expect(textOf(factsOf({kind:"stash",message:"",untracked:false},preview,true))).toContain("되돌릴 파일");
+    expect(textOf(factsOf({kind:"stash",message:"",untracked:false},preview,true))).not.toContain("stash에 넣을 변경");
+    expect(textOf(factsOf({kind:"stash",message:"",untracked:false},preview,false))).toContain("stash에 넣을 변경");
+
+    // 2) CommitBox.save() protects file partially staged between asked & initial + ignores Ctrl+Enter keyCode 229.
+    {
+        const unstagedA: Row = {id:"ua",seen:"1",path:"a.txt",code:"M",layer:"unstaged"};
+        const stagedA: Row = {id:"sa",seen:"2",path:"a.txt",code:"M",layer:"staged"};
+        const unstagedB: Row = {id:"ub",seen:"1",path:"b.txt",code:"M",layer:"unstaged"};
+        const stagedB: Row = {id:"sb",seen:"2",path:"b.txt",code:"M",layer:"staged"};
+        const asked = state("s1",{head:"1".repeat(40),changes:[unstagedA,unstagedB]});
+        const initial = state("s2",{head:"1".repeat(40),changes:[stagedA,unstagedA,unstagedB]});
+        const afterStage = state("s3",{head:"1".repeat(40),changes:[stagedA,stagedB]});
+        const unstagedFiles: string[][] = [];
+        let calls = 0;
+        const folder = {
+            checkout:"c",scope:{project:"p",checkout:"c"},status:asked,blocked:"",busy:false,
+            target:() => ({project:"p",checkout:"c"}),
+            hold:async <T>(w: () => Promise<T>) => w(),
+            poll:async () => undefined,
+            runStep:async (step: {request: {kind: string; files?: string[]}}) => {
+                if (step.request.kind === "unstage") unstagedFiles.push(step.request.files ?? []);
+                return {state:"done"};
+            },
+            change:async <T>(_w: string, _d: unknown, run: (send: (a: string) => Promise<unknown>, at: {project: string; checkout: string}) => Promise<T>) => {
+                const send = async (a: string) => a === "gitStatus" ? (++calls === 1 ? initial : afterStage) : {};
+                return {value:await run(send,{project:"p",checkout:"c"}),told:false};
+            },
+        };
+        let capturedEnded: ((unsure?: boolean) => Promise<void>) | undefined;
+        let capturedPlain: boolean | undefined;
+        const git = {
+            full:false,folder,choices:{change:() => undefined,now:() => () => true},held:(w: () => void) => { w(); },
+            message:{say:vi.fn()},failed:vi.fn(),tell:vi.fn(),
+            ask:vi.fn(async (o: SheetOptions) => { capturedEnded = o.ended as (u?: boolean) => Promise<void>; capturedPlain = o.plain; }),
+        };
+        const box = new CommitBox(git as unknown as Git);
+        box.draw();
+        const msg = (box as unknown as {message: StandInElement & {value: string}}).message;
+        msg.value = "저장";
+        const clickSpy = vi.fn();
+        Object.assign((box as unknown as {commitButton: StandInElement}).commitButton,{click:clickSpy});
+        const ime = new Event("keydown");
+        Object.assign(ime,{key:"Enter",ctrlKey:true,isComposing:false,keyCode:229,preventDefault:vi.fn()});
+        msg.dispatchEvent(ime);
+        expect(clickSpy).not.toHaveBeenCalled();
+        const real = new Event("keydown");
+        Object.assign(real,{key:"Enter",ctrlKey:true,isComposing:false,keyCode:13,preventDefault:vi.fn()});
+        msg.dispatchEvent(real);
+        expect(clickSpy).toHaveBeenCalledTimes(1);
+        await (box as unknown as {save(): Promise<void>}).save();
+        expect(capturedPlain).toBe(true);
+        await capturedEnded?.(false);
+        expect(unstagedFiles).toEqual([["sb"]]); // a.txt was already staged before -> NOT unstaged!
+        box.end();
+    }
+
+    // 3) Stashes.takeBack(): ended(true) (unsure) does NOT call restore()/stage and tells persistent recovery notice.
+    {
+        const bStaged: Row = {id:"sb",seen:"1",path:"b.txt",code:"M",layer:"staged"};
+        const bUnstaged: Row = {id:"ub",seen:"2",path:"b.txt",code:"M",layer:"unstaged"};
+        const aUnstaged: Row = {id:"ua",seen:"1",path:"a.txt",code:"M",layer:"unstaged"};
+        const init = state("s1",{head:"1".repeat(40),changes:[bStaged,aUnstaged]});
+        const after = state("s2",{head:"1".repeat(40),changes:[bUnstaged,aUnstaged]});
+        const steps: string[] = [];
+        let statusCalls = 0;
+        const tell = vi.fn();
+        let capturedEnded: ((u?: boolean) => Promise<void>) | undefined;
+        let capturedPlain: boolean | undefined;
+        const folder = {
+            checkout:"c",scope:{project:"p",checkout:"c"},status:init,
+            target:() => ({project:"p",checkout:"c"}),
+            hold:async <T>(w: () => Promise<T>) => w(),
+            poll:async () => undefined,
+            runStep:async (step: {request: {kind: string}}) => { steps.push(step.request.kind); return {state:"done"}; },
+            change:async <T>(_w: string, _d: unknown, run: (send: (a: string) => Promise<unknown>, at: {project: string; checkout: string}) => Promise<T>) => {
+                const send = async (a: string) => a === "gitStatus" ? (++statusCalls === 1 ? init : after) : a === "gitPreview" ? {ids:{},warnings:[],facts:{}} : {};
+                return {value:await run(send,{project:"p",checkout:"c"}),told:false};
+            },
+        };
+        const stashes = new Stashes({
+            full:false,folder,failed:vi.fn(),tell,
+            ask:vi.fn(async (o: SheetOptions) => { capturedEnded = o.ended as (u?: boolean) => Promise<void>; capturedPlain = o.plain; }),
+        } as unknown as Git);
+        await stashes.takeBack([aUnstaged]);
+        expect(capturedPlain).toBe(true);
+        await capturedEnded?.(true);
+        expect(steps).toEqual(["unstage"]);
+        expect(tell).toHaveBeenCalledWith(expect.anything(),"스테이징 복구",expect.stringContaining("b.txt"),expect.objectContaining({stays:true,next:expect.objectContaining({label:"다시 스테이징"})}));
+    }
+
+    // 4) GitPanel.ask() overlapping sheet guard + GitPanel.runAll() non-fetch cancel copy.
+    {
+        const sayCalls: string[] = [];
+        const app = {
+            request:async (action: string) => action === "gitPreview" ? {ids:{},warnings:["w"],facts:{}}
+                : action === "gitRepositories" ? {repositories:[{checkout:"c",name:"c"}]}
+                : action === "gitStatus" ? {unchanged:true}
+                : action === "gitReferences" ? {branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:[]}
+                : {},
+            change:async (o: {about?: string}) => {
+                if (o.about?.includes("스테이징")) throw new RequestError("cancelled","작업을 취소했습니다.");
+                return {value:{ids:{},warnings:["w"],facts:{}},told:false};
+            },
+            onEvents:() => () => undefined,failed:vi.fn(),say:vi.fn(),open:vi.fn(),
+        } as unknown as App;
+        const root = document.createElement("div");
+        Object.assign(root,{prepend:(...nodes: StandInElement[]) => root.append(...nodes)});
+        const panel = mountGitPanel(root,app,{project:"p",checkout:"c"}) as unknown as {
+            folder: Folder;
+            message: {say(t: string): void};
+            ask(o: SheetOptions): Promise<void>;
+            runAll(steps: {request: {kind: string; files?: string[]}; seen: Record<string,string>}[], opts?: object): Promise<boolean>;
+            dispose(): void;
+        };
+        panel.folder.checkout = "c";
+        panel.folder.status = state("s",{head:"1".repeat(40)});
+        panel.folder.show(true);
+        vi.spyOn(panel.message,"say").mockImplementation(t => { sayCalls.push(t); });
+        // runAll cancel on non-fetch step must not say "가져오기를 취소했습니다."
+        await panel.runAll([{request:{kind:"stage",files:["a"]},seen:{}}]);
+        expect(sayCalls.at(-1)).toBe("작업을 취소했습니다.");
+        expect(sayCalls.at(-1)).not.toContain("가져오기를 취소했습니다");
+        // ask() refuses overlapping non-quick sheet while first sheet is open.
+        const ended2 = vi.fn();
+        await panel.ask({title:"첫 창",action:"실행",request:() => ({kind:"commit",message:"a"})});
+        const dialogsBefore = inPage(document.body).querySelectorAll("form").length;
+        await panel.ask({title:"둘째 창",action:"실행",request:() => ({kind:"commit",message:"b"}),ended:ended2});
+        expect(inPage(document.body).querySelectorAll("form").length).toBe(dialogsBefore);
+        expect(ended2).toHaveBeenCalledWith(false);
+        // quick ask needing confirmation while a sheet is open notifies via needConfirm instead of opening second dialog.
+        const ended3 = vi.fn();
+        await panel.ask({title:"빠른 창",action:"실행",quick:true,request:() => ({kind:"commit",message:"c"}),ended:ended3});
+        expect(inPage(document.body).querySelectorAll("form").length).toBe(dialogsBefore);
+        expect(ended3).toHaveBeenCalled();
+        panel.dispose();
+    }
+
+    // 5) Compare.load() failure on conflict row clears ConflictView; Conflicts.takeUp() on non-editable gives back draft & forgets it.
+    {
+        const giveBack = vi.fn();
+        const folder = {checkout:"c",scope:{project:"p",checkout:"c"},status:state("s",{changes:[]}),read:async () => { throw new Error("boom"); },locked:() => false};
+        const git = {
+            full:true,showFull:vi.fn(),folder,main:document.createElement("div"),choices:{change:() => undefined,now:() => () => true},
+            held:(w: () => void) => { w(); },message:{done:vi.fn(),giveBack},detail:{redraw:vi.fn()},changes:{draw:vi.fn()},
+            attempt:async (_a: string, work: (c: () => boolean) => Promise<void>) => { try { await work(() => true); return true; } catch { return false; } },
+        };
+        const compare = new Compare(git as unknown as Git);
+        const clearSpy = vi.spyOn(compare.conflicts,"clear");
+        await compare.openRow({id:"cf1",seen:"1",path:"a.txt",code:"UU",layer:"conflict"});
+        expect(clearSpy).toHaveBeenCalled();
+        compare.dispose();
+
+        const conflicts = new Conflicts(git as unknown as Git);
+        const view = (conflicts as unknown as {view: {show(d: unknown): void}}).view;
+        const edits = (conflicts as unknown as {edits: {set(k: string, v: unknown): void; known(k: string): unknown}}).edits;
+        edits.set("ccf1",{path:"a.txt",seen:"1",text:"내 편집"});
+        view.show({id:"cf1",seen:"1",path:"a.txt",kind:"UU",base:{label:"b",exists:true,text:""},ours:{label:"o",exists:true,text:""},theirs:{label:"t",exists:true,text:""},
+            result:{label:"r",exists:true,text:"<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n",editable:false,crlf:false}});
+        (conflicts as unknown as {takeUp(k: unknown): void}).takeUp({path:"a.txt",seen:"1",text:"내 편집"});
+        expect(giveBack).toHaveBeenCalledWith(expect.stringContaining("편집할 수 없어"),"내 편집");
+        expect(edits.known("ccf1")).toBeUndefined();
+        conflicts.end();
+    }
+
+    // 6) Review: messageList failure shows retry + error; request() failure passes target/what; open target defers setOptions until focusout.
+    {
+        let listShouldFail = true;
+        const failed = vi.fn(), appFailed = vi.fn();
+        const targetObj = {project:"p",checkout:"c"};
+        const app = {
+            sessionName:(_p: string, id: string) => "세션-" + id,
+            request:async (action: string) => {
+                if (action === "messageList") {
+                    if (listShouldFail) throw new RequestError("offline","offline");
+                    return {session:{id:"s1",receives:true},others:[{id:"s2",receives:true}]};
+                }
+                return {};
+            },
+            change:async () => { throw new RequestError("offline","offline"); },
+            failed:appFailed,
+        };
+        const folder = {checkout:"c",visible:true,signal:new AbortController().signal,scope:{project:"p",session:"s1"},repositories:[],target:() => targetObj};
+        const git = {app,folder,held:(w: () => void) => { w(); },compare:{mark:vi.fn(),focus:vi.fn()},message:{say:vi.fn()},failed};
+        const review = new Review(git as unknown as Git);
+        document.body.append(review.root);
+        review.write({version:"v",path:"a.txt",line:1,removed:false,code:"x"});
+        const words = (review as unknown as {words: HTMLTextAreaElement}).words;
+        words.value = "수정 필요";
+        (review as unknown as {keep(b?: boolean): void}).keep(false);
+        await vi.waitFor(() => expect(appFailed).toHaveBeenCalled());
+        const none = (review as unknown as {none: HTMLElement}).none;
+        const retry = (review as unknown as {retry: HTMLElement}).retry;
+        expect(none.textContent).toContain("확인하지 못했습니다");
+        expect(retry.hidden).toBe(false);
+        // Retry succeeds, then open target select defers option rebuild until focusout.
+        listShouldFail = false;
+        await review.refresh();
+        expect(retry.hidden).toBe(true);
+        const targetSel = (review as unknown as {target: StandInElement & {value: string}}).target;
+        targetSel.setAttribute("aria-expanded","true");
+        (review as unknown as {receivers: string[]}).receivers = ["s2"];
+        review.draw();
+        expect((review as unknown as {pendingReceivers: boolean}).pendingReceivers).toBe(true);
+        targetSel.setAttribute("aria-expanded","false");
+        targetSel.dispatchEvent(new Event("focusout"));
+        await new Promise(done => setTimeout(done,10));
+        expect((review as unknown as {pendingReceivers: boolean}).pendingReceivers).toBe(false);
+        expect(targetSel.value).toBe("s2");
+        // request() error passes target and what.
+        await (review as unknown as {request(): Promise<void>}).request();
+        expect(failed).toHaveBeenCalledWith(expect.any(RequestError),targetObj,"‘세션-s2’ 세션의 수정 요청");
+        review.end();
+    }
+
+    // 7) Points.remove(): failure preserves "recorded" notice and does not reload unless maybeDone; post-nav failure routes to app.failed.
+    {
+        const choices = new Choices(() => undefined);
+        const doneSpy = vi.fn(), failedSpy = vi.fn(), appFailed = vi.fn(), readSpy = vi.fn(async () => ({points:[]}));
+        let errToThrow: unknown = new RequestError("git-failed","fail");
+        const git = {
+            app:{change:async () => { throw errToThrow; },failed:appFailed},
+            folder:{scope:{project:"p",session:"s1"},checkout:"c",visible:true,target:() => ({project:"p",checkout:"c"}),read:readSpy},
+            choices,held:(w: () => void) => { w(); },message:{done:doneSpy,say:vi.fn()},failed:failedSpy,
+            attempt:async (_a: string, work: (c: () => boolean) => Promise<void>) => { await work(() => true); return true; },
+        };
+        const points = new Points(git as unknown as Git);
+        const card = (points as unknown as {card(p: unknown): StandInElement}).card({id:"pt1",project:"p",session:"s1",at:1000,note:"n",states:[]});
+        const btn = card.querySelectorAll("button")[0];
+        btn.press();
+        await new Promise(done => setTimeout(done,10));
+        expect(doneSpy).not.toHaveBeenCalled();
+        expect(readSpy).not.toHaveBeenCalled();
+        expect(failedSpy).toHaveBeenCalledTimes(1);
+        // Unconfirmed error DOES reload while still on same session, still preserving "recorded".
+        errToThrow = new RequestError("unconfirmed","lost",undefined,{kind:"unsure"});
+        btn.press();
+        await new Promise(done => setTimeout(done,10));
+        expect(doneSpy).not.toHaveBeenCalled();
+        expect(readSpy).toHaveBeenCalledTimes(1);
+        // Navigate away during remove -> routes to app.failed, does not call git.failed or reload.
+        let rejectRemove!: (e: unknown) => void;
+        git.app.change = () => new Promise((_,no) => { rejectRemove = no; });
+        btn.press();
+        choices.change("session");
+        rejectRemove(new RequestError("git-failed","late"));
+        await new Promise(done => setTimeout(done,10));
+        expect(appFailed).toHaveBeenCalledTimes(1);
+        expect(readSpy).toHaveBeenCalledTimes(1);
+    }
+
+    // 8) Branches: "새 작업 사본" is blocked on empty repo (head: "").
+    {
+        let menuItems: {label: string; blocked?: string}[] = [];
+        const branches = new Branches({
+            folder:{status:state("s",{head:""}),scope:{project:"p"}},
+            plugins:{items:() => []},
+            branchActions:{addWorktree:vi.fn()},
+            menu:(_at: unknown, items: {label: string; blocked?: string}[]) => { menuItems = items; },
+        } as unknown as Git);
+        branches.menu({tree:{id:"t1",path:"/w",name:"w",main:true,here:true,head:"",missing:false,container:false,sessions:[]}},document.createElement("div"));
+        expect(menuItems.find(i => i.label === "새 작업 사본")?.blocked).toContain("커밋이 아직 없습니다");
+        branches.dispose();
+    }
+
+    // 9) BranchActions: otherBranch detached + bring() guards common === undefined and folder switch.
+    {
+        expect(otherBranch({branch:"main"},state("s",{branch:""}),"보내지","Push를")).toContain("브랜치 없는 상태에서 main(으)로 바뀌어");
+        expect(otherBranch({branch:""},state("s",{branch:"main"}),"보내지","Push를")).toContain("main에서 브랜치 없는 상태로 바뀌어");
+        const choices = new Choices(() => undefined);
+        let resolveRepos!: (v: {repositories: {checkout: string; name: string; branch?: string; common?: string; changes?: number}[]}) => void;
+        let capturedNote: HTMLElement | undefined;
+        const ba = new BranchActions({
+            app:{request:() => new Promise(ok => { resolveRepos = ok; }),open:vi.fn()},
+            folder:{scope:{project:"p"},checkout:"c1",signal:new AbortController().signal,target:() => ({project:"p",checkout:"c1"})},
+            choices,message:{clear:vi.fn()},
+            ask:vi.fn((o: SheetOptions) => { capturedNote = o.fields?.(() => undefined)[0] as HTMLElement; return Promise.resolve(); }),
+        } as unknown as Git);
+        void ba.bring("feat");
+        resolveRepos({repositories:[{checkout:"c1",name:"one"},{checkout:"c2",name:"two",branch:"feat",changes:2}]});
+        await new Promise(done => setTimeout(done,10));
+        expect(capturedNote?.hidden).toBe(true);
+        // Folder switch before reply prevents showing note.
+        void ba.bring("feat");
+        choices.change("folder");
+        resolveRepos({repositories:[{checkout:"c1",name:"one",common:"g"},{checkout:"c2",name:"two",common:"g",branch:"feat",changes:2}]});
+        await new Promise(done => setTimeout(done,10));
+        expect(capturedNote?.hidden).toBe(true);
+    }
+
+    // 10) Changes.menu(): mixed selection of 1 conflict + 2 unstaged counts usable=2.
+    {
+        const cf: Row = {id:"cf",seen:"1",path:"c.txt",code:"UU",layer:"conflict"};
+        const u1: Row = {id:"u1",seen:"1",path:"a.txt",code:"M",layer:"unstaged"};
+        const u2: Row = {id:"u2",seen:"1",path:"b.txt",code:"M",layer:"unstaged"};
+        let menuItems: {label: string; run(): void}[] = [];
+        const takeBack = vi.fn();
+        const changes = new Changes({
+            full:true,
+            folder:{status:state("s",{changes:[cf,u1,u2]}),locked:() => false},
+            stashes:{takeBack,create:vi.fn()},
+            compare:{openRow:vi.fn()},
+            menu:(_at: unknown, items: {label: string; run(): void}[]) => { menuItems = items; },
+        } as unknown as Git);
+        const picked = (changes as unknown as {picked: Set<string>}).picked;
+        picked.add("cf"); picked.add("u1"); picked.add("u2");
+        (changes as unknown as {menu(r: Row, at: HTMLElement): void}).menu(u1,document.createElement("div"));
+        const revert = menuItems.find(i => i.label.includes("변경 되돌리기"))!;
+        expect(revert.label).toBe("파일 2개 변경 되돌리기");
+        revert.run();
+        expect(takeBack).toHaveBeenCalledWith([u1,u2]);
+        changes.dispose();
+    }
+
+    // 11) Drag: dragend clears source.
+    {
+        const drag = new Drag({branchActions:{},menu:vi.fn()} as unknown as Git);
+        const a = document.createElement("div"), b = document.createElement("div");
+        const refA = {branch:{name:"a",ref:"refs/heads/a",sha:"1",at:0,subject:"",current:false},remote:false};
+        const refB = {branch:{name:"main",ref:"refs/heads/main",sha:"2",at:0,subject:"",current:true},remote:false};
+        drag.join(a,() => refA);
+        drag.join(b,() => refB);
+        const start = new Event("dragstart");
+        Object.assign(start,{dataTransfer:{effectAllowed:"",setData:vi.fn(),types:["application/x-ccc-branch"]}});
+        a.dispatchEvent(start);
+        a.dispatchEvent(new Event("dragend"));
+        const over = new Event("dragover");
+        const preventDefault = vi.fn();
+        Object.assign(over,{dataTransfer:{types:["application/x-ccc-branch"]},preventDefault});
+        b.dispatchEvent(over);
+        expect(preventDefault).not.toHaveBeenCalled();
+    }
+
+    // 12) Undo: full-mode stash has plain === undefined, simple-mode revert stash has plain === "되돌린 변경 다시 가져오기".
+    {
+        const git = {full:false,folder:{checkout:"c",status:state("s",{head:"1",branch:"main"}),refs:{stashes:[{sha:"s1"},{sha:"s2"}],branches:[]}},ask:vi.fn()};
+        const undo = new Undo(git as unknown as Git);
+        undo.note("c",{kind:"stash",message:"full",untracked:true},git.folder.status,{state:"done",head:"s1"},false);
+        expect(undo.plain).toBeUndefined();
+        undo.note("c",{kind:"stash",message:"되돌린 변경",untracked:false},git.folder.status,{state:"done",head:"s2"},true);
+        expect(undo.plain).toBe("되돌린 변경 다시 가져오기");
+        await undo.run();
+        expect(git.ask).toHaveBeenCalledWith(expect.objectContaining({title:"되돌린 변경 다시 가져오기",plain:true}));
+    }
 });

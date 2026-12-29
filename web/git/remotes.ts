@@ -51,11 +51,11 @@ export class Remotes {
         const target = this.targetOf(status,refs), {pushRemote,branch = ""} = status;
         return !pushRemote || pushRemote === target.remote ? target : {follows:false,remote:pushRemote,branch:this.isStandIn(status,standIn) ? target.branch : branch};
     }
-    private async cancel(target?: Target) {
+    private async cancel(target?: Target): Promise<boolean> {
         const {app,folder} = this.git, project = target?.project ?? folder.scope.project, checkout = target?.checkout ?? folder.checkout;
         const pushes = folder.waits("push",checkout), ids = [...(pushes.size ? pushes : folder.waits("fetch",checkout)).keys()];
-        if (checkout && !pushes.size && this.asking.has(checkout)) return this.asking.get(checkout)!.abort();
-        if (!ids.length) return;
+        if (checkout && !pushes.size && this.asking.has(checkout)) { this.asking.get(checkout)!.abort(); return true; }
+        if (!ids.length) return true;
         const stop = async (send: Send, requestId: string) => {
             // The server may not have begun with it yet, and then has nothing to stop.
             while (folder.isWaiting(requestId)) {
@@ -67,8 +67,8 @@ export class Remotes {
         // The end of the work says that it was cancelled.
         const done = () => undefined;
         const run = (send: Send) => Promise.all(ids.map(id => stop(send,id)));
-        try { await app.change({about:pushes.size ? "Push 취소" : "가져오기 취소",of:{project},shown:() => project === folder.scope.project && checkout === folder.checkout,done,run}); }
-        catch (error) { this.git.failed(error,target); }
+        try { await app.change({about:pushes.size ? "Push 취소" : "가져오기 취소",of:{project},shown:() => project === folder.scope.project && checkout === folder.checkout,done,run}); return true; }
+        catch (error) { this.git.failed(error,target); return false; }
     }
     private chooseFetch() {
         const names = this.git.folder.refs?.remoteNames ?? [];
