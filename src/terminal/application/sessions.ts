@@ -191,7 +191,9 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             if (own.filter(s => s.shell).length >= maxRunning || all.filter(s => s.shell).length >= maxTotal)
                 throw new TerminalError("limit","Stop an open terminal first.");
             // A process that may still run stays listed until the user ends it, and an archived session until the user removes it.
-            const longestEnded = (list: Session[]) => list.filter(s => !s.shell && s.record.state !== "unknown" && !s.record.completed).sort((a,b) => listedSince(a) - listedSince(b))[0];
+            const longestEnded = (list: Session[]) => list.filter(s => !s.shell && s.record.state !== "unknown" && !s.record.completed)
+                // Of two that ended at the same time the lost one stays, because it may be about to open again.
+                .sort((a,b) => listedSince(a) - listedSince(b) || Number(a.record.state === "lost") - Number(b.record.state === "lost"))[0];
             const isFull = own.filter(s => !s.record.completed).length >= maxRetained, tooMany = all.length >= maxRecords;
             const evicted = isFull ? longestEnded(own) : tooMany ? longestEnded(all) : undefined;
             if ((isFull || tooMany) && !evicted) throw new TerminalError("history-full","Remove unconfirmed or archived sessions first. CCC keeps "
