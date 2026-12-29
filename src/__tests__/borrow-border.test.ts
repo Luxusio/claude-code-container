@@ -225,8 +225,23 @@ it.skipIf(!installed)("says of a step that it is in the part of another site", a
     const acting = l.loans.act("s",[{do:"tap",ref:refOf(await more as unknown as View,"결제하기")}],"r",signal);
     await vi.waitFor(() => { expect(l.cards.length).toBe(3); });
     expect(JSON.parse(l.cards[2].about.steps)).toMatchObject([{name:"결제하기",site:other}]);
-    l.cards[2].decide(false);
+    l.cards[2].decide(true);
     await acting;
+    // The tap left the focus there. A key goes to it, also as the first step.
+    const pressing = l.loans.act("s",[{do:"key",text:"Enter"}],"r",signal);
+    await vi.waitFor(() => { expect(l.cards.length).toBe(4); });
+    expect(JSON.parse(l.cards[3].about.steps)).toMatchObject([{do:"key",site:other}]);
+    l.cards[3].decide(false);
+    await pressing;
+});
+it.skipIf(!installed)("a tap that the page keeps to itself still counts as done", async () => {
+    const a = await serve("A"), l = lending(a);
+    pages["A/"] = `<button onclick="fetch('/own')">eigen</button><script>for (const e of ["pointerdown","mousedown"]) addEventListener(e,x => x.stopImmediatePropagation(),true)</script>`;
+    const acting = l.loans.act("s",[{do:"tap",ref:refOf(await l.lend(a + "/") as unknown as View,"eigen")}],"r",signal);
+    await vi.waitFor(() => { expect(l.cards.length).toBe(2); });
+    l.cards[1].decide(true);
+    expect(await acting).toMatchObject({state:"done",done:1});
+    expect(hits.join()).toContain("own");
 });
 it.skipIf(!installed)("a question of another tab stays with that tab", async () => {
     const other = await serve("MAIL"), a = await serve("A"), l = lending(a);
