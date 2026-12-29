@@ -101,6 +101,8 @@ export class History {
             !resumed.has("points") && mode === "points" && (moved || points.missing) && points.load(!moved),
         ]);
     }
+    /** What of all this is in view, for the keys to go on in. */
+    get body() { return this.mode === "recovery" ? this.recovery.root : this.mode === "points" ? this.points.root : this.graph.body; }
     /** One reading at a time. What is on its way is drawn in any case, or a history that changes all the time would never be. */
     private async reload(repeat = false): Promise<void> {
         const {signal} = this.git.folder;

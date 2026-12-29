@@ -834,6 +834,35 @@ export const parts = {
         await line("d").click({modifiers:["Shift"]});
         assert.equal((await picked()).join(""),"bcde");
     },
+    async "what is pressed or has the keys in the list of moves outlives a change from elsewhere"(t) {
+        const {now} = await begin(t), move = n => ({sha:String(n).repeat(40),name:"HEAD@{0}",action:"commit",at:n,subject:"이동 " + n,lost:false});
+        const moves = async (...list) => {
+            await t.on("gitReflog",{answer:{entries:list.map(move)}});
+            await now({one:status("one",{refs:"r" + list.join("")})});
+            const before = (await t.calls("gitReflog")).length;
+            await t.tell("git.changed",{project,data:{repository:"one"}});
+            await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "gitReflog").length > n,before);
+            await t.settle();
+        };
+        await t.on("gitReflog",{answer:{entries:[move(1)]}});
+        await t.page.getByRole("tab",{name:"복구",exact:true}).click();
+        const look = n => t.page.locator(".git-card",{hasText:"이동 " + n}).getByRole("button",{name:"내용 보기"}), {x,y,width,height} = await look(1).boundingBox();
+        await t.page.mouse.move(x + width / 2,y + height / 2);
+        await t.page.mouse.down();
+        await moves(2,1);
+        await t.page.mouse.up();
+        await t.open("gitCommitDetail");
+        await t.page.getByRole("tab",{name:"복구",exact:true}).click();
+        await look(2).waitFor();
+        const back = t.page.locator(".git-card",{hasText:"이동 1"}).getByRole("button",{name:"새 브랜치로 되살리기"});
+        await back.focus();
+        await moves(3,2,1);
+        await look(3).waitFor();
+        assert.ok(await back.evaluate(e => e === document.activeElement),"the same button");
+        await moves(3);
+        await back.waitFor({state:"detached"});
+        assert.equal(await t.page.evaluate(() => document.activeElement.ariaLabel),"복구");
+    },
     async "a newer commit has a line to the present one, and only the uncommitted changes a dashed one"(t) {
         const {now} = await begin(t,{one:status("one",{changes:[]})}), [newer,present] = ["a".repeat(40),"1".repeat(40)], commit = {subject:"일",author:"나",at:1,refs:[],through:[]};
         const rows = [{...commit,sha:newer,parents:[present],lane:1,into:[],out:[0]},{...commit,sha:present,parents:[],lane:0,into:[0],out:[],refs:[{name:"main",kind:"head",current:true}]}];

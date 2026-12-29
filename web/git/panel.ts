@@ -4,7 +4,7 @@ import type { DiffResult, Outcome, Preview, Request, Status } from "../../src/gi
 import { RequestError, type App, type Panel, type PanelModule, type Scope } from "../app/contract";
 import { createIntent } from "../app/change";
 import { explain, stateByCode } from "../app/errors";
-import { button, h, iconButton, select, setButton, setOptions, tabs, setTip } from "../ui";
+import { button, h, iconButton, restFocus, select, setButton, setOptions, tabs, setTip } from "../ui";
 import { BranchActions } from "./branch-actions";
 import { Branches } from "./branches";
 import { Changes } from "./changes";
@@ -199,17 +199,22 @@ class GitPanel implements Panel, Git {
     held(work: () => void) {
         const at = document.activeElement, own = !this.holding && at instanceof HTMLElement && this.root.contains(at);
         if (!own) return work();
+        const goOn = this.returning(at);
         this.holding = true;
         try { work(); } finally { this.holding = false; }
-        this.goOn(at);
+        goOn();
     }
-    /** The keys go on in the list that is in view if what had them is gone. */
-    private goOn(at: HTMLElement) {
-        const now = document.activeElement;
-        if (at.checkVisibility() || now !== at && now !== document.body) return;
-        const {changes,history,branches} = this, lists = [changes.body,history.graph.body,branches.body];
-        if (this.main.dataset.tab === "graph") lists.unshift(history.graph.body);
-        lists.find(list => list.checkVisibility())?.focus({preventScroll:true});
+    /** To be called when `at` may be gone: then the keys go on in the list that it stood beside, or in one that is in view. */
+    private returning(at: HTMLElement) {
+        const beside = at.closest(".git-main>section");
+        return () => {
+            const now = document.activeElement;
+            if (at.checkVisibility() || now !== at && now !== document.body) return;
+            const {changes,history,branches} = this, lists = [changes.body,history.body,branches.body];
+            if (this.main.dataset.tab === "graph") lists.unshift(history.body);
+            const inView = lists.filter(list => list.checkVisibility()), list = inView.find(one => beside?.contains(one)) ?? inView[0];
+            if (list) restFocus(list);
+        };
     }
     enlarged(large: boolean) { if (large) this.showFull(true,false); }
     showTab(tab: Tab) {
@@ -309,7 +314,7 @@ class GitPanel implements Panel, Git {
         let told = false;
         if (options.quick && folder.busy) return this.message.say("다른 변경을 처리하는 중입니다. 끝난 뒤 다시 누르세요.");
         // Not what is said while it runs, for example that another click has to wait.
-        const settled = this.message.present(), pressed = document.activeElement;
+        const settled = this.message.present(), pressed = document.activeElement, goOn = pressed instanceof HTMLElement && pressed !== document.body ? this.returning(pressed) : undefined;
         const host: SheetHost = {
             about:project + " " + checkout,
             // Not bound to what the panel reads: the dialog stays open while the panel is hidden.
@@ -345,7 +350,7 @@ class GitPanel implements Panel, Git {
             options.done?.(outcome);
         },ended:() => {
             // What was pressed can be gone by now, and the dialog had no one to give the focus back to.
-            if (pressed instanceof HTMLElement && pressed !== document.body) this.goOn(pressed);
+            goOn?.();
             return options.ended?.();
         }};
         if (options.quick) {

@@ -1,7 +1,7 @@
 import type { Point, PointState } from "../../src/git/domain/model";
 import { createIntent } from "../app/change";
 import { explain } from "../app/errors";
-import { button, empty, field, form, h, input, loading, notice } from "../ui";
+import { button, empty, field, form, h, input, lateDrawing, loading, notice } from "../ui";
 import { tinted } from "./facts";
 import type { Git } from "./git";
 import { short, when } from "./words";
@@ -11,7 +11,9 @@ const submodules = {same:"",different:"부모 기록과 다름",missing:"초기�
 /** The state of Git at a moment of a conversation, recorded by the user. */
 export class Points {
     private readonly list = h("div",{class:"git-pad"});
-    readonly root = h("div",{class:"git-scroll",hidden:true},this.list);
+    readonly root = h("div",{class:"git-scroll",ariaLabel:"대화 시점",attrs:{role:"group"},hidden:true},this.list);
+    private points: Point[] | undefined;
+    private readonly drawing = lateDrawing(this.list,() => this.git.held(() => this.draw()));
     constructor(private readonly git: Git) {}
     private get place() { return this.git.folder.scope; }
 
@@ -41,7 +43,10 @@ export class Points {
         history.show("points");
         message.say("Git 상태를 기록했습니다.");
     }
-    reset() { this.list.replaceChildren(); }
+    reset() {
+        this.points = undefined;
+        this.list.replaceChildren();
+    }
     /** Nothing is shown and nothing is on its way. */
     get missing() { return !this.list.childElementCount; }
     async load(repeat = false) {
@@ -51,12 +56,18 @@ export class Points {
         await this.git.attempt("points",async current => {
             const {points} = await this.git.folder.read<{points: Point[]}>("gitPointList",{project,checkout:undefined,...(session ? {session} : {})});
             if (!current()) return;
-            this.list.replaceChildren(
-                h("p",{class:"ui-quiet"},"기록한 시점의 커밋만 다시 볼 수 있습니다. 당시 커밋하지 않은 파일은 되돌릴 수 없습니다."),
-                ...(points.length ? points.map(p => this.card(p)) : [empty("기록한 시점이 없습니다.",
-                    session ? {action:{label:"지금 상태 기록",run:() => this.record()}} : {})]));
+            this.points = points;
+            if (this.list.contains(waiting)) this.drawing.now(); else this.drawing.late();
         },{again:() => this.load(),choice:this.git.choices.now("session"),repeat});
         waiting.remove();
+    }
+    private draw() {
+        const {points} = this, {session} = this.place;
+        if (!points) return;
+        this.list.replaceChildren(
+            h("p",{class:"ui-quiet"},"기록한 시점의 커밋만 다시 볼 수 있습니다. 당시 커밋하지 않은 파일은 되돌릴 수 없습니다."),
+            ...(points.length ? points.map(p => this.card(p)) : [empty("기록한 시점이 없습니다.",
+                session ? {action:{label:"지금 상태 기록",run:() => this.record()}} : {})]));
     }
     private card(point: Point) {
         const {project} = point, about = "기록한 Git 상태 " + (point.note || when(point.at / 1000));
@@ -66,14 +77,14 @@ export class Points {
             await this.load();
         };
         return h("div",{class:"git-card"},h("div",{class:"git-line"},h("strong",{},when(point.at / 1000)),h("span",{},point.note),h("span",{class:"git-space"}),
-            button("기록 삭제",remove,{kind:"quiet"})),...point.states.map(state => this.folder(state)));
+            button("기록 삭제",remove,{kind:"quiet",data:{key:"remove " + point.id}})),...point.states.map(state => this.folder(state,point.id)));
     }
-    private folder(state: PointState) {
+    private folder(state: PointState, point: string) {
         if (state.problem) return h("div",{class:"git-line"},h("b",{},state.name),h("span",{class:"bad"},"읽지 못함"));
         const {head} = state, changes = state.changes ? `커밋하지 않은 파일 ${state.changes}${state.more ? "+" : ""}개 (복원 불가)` : "변경 없음";
         return h("div",{class:"git-line"},h("b",{},state.name),h("code",{},`${state.branch || "분리된 HEAD"}: ${short(head) || "커밋 없음"}`),
             h("span",{class:"ui-quiet"},changes),
-            head && state.checkout === this.git.folder.checkout && button("이 커밋을 새 작업 사본에서 보기",() => this.git.branchActions.addWorktree(head)),
+            head && state.checkout === this.git.folder.checkout && button("이 커밋을 새 작업 사본에서 보기",() => this.git.branchActions.addWorktree(head),{data:{key:`open ${point} ${state.checkout}`}}),
             ...state.submodules.slice(0,20).map(m => h("span",{class:"ui-quiet"},`${m.path} ${short(m.actual ?? m.recorded)} ${submodules[m.state]}`)));
     }
 }
