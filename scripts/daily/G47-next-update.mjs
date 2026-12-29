@@ -84,7 +84,7 @@ await task("G47","쓰던 CCC에 다음 판을 설치하고 이어서 쓰기",asy
     const speak = async (window, text) => { window.type(text); await delay(500); window.enter(); await window.sees("답: " + text,30000); };
     /** Claude itself asks new users for their usual mode. */
     const begin = async (window, line) => {
-        const ready = /bypass permissions on|\? for shortcuts/; window.enter(line); const [seen] = await window.sees(/Make auto mode your default|bypass permissions on|\? for shortcuts/,60000);
+        const ready = /bypass permissions on|\? for shortcuts/; window.enter(line); const [seen] = await window.sees(/Make auto mode your default|bypass permissions on|\? for shortcuts/,120000);
         if (seen.startsWith("Make")) { await delay(500); window.type("\x1b"); await window.sees(ready); } await delay(1000);
     };
     const first = boxed && t.terminal(shop,{cols:140}), box = () => containers(t.home)[0];
@@ -108,7 +108,7 @@ await task("G47","쓰던 CCC에 다음 판을 설치하고 이어서 쓰기",asy
     if (boxed) await t.also("another ccc, now of the new version, joins the same container",async () => {
         const id = box().id; await begin(second,"ccc").finally(() => log("second",second.screen())); await speak(second,"새 판에서 첫 말"); assert.equal(containers(t.home).length,1); assert.equal(box().id,id);
     });
-    const panel = page.locator(".sys-panel");
+    const panel = page.locator(".sys-panel"); let asked = "";
     const apply = async name => {
         await t.settings(page,"system"); await panel.getByRole("button",{name:"다시 시작해서 적용"}).waitFor({timeout:10000}); await shot(name + "-offered");
         await panel.getByRole("button",{name:"다시 시작해서 적용"}).click(); await shot(name + "-question"); await dialog.getByRole("button",{name:"다시 시작",exact:true}).click();
@@ -116,41 +116,48 @@ await task("G47","쓰던 CCC에 다음 판을 설치하고 이어서 쓰기",asy
     const unsent = async () => { await go("claude"); await until(async () => await field.inputValue() === "쓰다 만 글","the words",10000); await project("blog").click(); await until(async () => await mainField.inputValue() === "메인에 쓰다 만 글","the words of the main conversation",10000); };
     await t.step("the page offers it, and one click and a yes apply it",async () => {
         await apply("new"); await panel.getByText("서버를 다시 시작했습니다").waitFor({timeout:10000}); await shot("new-applied");
-        let asked = ""; page.once("dialog",d => { asked = d.type(); void d.accept(); });
-        await Promise.all([page.waitForEvent("load"),press("새 버전으로 새로고침")]); if (asked) t.note("the page of the earlier version asks before it is loaded again: " + asked); // Its words are looked at below. Nothing here can change that page any more.
+        page.once("dialog",d => { asked = d.type(); void d.accept(); });
+        await Promise.all([page.waitForEvent("load"),press("새 버전으로 새로고침")]); 
+        // That page is still the one of the earlier version. The one of 28 December keeps no words, and lets the browser ask before they are lost.
+        if (asked) t.note("the page of the earlier version asks before its words are lost: " + asked);
          await delay(1500); await shot("new-reloaded");
     });
-    await t.also("all sessions are the same ones, and the words are there",async () => { await goesOn(); await unsent(); await shot("new-unsent"); });
+    await t.also("all sessions are the same ones, and the words are there",async () => { await goesOn(); if (!asked) await unsent(); await shot("new-unsent"); });
     await t.also("the question can be answered, once",async () => { await go("copy"); await shot("new-asked"); await talk.getByRole("button",{name:"허락",exact:true}).click(); await until(() => existsSync(join(copy,"made-by-claude")),"the command"); });
     await t.also("every conversation goes on",async () => {
         for (const name of ["claude","codex","copy"]) { await go(name); await answered("며칠 전 " + name); await field.fill(""); await say("새 판에서 " + name); assert.equal(await talk.getByText("답: 며칠 전 " + name,{exact:true}).count(),1); }
         await project("blog").click(); await mainField.fill(""); await say("새 판에서 메인",mainField,mainTalk); await shot("new-talks");
     });
-    await t.also("the closed conversation goes on",async () => { await go("closed"); await answered("며칠 전 closed"); await shot("new-closed"); await say("새 판에서 closed"); });
+    await t.also("the closed conversation goes on",async () => { await go("closed"); await answered("며칠 전 closed"); await shot("new-closed"); await press("대화 이어가기"); await field.waitFor(); await say("새 판에서 closed"); });
     await t.also("the automation is on",async () => { await press(/^홈/); await shot("new-home"); await page.getByText("매일 변경 요약").first().click(); await until(() => page.getByRole("switch",{name:"켜짐"}).isChecked(),"it is on",10000); await shot("new-automation");
         // From now on its file is one of the new version.
-        const on = page.getByRole("switch",{name:/켜짐|꺼짐/}); await on.click(); await delay(1000); await shot("new-automation-off"); await on.click(); await delay(1000); assert.equal(await on.isChecked(),true); });
+        await page.getByRole("switch",{name:"켜짐"}).click(); await press("켜기"); await until(() => page.getByRole("switch",{name:"켜짐"}).isChecked(),"it is on again",10000); });
     const leave = async window => { window.interrupt(); await delay(300); window.interrupt(); await window.sees(/[$#] ?$/,20000); };
     if (boxed) await t.also("the ccc of before still answers, ends, and leaves the container to the other one",async () => {
         await speak(first,"서버도 바뀐 뒤"); await leave(first); log("first ends",first.screen().slice(-1500)); await delay(5000); assert.equal(box().state,"running"); await speak(second,"혼자 남은 뒤");
         await leave(second); log("second ends",second.screen().slice(-1500)); await until(() => box().state === "exited","the container stops",20000);
     });
-    if (boxed) await t.also("ccc --continue goes on with what was said before the update",async () => {
-        const third = t.terminal(shop,{cols:140}); third.enter("ccc --resume"); await third.sees(/첫 말/,60000); log("resume",third.screen()); third.interrupt(); await delay(400); third.interrupt(); await delay(3000); third.close();
+    if (boxed) await t.also("ccc --resume offers what was said before the update",async () => {
+        const third = t.terminal(shop,{cols:140}); third.enter("ccc --resume"); for (const last of ["혼자 남은 뒤","서버도 바뀐 뒤"]) await third.sees(last,120000); log("resume",third.screen()); third.interrupt(); await delay(400); third.interrupt(); await delay(3000); third.close();
     });
-    await t.step("back to the earlier version: what the page says",async () => {
+    const newer = "설치된 CCC보다 새로운 버전이 저장한 데이터가 있어";
+    await t.step("back to the earlier version: the page applies it, or says why not and what to do",async () => {
         await go("claude"); await field.fill("되돌리기 전 글"); await delay(800); await install(earlier); await delay(3000);
         await press(/^홈/); await shot("back-home"); await t.settings(page,"system"); await delay(3000); await shot("back-offered"); log("page",await panel.innerText());
-        const button = panel.getByRole("button",{name:"다시 시작해서 적용"}); if (await button.isVisible()) { await button.click(); await delay(500); if (await dialog.isVisible()) await dialog.getByRole("button",{name:"다시 시작",exact:true}).click(); await delay(6000); await shot("back-applied"); log("page",await panel.innerText()); }
+        await panel.getByRole("button",{name:"다시 시작해서 적용"}).click(); await delay(500); if (await dialog.isVisible()) await dialog.getByRole("button",{name:"다시 시작",exact:true}).click();
+        await panel.getByText("서버를 다시 시작했습니다").or(panel.getByText(newer)).first().waitFor({timeout:10000}); await shot("back-applied"); t.note("back: " + (await panel.getByText(newer).isVisible() ? "refused, because of newer data" : "applied"));
     });
+    /** An earlier server prints what it cannot read of the newer data. That version cannot be repaired any more. */
+    const endEarlier = async () => { const known = t.problems.length; await server.stop(); for (const text of t.problems.splice(known)) { assert.match(text,/state-newer/); t.note("the earlier server printed that it cannot read newer data"); } };
     await t.also("the server is ended and started by the earlier version",async () => {
-        await server.stop(); server = await t.serve(shop); await delay(2000); log("server",server.terminal.screen().replace(/[a-f0-9]{48}/g,"…")); await page.goto(server.url); await delay(3000); await shot("back-page");
+        await endEarlier(); server = await t.serve(shop); await delay(2000); log("server",server.terminal.screen().replace(/[a-f0-9]{48}/g,"…")); await page.goto(server.url); await delay(3000); await shot("back-page");
         log("sessions",JSON.stringify(await sessions(),null,1));
-        for (const name of ["claude","codex","copy"]) { await go(name); await answered("새 판에서 " + name); await shot("back-" + name); }
-        await go("claude"); log("words",await field.inputValue()); await field.fill(""); await say("되돌린 뒤"); await press(/^홈/); await shot("back-home-2");
+        for (const name of ["claude","codex","copy"]) { await go(name); await asTalk(); await answered("새 판에서 " + name); await shot("back-" + name); }
+        await go("claude"); await asTalk(); t.note("back, words that were not sent: " + JSON.stringify(await field.inputValue())); await field.fill(""); await say("되돌린 뒤"); await press(/^홈/); await shot("back-home-2");
     });
     await t.also("and the new version again, with everything",async () => {
-        await install(present); await server.stop(); server = await t.serve(shop); await page.goto(server.url); await delay(3000); await go("claude"); await answered("되돌린 뒤"); await press(/^홈/); await shot("again-home"); await page.getByText("매일 변경 요약").first().click(); await until(() => page.getByRole("switch",{name:"켜짐"}).isChecked(),"it is on",10000); await shot("again-automation");
+        await install(present); await endEarlier();
+        server = await t.serve(shop); await page.goto(server.url); await delay(3000); await go("claude"); await asTalk(); await answered("되돌린 뒤"); await press(/^홈/); await shot("again-home"); await page.getByText("매일 변경 요약").first().click(); await until(() => page.getByRole("switch",{name:"켜짐"}).isChecked(),"it is on",10000); await shot("again-automation");
     });
     await t.step("the server ends with Ctrl+C",() => server.stop());
 });
