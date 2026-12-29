@@ -21,8 +21,11 @@ await task("A7","Codex를 처음 열기",async t => {
     await t.step("a folder that is not trusted stays so",async () => { await press("Control+c"); await folder.waitFor({state:"hidden"}); assert.equal(trusted(),false); await t.picture(page,"left"); });
     await t.step("a trusted one leads to the question about its hooks",async () => {
         await t.session(page,"가게 shop","codex"); await folder.waitFor(); await press("Enter");
-        // Codex asks this on Windows only, once. Without an answer it would ask before every change of a file.
-        if (windows) { await sandbox.waitFor(); await delay(300); await t.picture(page,"sandbox"); await press("2"); await until(() => /^sandbox = "unelevated"/m.test(readFileSync(config,"utf8")),"Codex keeps the answer"); }
+        // Windows only, once: Codex asks for a sandbox after its first question about the hooks. Without one it would ask before every change of a file.
+        if (windows) {
+            await hooks.waitFor(); await press("3"); await sandbox.waitFor(); await delay(300); await t.picture(page,"sandbox"); await press("2");
+            await until(() => /^sandbox = "unelevated"/m.test(readFileSync(config,"utf8")),"Codex keeps the answer"); await sandbox.waitFor({state:"hidden"});
+        }
         await hooks.waitFor(); await delay(300); await t.picture(page,"hooks");
         assert.equal(trusted(),true);
     });
