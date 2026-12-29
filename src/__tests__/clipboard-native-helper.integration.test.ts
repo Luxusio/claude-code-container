@@ -33,8 +33,10 @@ describe.runIf(nativePlatform === "darwin")("native clipboard daemon helper comp
             expect(fact.ok, JSON.stringify(fact)).toBe(true);
             expect(fact.ready).toEqual({portValid: true, tokenValid: true});
             expect(fact.runtimeInvoked).toBe(false);
-            expect(fact.publicationCommitted).toBe(false);
-            expect(fact.publicationAbsent).toBe(true);
+            // Only a daemon that compiles is published. The others are refused their folder and have nothing to wait for.
+            const compiles = kind === "safe-missing-helper" || kind === "substitute-bin";
+            expect(fact.publicationCommitted).toBe(compiles);
+            expect(fact.publicationAbsent).toBe(!compiles);
             expect(fact.cleanupComplete).toBe(true);
             expect(fact.legacyPreserved).toBe(true);
             if (kind === "safe-missing-helper") {
