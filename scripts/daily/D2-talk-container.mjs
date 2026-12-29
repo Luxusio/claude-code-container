@@ -37,7 +37,7 @@ await task("D2","컨테이너에서 Claude와 Codex",async t => {
             });
             await t.step("once it ended, the page cannot go on in Podman and says what to do",async () => {
                 terminal.enter("/exit"); await until(() => containers(t.home)[0].state !== "running","the container stops",30000);
-                await page.getByText("이어갈 수 있음").waitFor();
+                await page.getByText("이어갈 수 있음").first().waitFor();
                 const more = page.getByPlaceholder("안녕에 말하기",{exact:true}); await more.click(); await page.keyboard.insertText("이어서"); await page.keyboard.press("Enter");
                 await until(async () => why.test(await words()),"why and what to do"); await delay(500); await t.picture(page,"podman-2-go-on"); console.log(await words());
                 for (let i = 0; i < 3 && await page.locator("dialog[open]").count(); i++) { await page.keyboard.press("Escape"); await delay(500); }
