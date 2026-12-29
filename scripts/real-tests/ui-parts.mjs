@@ -233,7 +233,7 @@ try {
     await page.keyboard.press("Escape");
     assert.equal(await focused(),"프로젝트 메뉴");
     await more.focus(); await page.keyboard.down("Enter"); await page.waitForFunction(() => document.activeElement?.closest("[role=menu]"));
-    await page.keyboard.down("Enter"); assert.equal(await page.getByRole("menu").count(),1,"the key that opened it, still held down, chooses nothing");
+    await page.keyboard.down("Enter"); await page.waitForTimeout(300); assert.equal(await page.getByRole("menu").count(),1,"the key that opened it, still held down, chooses nothing");
     await page.keyboard.up("Enter"); await page.keyboard.press("Escape"); await page.getByRole("menu").waitFor({state:"hidden"});
     await more.click(); await page.getByRole("menu").waitFor(); await more.click(); await page.getByRole("menu").waitFor({state:"hidden"});
     pass("a menu works with arrows, explains a blocked entry and closes with its button");
