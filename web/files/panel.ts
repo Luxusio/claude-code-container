@@ -31,7 +31,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const {store} = page();
     const head = h("div",{class:"file-bar"}), problem = h("div",{class:"file-problem",attrs:{"aria-live":"polite"}}), tree = h("div",{class:"file-list"});
     const name = h("strong",{class:"ui-clip"}), copies = select([],{label:"작업 사본",onchange(checkout) { scope = {...scope,checkout}; draw(); }});
-    head.append(name,copies,iconButton("refresh","파일 목록 새로고침",() => refresh(true)));
+    const reload = iconButton("refresh","파일 목록 새로고침",() => refresh(true));
+    head.append(name,copies,reload);
     root.append(h("div",{class:"files"},head,problem,tree));
 
     const why = ({next,...text}: Explained) => notice(text,{again:() => refresh(true),next:next && {label:next.label,run:() => app.open(next.panel,placeOfNext(next))}});
@@ -102,8 +103,10 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const text = error === undefined ? undefined : explain(error);
         const same = text && problem.dataset.code === codeOf(error);
         if (same) return;
+        const focused = problem.contains(document.activeElement);
         problem.dataset.code = text ? codeOf(error) : "";
         problem.replaceChildren(...(text ? [why(text)] : []));
+        if (focused) reload.focus();
     }
     function clear(...content: Child[]) {
         shown.delete(tree);

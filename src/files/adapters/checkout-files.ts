@@ -90,7 +90,7 @@ export function readText(root: string, path: string, known?: string) {
     if (known === revision) return {revision,mode};
     if (bytes.includes(0)) throw new ServerError("file-binary","Binary files cannot be edited.");
     try { return {revision,mode,text:new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes)}; }
-    catch { throw new ServerError("file-binary","Only UTF-8 text files can be edited."); }
+    catch { throw new ServerError("file-binary","Only UTF-8 text files can be edited.",{encoding:true}); }
 }
 
 const changed = (now: string) => new ServerError("changed","Another program changed this file. Compare before you save.",{revision:now});

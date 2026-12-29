@@ -144,4 +144,24 @@ export const parts = {
         await status(t).getByRole("button",{name:"저장소 열기"}).waitFor();
         assert.match(await text(t).innerText(),/x/);
     },
+    async "closing a message keeps the focus on the screen"(t) {
+        await begin(t);
+        await t.on("fileRead",{failure:{code:"file-binary",text:"Binary files cannot be edited."}});
+        const closes = async () => { await row(t,"b.txt").click(); await t.page.locator(".editor").getByRole("button",{name:"닫기",exact:true}).press("Enter"); };
+        await closes();
+        assert.equal(await t.page.evaluate(() => document.activeElement.textContent),"파일 목록 열기");
+        await t.on("fileRead",reads);
+        await open(t,"a.txt");
+        await t.on("fileRead",{failure:{code:"file-binary",text:"Binary files cannot be edited."}});
+        await closes();
+        assert.match(await focused(t),/cm-content/);
+        await t.on("fileList",{failure:{...away,kind:"outside"}});
+        await t.page.getByRole("button",{name:"파일 목록 새로고침"}).click();
+        const again = t.page.locator(".file-problem").getByRole("button",{name:"다시 시도"});
+        await again.focus();
+        await t.on("fileList",{answer:list(["a.txt"])});
+        await again.press("Enter");
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement.ariaLabel),"파일 목록 새로고침");
+    },
 };

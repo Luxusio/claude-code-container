@@ -78,11 +78,13 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     /** Where the user can do something about a failure. */
     const stepTo = (next?: Next): NoticeStep[] => next ? [{label:next.label,run:() => app.open(next.panel,placeOfNext(next))}] : [];
     function refuse(target?: FileTarget, error?: unknown) {
-        const why = target && explain(error), {project = "",checkout = "",path = ""} = target ?? {};
+        const why = target && explain(error), {project = "",checkout = "",path = ""} = target ?? {}, focused = refusal.contains(document.activeElement);
         refusal.hidden = !why;
         refusal.replaceChildren(...(why ? [notice({...why,title:"‘" + path.split("/").at(-1) + "’ 파일을 여기서 열지 못했습니다"},
             {again:() => open(target!),close:() => { refuse(); },next:[...stepTo(why.next),{label:folderLabel,run:() => showFolder(app,project,checkout)}]},{strip:true})] : []));
         draw();
+        // Whoever closed it or tries again goes on in the text, or looks for another file.
+        if (focused) (current()?.editor ?? none.querySelector("button"))?.focus();
     }
     /** The user chose this file last, and its content has not arrived. */
     let opening: FileTarget | undefined;
