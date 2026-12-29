@@ -165,4 +165,104 @@ export const parts = {
         const last = await t.open("sessionResize");
         assert.ok(last.params.cols < first.params.cols,JSON.stringify([first.params,last.params]));
     },
+    async "something archived is found while its name is still being written, also in the letters of a Mac"(t) {
+        await begin(t);
+        await t.on("conversationFolders",{answer:folders([talk("a",3,{title:"결제 서버".normalize("NFD")}),talk("b",2,{title:"창고"})])});
+        await t.panel("archive",{});
+        await t.page.getByRole("searchbox",{name:"보관한 대화 검색"}).fill("결제 섭");
+        assert.equal(await t.page.locator('[data-key="a:a"]').count(),1);
+        assert.equal(await t.page.locator('[data-key="a:b"]').count(),0);
+    },
+    async "the focus stays in the archive after the last conversation has left it"(t) {
+        await begin(t);
+        await t.on("conversationFolders",{answer:folders([talk("a",3)])});
+        await t.on("conversationArchive",{held:true});
+        await t.panel("archive",{});
+        await t.page.getByRole("button",{name:"보관 해제"}).focus();
+        await t.page.keyboard.press("Enter");
+        const asked = await t.open("conversationArchive");
+        await t.on("conversationFolders",{answer:folders([])});
+        await t.answer(asked.number,{inTool:true});
+        await t.page.getByText("보관한 대화가 없습니다.").waitFor();
+        assert.equal(await t.page.evaluate(() => document.activeElement.closest(".panel-body") !== null),true);
+    },
+    async "a session that comes back out of the archive can be opened from the message about it"(t) {
+        await begin(t);
+        await t.state({sessions:[{...earlier({}),completed:true}]});
+        await t.on("conversationFolders",{answer:folders([])});
+        await t.on("sessionComplete",{answer:{}});
+        await t.panel("archive",{});
+        await t.page.getByRole("button",{name:"보관 해제"}).click();
+        await t.page.locator(".ui-toast").getByRole("button",{name:"열기"}).click();
+        assert.deepEqual(await t.said(),[]);
+        assert.deepEqual(await t.opened(),[["select",{project:"p",session:"s"}]]);
+    },
+    async "a new project is not called a known one because the first answer about it was lost"(t) {
+        await begin(t);
+        const made = {...project,id:"n",name:"새 일"}, submit = t => t.page.locator("dialog button[type=submit]").click();
+        await t.newProject();
+        await t.page.getByRole("textbox",{name:"프로젝트 이름"}).fill("새 일");
+        await t.on("projectCreate",{failure:{code:"unconfirmed",kind:"unsure"}});
+        await submit(t);
+        await t.page.locator("dialog .ui-notice").waitFor();
+        await t.state({projects:[project,made]});
+        await t.on("projectCreate",{answer:made});
+        await submit(t);
+        await t.page.locator("dialog").waitFor({state:"detached"});
+        assert.deepEqual(await t.said(),[]);
+        const ids = (await t.calls("projectCreate")).map(c => c.params.requestId);
+        assert.equal(ids[0],ids[1]);
+        // The same with a folder, and a folder that really was there is still told.
+        await t.on("folderBrowse",{answer:{path:"/w",entries:[]}});
+        await t.on("conversationFolders",{answer:folders([])});
+        const withFolder = async () => {
+            await t.newProject();
+            await t.page.getByRole("button",{name:"추가",exact:true}).click();
+            await t.page.getByLabel("폴더의 전체 경로").fill("/w/other");
+            await t.page.getByRole("button",{name:"이 폴더 사용"}).click();
+        };
+        const other = {...project,id:"o",name:"other"};
+        await withFolder();
+        await t.on("projectOpen",{failure:{code:"unconfirmed",kind:"unsure"}});
+        await submit(t);
+        await t.page.locator("dialog .ui-notice").waitFor();
+        await t.state({projects:[project,made,other]});
+        await t.on("projectOpen",{answer:other});
+        await submit(t);
+        await t.page.locator("dialog").waitFor({state:"detached"});
+        assert.deepEqual(await t.said(),[]);
+        await withFolder();
+        await submit(t);
+        await t.page.locator("dialog").waitFor({state:"detached"});
+        assert.match((await t.said()).join(),/이미 추가한 폴더/);
+    },
+    async "why a folder was refused for a new project goes with that folder"(t) {
+        await begin(t);
+        await t.on("folderBrowse",{answer:{path:"/w",entries:[]}});
+        await t.on("conversationFolders",{answer:folders([])});
+        await t.on("projectOpen",{failure:{code:"folder-missing"}});
+        await t.newProject();
+        await t.page.getByRole("button",{name:"추가",exact:true}).click();
+        await t.page.getByLabel("폴더의 전체 경로").fill("/w/nowhere");
+        await t.page.getByRole("button",{name:"이 폴더 사용"}).click();
+        await t.page.locator("dialog button[type=submit]").click();
+        const notices = t.page.locator("dialog .ui-notice");
+        await notices.waitFor();
+        await t.page.getByRole("textbox",{name:"프로젝트 이름"}).fill("다른 이름");
+        assert.equal(await notices.count(),1);
+        await t.page.getByRole("button",{name:"폴더 빼기"}).click();
+        assert.equal(await notices.count(),0);
+    },
+    async "the buttons about the container keep their distance from the ones that start and cancel"(t) {
+        await begin(t);
+        await t.on("environmentList",{answer:{effective:{environment:"docker",profile:"default"}}});
+        await t.on("environmentReady",{answer:{ready:false,reason:"unavailable",code:"engine-unavailable"}});
+        await t.on("accountList",{answer:{accounts:[],logins:[],profiles:[]}});
+        await t.newSession("p",earlier({environment:"docker",profile:"default"}));
+        await t.page.locator(".further summary").click();
+        await t.page.getByRole("combobox",{name:"실행 위치"}).click();
+        await t.page.getByRole("option",{name:/^Docker/}).click();
+        const check = await t.page.getByRole("button",{name:"다시 확인"}).boundingBox(), cancel = await t.page.getByRole("button",{name:"취소"}).boundingBox();
+        assert.ok(cancel.y - check.y - check.height >= 8,JSON.stringify([check,cancel]));
+    },
 };

@@ -44,24 +44,34 @@ export async function createProject(app: App, back?: Element | null) {
     const source = createSource(app,changed), name = input({max:100,placeholder:"프로젝트 이름",label:"프로젝트 이름",oninput:changed});
     /** The name that came with the folder. It goes with it, unless the user has written another one. */
     let given = "";
+    /** Why the last choice was refused. It says nothing about another one. */
+    let refused: {folder: string | undefined; shown: Element} | undefined;
+    /** The folder that was asked for, and the projects before that. The news of a new project can arrive before the answer that made it. */
+    let asked: {folder: string; before: Set<string>} | undefined;
     function changed() {
         const folder = source.folder(), next = folder ? folderName(folder).slice(0,100) : "";
         if (next !== given) {
             if (name.value.trim() === given) name.value = next;
             given = next;
         }
+        if (refused && refused.folder !== folder) { refused.shown.remove(); refused = undefined; }
         main({label:"프로젝트 만들기",blocked:source.choosing() ? "소스 폴더를 먼저 고르세요." : name.value.trim() ? "" : "프로젝트 이름을 입력하세요."});
     }
     await form({title:"프로젝트 만들기",about:"",action:"프로젝트 만들기",back,body:[h("div",{class:"project-name"},icon("folder"),name),source.root],
         opened(own) { main = own; changed(); },
-        failed:error => folderFailure(app,error),
+        failed(error) {
+            const shown = folderFailure(app,error);
+            refused = shown && {folder:source.folder(),shown};
+            return shown;
+        },
         async submit() {
             const path = source.folder(), called = name.value.trim();
-            // The news of a new project can arrive before the answer that made it.
-            const before = new Set(page().store.projects().map(p => p.id));
+            if (path === undefined) asked = undefined;
+            // Pressed again after a lost answer, the project can be there because of the first time.
+            else if (asked?.folder !== path) asked = {folder:path,before:new Set(page().store.projects().map(p => p.id))};
             made = (await app.change({about:called + " 프로젝트",done:() => "만들었습니다.",
                 run:send => path ? send<Project>("projectOpen",{path,name:called}) : making.run(called,requestId => send<Project>("projectCreate",{name:called,requestId}))})).value;
-            isKnown = before.has(made.id);
+            isKnown = asked?.before.has(made.id) ?? false;
             page().store.put(made);
             await page().store.load();
         }});
