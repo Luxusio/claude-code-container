@@ -57,8 +57,9 @@ await task("E4","설정과 플러그인",async t => {
             await until(async () => !await page.locator(".section-panel:visible .ui-skeleton:visible").count(),id + " is there",10000);
             await page.waitForTimeout(600);
             await shot("section-" + id);
-            const text = await page.locator(".section-panel:visible").innerText();
-            assert(text.length > 30 && !/undefined|\[object|TypeError|ENOENT|EACCES/.test(text),id + ": " + text);
+            const shown = page.locator(".section-panel:visible"), text = await shown.innerText();
+            // A short one is complete with its switch or button. A heading alone says nothing.
+            assert((text.length > 30 || await shown.locator("button:visible, input:visible").count() > 0) && !/undefined|\[object|TypeError|ENOENT|EACCES/.test(text),id + ": " + text);
         }
     });
     await t.also("theme and default tool are kept, and can be taken back",async () => {

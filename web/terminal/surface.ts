@@ -3,7 +3,7 @@ import { sessionState } from "../app/labels";
 import { page } from "../app/page";
 import type { Session } from "../app/store";
 import { h, notice, type NoticeContent, type NoticeStep } from "../ui";
-import { listsHooks, openingQuestion, type Opening } from "./opening";
+import { listsHooks, openingQuestion, wantsHooks, type Opening } from "./opening";
 import { terminalFor } from "./pool";
 import type { TerminalStatus, TerminalView } from "./terminal";
 
@@ -30,6 +30,8 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
         // It names keys for the terminal, so a click on it must not take them away. Its text can still be selected.
         onclick() { if (getSelection()?.isCollapsed !== false && held()) view!.focus(); }});
     const stage = h("div",{class:"stage"},explained);
+    // Seen before the terminal takes the key.
+    stage.addEventListener("keydown",({key}) => { if (question?.name === "hooks" && held()) awaitsList = wantsHooks(key,view!.screen().text) ?? awaitsList; },true);
     const note = h("div",{class:"note",hidden:true,attrs:{"aria-live":"polite"}});
     const claim: NoticeStep = {label:"여기서 입력하기",data:{action:"claim"},run:take};
     /** The user may look at another session when the answer arrives, so a failure names the one it is about. */
@@ -42,10 +44,11 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
     let told = "";
     let session: Session | undefined, view: TerminalView | undefined, stop: (() => void) | undefined, visible = false;
 
-    let question: Opening | undefined, looking = 0;
+    let question: Opening | undefined, looking = 0, /** The user has chosen to see the hooks first. */ awaitsList = false;
     function explain(next: Opening | undefined, end = 0) {
         if (next?.name !== question?.name) explained.replaceChildren(...(next ? [notice({kind:"info",title:next.title,text:next.text})] : []));
         question = next;
+        if (!next) awaitsList = false;
         explained.hidden = !next;
         // Right below the question, or above its eight lines if it has no room below, so that nothing on the screen moves or is covered while there is room.
         if (next) explained.style.top = Math.max(0,next.isLow ? end - 170 - explained.offsetHeight : Math.min(end + 34,stage.clientHeight - explained.offsetHeight - 8)) + "px";
@@ -59,8 +62,8 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
             // Between two screens there can be nothing for a moment.
             if (question && !text.trim()) return;
             const answered = question && !next;
-            // Codex shows its start for a moment before its list of hooks as well. Only what stays tells that the conversation begins.
-            if (answered && !reviews && !again) { explained.hidden = true; look(true); return; }
+            // Codex shows its start before its list of hooks as well, on a busy computer for seconds. Otherwise what stays tells that the conversation begins.
+            if (answered && !reviews && (awaitsList || !again)) { explained.hidden = true; look(true); return; }
             explain(next,end);
             if (answered) opened(session.id,reviews);
         },again ? 1000 : 150);

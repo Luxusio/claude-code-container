@@ -195,18 +195,21 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (!state || busy) return;
         busy = true;
         draw();
-        const done = await server.during(() => replaceServer(state));
+        // A question that is cancelled has no effect to read. Until that was read, the next press of the button would do nothing.
+        const done = await agreed(state) ? await server.during(() => replaceServer(server.value() ?? state)) : undefined;
         busy = false;
         draw();
         // The version below is that of the new server now, and no longer the one of before.
         if (done) { if (visible) say(done); else clear(); }
     }
-    /** Gives what to say once the new server was read. Everything else it says itself. */
-    async function replaceServer({id,release,sessions,update,ended}: State): Promise<string | undefined> {
+    function agreed({sessions,update,ended}: State) {
         const text = (sessions.length ? "실행 중인 세션 " + sessions.length + "개는 계속됩니다. " : "")
             + "이 화면은 잠시 끊겼다가 다시 연결됩니다."
             + (update && !sessions.length && ended ? " 끝난 세션의 화면 기록은 지워질 수 있습니다." : "");
-        if (!await app.confirm({title:"서버를 다시 시작할까요?",text,action:"다시 시작"})) return undefined;
+        return app.confirm({title:"서버를 다시 시작할까요?",text,action:"다시 시작"});
+    }
+    /** Gives what to say once the new server was read. Everything else it says itself. */
+    async function replaceServer({id,release}: State): Promise<string | undefined> {
         say("다시 시작하는 중입니다.");
         // The footer tells wherever the user is that the server is gone, and that it is back.
         const run = (send: Send) => createIntent().run(id,requestId => send("systemRestart",{requestId}));
