@@ -47,14 +47,16 @@ export class Message {
     private readonly told = new Set<string>();
     /** What was said about a reading. */
     private readonly said = new Map<string,string>();
-    constructor(private readonly app: App, private readonly check: () => unknown) {}
+    constructor(private readonly app: App, private readonly check: () => unknown,
+        /** The user closes what is said. */
+        private readonly leave = () => { this.root.hidden = true; }) {}
     private show(content: NoticeContent, actions: Parameters<typeof notice>[1], output?: Node) {
         this.count++;
         this.about = "";
         this.text = content.text;
         this.code = "";
         this.root.hidden = false;
-        this.root.replaceChildren(notice(content,{...actions,close:() => this.clear()}),...(output ? [output] : []));
+        this.root.replaceChildren(notice(content,{...actions,close:() => { this.leave(); this.clear(); }}),...(output ? [output] : []));
     }
     say(text: string, {kind = "info",output,next,about = ""}: More = {}) {
         if (about) {
