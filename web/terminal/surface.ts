@@ -50,13 +50,19 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
     let session: Session | undefined, view: TerminalView | undefined, stop: (() => void) | undefined, visible = false;
 
     let question: Opening | undefined, looking = 0, /** The user has chosen to see the hooks first. */ awaitsList = false;
-    function explain(next: Opening | undefined, end = 0) {
-        if (next?.name !== question?.name) explained.replaceChildren(...(next ? [notice({kind:"info",title:next.title,text:next.text})] : []));
+    /** `line`: height of a line of the screen. */
+    function explain(next: Opening | undefined, end = 0, line = 0) {
+        if (next?.text !== question?.text) explained.replaceChildren(...(next ? [notice({kind:"info",title:next.title,text:next.text})] : []));
         question = next;
         if (!next) awaitsList = false;
         explained.hidden = !next;
-        // Right below the question, or above its eight lines if it has no room below, so that nothing on the screen moves or is covered while there is room.
-        if (next) explained.style.top = Math.max(0,next.isLow ? end - 170 - explained.offsetHeight : Math.min(end + 34,stage.clientHeight - explained.offsetHeight - 8)) + "px";
+        // Right below the question, or above it if it has no room below, so that nothing on the screen moves or is covered while there is room.
+        if (next) {
+            const {offsetHeight:height} = explained, room = stage.clientHeight - height - 8, above = (next.from === undefined ? end - 170 : next.from * line) - height;
+            // In a low window it covers something either way, and then as little as it can.
+            const isAbove = next.isLow || next.from !== undefined && end + 34 > room && -above < end - room;
+            explained.style.top = Math.max(0,isAbove ? above : Math.min(end + 34,room)) + "px";
+        }
     }
     /** A program that prints all the time does not keep this from happening, nor make it happen all the time. */
     function look(again = false) {
@@ -69,7 +75,7 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
             const answered = question && !next;
             // Codex shows its start before its list of hooks as well, on a busy computer for seconds. Otherwise what stays tells that the conversation begins.
             if (answered && !reviews && (awaitsList || !again)) { explained.hidden = true; look(true); return; }
-            explain(next,end);
+            explain(next,end,end / text.trimEnd().split("\n").length);
             if (answered) opened(session.id,reviews);
         },again ? 1000 : 150);
     }
@@ -124,8 +130,8 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
         },
         /** Whether the user is in the middle of a line in this session. */
         typing:(id: string) => session?.id === id && held() && view!.typing(),
-        /** Whether the CLI asks something that has to be answered before its conversation begins. */
-        asks:(id: string) => session?.id === id && held() && question !== undefined && view!.status().state === "running",
+        /** Whether the CLI asks something that has to be answered before its conversation begins. Claude tells by itself when it takes words, and may do so while it still asks. */
+        asks:(id: string) => session?.id === id && session.refs.runtime === "codex" && held() && question !== undefined && view!.status().state === "running",
         setVisible(next: boolean) {
             visible = next;
             if (next && session) attach(session);
