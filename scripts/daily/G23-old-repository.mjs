@@ -1,12 +1,15 @@
 // G23: a big, old repository of a company, for a day: find, read and edit files, the history, a huge commit, a change of 3,000 files,
 // new names, branches, a pull. It has to be quick, right, and leave encodings and line ends alone.
+import { windowsSystemModulesOnly } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gitOf } from "./git-page.mjs";
-import { task, until } from "./kit.mjs";
+import { task, until, windows } from "./kit.mjs";
 import { long, makeOldRepository, migration, migrations, source, sourcePath, special } from "./old-repository.mjs";
+/** Megabytes that a process holds. */
+const held = pid => Number(windows ? execFileSync("powershell.exe",["-NoProfile","-Command",windowsSystemModulesOnly + `; (Get-Process -Id ${pid}).WorkingSet64 / 1KB`],{encoding:"utf8",windowsHide:true}) : execFileSync("ps",["-o","rss=","-p",String(pid)],{encoding:"utf8"})) / 1024;
 
 await task("G23","크고 오래된 저장소의 하루",async t => {
     const project = join(t.home,"회사 legacy"), git = (...args) => t.git(project,...args), colleague = join(t.home,"colleague");
@@ -26,7 +29,7 @@ await task("G23","크고 오래된 저장소의 하루",async t => {
     const devtools = await context.newCDPSession(page);
     /** Megabytes of the server and of the page. */
     const memory = async () => {
-        const rss = Number(execFileSync("ps",["-o","rss=","-p",String(t.server().identity.pid)],{encoding:"utf8"})) / 1024;
+        const rss = held(t.server().identity.pid);
         await devtools.send("HeapProfiler.collectGarbage");
         const {usedSize} = await devtools.send("Runtime.getHeapUsage");
         const {nodes} = await devtools.send("Memory.getDOMCounters");
