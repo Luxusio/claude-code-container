@@ -28,7 +28,7 @@ export function createFinder({chosen,places,behind,identity,version,home}: Ports
         if (known?.identity === now) return known;
         try {
             const program = behind(file);
-            if (!program) return {why:"CCC cannot start this command file."};
+            if (!program) return {why:"CCC가 시작할 수 없는 명령 파일입니다."};
             const said = await version(program,folder), found = {...program,path:file,...(said === undefined ? {} : {version:said})};
             if (ran.size > 200) ran.clear();
             ran.set(key,{identity:now,found});

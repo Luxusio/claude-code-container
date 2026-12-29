@@ -96,6 +96,18 @@ it("shows one Claude account once wherever it is signed in, and never takes two 
     expect(real.filter((r: {runtime: string}) => r.runtime === "codex")).toHaveLength(2);
 });
 
+it("names the profile that would refuse an account although it works in another one", async () => {
+    createProfile("work"); createProfile("copy");
+    logins.claudeProfile("work","A"); logins.claudeProfile("copy","A");
+    await apply(connect("personal","claude")); await apply(connect("again","claude","copy"));
+    expect((await profileOf("copy")).blocked).toBeUndefined();
+    logins.claudeProfile("copy","B");
+    expect((await list()).accounts[0].blocked).toBeUndefined();
+    expect((await profileOf("work")).blocked).toBeUndefined();
+    expect((await profileOf("copy")).blocked).toEqual({claude:{reason:"changed"}});
+    await expect(assign({runtime:"claude",profile:"copy"})).rejects.toMatchObject({code:"account-changed"});
+});
+
 it("starts only with the login of the profile, and refuses while nobody is signed in there", async () => {
     const account = await office();
     expect((await assign())!).toMatchObject({account,label:"office",env:{CCC_PROFILE:"work"}});
@@ -371,6 +383,8 @@ it("separates MCP servers and shared folders of one profile and leaves the other
     writeFileSync(file("company"),JSON.stringify({...state,mcpServers:{...state.mcpServers,office:{url:"https://office.example"}}}));
     const effects = await apply({kind:"separate",profile:"company",separate:true});
     expect(effects).toContain("home-servers-leave");
+    expect(effects).toContain("antigravity-separate");
+    expect(facts((await request("accountPreview",{change:{kind:"separate",profile:"company",separate:false}})).body)).not.toContain("antigravity-separate");
     buildMcpConfig("company"); buildMcpConfig("company"); buildMcpConfig("personal");
     expect(servers("company")).toContain("office");
     expect(servers("company")).not.toContain("home");
