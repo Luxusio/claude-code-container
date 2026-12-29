@@ -16,8 +16,14 @@ it("says the same about a thread that is open elsewhere in its head and in the l
     expect(lineOf(there)).toBe("마지막 답: 끝");
 });
 it("does not say of a conversation that nothing opens that it can go on", () => {
-    expect(groups([thread({unopenable:true}),thread({unopenable:true,state:"done"})]).map(g => g.state)).toEqual(["lost","done"]);
+    expect(groups([thread({unopenable:true}),thread({unopenable:true,state:"done"}),thread({empty:true,state:"done"})]).map(g => [g.state,g.threads.length]))
+        .toEqual([["lost",2],["done",1]]);
     expect(wordOf(thread({unopenable:true}))).toBe("이어갈 수 없음");
+    expect(wordOf(thread({empty:true,state:"done"}))).toBe("이어갈 수 없음");
+    // R4 L18: lineOf distinguishes main-delegated orders from the user's own last words.
+    expect(lineOf(thread({words:{said:"장바구니 만들기",saidBy:"main"}}))).toBe("메인 대화가 맡긴 일: 장바구니 만들기");
+    expect(lineOf(thread({words:{said:"정리하기",saidBy:"assistant"}}))).toBe("메인 에이전트가 맡긴 일: 정리하기");
+    expect(lineOf(thread({words:{said:"내가 보낸 말"}}))).toBe("내 마지막 말: 내가 보낸 말");
 });
 it("does not list a session that runs among the conversations that have ended", () => {
     const of = (state: ShownThread["state"], runs: boolean) => groups([thread({state,runs})])[0].state;

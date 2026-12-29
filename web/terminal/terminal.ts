@@ -373,13 +373,17 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 } else {
                     // Styles set by the missing part must not colour what follows.
                     await write("\x1b[!p\x1b[0m\r\n" + line);
-                    tell({note:{kind:"info",text:range + "."}});
+                    const isEmpty = !lost && !cursor && !output.data;
+                    tell({note:{kind:"info",text:range + "."},...(isEmpty ? {empty:true} : {})});
                 }
                 root.dataset.missing = String(lost);
             }
             // A window that types has its own size already, and the program follows it.
-            if (output.data) await print(output.data,!status.owner || cursor < goal ? sizes : []);
-            if (output.data) for (const listener of [...printed]) listener();
+            if (output.data) {
+                if (status.empty) tell({empty:false});
+                await print(output.data,!status.owner || cursor < goal ? sizes : []);
+                for (const listener of [...printed]) listener();
+            }
             cursor = output.cursor;
             if (end === undefined ? output.data.length < 60000 : cursor >= goal) replaying = false;
             if (sizes.length && !status.owner && cursor >= goal) sized(output);

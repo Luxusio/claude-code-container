@@ -582,7 +582,8 @@ it("looks after a server start at the work that the last one wanted to look at l
 it("shows the user what a thread was asked, without what CCC adds for the agent", async () => {
     const {howToReport,orderIn} = await import("../board/domain/index.js"), {withFiles} = await import("../talk/domain/files.js"), {wordsOf} = await import("../thread/domain/index.js");
     expect(orderIn("고쳐 줘" + howToReport.main)).toEqual({text:"고쳐 줘",from:"main"}); expect(orderIn("고쳐 줘")).toEqual({text:"고쳐 줘"});
-    expect(wordsOf({entries:[said("user",withFiles("고쳐 줘" + howToReport.main,[]))],unanswered:true}).said).toBe("고쳐 줘");
+    expect(wordsOf({entries:[said("user",withFiles("고쳐 줘" + howToReport.main,[]))],unanswered:true})).toEqual({said:"고쳐 줘",saidBy:"main",unanswered:true});
+    expect(wordsOf({entries:[said("user","내가 한 말")],unanswered:true})).toEqual({said:"내가 한 말",unanswered:true});
 });
 
 it("keeps empty exited non-main and delegated threads marked empty while hiding abandoned empty main sessions and still reporting delegated ends", async () => {
@@ -612,6 +613,33 @@ it("keeps empty exited non-main and delegated threads marked empty while hiding 
     const {made} = feature({sessions,begins:[]});
     await expect(made.actions!.threadSay.run({project,thread:"empty-thread",text:"다시",requestId:randomUUID()} as never))
         .rejects.toMatchObject({code:"conversation-unknown"});
+
+    // R4 L1: empty exited session older than 7 days stays resting (not done) and index reports "ended without starting".
+    const oldEmpty = session("old-empty",{title:"한 달 전 빈 세션",state:"exited",createdAt:now - 30 * 86400000});
+    oldEmpty.closed = undefined;
+    const oldRead = await t.read(project);
+    expect(oldRead.threads.find(th => th.id === "old-empty")).toMatchObject({state:"resting",empty:true});
+    const oldIdx = await t.index(project,{});
+    expect(oldIdx.threads.find(th => th.id === "old-empty")).toMatchObject({state:"ended without starting",cannot_go_on:true});
+
+    // R4 L2: existing note with told="ended|" does NOT re-notify main once after update (when standing produces "ended|||").
+    told.mockClear();
+    threadStore(project).update(s => {
+        const note = s.notes.find(n => n.work?.session === "new1");
+        if (note?.work) { delete note.work.news; note.work.told = "ended|"; }
+    });
+    sessions[0].state = "running";
+    await news(t);
+    expect(told).not.toHaveBeenCalled();
+
+    // R4 L16: forgotten main-created thread keeps its note title instead of reverting to CLI's "할 일: ...".
+    const pid16 = randomUUID();
+    const past16 = [talk("t-forgotten",{title:"할 일: 장바구니",at:now - 1000})];
+    const t16 = createThreads({...ports(),list:async () => [],past:async () => ({incomplete:false,talks:past16})});
+    threadStore(pid16).update(s => { s.notes.push({key:"t-forgotten",byMain:true,title:"장바구니"}); });
+    const r16 = await t16.read(pid16);
+    expect(r16.threads[0]).toMatchObject({id:"t-forgotten",title:"장바구니",byMain:true});
+    expect(r16.threads[0].startedAs).toBeUndefined();
 });
 
 it("preserves a recorded Codex main conversation when its reopened session exits before its first turn (H2)", async () => {

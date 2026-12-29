@@ -9,7 +9,7 @@ import type { App, Send } from "../app/contract";
 import { keepPut, setText } from "../app/dom";
 import { createDrafts, joinTexts } from "../app/drafts";
 import { settled } from "../app/written";
-import { explain, type Next } from "../app/errors";
+import { explain, explainLine, type Next } from "../app/errors";
 import { nextButton } from "../app/failure";
 import { runtimes, sessionState } from "../app/labels";
 import type { Session } from "../app/store";
@@ -28,6 +28,7 @@ import { loading } from "../ui/molecules/empty";
 import { details } from "../ui/molecules/layout";
 import { pressing } from "../ui/organisms/late";
 import { answerAsk, askCard } from "./ask";
+import { choose } from "./choice";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
 import { parts, beganOtherwise, cutOff, doingNow, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
 import { wrapped } from "./wrapped";
@@ -356,8 +357,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             rooms.save();
             if (one.url) pictures.set(keyOf(path),Promise.resolve(one.url));
         },error => {
-            const {text = "전달하지 못했습니다.",next,kind} = explain(error) ?? {};
-            Object.assign(one,{failed:text,next,again:kind !== "input"});
+            const shown = explain(error);
+            Object.assign(one,{failed:shown ? explainLine(shown) : "전달하지 못했습니다.",next:shown?.next,again:shown?.kind !== "input"});
         }).finally(() => { if (!disposed && room() === held()) late(drawFiles); });
     }
     function give(all: readonly File[]) {
@@ -396,7 +397,11 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         let failure: ReturnType<typeof explain>, ok = false;
         try {
             const {value} = await app.change<unknown>({about:aboutText,of,shown:() => !disposed && visible && !root.hidden && room() === mine(),done:() => undefined,
-                go:{label:of.session ? "세션 열기" : "프로젝트 열기",run:() => { failedToasts.delete(id); return app.select({project:of.project,...(of.session ? {session:of.session} : {})}); }},
+                go:{label:of.session ? "세션 열기" : "프로젝트 열기",run:() => {
+                    failedToasts.delete(id);
+                    if (of.session) choose(of.session,"talk");
+                    return app.select({project:of.project,...(of.session ? {session:of.session} : {})});
+                }},
                 failedKey:"talk-fail:" + id,onTold:close => { failedToasts.set(id,close); },
                 async run(send) {
                     try { return await (open ? open.say(id,text,send) : send("talkSay",{...of,requestId:id,text})); }
@@ -415,7 +420,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             const timer = setTimeout(() => { sentTimers.delete(timer); own.sent = true; if (!disposed) late(redraw); },open ? 60_000 : 1500);
             sentTimers.add(timer);
         } catch (error) {
-            const {text:why = "",next} = failure ?? {};
+            const why = failure ? explainLine(failure) : "", next = failure?.next;
             if (error instanceof RequestError && error.code === "is-command") own.isCommand = true;
             Object.assign(own,{failed:error instanceof RequestError && error.code === "aborted" ? "보내지 않았습니다."
                 // It may have arrived. Then the server knows it by its ID and does not take it a second time.

@@ -854,4 +854,16 @@ export const parts = {
         await addBtn.click();
         await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"새 플러그인 위젯"}).waitFor();
     },
+    async "main agent lets a second message be sent with Enter while the first assistantSay is still in flight (R3 L3)"(t) {
+        await begin(t);
+        await t.on("assistantSay",{held:true});
+        const field = t.page.getByLabel("메인 에이전트에게 부탁하기");
+        await field.fill("첫째 부탁");
+        await field.press("Enter");
+        const first = await t.open("assistantSay",0);
+        await field.fill("둘째 부탁");
+        await field.press("Enter");
+        const second = await t.open("assistantSay",1);
+        assert.deepEqual([first.params.text,second.params.text],["첫째 부탁","둘째 부탁"]);
+    },
 };

@@ -777,4 +777,32 @@ export const parts = {
         const after = await log.evaluate(e => e.scrollTop);
         assert.ok(Math.abs(after - moved) < 60,"pending restore cancelled by user scroll: " + after + " vs " + moved);
     },
+    async "failed talk toast 세션 열기 switches terminal back to conversation view and disk attachment error includes title (R3 L1 & L2)"(t) {
+        const s = {...session("a"),title:"주문 정리"};
+        await t.state({projects:[{id:project,name:"p",checkouts:[{id:"c"}]}],sessions:[s]});
+        await t.on("talkRead",{held:true});
+        await t.on("sessionRead",{held:true});
+        await t.on("talkSay",{held:true});
+        await t.on("file",{failure:{code:"disk",kind:"outside",text:""}});
+        await t.middle({project,session:"a"});
+        await t.answer((await t.open("talkRead")).number,answer({asks:[{id:"q1",tool:"Bash",about:{command:"ls"}}]}));
+        await t.settle();
+        const talk = t.page.locator(".session-talk:not([hidden])");
+        // R3 L2: uploading a file that fails with disk includes the title sentence.
+        await talk.locator('input[type="file"]').setInputFiles({name:"memo.txt",mimeType:"text/plain",buffer:Buffer.from("hi")});
+        await talk.getByText("디스크에 저장하지 못했습니다. 남은 공간과 폴더 권한을 확인하세요.").waitFor();
+        // Remove failed attachment, send message, switch same session to terminal view before refusal, then click 세션 열기.
+        await talk.locator(".talk-files").getByRole("button",{name:/빼기|지우기/}).click();
+        await talk.getByLabel("세션에 할 말").fill("터미널 전환 후 실패");
+        await talk.locator(".talk-send").click();
+        const call = await t.open("talkSay");
+        await talk.getByRole("button",{name:"터미널에서 답하기"}).click();
+        await t.settle();
+        await t.fail(call.number,{code:"limit",kind:"state",text:"자리가 없습니다."});
+        const openBtn = t.page.getByRole("button",{name:"세션 열기"});
+        await openBtn.waitFor();
+        await openBtn.click();
+        await t.settle();
+        await talk.getByText("터미널 전환 후 실패").waitFor();
+    },
 };

@@ -3,7 +3,7 @@ import { RequestError, type App, type Panel, type Send } from "../app/contract";
 import { arrange, setText } from "../app/dom";
 import { createTexts, joinTexts } from "../app/drafts";
 import { isSafe, keep, leave, onLeft, take } from "../app/written";
-import { explain, type Next } from "../app/errors";
+import { explain, explainLine, type Next } from "../app/errors";
 import { nextButton } from "../app/failure";
 import { createReading } from "../app/reading";
 import { runtimes } from "../app/labels";
@@ -32,7 +32,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     let behind = false;
 
     let known: Entry[] = [], more = false, work: Record<string,Going> = {}, rules: Record<string,boolean> = {}, names = new Map<string,string>();
-    let visible = false, disposed = false, busy = false, writing = false, loading = false, calm = true, told = "";
+    let visible = false, disposed = false, busy = false, writing = false, agreedLocal = false, loading = false, calm = true, told = "";
     let deferredCard: HTMLElement | undefined;
     const closed = new AbortController();
     /** How far the user had read when they came. It stays while they look, although CCC knows by then that they saw the rest. */
@@ -143,9 +143,12 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         if (writing || disposed || !text || !over.hidden || !reader.value()) return;
         writing = true;
         try {
-            if (!reader.value()!.agreed && !await app.confirm({title:"메인 에이전트를 시작할까요?",action:"시작",signal:closed.signal,
-                text:"이 컴퓨터에 로그인된 Claude Code가 답합니다. 부탁한 일을 하려고 세션을 스스로 열고 메시지를 보내며, 그만큼 Claude 사용량을 씁니다.\n"
-                    + "파일을 직접 고치거나 명령을 실행하지는 않습니다. 그 일은 맡은 세션이 각 프로젝트의 설정대로 합니다."})) return;
+            if (!reader.value()!.agreed && !agreedLocal) {
+                if (!await app.confirm({title:"메인 에이전트를 시작할까요?",action:"시작",signal:closed.signal,
+                    text:"이 컴퓨터에 로그인된 Claude Code가 답합니다. 부탁한 일을 하려고 세션을 스스로 열고 메시지를 보내며, 그만큼 Claude 사용량을 씁니다.\n"
+                        + "파일을 직접 고치거나 명령을 실행하지는 않습니다. 그 일은 맡은 세션이 각 프로젝트의 설정대로 합니다."})) return;
+                agreedLocal = true;
+            }
             if (disposed) return;
             // What was typed meanwhile stays.
             if (field.value.trim() === text) field.value = "";
@@ -153,8 +156,8 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             find(false);
             if (behind) aside?.open();
             if (came) came = {text:""};
-            await say(crypto.randomUUID(),text);
         } finally { writing = false; }
+        await say(crypto.randomUUID(),text);
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
     async function say(id: string, text: string) {
@@ -175,7 +178,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             const shown = explain(error);
             const failed = error instanceof RequestError && error.code === "aborted" ? "보내지 않았습니다."
                 : shown?.kind === "unsure" ? "전달됐는지 확인하지 못했습니다. 다시 보내도 두 번 전달되지 않습니다."
-                : "보내지 못했습니다. " + (shown?.text || "연결 상태를 확인한 뒤 다시 보내세요.");
+                : "보내지 못했습니다. " + (shown ? explainLine(shown) : "연결 상태를 확인한 뒤 다시 보내세요.");
             if (sending.has(id)) sending.set(id,{text,at:startedAt,failed,...(shown?.next ? {next:shown.next} : {})});
             if (disposed) return;
             save();

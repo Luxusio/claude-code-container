@@ -200,14 +200,21 @@ export const parts = {
         await t.on("pluginOpen",{answer:{html:"<p>v1</p>",tool:{name:"open"},result:{},state:[],reading:[],revision:"1",title:"화면",address:"http://localhost/v1"}});
         await t.pluginView("notes",{project:"p0"});
         await t.page.locator('iframe[src="http://localhost/v1"]').waitFor();
-        // Wait for v1 to start polling resources/read, then switch server to revision 2 and fail pluginRead with plugin-replaced.
+        // Wait for v1 to start polling resources/read, then hold pluginOpen while multiple plugin-replaced errors arrive (R4 L3).
         await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "pluginRead"));
         await t.on("pluginChange",{held:true});
         await t.on("pluginOutcome",{held:true});
-        await t.on("pluginOpen",{answer:{html:"<p>v2</p>",tool:{name:"open"},result:{},state:[],reading:[],revision:"2",title:"화면",address:"http://localhost/v2"}});
+        await t.on("pluginOpen",{held:true});
         await t.on("pluginRead",{failure:{code:"plugin-replaced",kind:"state",text:"replaced"}});
-        // M4: despite plugin-replaced firing every 400ms during the 1.5s farewell, v2 must still mount.
+        const v2Open = await t.open("pluginOpen",0);
+        // Wait for at least 2 more plugin-replaced reads from v1 while pluginOpen is still in flight.
+        const readsNow = (await t.calls("pluginRead")).length;
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "pluginRead").length >= n + 2,readsNow);
+        const opensBeforeAnswer = (await t.calls("pluginOpen")).length;
+        await t.answer(v2Open.number,{html:"<p>v2</p>",tool:{name:"open"},result:{},state:[],reading:[],revision:"2",title:"화면",address:"http://localhost/v2"});
+        // M4 & R4 L3: despite repeated plugin-replaced while pluginOpen was slow and during the 1.5s farewell, v2 mounts without looping pluginOpen!
         await t.page.locator('iframe[src="http://localhost/v2"]').waitFor({timeout:4000});
+        assert.equal((await t.calls("pluginOpen")).length,opensBeforeAnswer,"slow pluginOpen must not discard v2 and loop on old view's plugin-replaced");
 
         // L5: v2 sends pluginChange -> unconfirmed -> pluginOutcome offline -> switch project -> pluginOutcome still polls and reports cancelled.
         const change = await t.open("pluginChange");

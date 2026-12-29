@@ -391,4 +391,13 @@ export const parts = {
         assert.equal(await t.page.locator(".term-screen.fixed").count(),1);
         assert.equal(await t.page.locator(".stage").getAttribute("data-owner"),"false");
     },
+    async "exited session whose initial output gap has no picture marks empty so header does not claim output can still be seen (R4 L5)"(t) {
+        await t.on("sessionClaim",{failure:{code:"not-owner"}});
+        await t.on("sessionRead",{answer:output("",{gap:true,exited:true,state:"exited",owner:false})});
+        await t.surface({...shell("a"),state:"exited"});
+        await t.settle();
+        const text = await t.page.locator(".term").innerText();
+        assert.ok(text.includes("이 세션의 출력은 더 이상 남아 있지 않습니다."),text);
+        assert.equal(text.includes("출력은 그대로 볼 수 있습니다"),false,"header must not contradict missing output: " + text);
+    },
 };

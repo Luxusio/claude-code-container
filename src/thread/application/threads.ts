@@ -150,7 +150,7 @@ export function createThreads(ports: Ports) {
             const isEmpty = !runs(s) && !talks.has(s.id);
             // An abandoned main session that ended before anything was said is not kept as a thread.
             if (isEmpty && !waits && nameOf(s) === mainTitle && !known?.byMain) return [];
-            const done = known?.done && at <= known.done.at ? known.done.is : known?.byMain === true && standing.state === "done" || now() - at > quietMs;
+            const done = !isEmpty && (known?.done && at <= known.done.at ? known.done.is : known?.byMain === true && standing.state === "done" || now() - at > quietMs);
             const stateNow: ThreadState = waits ? "waiting" : works ? "working" : done ? "done" : "resting";
             const text = waits ? asked.find(n => n.session === s.id)?.text ?? standing.text : standing.state === "done" ? standing.text : works ? standing.next : undefined;
             const said = words.get(key)?.words, isCut = (s.restored !== undefined || s.state === "lost") && said?.unanswered === true && !works && !waits;
@@ -163,9 +163,10 @@ export function createThreads(ports: Ports) {
             // A session that begins writes its file before it says which conversation it has.
             if (talk.title === undefined && now() - talk.at < startup) continue;
             const known = noteOf(state,[talk.id]), said = words.get(talk.id)?.words, {runtime,environment,profile,checkout} = talk;
+            const title = known?.title ?? talk.title ?? "";
             const done = known?.done && talk.at <= known.done.at ? known.done.is : now() - talk.at > quietMs;
-            threads.push({id:talk.id,title:talk.title ?? "",tool:runtime,at:talk.at,state:done ? "done" : "resting",runs:false,keys:[talk.id],from:{talk},talk:{runtime,environment,profile,checkout},...(talk.project === undefined ? {} : {project:talk.project}),...(talk.folder ? {folder:talk.folder} : {}),
-                ...(known?.byMain ? {byMain:true} : {}),...startedAs(known,talk.title),...(talk.app ? {app:true} : {}),...(talk.unopenable ? {unopenable:true} : {}),...(talk.open ? {open:true} : {}),...(said ? {words:said} : {})});
+            threads.push({id:talk.id,title,tool:runtime,at:talk.at,state:done ? "done" : "resting",runs:false,keys:[talk.id],from:{talk},talk:{runtime,environment,profile,checkout},...(talk.project === undefined ? {} : {project:talk.project}),...(talk.folder ? {folder:talk.folder} : {}),
+                ...(known?.byMain ? {byMain:true} : {}),...startedAs(known,title),...(talk.app ? {app:true} : {}),...(talk.unopenable ? {unopenable:true} : {}),...(talk.open ? {open:true} : {}),...(said ? {words:said} : {})});
         }
         const mainEmpty = main ? !runs(main) && !talks.has(main.id) : false;
         const inheritedTalk = !main || main.refs.runtime === state.main?.tool ? state.main?.conversation : undefined;
@@ -256,8 +257,8 @@ export function createThreads(ports: Ports) {
             const news = await newsOf(project,t,work);
             if (!news) continue;
             if ("wait" in news) { ports.later(quiet + 1000,() => { notice(project); }); continue; }
-            const {meaning,what,text} = news;
-            if (meaning === (work.news?.meaning ?? work.told)) continue;
+            const {meaning,what,text} = news, prev = work.news?.meaning ?? work.told;
+            if (meaning === prev || meaning.startsWith("ended|") && prev?.startsWith("ended|")) continue;
             if (what === undefined) { if (!work.news) store(project).update(s => { know(s,work.session,meaning); }); continue; }
             await tell(work.session,t,{meaning,what,text},t.standing?.evidence,ports.shown(t.project ?? project,work.session,work.at).slice(-limits.files));
         }

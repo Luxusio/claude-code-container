@@ -1,7 +1,7 @@
 import { typedNotice, type ViewDomains } from "../../src/plugin/domain/index.js";
 import { createIntent } from "../app/change";
 import { RequestError, type App, type Panel, type Scope, type Send } from "../app/contract";
-import { explain } from "../app/errors";
+import { explain, explainLine } from "../app/errors";
 import { h, loading as loadingPart, notice } from "../ui";
 import "./words";
 
@@ -118,8 +118,8 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             if (!signal.aborted) post({id,result});
         } catch (error) {
             if (signal.aborted) return;
-            if (error instanceof RequestError && error.code === "plugin-replaced") void load();
-            const words = error instanceof RequestError && error.kind !== "defect" && error.original || (explain(error)?.text ?? "취소했습니다.");
+            if (error instanceof RequestError && error.code === "plugin-replaced" && !loading) void load();
+            const shown = explain(error), words = error instanceof RequestError && error.kind !== "defect" && error.original || (shown ? explainLine(shown) : "취소했습니다.");
             post({id,error:error instanceof Refused ? {code:error.code,message:error.words} : {code:refusedCode,message:words,data:{code:(error as {code?: string}).code}}});
         }
     }

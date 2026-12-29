@@ -269,4 +269,22 @@ export const parts = {
         const second = await t.page.waitForFunction(() => globalThis.t.calls.filter(c => c.action === "sessionStart")[1]).then(h => h.jsonValue());
         assert.equal(second.params.profile,"default","limited account must also avoid changed profile");
     },
+    async "an account signed out in one profile and replaced in another still offers signing in to the non-changed profile (R4 L4)"(t) {
+        const workChanged = {...profile("work",["a"]),blocked:{claude:{reason:"changed"}}};
+        const defLogin = {...profile("default",["a"]),blocked:{claude:{reason:"login"}}};
+        const account = {id:"a",runtime:"claude",alias:"혼합",places:["work","default"],blocked:{reason:"changed"}};
+        await begin(t,{real:[{key:"k",runtime:"claude",account:"a",places:["work","default"],identified:true}],accounts:[account],logins:[],profiles:[defLogin,workChanged]},"docker");
+        await t.page.getByRole("button",{name:"로그인",exact:true}).click();
+        await t.page.getByRole("button",{name:"열기",exact:true}).click();
+        const first = await t.page.waitForFunction(() => globalThis.t.calls.find(c => c.action === "sessionStart")).then(h => h.jsonValue());
+        assert.equal(first.params.profile,"default","primary login button must sign into non-changed default profile");
+
+        // When ONLY a changed profile exists, still offers 새 프로필에 로그인 and no 다시 로그인 menu item.
+        const onlyChanged = {id:"b",runtime:"claude",alias:"단독",places:["work"],blocked:{reason:"changed"}};
+        const workOnly = {...profile("work",["b"]),blocked:{claude:{reason:"changed"}}};
+        await begin(t,{real:[{key:"k2",runtime:"claude",account:"b",places:["work"],identified:true}],accounts:[onlyChanged],logins:[],profiles:[workOnly]},"docker");
+        await t.page.getByRole("button",{name:"새 프로필에 로그인"}).waitFor();
+        await t.page.getByRole("button",{name:"단독 계정 메뉴"}).click();
+        assert.equal(await t.page.getByRole("menuitem",{name:"다시 로그인"}).count(),0);
+    },
 };
