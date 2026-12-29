@@ -1,4 +1,5 @@
 // B15: a long day with one main conversation and ten threads, Claude and Codex mixed. Every message is there once and in order, every end is told once.
+import { leaveNone } from "./containers.mjs";
 import { strict as assert } from "node:assert";
 import { delay, task, until } from "./kit.mjs";
 
@@ -152,5 +153,5 @@ await task("B15","스레드 열 개와 보내는 하루",async t => {
         assert.equal(await main.getByText(/보내는 중|보내지 못했습니다|끝나면 전달/).count(),0); await shot("end");
         for (const title of Object.keys(said)) assert.equal(toldOf(title),title === "결제" ? 2 : 1,"the ends of " + title + "\n" + reports.join("\n---\n"));
     });
-    await server.stop();
+    await server.stop(); leaveNone(t.home);
 },{claude,codex});
