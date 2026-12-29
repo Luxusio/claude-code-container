@@ -91,8 +91,11 @@ export const parts = {
         await t.settle();
         assert.equal(await typed(),"가");
         await select();
-        await press();
-        await keys.send("Input.insertText",{text:"1"});
+        // One key and its text in one step, as the browser does it: xterm looks for the text right after the key.
+        await field(t).evaluate(e => {
+            e.dispatchEvent(new KeyboardEvent("keydown",{key:"Process",keyCode:229,bubbles:true,cancelable:true}));
+            document.execCommand("insertText",false,"1");
+        });
         await t.settle();
         assert.equal(await typed(),"가1");
     },
@@ -215,5 +218,124 @@ export const parts = {
         await pull(320,20);
         await pull(320,20);
         assert.deepEqual(await place(),[0,row]);
+    },
+    async "what is typed before the first answer reaches the program in its order, also when this window first has to ask for the input"(t) {
+        const typed = async () => (await t.calls("sessionInput")).map(c => c.params.data).join("");
+        for (const owner of [true,false]) {
+            await t.on("sessionRead",{held:true});
+            await t.on("sessionClaim",{answer:{lease:2}});
+            const id = owner ? "a" : "b";
+            await begin(t,shell(id));
+            await t.changed();
+            const {number} = await t.open("sessionRead");
+            await field(t).focus();
+            await t.page.keyboard.type("ls");
+            await t.page.keyboard.press("Enter");
+            await t.settle();
+            const before = await typed();
+            await t.answer(number,output("$ ",{owner}));
+            await t.page.locator(".term-screen:not([hidden]):not(.fixed)").waitFor();
+            await t.page.keyboard.type("d");
+            await t.settle();
+            await t.page.waitForTimeout(300);
+            assert.equal((await typed()).slice(before.length),"ls\rd",owner ? "owner" : "asks first");
+            assert.equal(await t.page.locator(".note:visible").count(),0);
+        }
+    },
+    async "what is typed before the first answer never arrives late, and the user hears that it is lost"(t) {
+        await t.on("sessionRead",{held:true});
+        await begin(t,shell("a"));
+        const {number} = await t.open("sessionRead");
+        await field(t).focus();
+        await t.page.keyboard.type("rm");
+        await t.on("sessionRead",{held:true});
+        await t.fail(number,{code:"offline",kind:"outside",text:""});
+        await t.page.getByText(/마지막 입력이 전달되지 않았습니다/).waitFor();
+        await t.page.keyboard.type("x");
+        await t.page.getByText(/아직 연결하는 중이라/).waitFor();
+        await t.answer((await t.open("sessionRead")).number,output("$ "));
+        await t.page.locator(".term-screen:not(.fixed)").waitFor();
+        await t.settle();
+        assert.equal((await t.calls("sessionInput")).length,0);
+        await t.page.keyboard.type("y");
+        await t.settle();
+        assert.equal((await t.calls("sessionInput")).map(c => c.params.data).join(""),"y");
+    },
+    async "what is typed before another window turns out to have the input is told as lost"(t) {
+        await t.on("sessionRead",{held:true});
+        await t.on("sessionClaim",{failure:{code:"not-owner"}});
+        await begin(t,shell("a"));
+        await field(t).focus();
+        await t.page.keyboard.type("ls");
+        await t.answer((await t.open("sessionRead")).number,output("$ ",{owner:false}));
+        await t.page.getByRole("button",{name:"여기서 입력하기"}).waitFor();
+        await t.page.getByText(/마지막 입력이 전달되지 않았습니다/).waitFor();
+        assert.equal((await t.calls("sessionInput")).length,0);
+    },
+    async "a finger moves a watched terminal that is wider than the window sideways"(t) {
+        await t.on("sessionClaim",{failure:{code:"not-owner"}});
+        await t.on("sessionRead",{answer:once("x".repeat(180)).replaceAll('"owner":true','"owner":false').replaceAll('"cols":80','"cols":200')});
+        await t.page.setViewportSize({width:380,height:700});
+        await begin(t,shell("a"));
+        await t.page.getByRole("button",{name:"여기서 입력하기"}).waitFor();
+        await t.page.waitForFunction(() => { const e = document.querySelector(".term-screen.fixed"); return e.scrollWidth > e.clientWidth + 200; });
+        const keys = await t.page.context().newCDPSession(t.page), {x,y} = await t.page.locator(".term-screen").boundingBox();
+        await keys.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:x + 250,y:y + 100}]});
+        for (let way = 10; way <= 200; way += 10) await keys.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x + 250 - way,y:y + 100 + way / 10}]});
+        await keys.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+        await t.page.waitForFunction(() => document.querySelector(".term-screen").scrollLeft > 100);
+    },
+    async "a claim whose answer is lost says nothing of a lost connection in a terminal that has ended meanwhile"(t) {
+        await t.on("sessionClaim",{failure:{code:"not-owner"}});
+        await t.on("sessionRead",{answer:output("$ ",{owner:false})});
+        await begin(t,shell("a"));
+        const claim = t.page.getByRole("button",{name:"여기서 입력하기"});
+        await claim.waitFor();
+        await t.on("sessionRead",{held:true});
+        await t.on("sessionClaim",{held:true});
+        const read = await t.open("sessionRead");
+        await claim.click();
+        const asked = await t.open("sessionClaim");
+        await t.answer(read.number,output("",{owner:false,cursor:2,end:2,exited:true,state:"exited"}));
+        await claim.waitFor({state:"detached"});
+        await t.fail(asked.number,{code:"unconfirmed",kind:"unsure",text:""});
+        await t.settle();
+        assert.equal(await t.page.getByRole("button",{name:"다시 연결"}).count(),0);
+    },
+    async "a line that was begun in a terminal that is removed elsewhere does not go on in the next one"(t) {
+        await t.on("sessionRead",{answer:output("$ ")});
+        await begin(t,shell("a"),shell("b"));
+        await t.page.locator(".term-screen:not(.fixed)").waitFor();
+        await field(t).focus();
+        await t.page.keyboard.type("rm -r x");
+        await t.settle();
+        await t.state({sessions:[shell("a")]});
+        await t.changed();
+        await t.page.locator(".tabs button").filter({hasText:"터미널 b"}).waitFor({state:"detached"});
+        const before = (await t.calls("sessionInput")).length;
+        await t.page.keyboard.type("/*");
+        await t.page.keyboard.press("Enter");
+        await t.settle();
+        assert.equal((await t.calls("sessionInput")).length,before);
+        assert.ok(await t.page.evaluate(() => document.activeElement.matches(".stage")));
+    },
+    async "the explanation of a question of Codex stays below it while there is room without the empty row between them"(t) {
+        await t.on("sessionResize",{answer:{}});
+        await t.on("sessionRead",{answer:once(["Trust this folder?","","1. Trust and continue","2. Back"].join("\r\n"))});
+        await t.page.setViewportSize({width:380,height:700});
+        await t.surface(shell("a",{refs:{runtime:"codex",environment:"local",cwdRef:"c"}}));
+        const explained = t.page.locator(".opening"), last = t.page.locator(".xterm-rows > div").filter({hasText:"2. Back"});
+        await t.page.getByText("Codex가 이 폴더를 믿어도 되는지 묻습니다").waitFor();
+        const gap = async () => { const a = await explained.boundingBox(), b = await last.boundingBox(); return a.y - b.y - b.height; };
+        const wide = await gap(), {y,height} = await explained.boundingBox(), stage = await t.page.locator(".stage").boundingBox();
+        assert.ok(wide > 20);
+        const spare = stage.y + stage.height - y - height;
+        await t.page.setViewportSize({width:380,height:Math.round(700 - spare)});
+        await t.page.waitForFunction(() => document.querySelector(".xterm-screen").getBoundingClientRect().top >= 0);
+        await t.on("sessionRead",{answer:output(" ",{cursor:200,end:200})});
+        await t.page.waitForFunction(from => document.querySelector(".opening").getBoundingClientRect().top < from,y - 2);
+        await t.on("sessionRead",{held:true});
+        const small = await gap();
+        assert.ok(small >= 0 && small < wide,"gap " + small);
     },
 };

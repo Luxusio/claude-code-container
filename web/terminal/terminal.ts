@@ -53,7 +53,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     const root = h("div",{class:"term-screen",hidden:true});
     /** Ends when the terminal is hidden, and its question with it. */
     let looking = new AbortController();
-    const term = new Terminal({allowProposedApi:true,disableStdin:true,scrollback:5000,convertEol:!interactive,
+    const term = new Terminal({allowProposedApi:true,disableStdin:!interactive,scrollback:5000,convertEol:!interactive,
         fontFamily:'"SFMono-Regular", Menlo, Consolas, "D2Coding", "Malgun Gothic", monospace',fontSize:13,lineHeight:1.2,
         // Programs choose their colors for a black or a white terminal. Text stays readable in both themes.
         theme:terminalTheme(),minimumContrastRatio:4.5,
@@ -90,6 +90,9 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     /** Stands only until the server has answered or the session is known to be over. */
     const early = notNow("아직 연결하는 중이라 입력을 받지 않았습니다. 화면이 나온 뒤 다시 입력하세요.");
     const awaited = ({state,answered}: TerminalStatus) => !answered && ["connecting","running"].includes(state);
+    /** Keys wait for the first answer and go to the program then, or what follows would arrive there without its beginning. Without a server nothing waits. */
+    const waits = (s: TerminalStatus) => interactive && s.connected && awaited(s);
+    const types = (s: TerminalStatus) => s.owner && s.state === "running" || waits(s);
 
     function tell(change: Partial<TerminalStatus>) {
         const next = {...status,...change};
@@ -97,9 +100,9 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (JSON.stringify(next) === JSON.stringify(status)) return;
         status = next;
         // Switching this off would drop a syllable that is still being composed, so change it only when needed.
-        const locked = !status.owner || status.state !== "running";
+        const locked = !types(status);
         if (term.options.disableStdin !== locked) term.options.disableStdin = locked;
-        root.classList.toggle("fixed",locked);
+        root.classList.toggle("fixed",!status.owner || status.state !== "running");
         for (const listener of [...listeners]) listener();
     }
     const input = createInput({
@@ -115,13 +118,13 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     });
     term.onData(data => {
         // A composition without a text ends with an empty input. The server refuses that, and the keys behind it would be lost with it.
-        if (!status.owner || !data) return;
+        if (!data || !types(status)) return;
         const tellsCursor = cursorAsked;
         cursorAsked = false;
         if (tellsCursor || automaticAnswer(data)) {
             // While old output is replayed, xterm answers old questions of the program. Nobody waits for that.
             // A program that prints without pause keeps this state, so keys must still get through.
-            if (!replaying) input.report(data);
+            if (!replaying && status.owner) input.report(data);
             return;
         }
         if (status.note) tell({note:undefined});
@@ -190,11 +193,14 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         term.options.altClickMovesCursor = !taken;
     },true);
     // xterm follows a wheel, but no finger.
-    let finger: {y: number} | undefined;
-    root.addEventListener("touchstart",({touches}) => { finger = touches.length === 1 ? {y:touches[0].clientY} : undefined; },{passive:true});
+    let finger: {x: number; y: number; moved: boolean} | undefined;
+    root.addEventListener("touchstart",({touches}) => { finger = touches.length === 1 ? {x:touches[0].clientX,y:touches[0].clientY,moved:false} : undefined; },{passive:true});
     root.addEventListener("touchmove",event => {
         if (!finger || event.touches.length !== 1) return;
         const {clientX,clientY} = event.touches[0], back = clientY > finger.y;
+        // Its first way counts to the end. Sideways the browser moves lines that are wider than the window.
+        if (!finger.moved && root.scrollWidth > root.clientWidth && Math.abs(clientX - finger.x) > Math.abs(clientY - finger.y)) { finger = undefined; return; }
+        finger.moved = true;
         // A window that only watches can show less than all rows. The browser moves those, and its place counts from the end.
         const hidden = root.classList.contains("fixed") ? root.scrollHeight - root.clientHeight : 0;
         if (hidden > 1 && (back ? hidden + root.scrollTop > 1 : root.scrollTop < -1)) { finger.y = clientY; return; }
@@ -209,8 +215,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     },{passive:false});
     // Every other state in which keys are not taken has its own note.
     root.addEventListener("keydown",event => {
-        const types = event.key.length === 1 || event.key === "Enter";
-        if (types && awaited(status)) tell({note:early});
+        const writes = event.key.length === 1 || event.key === "Enter";
+        if (writes && awaited(status) && !types(status)) tell({note:early});
     },true);
 
     // xterm puts selected text into its input field, for the menu of the right mouse button. What an input method writes there replaces that text,
@@ -303,7 +309,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (from < data.length) await write(data.slice(from));
     }
     const write = (data: string) => new Promise<void>(done => term.write(data,done));
+    /** What was typed before the first answer may not arrive at a time when nobody expects it any more. */
+    function forgo() { if (awaited(status) && input.busy()) input.revoke(input.mark()); }
     function unread(error: unknown) {
+        forgo();
         // The server may answer although the process that holds the terminal does not.
         const known = isAway(error) ? "offline" : (error as RequestError).code;
         if (status.connected || known !== failure) tell({connected:false,trouble:readProblem(error)});
@@ -335,7 +344,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             // An answer from before a claim or a failed input says nothing about the input right now.
             const current = mark === input.mark();
             if (output.owner && output.lease !== undefined) input.accept(mark,output.lease,output.sequence ?? 0);
-            else input.revoke(mark);
+            else if (status.answered) input.revoke(mark);
             tell({connected:true,trouble:undefined,...(current ? {owner:output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
             const {picture,sizes = [],end,console:build} = output;
             if (build !== undefined && term.options.windowsPty?.buildNumber !== build) term.options.windowsPty = {backend:"conpty",buildNumber:build};
@@ -377,7 +386,11 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             }
             void resize();
             if (status.owner) tell({answered:true});
-            else void inherit().then(() => { if (!disposed && !asking) tell({answered:true}); });
+            else void inherit().then(() => {
+                if (disposed || asking) return;
+                if (!status.owner) input.revoke(input.mark());
+                tell({answered:true});
+            });
             if (!output.data && !focused) delay = 1000;
             else if (!output.data) delay = 40;
         } catch (error) {
@@ -404,7 +417,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     function wake() {
         cancelAnimationFrame(frame);
         clearTimeout(timer);
-        if (!placed()) { following = false; return abort?.abort(); }
+        if (!placed()) { following = false; forgo(); return abort?.abort(); }
         if (!opened) { term.open(root); opened = true; seen.observe(root.querySelector(".xterm-screen")!); }
         if (chosen) {
             if (document.activeElement === chosen.from || document.activeElement === document.body) term.focus();
@@ -441,6 +454,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         focus() { if (opened && placed()) term.focus(); else chosen = {from:document.activeElement}; },
         /** A line was begun here and not handed over. */
         typing: () => unsent === true && status.state === "running",
+        /** The same for a program that may have ended meanwhile. Its first syllable can still be open, and a digit counts too. */
+        begun: () => unsent !== false || !!root.querySelector(".composition-view.active"),
         /** The keyboard follows only a user who is still where they asked for it. */
         async claim() {
             const from = document.activeElement;
@@ -448,6 +463,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             try { ({lease} = await ports.request<{lease: number}>("sessionClaim",holder)); }
             catch (error) {
                 if (!isAway(error)) throw error;
+                // It has ended or was removed meanwhile, and nobody reads it any more.
+                if (disposed || drained) return;
                 // The next read tells whether it arrived. Until then the terminal itself says that the server is away.
                 unread(error);
                 abort?.abort();
