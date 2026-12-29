@@ -1,3 +1,4 @@
+import { apart } from "../helpers/native-runtime-fixture.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stopNativeSessionContainer } from "../../session/adapters/session-cleanup.js";
 import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation, type NativeRuntimeSelectors } from "../../runtime/ports/container-runtime-invocation.js";
@@ -14,9 +15,9 @@ const invocation: NativeRuntimeInvocation = {
 };
 const prefix = ["--config", "/fixture/config", "--host", "unix:///fixture/captured.sock", "--tls=false", "--tlscacert=", "--tlscert=", "--tlskey="];
 const enumeration = ["ps", "-aq", "--no-trunc", "-f", `id=${id}`];
-const enumerateOptions = { windowsHide: true, encoding: "utf8", stdio: "pipe", timeout: 5000, killSignal: "SIGKILL", maxBuffer: 4096,
+const enumerateOptions = { ...apart, windowsHide: true, encoding: "utf8", stdio: "pipe", timeout: 5000, killSignal: "SIGKILL", maxBuffer: 4096,
     shell: false, env: expect.any(Object) };
-const stopOptions = { windowsHide: true, stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", shell: false, env: expect.any(Object) };
+const stopOptions = { ...apart, windowsHide: true, stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", shell: false, env: expect.any(Object) };
 beforeEach(() => { vi.resetAllMocks(); });
 
 describe("native session target reconciliation", () => {

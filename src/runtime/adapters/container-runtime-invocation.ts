@@ -218,6 +218,14 @@ function materializeConnection(compiled: ReturnType<typeof compileNativeRuntimeI
     }
 }
 
+/** Ctrl+C in the terminal ends a call that shows the user its progress, such as a download. It does not reach any other: a client of Docker that
+ *  it cuts off can end as if it had succeeded, with nothing said, and leaves open whether there is a container and whether it runs. This process
+ *  takes the signal right after the call, and knows then what there is to end. */
+function apart({ stdio }: SpawnSyncOptions): { detached?: true } {
+    const output = Array.isArray(stdio) ? stdio[1] : stdio;
+    return output === "inherit" || typeof output === "number" || process.platform === "win32" ? {} : { detached: true };
+}
+
 export function bindNativeRuntimeInvocation(value: NativeRuntimeInvocation): BoundNativeRuntimeRunner {
     const invocation = validateNativeRuntimeInvocation(value);
     return Object.freeze({
@@ -225,7 +233,7 @@ export function bindNativeRuntimeInvocation(value: NativeRuntimeInvocation): Bou
         spawnSync: ((args: readonly string[], options: SpawnSyncOptions = {}) => {
             const compiled = compileNativeRuntimeInvocation(invocation, args, options.env ?? process.env);
             const cleanup = materializeConnection(compiled);
-            try { return spawnSync(compiled.executable, compiled.args, { windowsHide: true, ...options, env: compiled.env, shell: false }); }
+            try { return spawnSync(compiled.executable, compiled.args, { windowsHide: true, ...apart(options), ...options, env: compiled.env, shell: false }); }
             finally { cleanup(); }
         }) as BoundNativeSpawnSync,
         spawn: (args: readonly string[], options: SpawnOptions = {}) => {

@@ -77,7 +77,7 @@ function execFixture() {
         configLock<T>(operation: () => T) { return operation(); },
         containerSetup: () => ({ state: "complete", begin: vi.fn(), finish: vi.fn(), postpone: vi.fn() }),
         restoreConfig: vi.fn(() => { events.push("restore"); }), ensureUv: vi.fn(), buildMcpConfig: async () => [],
-        setupProxy: vi.fn(), containerRunning: () => true, installTools: vi.fn(), ensureClaude: vi.fn(),
+        setupProxy: vi.fn(), containerRunning: () => true, containerAnswers: () => true, installTools: vi.fn(), ensureClaude: vi.fn(),
         prepareCodexConfig: vi.fn(), assertCodexState: vi.fn(), ensureCodexHarness: vi.fn(), syncClipboard: vi.fn(), ensureSocketAccess: vi.fn(),
         isRestartRequired: () => false, attachClipboardImage: async (_path, args) => { events.push("attach"); return { args }; },
         installProjectTools: vi.fn(), startClipboardBridge: () => { events.push("bridge"); },

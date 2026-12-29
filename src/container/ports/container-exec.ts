@@ -64,7 +64,7 @@ export type ContainerExecReport =
     | { kind: "mounts-debug"; mounts: ContainerExecMount[] }
     | { kind: "replacement-blocked"; evidence: ContainerExecReplacementReason }
     | { kind: "broker-failed" | "restore-failed"; cause: unknown }
-    | { kind: "ownership-unconfirmed" | "restarted" }
+    | { kind: "ownership-unconfirmed" | "restarted" | "container-lost" }
     | { kind: "mcp-forwarded"; names: string[] }
     | { kind: "environment-skipped" | "environment-multiline"; keys: string[] }
     | { kind: "clipboard-unavailable"; cause: unknown }
@@ -167,6 +167,8 @@ export interface ContainerProvisioningPorts {
     buildMcpConfig(profile: string | undefined, restoreAccess: () => void): string[] | Promise<string[]>;
     setupProxy(id: string): void;
     containerRunning(id: string, target: "id"): boolean;
+    /** Whether a command can run in it at this moment. */
+    containerAnswers(id: string): boolean;
     installTools(id: string, tool: ToolDefinition): void;
     ensureClaude(id: string): void;
     prepareCodexConfig(id: string, profile?: string): void;

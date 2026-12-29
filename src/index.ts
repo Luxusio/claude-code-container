@@ -1336,7 +1336,11 @@ export async function main(): Promise<void> {
 
 /** The CLI error boundary also releases claims from failed startup. */
 export function runCli(): Promise<void> {
-    const place = typedPlace(process.cwd());
+    let place: string;
+    try { place = typedPlace(process.cwd()); } catch {
+        console.error("[ccc] The folder of this terminal does not exist any more. It was deleted, moved or replaced. Go to a folder that exists, for example with cd, and run the same command again.");
+        process.exit(1);
+    }
     if (place !== process.cwd()) process.chdir(place);
     return main().catch((err) => {
         let failed: unknown = err;
