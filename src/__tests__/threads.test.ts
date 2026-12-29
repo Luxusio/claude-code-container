@@ -86,6 +86,13 @@ it("does not keep a main conversation that ended before anything was said", asyn
     expect((await shown(t)).map(([id]) => id).sort()).toEqual(["asks","talk"]);
 });
 
+it("does not show a session of a terminal beside its conversation, or one that never had any, after no server heard of them", async () => {
+    const t = start(); past = [talk("talk")]; session("spoken",{state:"exited",exitCode:0}); session("refused",{state:"exited",exitCode:1}); session("open");
+    session("heard",{state:"exited",exitCode:1,agent:{phase:"open"}}); session("wrote",{state:"exited"}); byUser.set("wrote",now); session("cut",{state:"lost"});
+    session("agy",{state:"exited",refs:{runtime:"antigravity"}});
+    expect((await shown(t)).map(([id]) => id).sort()).toEqual(["agy","cut","heard","open","talk","wrote"]);
+});
+
 it("goes on with the main conversation after its session has left the list", async () => {
     const t = withMain(); talks.set("main","talk"); past = [talk("talk"),talk("other")];
     await t.read(project);
