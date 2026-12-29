@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { confirm } from "../../web/ui/organisms/dialog.js";
+import { confirm, dialog } from "../../web/ui/organisms/dialog.js";
 import { form } from "../../web/ui/organisms/form.js";
+import { leaveDialog } from "../../web/ui/organisms/held.js";
 import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
 
 beforeEach(() => {
@@ -52,4 +53,15 @@ it("gives the focus to the safe answer of a question that comes while the user t
         return inPage(document.body).querySelectorAll("dialog").at(-1)!.all.filter(e => (e as unknown as {autofocus?: boolean}).autofocus).map(e => e.textContent);
     };
     expect([focused({}),focused({sudden:true}),focused({danger:true})]).toEqual([["열기"],["취소"],["취소"]]);
+});
+
+it("keeps what was typed when an action leads elsewhere, and not after 취소", async () => {
+    const ended = async (end: (box: StandInElement) => void) => {
+        const kept = vi.fn(), done = dialog("t",() => [],{draft:() => kept}), box = inPage(document.body).querySelectorAll("dialog").at(-1)!;
+        end(box);
+        await done;
+        return kept.mock.calls;
+    };
+    expect(await ended(box => { leaveDialog(box as unknown as Element); })).toEqual([[true]]);
+    expect(await ended(box => { box.close(); })).toEqual([[false]]);
 });

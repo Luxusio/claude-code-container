@@ -2,7 +2,7 @@ import { button } from "../atoms/button";
 import { showTip } from "../atoms/tip";
 import { h, newId, type Child } from "../element";
 import { leave } from "../leave";
-import { held, sendingNow } from "./held";
+import { held, leftFor, sendingNow } from "./held";
 import "./dialog.css";
 
 /** Remembers `before`, by default what has the focus. If it was drawn again meanwhile, the element with the same `data-key` in the same place gets it. */
@@ -32,15 +32,20 @@ function keepDoubleClick(box: HTMLElement) {
     }
     for (const name of names) window.addEventListener(name,drop,true);
 }
+/** Where the focus of a dialog begins: at the first field. */
+export const firstFields = "input:not([hidden]),.ui-select,textarea";
 /** Opens a box above the page. The one way to do that, so every dialog closes alike: with Escape and with a click beside it, but not
- *  when a press only ends there, for example after text was selected. `left` is true for these two. */
+ *  when a press only ends there, for example after text was selected. `left` is true for these two and for `leaveDialog`. */
 export function openBox(box: HTMLDialogElement, closed: (left: boolean) => void) {
     let left = false, began = false;
     const beside = (event: MouseEvent) => {
         const {left,right,top,bottom} = box.getBoundingClientRect();
         return event.target === box && (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom);
     };
-    box.addEventListener("pointerdown",event => { began = beside(event); });
+    // A press beside an open list only closes the list.
+    box.addEventListener("pointerdown",event => { began = beside(event) && !box.querySelector(".ui-menu:popover-open"); });
+    // The key that opened it is still held down. It answers nothing, and does not open it again.
+    box.addEventListener("keydown",event => { if (event.repeat && event.key === "Enter" && !(event.target as Element).matches("textarea")) event.preventDefault(); });
     box.addEventListener("mousedown",event => { if (event.detail === 1) keepDoubleClick(box); });
     box.addEventListener("click",event => {
         // The second half of a double click that opened the dialog is not meant for it.
@@ -54,7 +59,7 @@ export function openBox(box: HTMLDialogElement, closed: (left: boolean) => void)
     box.addEventListener("close",event => {
         if (event.target !== box) return;
         leave(box);
-        closed(left);
+        closed(left || box.returnValue === leftFor);
     });
     document.body.append(box);
     box.showModal();
@@ -86,15 +91,17 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
             done(value);
         });
         // What asks for it goes before the first field.
-        (box.querySelector<HTMLElement>("[autofocus]") ?? box.querySelector<HTMLElement>("input:not([hidden]),.ui-select,textarea"))?.focus({preventScroll:true});
+        (box.querySelector<HTMLElement>("[autofocus]") ?? box.querySelector<HTMLElement>(firstFields))?.focus({preventScroll:true});
         // The browser has scrolled to the button with the focus, and below a long text the title and the question would be out of sight.
         box.scrollTop = 0;
     });
 }
+const typing = () => !!document.activeElement?.matches("input:not([type=checkbox],[type=radio]),textarea");
 /** For everything that cannot be undone or that others notice. The safe answer has the focus if the action destroys something,
- *  or if the question is `sudden`: it comes while the user types elsewhere, and their Enter is not meant for it. */
+ *  or if the question is `sudden`: it comes while the user types elsewhere, and their Enter is not meant for it. So is every question
+ *  that begins in a field, because some press Enter there twice. */
 export function confirm({title,text,effects,action,keep = "취소",
-    danger = false,sudden = false,signal,back}: {title: string; text?: string; effects?: Child; action: string; keep?: string; danger?: boolean; sudden?: boolean; signal?: AbortSignal;
+    danger = false,sudden = typing(),signal,back}: {title: string; text?: string; effects?: Child; action: string; keep?: string; danger?: boolean; sudden?: boolean; signal?: AbortSignal;
     back?: Element | null}): Promise<boolean> {
     let actions: HTMLElement | undefined;
     const answer = dialog<true>(title,close => {
