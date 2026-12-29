@@ -52,11 +52,10 @@ await task("G40","동료의 일 살펴보기",async t => {
     });
     await t.step("one branch opens in a copy of its own",async () => {
         await row("origin/할인").click(); await panel.locator("strong",{hasText:/^할인 2$/}).waitFor({timeout:10000});
-        await row("origin/할인").click({button:"right"}); await shot("menu"); t.note("menu: " + (await page.getByRole("menuitem").allInnerTexts()).join(", ")); await page.keyboard.press("Escape");
+        await row("origin/할인").click({button:"right"}); await shot("menu"); await page.keyboard.press("Escape");
         await commitLine("할인 2").click({button:"right"}); await page.getByRole("menuitem",{name:"새 작업 사본에서 열기"}).click();
         await dialog.locator("input").first().fill("할인"); await shot("copy"); await agree("만들기"); await says("작업 사본을 만들고"); await until(() => existsSync(join(copy,"할인.md")),"the copy");
         await row("가게--할인").waitFor(); await pick("가게--할인","이 사본 보기"); await says("할인",panel.locator(".git-branch")); await shot("copy-open"); kept();
-        t.note("the copy follows " + git(copy,"for-each-ref","--format=%(upstream:short)|","refs/heads/할인"));
     });
     await t.also("Claude in the copy gets the remark on a line of the comparison, and repairs it there",async () => {
         await t.session(page,"가게","claude","local",copy); await field.waitFor(); await field.click(); await page.keyboard.insertText("안녕"); await page.keyboard.press("Enter"); await log.getByText("답: 안녕").waitFor();
@@ -67,7 +66,7 @@ await task("G40","동료의 일 살펴보기",async t => {
         await field.click(); await page.keyboard.insertText("의견대로 고쳐 줘"); await page.keyboard.press("Enter"); await log.getByText(repair).last().waitFor(); await shot("asks"); await log.getByRole("button",{name:"허락",exact:true}).click();
         await until(() => read(join(copy,"할인.md")).includes("고쳤습니다"),"the repair",10000); await part("기록"); await view.changes(); await view.file("할인.md").waitFor({timeout:10000}); await shot("repaired"); kept(); assert.ok(!read(join(shop,"할인.md")).includes("고쳤습니다"));
     });
-    await t.also("the colleague was faster: the push is refused, Pull brings both together, and then it arrives",async () => {
+    await t.also("the colleague was faster: the push is refused and says how both come together, and then it arrives",async () => {
         await part("기록"); await view.changes(); await press("모두 스테이징"); await panel.getByPlaceholder("커밋 메시지").fill("할인 고침"); await press("파일 1개 커밋"); await until(() => git(copy,"log","-1","--format=%s") === "할인 고침","the commit",10000);
         git(mate,"switch","-q","할인"); saves("덧붙임.md","1\n","할인 3"); git(mate,"push","-q"); const theirs = there("할인");
         await view.rest(); await press("Push"); await says("브랜치 목록에서 origin/할인을(를) 할인에 병합한 뒤 다시 Push하세요",dialog); await shot("refused"); await press("닫기",dialog); assert.equal(there("할인"),theirs);
@@ -75,6 +74,15 @@ await task("G40","동료의 일 살펴보기",async t => {
         await view.rest(); await acts.getByRole("button",{name:"Pull",exact:true}).click({force:true}); await page.locator(".ui-tip:popover-open").getByText("브랜치 목록에서 원하는 원격 브랜치를 병합하세요",{exact:false}).waitFor(); await shot("pull");
         await fetched(); await part("브랜치"); await pick("origin/할인","할인에 병합"); await agree("병합"); await until(() => existsSync(join(copy,"덧붙임.md")),"the work of the colleague",10000);
         await view.rest(); await press("Push"); await says("보낼 커밋",dialog); await shot("push"); await agree("Push"); await until(() => there("할인") === git(copy,"rev-parse","HEAD"),"the push",10000); git(remote,"merge-base","--is-ancestor",theirs,"할인"); await shot("pushed"); kept();
+    });
+    await t.also("the colleague rewrites the branch under a new commit of the user: a half-written remark stays, and only the commit of the user goes on top",async () => {
+        await part("기록"); await commitLine("할인 3").click(); await panel.locator(".git-chosen [role=option]",{hasText:"덧붙임.md"}).click(); await panel.locator(".git-code .cell",{hasText:"1"}).last().locator(".gutter").click(); await review.getByLabel("의견",{exact:true}).fill("쓰다 만 의견");
+        writeFileSync(join(copy,"내 것.md"),"1\n"); git(copy,"add","-A"); git(copy,"commit","-qm","내 고침");
+        git(mate,"switch","-q","할인"); git(mate,"pull","-q"); const taken = there("할인"); git(mate,"reset","-q","--hard","HEAD~1"); saves("덧붙임.md","새로\n","할인 끝"); git(mate,"push","-qf"); const theirs = there("할인");
+        await fetched(); await says("↑",acts); await shot("remark-kept"); assert.equal(await review.getByLabel("의견",{exact:true}).inputValue(),"쓰다 만 의견");
+        await view.rest(); await press("Push"); await says("Pull로 받아 합친 뒤 다시 Push (권장)",dialog); await shot("both-sides"); await press("계속",dialog); await says("방식",dialog); await dialog.locator(".ui-select").first().click(); await page.locator('.ui-menu[role="listbox"]:popover-open').getByText("rebase",{exact:false}).click();
+        await says("원격에서 없앤 커밋",dialog); await shot("rebase-mine"); if (await dialog.getByText("확인했습니다").count()) await dialog.getByText("확인했습니다").click(); await agree("적용"); await until(() => git(copy,"rev-parse","HEAD~1") === theirs,"the own commit on theirs",10000);
+        await view.rest(); await press("Push"); await until(() => there("할인") === git(copy,"rev-parse","HEAD"),"the push",10000); assert.throws(() => git(remote,"merge-base","--is-ancestor",taken,"할인")); assert.deepEqual([read(join(copy,"덧붙임.md")),existsSync(join(copy,"내 것.md"))],["새로\n",true]); await shot("on-top"); await press("취소",review); kept();
     });
     await t.also("a second branch opens in the own folder, and the unfinished work comes along and back",async () => {
         await part("브랜치"); await pick("가게","이 사본 보기"); await says("내-일",panel.locator(".git-branch")); await part("브랜치"); await pick("origin/배송","로컬 브랜치로 만들어 전환"); await delay(1000); await shot("switch"); if (await dialog.count()) await agree("만들기");
@@ -84,7 +92,7 @@ await task("G40","동료의 일 살펴보기",async t => {
     await t.also("the colleague rewrites that branch once more: Pull does not bring back what was taken out",async () => {
         git(mate,"switch","-q","배송"); saves("배송.md","# 배송\n\n또 다시 씀\n","배송 끝","--amend"); git(mate,"push","-qf");
         const old = git(shop,"rev-parse","HEAD"); await view.rest(); await press("Pull"); await says("스테이징한 변경을 먼저 커밋하거나 해제하세요",dialog); await shot("pull-staged"); await press("닫기",dialog); kept();
-        await view.rest(); await press("Stash"); await shot("stash"); await agree("Stash"); await until(() => git(shop,"stash","list"),"the stash",10000); await view.rest(); await press("Pull"); await says("바뀌는 파일",dialog); await shot("pull-rewritten"); t.note("Pull says: " + (await dialog.innerText()).replaceAll("\n"," / "));
+        await view.rest(); await press("Stash"); await shot("stash"); await agree("Stash"); await until(() => git(shop,"stash","list"),"the stash",10000); await view.rest(); await press("Pull"); await says("바뀌는 파일",dialog); await shot("pull-rewritten");
         await dialog.locator(".ui-select").first().click(); await page.locator('.ui-menu[role="listbox"]:popover-open').getByText("rebase",{exact:false}).click(); await says("원격에서 없앤 커밋 1개는 이 브랜치에서도 빠집니다",dialog); await shot("pull-rebase");
         if (await dialog.getByText("확인했습니다").count()) await dialog.getByText("확인했습니다").click();
         await agree("적용"); await until(() => git(shop,"rev-parse","HEAD") === there("배송"),"the branch of the colleague",10000); assert.ok(read(join(shop,"배송.md")).includes("또 다시")); assert.throws(() => git(shop,"merge-base","--is-ancestor",old,"HEAD"));
