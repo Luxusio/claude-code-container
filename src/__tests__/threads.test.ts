@@ -68,6 +68,11 @@ it("knows from its record since when a conversation rests whose session is just 
     expect(await shown(start())).toContainEqual(["nothing yet","resting"]);
 });
 
+it("puts a conversation that was cleared right before the computer went off before the one it left", async () => {
+    past = [talk("old",{at:now - 2}),talk("new",{at:now - 1,title:undefined})]; session("cut",{state:"lost"}); talks.set("cut","new"); byUser.set("cut",now - 3);
+    expect(await shown(start())).toEqual([["new","resting"],["old","resting"]]);
+});
+
 it("keeps the main conversation out of the threads, also after its session was opened again", async () => {
     const t = withMain(); talks.set("main","talk"); session("other");
     expect(await shown(t)).toEqual([["other","resting"]]);
