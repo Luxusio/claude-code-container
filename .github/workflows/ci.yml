@@ -4,42 +4,19 @@ permissions:
   contents: read
 jobs:
   try:
-    runs-on: windows-latest
-    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-        env:
-          NODE_OPTIONS: --max-old-space-size=8192
-      - name: Test
-        shell: pwsh
-        run: |
-          $temp = Join-Path $env:RUNNER_TEMP "José test"
-          New-Item -ItemType Directory $temp | Out-Null
-          $env:TEMP = $temp; $env:TMP = $temp
-          $file = "packages/device-lab/providers/state/windows-system-powershell.mjs"
-          function Times($name) {
-            1..6 | ForEach-Object { $t = Measure-Command { powershell.exe -NoProfile -NonInteractive -Command 'exit 0' }; "START $name $([int]$t.TotalMilliseconds) ms" }
-          }
-          function Round($name, $count) {
-            1..$count | ForEach-Object {
-              $out = npx vitest run src/__tests__/device-lab-mcp.broker.test.ts -t "MCP autolaunches and reuses" --no-color 2>&1 | Out-String
-              $code = $LASTEXITCODE
-              $why = [regex]::Matches($out, '"error": "[^"]*"') | ForEach-Object { $_.Value } | Select-Object -Unique
-              "ROUND $name $_ exit=$code $why"
-            }
-          }
-          Times quiet
-          Round quiet 3
-          $busy = 1..12 | ForEach-Object { Start-Process node -ArgumentList '-e','"for(;;);"' -PassThru -WindowStyle Hidden }
-          Times busy
-          Round busy 4
-          (Get-Content $file -Raw).Replace('Math.max(1000, timeoutMs + 1000)', 'timeoutMs + 15000') | Set-Content $file -NoNewline
-          git diff --stat
-          Round busy-longer 4
-          $busy | Stop-Process -Force
-          exit 0
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y podman uidmap slirp4netns fuse-overlayfs
+          df -h / | tail -1
+          set -o pipefail
+          podman build -t ccc -f Containerfile . 2>&1 | while IFS= read -r line; do printf 'AT %(%H:%M:%S)T %s\n' -1 "$line"; done
+      - if: always()
+        run: df -h / | tail -1
