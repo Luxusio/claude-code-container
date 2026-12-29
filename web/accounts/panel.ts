@@ -3,6 +3,7 @@ import type { Account, Answers, Profile, RealAccount } from "../app/answers";
 import { createIntent, createStep } from "../app/change";
 import { RequestError, type App, type Panel, type PanelModule, type Scope } from "../app/contract";
 import { explain } from "../app/errors";
+import { failure } from "../app/failure";
 import { setText } from "../app/dom";
 import { page as screen } from "../app/page";
 import { looseFolder } from "../app/loose";
@@ -63,7 +64,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (error === said) return undefined;
         const shown = explain(error);
         if (!shown) return undefined;
-        if (!own || !(error instanceof RequestError) || !fixInField.includes(error.code)) return notice(shown);
+        // A step that leads here would only close the question.
+        if (!own || !(error instanceof RequestError) || !fixInField.includes(error.code)) return shown.next?.panel === "accounts" ? notice(shown) : failure(app,error);
         own.error(shown.text);
         return undefined;
     };
@@ -217,7 +219,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function add(wanted: Runtime = "claude", apart = false) {
         const data = accounts.value()?.data;
         if (!data) return;
-        const project = await anywhere(), prepared = preparer(apart ? undefined : () => { here = true; draw(); }), openLogin = opener(prepared);
+        const project = await anywhere(), prepared = preparer(apart ? undefined : () => {
+            here = true;
+            draw();
+            // The pressed button is gone, and this is what comes next.
+            note.closest("dialog")?.querySelector<HTMLElement>("button[type=submit]")?.focus();
+        }), openLogin = opener(prepared);
         let here = !apart && await isHere(project);
         const service = select(all.map(value => ({value,label:names[value]})),{value:wanted,onchange:() => { prepared.end(); draw(); }}), signal = question.next();
         const note = h("p",{class:"ui-quiet"}), own = h("p",{class:"ui-quiet"});

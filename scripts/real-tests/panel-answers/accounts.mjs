@@ -67,6 +67,7 @@ export const parts = {
         const go = t.page.getByRole("button",{name:"로그인 화면 열기"});
         await go.click();
         await t.page.getByRole("button",{name:"이 컴퓨터에서 실행"}).click();
+        assert.ok(await go.evaluate(e => e === document.activeElement),"the next step has the focus");
         await go.click();
         await go.waitFor({state:"hidden"});
         assert.deepEqual((await t.calls("accountApply")).map(c => c.params.change),[{kind:"create",profile:"claude-3"}]);
@@ -129,5 +130,15 @@ export const parts = {
         await t.on("accountList",{answer:list});
         await t.page.getByRole("button",{name:"다시 읽기"}).click();
         await t.page.getByRole("button",{name:"계정 추가"}).waitFor();
+    },
+    async "a tool that is missing for the sign-in can be installed from the dialog that says so"(t) {
+        await begin(t,{real:[],accounts:[],logins:[],profiles:[profile("default")]},"local");
+        await t.on("sessionStart",{failure:{code:"runtime-missing",details:{tool:"claude"}}});
+        await t.page.getByRole("button",{name:"계정 추가"}).last().click();
+        await t.page.getByRole("button",{name:"로그인 화면 열기"}).click();
+        await t.page.getByRole("button",{name:"Claude Code 설치"}).click();
+        const [panel,{tool}] = await t.page.evaluate(() => globalThis.t.opened.at(-1));
+        assert.deepEqual([panel,tool],["install","claude"]);
+        assert.equal(await t.page.locator("dialog[open]").count(),0);
     },
 };
