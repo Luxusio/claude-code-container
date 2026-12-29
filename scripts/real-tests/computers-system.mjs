@@ -49,7 +49,7 @@ function awake() {
 async function together() {
     const strong = await computer("strong"), weak = await computer("weak");
     try {
-        const {stdout} = await ccc(["agent","allow"],{cwd:strong.folder,env:strong.env}), code = /[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(stdout)?.[0], address = /^Address\s+(\S+)$/m.exec(stdout)?.[1];
+        const {stdout} = await ccc(["agent","allow"],{cwd:strong.folder,env:strong.env}), code = /^Code\s+(\S+)/m.exec(stdout)?.[1], address = /^Address\s+(\S+)$/m.exec(stdout)?.[1];
         assert.ok(code,stdout);
         const {port} = JSON.parse(readFileSync(join(strong.home,".ccc/server/computer/computers.json"),"utf8")).content;
         console.log("found on the network: " + (await weak.api("computerSearch")).found.length + ", own address: " + (address ? "known" : "none"));
@@ -100,7 +100,7 @@ async function atLogin() {
     } else await run("launchctl",["bootstrap","gui/" + userInfo().uid,join(homedir(),"Library/LaunchAgents/claude-code-container.server.plist")]);
     await until(() => existsSync(join(folder,"server.json")),"the server of the login runs");
     const {stdout} = await ccc(["agent","allow"],{cwd:homedir()});
-    assert.match(stdout,/[A-Z2-9]{4}-[A-Z2-9]{4}/);
+    assert.match(stdout,/^Code\s+[A-Z2-9]{4}-[A-Z2-9]{4}/m);
     const projects = join(homedir(),".ccc/server/projects.json");
     assert.ok(!existsSync(projects) || !JSON.parse(readFileSync(projects,"utf8")).projects?.length,"no folder became a project");
     await item.set(false);

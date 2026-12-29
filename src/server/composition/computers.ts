@@ -23,8 +23,8 @@ type Through = (req: IncomingMessage, res: ServerResponse, seen: Seen) => void;
 /** What the door leads to. `nearby`: the UDP port of the question who is there, only for tests. */
 export interface ComputerOptions { page: {path: string; address: {ports: number[]; views?: number}; through: Through; views: {through: Through}}; look?: typeof lookAround; nearby?: number | false; awake?: Pick<ReturnType<typeof createAwake>,"set">; kept?: {store: ComputerStore; identity(): Identity} }
 
-const away = () => new ServerError("computer-away","그 컴퓨터에 연결하지 못했습니다. 켜져 있는지, 그 컴퓨터의 CCC에서 ‘다른 컴퓨터의 연결 허용’이 켜져 있는지, 방화벽이 CCC를 막지 않는지 확인하세요.");
-const wrongCode = () => new ServerError("pair-code","연결 코드가 맞지 않거나 시간이 지났습니다. 그 컴퓨터에 지금 보이는 코드를 입력하세요.",{field:"code"});
+const away = () => new ServerError("computer-away","The other computer does not answer.");
+const wrongCode = () => new ServerError("pair-code","The code is wrong or no longer valid.",{field:"code"});
 const unknown = () => new ServerError("not-found","연결된 컴퓨터가 아닙니다. 목록을 새로고침하세요.");
 /** How many ports are tried if another program has the one that was used last. */
 const portTries = 10;
@@ -137,7 +137,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
     async function portOf(one: Shown, port: number) {
         const through = async () => {
             const socket = await one.host.port(port);
-            if (!socket) throw new ServerError("computer-refused",(one.link.overview()?.name ?? "그 컴퓨터") + "의 " + port + "번 포트에서 응답하는 프로그램이 없습니다. 그 프로그램이 실행 중인지 확인하세요.");
+            if (!socket) throw new ServerError("computer-refused","No program answers at this port.",{name:one.link.overview()?.name,port});
             return socket;
         };
         // Asked each time: a page that does not answer would say less than CCC can.
@@ -158,7 +158,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
         const {socket,id:host} = await reach(address,own()).catch((error: unknown) => { throw error instanceof NotReached ? away() : error; });
         const agent = new ProvenAgent(async () => socket);
         try {
-            if (host === own().id) throw new ServerError("computer-itself","이 컴퓨터의 주소입니다. 연결할 다른 컴퓨터의 주소를 입력하세요.",{field:"address"});
+            if (host === own().id) throw new ServerError("computer-itself","This is the address of this computer.",{field:"address"});
             const ends = {guest:own().id,host}, key = await slowKey(code,host);
             const {status,body} = await ask<{proof?: string; name?: string; machine?: string}>(agent,"/pair",{version:1,name:selfName(),proof:proofOf("guest",key,ends)},{timeout:15_000})
                 .catch((error: unknown) => { throw error instanceof SyntaxError ? error : away(); });
@@ -178,7 +178,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
     const stateOf = (host: string) => shown.get(host)?.link.state() ?? "connecting";
 
     function codeNow() {
-        if (!door) throw new ServerError("door-closed","먼저 ‘다른 컴퓨터의 연결 허용’을 켜세요.");
+        if (!door) throw new ServerError("door-closed","This computer lets no other one in now.");
         const {code,until} = pairing.code();
         return {code:shownCode(code),left:until - Date.now()};
     }

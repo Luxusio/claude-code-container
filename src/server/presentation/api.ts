@@ -264,7 +264,7 @@ export function sessionApi(ports: {
             if (!feature && !Object.hasOwn(schemas,action)) throw new ServerError("bad-request",
                 "The page asked for something that this server does not offer.");
             attempt.action = action;
-            if (remote && (feature?.here || action === "folderReveal")) throw new ServerError("only-there","이 일은 그 컴퓨터에서 직접 연 CCC에서만 할 수 있습니다.");
+            if (remote && (feature?.here || action === "folderReveal")) throw new ServerError("only-there","Only the page of the computer itself can do this.");
             const input = understood(feature?.input ?? schemas[action as keyof Input],params,attempt);
             if (input && typeof input === "object" && "project" in input && typeof input.project === "string") known(input.project);
             // Nobody waits for this one. It is for whatever looks at the folders next, and that also says if the list cannot be read.

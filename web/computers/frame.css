@@ -1,4 +1,4 @@
 .computer{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr)}
 .computer-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 16px;background:var(--bg-group)}.computer-bar>span{flex:1 1 260px}.computer-bar strong{font-weight:600}
-.computer-place{position:relative;min-height:0;grid-row:2}.computer-place>*{position:absolute;inset:0;width:100%;height:100%;border:0}.computer-place iframe{display:block;width:100%;height:100%;border:0}.computer-place.away iframe{opacity:.42;pointer-events:none}
+.computer-place{position:relative;min-height:0;grid-row:2}.computer-place>*{position:absolute;inset:0;width:100%;height:100%;border:0}.computer-place iframe{display:block;width:100%;height:100%;border:0}.computer-place>[inert] iframe{opacity:.42}
 .computer-place .ui-loading{padding:18px}

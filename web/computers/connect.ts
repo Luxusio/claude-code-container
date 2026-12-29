@@ -1,13 +1,14 @@
 import type { App } from "../app/contract";
 import { RequestError } from "../app/contract";
 import type { Computer } from "../app/computers";
+import { explain } from "../app/errors";
 import { failure } from "../app/failure";
 import { bare, field, form, h, icon, input, loading } from "../ui";
 import "./panel.css";
 
 interface Found { id: string; name: string; address: string; connected: boolean }
 /** A refusal that one field of the form can answer stands at that field. */
-const atField = (error: unknown) => error instanceof RequestError && error.kind === "input" ? {name:(error.details as {field?: string} | undefined)?.field,text:error.message} : undefined;
+const atField = (error: unknown) => error instanceof RequestError && error.kind === "input" ? {name:(error.details as {field?: string} | undefined)?.field,text:explain(error)?.text ?? ""} : undefined;
 
 /** Connects another computer with the code that it shows. `known`: the address of one that was connected before. */
 export async function askComputer(app: App, known?: string) {

@@ -262,6 +262,7 @@ const writers: Record<string,string[]> = {
     "server/adapters/state.ts":["state/server.json","state/coordinator-<project>.json"],
     "server/composition/operations.ts":["operations/used-requests"],
     "system/adapters/login-item.ts":["system/login.log"],
+    "system/adapters/login-windows.ts":["system/login.mjs"],
     "terminal/adapters/node-pty.ts":["pty/used-requests","pty/spawn-helper"],
     "terminal/adapters/owner-client.ts":["pty/owner.log","pty/owner.log.old"],
     "terminal/adapters/state.ts":["pty/owner.json","pty/sessions.json"],

@@ -66,7 +66,6 @@ export const mount: PanelModule["mount"] = (root,app) => {
         if (computer?.state === "removed" && of.frame) { of.frame = undefined; of.ready = false; of.waiting = []; of.place.replaceChildren(); }
         const lost = computer?.state === "away" || computer?.state === "removed";
         of.place.inert = lost;
-        places.classList.toggle("away",lost);
         const chosen = visits !== store.visits();
         visits = store.visits();
         if (!of.frame) { if (computer?.state === "connected") void open(id,of,at); else if (!of.opening && !of.place.childElementCount && !lost) of.place.replaceChildren(loading()); return; }
