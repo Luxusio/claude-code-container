@@ -59,7 +59,7 @@ local("a job that does not take a signal is not gone", async () => {
     const job = Number(/job=(\d+)/.exec(output)![1]), kill = process.kill.bind(process);
     // Like a job of another user, for example one that was started with sudo.
     vi.spyOn(process,"kill").mockImplementation((pid,name) => {
-        if (pid === -job) throw Object.assign(new Error("kill EPERM"),{code:"EPERM"});
+        if (Math.abs(pid) === job) throw Object.assign(new Error("kill EPERM"),{code:"EPERM"});
         return kill(pid,name);
     });
     try { expect(await shell.kill()).toBe(false); }
