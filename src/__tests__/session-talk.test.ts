@@ -16,7 +16,7 @@ import { finder, isUnanswered, talk, withStops } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
 import { filesIn, plainName, spoken, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
-import { beganOtherwise, cutOff, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
+import { arrivedIn, beganOtherwise, cutOff, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
 
 const at = "2026-12-24T01:00:00.000Z", folders: string[] = [];
 afterEach(() => { for (const f of folders.splice(0)) rmSync(f,{recursive:true,force:true}); });
@@ -529,4 +529,23 @@ it("deduplicates concurrent createShown().show() calls with the same id and repo
     expect(taken).toBe(1);
     expect(shown.mark("p","missing",[{x:1,y:1,text:"hi"}])).toBe(false);
     expect(shown.mark("p","f1",[{x:1,y:1,text:"hi"}])).toBe(true);
+});
+
+it("arrivedIn confirms only messages accepted by server/CLI or found in entries (R5 H1)", () => {
+    const base = {id:"m1",text:"중요한 부탁",at:100,sent:true,session:"s1"};
+    const empty = {entries:[],said:[],entered:[] as string[],taken:[] as string[]};
+    expect(arrivedIn(base,empty)).toBe(false);
+    expect(arrivedIn(base,{...empty,said:[{id:"m1",text:base.text,at:100,reach:"entered"}]})).toBe(true);
+    expect(arrivedIn(base,{...empty,said:[{id:"m1",text:base.text,at:100,reach:"waiting"}]})).toBe(true);
+    expect(arrivedIn(base,{...empty,said:[{id:"m1",text:base.text,at:100,reach:"handed"}]})).toBe(true);
+    expect(arrivedIn(base,{...empty,said:[{id:"m1",text:base.text,at:100,reach:"kept"}]})).toBe(false);
+    expect(arrivedIn(base,{...empty,said:[{id:"m1",text:base.text,at:100,reach:"unsure"}]})).toBe(false);
+    expect(arrivedIn(base,{...empty,said:[{id:"m1",text:base.text,at:100,reach:"refused"}]})).toBe(false);
+    expect(arrivedIn(base,{...empty,entered:["m1"]})).toBe(true);
+    expect(arrivedIn(base,{...empty,taken:["m1"]})).toBe(true);
+    expect(arrivedIn(base,{...empty,entries:[{kind:"user",id:"u1",at:105,text:"중요한 부탁"}]})).toBe(true);
+    // Long resumed conversation whose opening prompt scrolled off entries (`more: true` and all entries >= at).
+    expect(arrivedIn({...base,opens:true},{...empty,more:true,entries:[{kind:"answer",id:"a1",at:200,text:"답"}]})).toBe(true);
+    expect(arrivedIn({...base,opens:true},{...empty,more:false,entries:[{kind:"answer",id:"a1",at:200,text:"답"}]})).toBe(false);
+    expect(arrivedIn(base,{...empty,more:true,entries:[{kind:"answer",id:"a1",at:200,text:"답"}]})).toBe(false);
 });

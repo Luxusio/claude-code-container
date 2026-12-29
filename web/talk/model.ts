@@ -49,6 +49,7 @@ export function summary(steps: readonly Step[]) {
 /** A message that the user wrote here. `lost`: neither the server nor the conversation knows it any more. */
 export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** Where the user can do something about the failure. */ next?: Next; /** A session was opened for it, so its CLI begins with it, unless the user says something else there first. */ opens?: true;
     /** The server has taken it. */ arrived?: true; /** The session that was opened for it, or goes on with it. */ session?: string;
+    /** Main conversation moved on to another session/conversation while this message was still unconfirmed. Runtime-only. */ detached?: true;
     /** An earlier page left it behind, so nobody waits for an answer to it any more. */ left?: true;
     /** Shown-picture pins to mark with `talkMark` once this comment message reaches the server. */ mark?: {file: string; pins: {x: number; y: number; text: string}[]} }
 /** Where the work of a session was cut off that was opened again at that time: before the first entry that came after it. */
@@ -58,6 +59,15 @@ export function cutOff(entries: readonly TalkEntry[], opened: number) {
 }
 /** Whether nothing since `at` is missing: the part of the conversation that is known begins before it. */
 const reachesTo = ({entries = [],more}: Pick<Answer,"entries" | "more">, at: number) => !more || entries.some(e => e.at < at);
+/** Whether a session's conversation or server state confirms that this message arrived (and was not refused, kept, or left unsure). */
+export function arrivedIn(own: Own, now: Pick<Answer,"said" | "entered" | "taken" | "entries" | "more">): boolean {
+    const reach = now.said.find(s => s.id === own.id)?.reach;
+    if (reach !== undefined) return reach === "entered" || reach === "waiting" || reach === "handed";
+    if (now.entered.includes(own.id) || now.taken?.includes(own.id)) return true;
+    const entries = now.entries ?? [];
+    if (finder(entries)(own.text,own.at)) return true;
+    return !!own.opens && !!now.more && !reachesTo(now,own.at) && entries.some(e => e.at >= own.at);
+}
 /** The user said other words in a new session before the ones that it was opened for, for example while Codex asked whether it may trust the folder. Codex then never gets those. */
 export const beganOtherwise = (own: Own, {entries = [],more}: Pick<Answer,"entries" | "more">) =>
     reachesTo({entries,more},own.at) && entries.some(e => saidIn(e) !== undefined && e.at >= own.at) && !finder(entries)(own.text,own.at);

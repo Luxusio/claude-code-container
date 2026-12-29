@@ -529,19 +529,28 @@ export const parts = {
         await t.answer(r4h3.number,{session:"s-c",project:"p"});
         await t.settle();
 
-        // R4 H2 + M2: send to Codex session s1 with held talkRead (so follow(s1) has NOT pruned own yet), then switch to Claude session s2 -> syncMainRoom+prune drops Codex pending message immediately!
+        // R4 H2 + M2: send to Codex session s1 with held talkRead (so follow(s1) has NOT pruned own yet), then switch to Claude session s2 -> syncMainRoom+prune drops Codex pending message ONLY once s1 confirms arrival!
         const s1 = {id:"s1",project:"p",source:"ccc",title:"메인 대화",state:"running",refs:{runtime:"codex"}};
         const s2 = {id:"s2",project:"p",source:"ccc",title:"메인 대화",state:"running",refs:{runtime:"claude"}};
         await t.state({projects:[project("p")],sessions:[s1],options:{defaultTool:"claude",missing:[]}});
         await t.on("talkRead",{held:true});
         await news(read([],{main:{session:"s1",conversation:"cv1",tool:"codex",runs:true}}));
+        // Confirm earlier synthetic sends (m-empty, s-c) arrived so R4 H2 starts from a clean room.
+        await t.page.waitForFunction(() => {
+            const open = globalThis.t.calls.filter(c => c.action === "talkRead" && c.open && !c.gone);
+            return open.some(c => c.params.session === "m-empty") && open.some(c => c.params.session === "s-c");
+        });
+        for (const r of (await t.calls("talkRead")).filter(c => c.open && !c.gone && c.params.session !== "s1")) {
+            await t.answer(r.number,{state:"done",entries:[],listens:false,busy:false,said:[],entered:[r3b.params.requestId,r4h3.params.requestId]});
+        }
+        await t.settle();
         await field.fill("코덱스 질문");
         await field.press("Enter");
         const codexSend = await t.open("threadSay");
         assert.deepEqual([codexSend.params.tool,codexSend.params.main,codexSend.params.mainSession,codexSend.params.client],["codex","cv1","s1","c"]);
         await t.answer(codexSend.number,{session:"s1",project:"p"});
         await t.settle();
-        // Switch main to Claude s2 while s1's talkRead is still held -> syncMainRoom + prune() must drop s1's pending message!
+        // Switch main to Claude s2 while s1's talkRead is still held -> prune verifies s1 via talkRead and drops s1's pending message ONLY once s1 confirms arrival!
         await picker.click();
         await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"Claude"}).click();
         await field.fill("클로드 질문");
@@ -551,12 +560,19 @@ export const parts = {
         await t.state({projects:[project("p")],sessions:[s1,s2],options:{defaultTool:"claude",missing:[]}});
         await t.on("threadRead",{answer:read([],{main:{session:"s2",conversation:"cv2",tool:"claude",runs:true}})});
         await t.answer(claudeSend.number,{session:"s2",project:"p"});
-        const s2Talk = await t.open("talkRead");
+        await t.page.waitForFunction(() => {
+            const open = globalThis.t.calls.filter(c => c.action === "talkRead" && c.open && !c.gone);
+            return open.some(c => c.params.session === "s1") && open.some(c => c.params.session === "s2");
+        });
+        const openReads = (await t.calls("talkRead")).filter(c => c.open && !c.gone);
+        const s1Check = openReads.find(c => c.params.session === "s1");
+        const s2Talk = openReads.find(c => c.params.session === "s2");
+        await t.answer(s1Check.number,{state:"1",entries:[],listens:true,busy:false,said:[],entered:[codexSend.params.requestId]});
         const nowAt = Date.now() + 1000;
         await t.answer(s2Talk.number,{state:"2",entries:[{id:"u2",at:nowAt,kind:"user",text:"클로드 질문"},{id:"a2",at:nowAt + 1,kind:"answer",text:"클로드 답"}],listens:true,busy:false,said:[],entered:[claudeSend.params.requestId]});
         await main.getByText("클로드 답").waitFor();
         await t.settle();
-        assert.equal(await main.getByText("코덱스 질문").count(),0,"old Codex message must not leak into new Claude main conversation");
+        assert.equal(await main.getByText("코덱스 질문").count(),0,"arrived Codex message must not leak into new Claude main conversation");
         assert.equal(await main.getByText(/보내는 중|전달됐는지 확인하지 못했습니다/).count(),0);
     },
     async "gone main conversation offers 새 대화 시작 via threadReset and thread container preparation card renders inside the open thread including narrow windows (R4 M1 & M9)"(t) {
@@ -627,5 +643,179 @@ export const parts = {
         await cardInThread.getByRole("button",{name:"보내지 않기"}).click();
         await cardInThread.waitFor({state:"detached"});
         assert.equal(await t.page.evaluate(() => document.activeElement?.closest(".thread-open") !== null && document.activeElement?.getAttribute("role") === "log"),true);
+    },
+    async "unarrived main words stay with 다시 보내기 across same-conversation restart, AI switch, and other-window updates while arrived ones clear (R5 H1)"(t) {
+        const s1 = {id:"s1",project:"p",source:"ccc",title:"메인 대화",state:"exited",refs:{runtime:"claude"}};
+        const s2 = {id:"s2",project:"p",source:"ccc",title:"메인 대화",state:"running",refs:{runtime:"claude"}};
+        const c1 = {id:"c1",project:"p",source:"ccc",title:"메인 대화",state:"running",refs:{runtime:"codex"}};
+        const c2 = {id:"c2",project:"p",source:"ccc",title:"메인 대화",state:"running",refs:{runtime:"claude"}};
+        const {news} = await begin(t,read([]));
+        await t.state({projects:[project("p")],sessions:[s1],options:{defaultTool:"claude",missing:[]}});
+        await news(read([],{main:{session:"s1",conversation:"cv1",tool:"claude",runs:false}}));
+        const main = t.page.locator(".thread-main"), picker = main.locator(".ui-select"), field = main.getByLabel("세션에 할 말");
+        await t.on("threadSay",{held:true});
+        await t.on("talkUnsay",{answer:{taken:false}});
+        await t.on("talkRead",{held:true});
+        // Answer initial s1 talkRead from news() with empty entries.
+        await t.answer((await t.open("talkRead")).number,{state:"e0",entries:[],listens:false,busy:false,said:[],entered:[]});
+
+        // Scenario 1: s1 exits without taking "중요한 부탁 하나"; user writes "다른 부탁 둘" -> s2 answers it -> first words MUST stay with 다시 보내기!
+        await field.fill("중요한 부탁 하나");
+        await field.press("Enter");
+        const firstSend = await t.open("threadSay");
+        await t.on("threadRead",{answer:read([],{main:{session:"s1",conversation:"cv1",tool:"claude",runs:false}})});
+        await t.answer(firstSend.number,{session:"s1",project:"p"});
+        await t.settle();
+        await main.getByText("답하기 전에 프로그램이 끝났습니다").waitFor();
+
+        // User writes second message -> new session s2 resumes same conversation and answers.
+        await field.fill("다른 부탁 둘");
+        await field.press("Enter");
+        const secondSend = await t.open("threadSay");
+        await t.state({projects:[project("p")],sessions:[s1,s2],options:{defaultTool:"claude",missing:[]}});
+        await t.on("threadRead",{answer:read([],{main:{session:"s2",conversation:"cv1",tool:"claude",runs:true}})});
+        await t.answer(secondSend.number,{session:"s2",project:"p"});
+        await t.page.waitForFunction(() => {
+            const open = globalThis.t.calls.filter(c => c.action === "talkRead" && c.open && !c.gone);
+            return open.some(c => c.params.session === "s1") && open.some(c => c.params.session === "s2");
+        });
+        const reads1 = (await t.calls("talkRead")).filter(c => c.open && !c.gone);
+        for (const r of reads1.filter(c => c.params.session === "s1")) await t.answer(r.number,{state:"e1",entries:[],listens:false,busy:false,said:[],entered:[]});
+        const now1 = Date.now() + 1000;
+        for (const r of reads1.filter(c => c.params.session === "s2")) await t.answer(r.number,{state:"e2",entries:[{id:"u2",at:now1,kind:"user",text:"다른 부탁 둘"},{id:"a2",at:now1 + 1,kind:"answer",text:"둘째 응답"}],listens:true,busy:false,said:[],entered:[secondSend.params.requestId]});
+        await main.getByText("둘째 응답").waitFor();
+        await t.settle();
+        assert.equal(await main.getByText("중요한 부탁 하나").count(),1,"unarrived words must stay when s2 resumes same conversation");
+        assert.equal(await main.getByRole("button",{name:"다시 보내기"}).count(),1);
+        // Clicking 까닭 보기 opens dead s1 in terminal (NOT s2!).
+        await main.getByRole("button",{name:"까닭 보기"}).click();
+        assert.deepEqual((await t.opened()).at(-1),["select",{project:"p",session:"s1"}]);
+        // Clicking 다시 보내기 checks s1 (and carried s2) via talkRead, then sends "중요한 부탁 하나" to s2!
+        await main.getByRole("button",{name:"다시 보내기"}).click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "talkRead" && c.open && !c.gone && c.params.session === "s1"));
+        for (const r of (await t.calls("talkRead")).filter(c => c.open && !c.gone && c.params.session === "s1")) {
+            await t.answer(r.number,{state:"e1",entries:[],listens:false,busy:false,said:[],entered:[]});
+        }
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "talkRead" && c.open && !c.gone && c.params.session === "s2" && c.params.wait === 0));
+        for (const r of (await t.calls("talkRead")).filter(c => c.open && !c.gone && c.params.session === "s2" && c.params.wait === 0)) {
+            await t.answer(r.number,{state:"e2",entries:[{id:"u2",at:now1,kind:"user",text:"다른 부탁 둘"},{id:"a2",at:now1 + 1,kind:"answer",text:"둘째 응답"}],listens:true,busy:false,said:[],entered:[]});
+        }
+        const retrySend = await t.open("threadSay");
+        assert.equal(retrySend.params.text,"중요한 부탁 하나");
+        await t.answer(retrySend.number,{session:"s2",project:"p"});
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "talkRead" && c.open && !c.gone && c.params.session === "s2"));
+        for (const r of (await t.calls("talkRead")).filter(c => c.open && !c.gone && c.params.session === "s2")) {
+            await t.answer(r.number,{state:"e3",entries:[{id:"u2",at:now1,kind:"user",text:"다른 부탁 둘"},{id:"a2",at:now1 + 1,kind:"answer",text:"둘째 응답"},{id:"u3",at:now1 + 2,kind:"user",text:"중요한 부탁 하나"}],listens:true,busy:false,said:[],entered:[retrySend.params.requestId]});
+        }
+        await t.settle();
+        assert.equal(await main.getByRole("button",{name:"다시 보내기"}).count(),0);
+
+        // Scenario 3 + Scenario 4 + Cold-Eyes #2/#3: Codex c1 still running at trust prompt (unarrived), user switches to Claude c2:
+        // (a) offline initial talkRead(c1) must redraw out of "보내는 중" into "전달됐는지 확인하지 못했습니다." + 다시 보내기 (Finding #2b)
+        // (b) subsequent threadRead while c1 is running must NOT flicker 다시 보내기 back to "보내는 중" (Finding #2a)
+        // (c) unlisted live session must NOT falsely claim "프로그램이 끝났습니다" when talkRead succeeded (Finding #3)
+        await t.state({projects:[project("p")],sessions:[c1],options:{defaultTool:"claude",missing:[]}});
+        await news(read([],{main:{session:"c1",conversation:"cv-codex",tool:"codex",runs:true}}));
+        await field.fill("코덱스 신뢰 대기 말");
+        await field.press("Enter");
+        const codexAsk = await t.open("threadSay");
+        await t.on("threadRead",{answer:read([],{main:{session:"c1",conversation:"cv-codex",tool:"codex",runs:true}})});
+        await t.answer(codexAsk.number,{session:"c1",project:"p"});
+        await t.settle();
+        // Switch picker to Claude & send (c2 becomes main while c1 never took the message; c1 not in store yet to also verify Finding #3!).
+        await picker.click();
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"Claude"}).click();
+        await field.fill("클로드로 진행");
+        await field.press("Enter");
+        const claudeGo = await t.open("threadSay");
+        await t.state({projects:[project("p")],sessions:[c2],options:{defaultTool:"claude",missing:[]}});
+        await t.on("threadRead",{answer:read([],{main:{session:"c2",conversation:"cv-claude",tool:"claude",runs:true}})});
+        await t.answer(claudeGo.number,{session:"c2",project:"p"});
+        await t.page.waitForFunction(() => {
+            const open = globalThis.t.calls.filter(c => c.action === "talkRead" && c.open && !c.gone);
+            return open.some(c => c.params.session === "c1") && open.some(c => c.params.session === "c2");
+        });
+        const reads2 = (await t.calls("talkRead")).filter(c => c.open && !c.gone);
+        // Fail initial c1 talkRead with offline -> must redraw out of "보내는 중" immediately!
+        for (const r of reads2.filter(c => c.params.session === "c1")) await t.fail(r.number,{code:"offline",kind:"outside",text:"끊김"});
+        const now2 = Date.now() + 2000;
+        for (const r of reads2.filter(c => c.params.session === "c2")) await t.answer(r.number,{state:"c2-ok",entries:[{id:"cu1",at:now2,kind:"user",text:"클로드로 진행"},{id:"ca1",at:now2 + 1,kind:"answer",text:"클로드 응답"}],listens:true,busy:false,said:[],entered:[claudeGo.params.requestId]});
+        await main.getByText("클로드 응답").waitFor();
+        await t.settle();
+        assert.equal(await main.getByText("코덱스 신뢰 대기 말").count(),1,"unarrived Codex words must stay after switching to Claude");
+        await main.getByText("전달됐는지 확인하지 못했습니다.").waitFor();
+        assert.equal(await main.getByText("답하기 전에 프로그램이 끝났습니다").count(),0,"unlisted live c1 must not falsely show program ended");
+        assert.equal(await main.getByRole("button",{name:"다시 보내기"}).count(),1);
+        // Background threadRead re-triggers talkRead(c1) while held -> 다시 보내기 must NOT flicker back to "보내는 중"!
+        await news(read([],{turns:1,main:{session:"c2",conversation:"cv-claude",tool:"claude",runs:true}}));
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "talkRead" && c.open && !c.gone && c.params.session === "c1"));
+        assert.equal(await main.getByRole("button",{name:"다시 보내기"}).count(),1,"background re-check must not hide 다시 보내기");
+        // Succeed talkRead(c1) while c1 is still unlisted in store -> STILL must not claim program ended!
+        for (const r of (await t.calls("talkRead")).filter(c => c.open && !c.gone && c.params.session === "c1")) {
+            await t.answer(r.number,{state:"c1-live",entries:[],listens:true,busy:false,said:[],entered:[]});
+        }
+        await t.settle();
+        assert.equal(await main.getByText("답하기 전에 프로그램이 끝났습니다").count(),0,"live c1 confirmed by talkRead must not show program ended");
+        // Scenario 4: another window starts c3 while c1 exits -> unarrived Codex words STILL stay, show program-ended state, and 까닭 보기 opens c1 (NOT c3)!
+        const c1Dead = {...c1,state:"exited"}, c3 = {id:"c3",project:"p",source:"ccc",title:"메인 대화",state:"running",refs:{runtime:"claude"}};
+        await t.state({projects:[project("p")],sessions:[c1Dead,c3],options:{defaultTool:"claude",missing:[]}});
+        await news(read([],{main:{session:"c3",conversation:"cv-claude",tool:"claude",runs:true}}));
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "talkRead" && c.open && !c.gone && c.params.session === "c1"));
+        for (const r of (await t.calls("talkRead")).filter(c => c.open && !c.gone && c.params.session === "c1")) {
+            await t.answer(r.number,{state:"c1-dead",entries:[],listens:false,busy:false,said:[],entered:[]});
+        }
+        await main.getByText("답하기 전에 프로그램이 끝났습니다").waitFor();
+        assert.equal(await main.getByText("코덱스 신뢰 대기 말").count(),1,"other-window switch must not drop unarrived words");
+        await main.getByRole("button",{name:"까닭 보기"}).click();
+        assert.deepEqual((await t.opened()).at(-1),["select",{project:"p",session:"c1"}]);
+    },
+    async "said.carry(s1, s2) avoids duplicate bubbles, clears carried entered messages, and unsays from s2 (R5 H1 Cold-Eyes #1)"(t) {
+        const s1 = {id:"s1",project:"p",source:"ccc",title:"메인 대화",state:"exited",refs:{runtime:"claude"}};
+        const s2 = {id:"s2",project:"p",source:"ccc",title:"메인 대화",state:"running",refs:{runtime:"claude"}};
+        const {news} = await begin(t,read([]));
+        await t.state({projects:[project("p")],sessions:[s1],options:{defaultTool:"claude",missing:[]}});
+        await news(read([],{main:{session:"s1",conversation:"cv1",tool:"claude",runs:false}}));
+        await t.answer((await t.open("talkRead")).number,{state:"s1-0",entries:[],listens:false,busy:false,said:[],entered:[]});
+        const main = t.page.locator(".thread-main"), field = main.getByLabel("세션에 할 말");
+        await t.on("threadSay",{held:true});
+        await t.on("talkUnsay",{answer:{taken:true}});
+
+        // Send two messages on s1: mKept (carried as kept to s2) and mEntered (carried as entered to s2).
+        await field.fill("보류된 말");
+        await field.press("Enter");
+        const mKept = await t.open("threadSay");
+        await t.answer(mKept.number,{session:"s1",project:"p"});
+        await field.fill("이미 들어간 말");
+        await field.press("Enter");
+        const mEntered = await t.open("threadSay");
+        await t.answer(mEntered.number,{session:"s1",project:"p"});
+        await t.settle();
+
+        // s2 resumes s1: server's said.carry(s1, s2) moved mKept (kept) & mEntered (entered) to s2 and cleared s1!
+        await t.state({projects:[project("p")],sessions:[s1,s2],options:{defaultTool:"claude",missing:[]}});
+        await news(read([],{main:{session:"s2",conversation:"cv1",tool:"claude",runs:true}}));
+        await t.page.waitForFunction(() => {
+            const open = globalThis.t.calls.filter(c => c.action === "talkRead" && c.open && !c.gone);
+            return open.some(c => c.params.session === "s1") && open.some(c => c.params.session === "s2");
+        });
+        const reads = (await t.calls("talkRead")).filter(c => c.open && !c.gone);
+        for (const r of reads.filter(c => c.params.session === "s1")) {
+            await t.answer(r.number,{state:"s1-gone",entries:[],listens:false,busy:false,said:[],entered:[]});
+        }
+        for (const r of reads.filter(c => c.params.session === "s2")) {
+            await t.answer(r.number,{state:"s2-carried",entries:[],listens:true,busy:false,said:[{id:mKept.params.requestId,text:"보류된 말",at:Date.now(),reach:"kept"}],entered:[mEntered.params.requestId]});
+        }
+        await t.settle();
+        // mEntered must be cleared (NOT stuck as dead!), and mKept must render ONCE as kept (NOT duplicated!).
+        assert.equal(await main.getByText("이미 들어간 말").count(),0,"carried entered message must clear");
+        assert.equal(await main.getByText("보류된 말").count(),1,"carried kept message must render exactly once without duplicate");
+        await main.getByText("앞의 일이 끊겨 보내지 않았습니다.").waitFor();
+        assert.equal(await main.getByText("답하기 전에 프로그램이 끝났습니다").count(),0);
+        // Clicking 보내기 unsays mKept from s2 (NOT s1!) and sends it cleanly.
+        await main.locator(".talk-log").getByRole("button",{name:"보내기",exact:true}).click();
+        const resent = await t.open("threadSay");
+        assert.equal(resent.params.text,"보류된 말");
+        const unsays = await t.calls("talkUnsay");
+        assert.equal(unsays.at(-1).params.session,"s2","must unsay carried message from s2, not s1");
     },
 };

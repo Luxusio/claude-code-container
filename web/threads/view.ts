@@ -66,7 +66,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
 
     /** One box for each conversation whose container is being prepared. Main cards sit in main; thread cards sit inside the open thread. */
     const preparing = h("div",{class:"thread-preparing"}), threadPreparing = h("div",{class:"thread-preparing"}), asked = h("div",{class:"thread-asks",hidden:true}), warning = h("p",{class:"ui-quiet thread-other",hidden:true});
-    const talk = createTalk(app,{above:h("div",{class:"thread-above"},preparing,asked),below:warning,terminal:() => inTerminal(read?.main?.session),changed() { /* It is always on screen here. */ },cards(steps) {
+    const talk = createTalk(app,{above:h("div",{class:"thread-above"},preparing,asked),below:warning,terminal:() => inTerminal(read?.main?.session),changed() { /* It is always on screen here. */ },session:id => sessionOf(id),cards(steps) {
         const made = madeBy(steps,read?.threads ?? []);
         return made.length ? {key:JSON.stringify(made.map(m => [m.title,m.thread?.id,m.thread?.state,m.thread && wordOf(m.thread)])),elements:() => made.map(({thread,title,how}) => threadCard(title,how,thread))} : undefined;
     },source(session) {
@@ -131,7 +131,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         if (next) lastMain.set(of,next); else lastMain.delete(of);
         talk.prune("main " + of,own => own.session === undefined
             || (nextSession !== undefined ? (own.session === nextSession || ownSession?.restored === own.session)
-                : !!next && sameConversation),!sameConversation);
+                : !!next && sameConversation),!sameConversation,id => sessionOf(id,of)?.project ?? of,sameConversation);
     }
     const reading = createReading(app), threads = reading.reader<string,Read>({
         of:() => project?.id,place:failedPlace,waiting:"",
@@ -336,9 +336,10 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             const talkKey = params.thread === undefined ? "main " + of : "thread " + (thread?.id ?? params.thread);
             return run(await prepared(own,of,talkKey,thread?.talk ?? goesOn?.talk ?? (refs ? {checkout:refs.cwdRef,profile:refs.profile} : {}),params.thread === undefined && !goesOn));
         });
+        if (params.thread === undefined) talk.bind("main " + of,requestId,session);
         try {
-            if (!store.project(opened)) await store.load();
-            await store.loadSessions(opened);
+            if (!store.project(opened)) await store.load().catch(() => undefined);
+            await store.loadSessions(opened).catch(() => undefined);
             if (project?.id === of) await threads.refresh();
         } finally {
             if (params.thread === undefined && chosen !== undefined && places.get(of)?.tool === chosen) {

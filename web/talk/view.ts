@@ -30,7 +30,8 @@ import { pressing } from "../ui/organisms/late";
 import { answerAsk, askCard } from "./ask";
 import { choose } from "./choice";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
-import { parts, beganOtherwise, cutOff, doingNow, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
+import { arrivedIn, parts, beganOtherwise, cutOff, doingNow, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
+import { finder } from "../../src/talk/domain/entry.js";
 import { wrapped } from "./wrapped";
 import "../assistant/panel.css";
 import "./view.css";
@@ -42,12 +43,26 @@ interface Given { id: string; name: string; /** Until it is there, so that it ca
 /** Something waits in the message box. */
 const isWritten = ({draft,files}: Room) => !!draft.trim() || files.length > 0;
 /** What one session has here. It stays while the user looks at another one. */
-interface Room { answer?: Answer; listened?: boolean; draft: string; files: Given[]; own: Map<string,Own>; /** Where the user was reading: the entry at the upper edge, and how far below that edge it began. In pixels alone it would move with every picture that comes later. Missing: at the end. */ at?: {entry: string; below: number}; /** Of its session. */ project?: string;
+interface Room { answer?: Answer; /** The session whose `talkRead` produced `answer`. */ answerSession?: string; listened?: boolean; draft: string; files: Given[]; own: Map<string,Own>; /** Where the user was reading: the entry at the upper edge, and how far below that edge it began. In pixels alone it would move with every picture that comes later. Missing: at the end. */ at?: {entry: string; below: number}; /** Of its session. */ project?: string;
     /** When its present session began to show this conversation, if the page has another key for it. What an earlier session knew of it is older. */ since?: number }
 export interface Source { title: string; say(id: string, text: string): Promise<unknown> }
 /** Where something goes that the user says: the conversation in which they said it, whatever they look at when it is sent. */
 interface Target { mine: () => Room; of: {project: string; session?: string}; open?: Opening }
-const stateOf = ({own,answer}: Room) => pending(own.values(),answer ?? {said:[],entered:[]});
+/** Whether an `Own` belongs to an earlier session than `current` (not the current session and not what `current` restored). */
+const isOtherSession = (own: Own, current?: Session) => own.session !== undefined
+    && (current !== undefined ? (own.session !== current.id && current.restored !== own.session) : !!own.detached);
+/** Whether `answer` from the current session already tracks `own` (e.g. carried over via `said.carry(resumeOf, id)`). */
+const carriedIn = (own: Own, answer?: Pick<Answer,"said" | "entered" | "taken">) => !!answer
+    && (answer.said.some(s => s.id === own.id) || answer.entered.includes(own.id) || !!answer.taken?.includes(own.id));
+const otherOwnState = (own: Own): Own & {state: Reach | "sending" | "failed"} => ({...own,state:own.failed !== undefined ? "failed" : "unsure"});
+function stateOf({own,answer,answerSession}: Room) {
+    const same: Own[] = [], others: ReturnType<typeof pending> = [];
+    for (const o of own.values()) {
+        if (o.session !== undefined && !carriedIn(o,answer) && (answerSession !== undefined ? o.session !== answerSession : !!o.detached)) others.push(otherOwnState(o));
+        else same.push(o);
+    }
+    return [...pending(same,answer ?? {said:[],entered:[]}),...others];
+}
 /** Something of the user is only here: it was never sent, or never arrived. */
 const isLeft = (r: Room) => isWritten(r) || stateOf(r).some(o => r.own.has(o.id) && o.state !== "waiting" && o.state !== "handed" && o.state !== "entered");
 /** Whether the server has accepted or delivered this message (not failed, refused, kept, sending, or unsure). */
@@ -59,7 +74,7 @@ const keyOf = (path: string) => path.split(/[/\\]/).slice(-2).join("/");
 const pathOf = (f: ShownFile) => "/shown/" + f.id + "/" + f.name;
 /** What of a room outlives the page. For what the server has taken, the server answers, unless a session was only just opened for it. */
 function roomOut({draft,files,own,since}: Room) {
-    const given = files.flatMap(({name,path}) => path ? [{name,path}] : []), said = [...own.values()].filter(o => !(o.sent || o.arrived) || o.opens || !!o.mark).map(({next:_,arrived,left:_left,...o}) => ({...o,sent:o.sent || arrived === true}));
+    const given = files.flatMap(({name,path}) => path ? [{name,path}] : []), said = [...own.values()].filter(o => !(o.sent || o.arrived) || o.opens || o.session !== undefined || !!o.mark).map(({next:_,arrived,left:_left,detached:_detached,...o}) => ({...o,sent:o.sent || arrived === true}));
     return draft.trim() || given.length || said.length ? {draft,files:given,own:said,since} : undefined;
 }
 function roomIn(value: unknown): Room | undefined {
@@ -76,7 +91,7 @@ function createRooms() {
         join(a,b) {
             for (const [id,own] of a.own) b.own.set(id,own);
             b.files.unshift(...a.files);
-            return Object.assign(b,{...a,...b,answer:b.answer ?? a.answer,listened:a.listened || b.listened,since:Math.max(a.since ?? 0,b.since ?? 0) || undefined,draft:joinTexts(a.draft,b.draft)});
+            return Object.assign(b,{...a,...b,answer:b.answer ?? a.answer,answerSession:b.answer ? b.answerSession : a.answerSession,listened:a.listened || b.listened,since:Math.max(a.since ?? 0,b.since ?? 0) || undefined,draft:joinTexts(a.draft,b.draft)});
         },
         kept:{name:"talk",out:roomOut,in:roomIn,unkept:r => r.files.some(f => !f.path)},
         moved(from,to) {
@@ -155,9 +170,11 @@ export interface Opening {
 export function createTalk(app: App, acts: {terminal(): void; /** What decides whether there is a conversation to show has changed. */ changed(): void;
     /** Stand above and below the place where the user writes. */ above?: HTMLElement; below?: HTMLElement;
     /** Shown below steps that did something elsewhere. `key` changes with what they say. */ cards?(steps: Extract<Part,{kind: "steps"}>["steps"]): {key: string; elements(): HTMLElement[]} | undefined;
-    /** The conversation that a file shown here came from. What the user says about it goes there. */ source?(session: string): Source | undefined}) {
+    /** The conversation that a file shown here came from. What the user says about it goes there. */ source?(session: string): Source | undefined;
+    /** Looks up a session by ID across the project family (including worktree projects). */ session?(id: string): Session | undefined}) {
     const conversations = shared ??= createRooms(), {rooms,pins:drafts,keyOfSession,failedToasts,clearFailed} = conversations;
-    const shownIds = new Set<string>();
+    const shownIds = new Set<string>(), inFlightChecks = new Set<string>(), checkedOnce = new Set<string>(), checkedExited = new Set<string>();
+    const lookupSession = (id: string) => acts.session?.(id) ?? (session || opening ? page().store.session(about().project,id) : undefined);
     function flushMark(own: Own | undefined, of: Target["of"]) {
         const mark = own?.mark;
         if (!own || !mark) return;
@@ -250,21 +267,35 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 if (signal.aborted) return;
                 const mine = held();
                 mine.answer = {...answer,entries:answer.entries ?? before?.entries ?? [],more:answer.more ?? before?.more,missed:answer.missed ?? before?.missed,asks:answer.asks ?? before?.asks,shown:answer.shown ?? before?.shown};
+                mine.answerSession = of.id;
                 mine.listened ||= answer.listens;
-                // The answer to it was lost, but the server has it.
+                // The answer to it was lost, but the server has it — or a resumed session carried it from its predecessor.
                 const targetOf = {project:of.project,session:of.id};
                 for (const s of answer.said) {
-                    clearFailed(s.id);
                     const own = mine.own.get(s.id);
+                    if (own && isOtherSession(own,of)) { own.session = of.id; delete own.detached; }
+                    clearFailed(s.id);
                     if (isConfirmed(s.reach)) flushMark(own,targetOf);
                     if (own) { own.sent = true; delete own.failed; }
                 }
-                for (const id of answer.entered) { clearFailed(id); flushMark(mine.own.get(id),targetOf); if (!answer.said.some(s => s.id === id)) mine.own.delete(id); }
-                for (const id of answer.taken ?? []) { clearFailed(id); if (!answer.said.some(s => s.id === id)) mine.own.delete(id); }
+                for (const id of answer.entered) {
+                    const own = mine.own.get(id);
+                    if (own && isOtherSession(own,of)) { own.session = of.id; delete own.detached; }
+                    clearFailed(id);
+                    flushMark(own,targetOf);
+                    if (!answer.said.some(s => s.id === id)) mine.own.delete(id);
+                }
+                for (const id of answer.taken ?? []) {
+                    const own = mine.own.get(id);
+                    if (own && isOtherSession(own,of)) { own.session = of.id; delete own.detached; }
+                    clearFailed(id);
+                    if (!answer.said.some(s => s.id === id)) mine.own.delete(id);
+                }
                 // The conversation shows only its last part, so what arrived must not be looked for again later.
-                for (const own of mine.own.values()) if (own.opens && beganOtherwise(own,mine.answer)) delete own.opens;
-                const left = new Set(pending(mine.own.values(),mine.answer).map(o => o.id));
-                for (const own of mine.own.values()) if ((own.sent || own.arrived) && !left.has(own.id)) mine.own.delete(own.id);
+                const same = [...mine.own.values()].filter(o => !isOtherSession(o,of));
+                for (const own of same) if (own.opens && beganOtherwise(own,mine.answer)) delete own.opens;
+                const left = new Set(pending(same,mine.answer).map(o => o.id));
+                for (const own of same) if ((own.sent || own.arrived) && !left.has(own.id)) mine.own.delete(own.id);
                 rooms.save();
                 pause = 1000;
                 late(redraw);
@@ -413,7 +444,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             flushMark(own,of);
             if (open) own.session = value as string;
             const currentAnswer = mine().answer;
-            if (currentAnswer && !pending([own],currentAnswer).length) mine().own.delete(id);
+            if (currentAnswer && (!own.session || mine().answerSession === own.session) && !pending([own],currentAnswer).length) mine().own.delete(id);
             rooms.save();
             // The next answer of the server tells where it is, so until then it counts as being sent.
             // A CLI that was opened for it needs some time until its conversation has it.
@@ -434,7 +465,40 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Whether nobody gets it any more. What the server never got needs nothing of it. */
     /** `ended`: the program that it was given to ended without it, so nobody can have it. */
     async function takeBack(own: ReturnType<typeof pending>[number], {mine,of}: Target, ended: boolean) {
-        if (of.session !== undefined) try {
+        const other = isOtherSession(own,session) && !carriedIn(own,mine().answer);
+        if (other) {
+            const prev = lookupSession(own.session!), prevOf = {project:prev?.project ?? of.project,session:own.session!};
+            try {
+                await app.change({about:"보낸 말 지우기",of:prevOf,done:() => undefined,async run(send) {
+                    try { return await send<{taken: boolean}>("talkUnsay",{...prevOf,requestId:own.id}); }
+                    catch (error) {
+                        if (error instanceof RequestError && (error.code === "not-found" || error.code === "older-server")) return {taken:false};
+                        throw error;
+                    }
+                }});
+                let answer: Answer | undefined;
+                try { answer = await app.request<Answer>("talkRead",{project:prevOf.project,session:prevOf.session,wait:0}); }
+                catch (error) { if (!(error instanceof RequestError && error.code === "not-found")) throw error; }
+                // If `of.session` resumed `prevOf.session`, `said.carry` moved `own` onto `of.session` — check `of` too so we never double-send or orphan a carried item.
+                let carried: Answer | undefined;
+                if (of.session !== undefined && of.session !== prevOf.session && (!answer || !arrivedIn(own,answer))) {
+                    try { carried = await app.request<Answer>("talkRead",{project:of.project,session:of.session,wait:0}); }
+                    catch (error) { if (!(error instanceof RequestError && error.code === "not-found")) throw error; }
+                }
+                if (answer && arrivedIn(own,answer) || carried && arrivedIn(own,carried)) {
+                    mine().own.delete(own.id);
+                    clearFailed(own.id);
+                    rooms.save();
+                    if (!disposed) late(redraw);
+                    app.say("이미 전달된 말입니다.");
+                    return false;
+                }
+                if (carried && carried.said.some(s => s.id === own.id) && of.session !== undefined) {
+                    const {value:{taken}} = await app.change({about:"보낸 말 지우기",of,done:() => undefined,run:send => send<{taken: boolean}>("talkUnsay",{...of,requestId:own.id})});
+                    if (!taken) { app.say("그 사이에 전달되어 지울 수 없습니다."); return false; }
+                }
+            } catch (error) { app.failed(error,{about:"‘보낸 말 지우기’:"}); return false; }
+        } else if (of.session !== undefined) try {
             const {value:{taken}} = await app.change({about:"보낸 말 지우기",of,done:() => undefined,run:send => send<{taken: boolean}>("talkUnsay",{...of,requestId:own.id})});
             // One that nobody knows any more is only here.
             if (!taken && !ended && own.state !== "failed" && (own.state !== "unsure" || mine().answer?.said.some(s => s.id === own.id))) { app.say("그 사이에 전달되어 지울 수 없습니다."); return false; }
@@ -629,20 +693,29 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             used.add(id);
             wanted.push(cards.get(id)!.element);
         };
-        const putOwn = (own: ReturnType<typeof pending>[number], {canSay,begins,waits,runs,listens,busy,loaded = true,starting = false}: {canSay: boolean; begins: boolean; waits: boolean; runs: boolean; listens: boolean; busy: boolean; loaded?: boolean; starting?: boolean}) => {
+        const putOwn = (own: ReturnType<typeof pending>[number], {canSay,begins,waits,runs,listens,busy,loaded = true,starting = false,other = false}: {canSay: boolean; begins: boolean; waits: boolean; runs: boolean; listens: boolean; busy: boolean; loaded?: boolean; starting?: boolean; other?: boolean}) => {
+            const ownSession = other ? lookupSession(own.session!) : session;
+            const checkKey = own.id + " " + own.session;
+            const checking = other && inFlightChecks.has(checkKey) && !checkedOnce.has(checkKey);
             // Its program may end before it says a word, for example because it could not be installed. Then nothing more comes of what was said.
-            const dead = (own.state === "sending" || own.state === "unsure") && own.session !== undefined && own.session === session?.id && (session.state === "exited" || session.state === "lost");
+            const dead = !checking && (own.state === "sending" || own.state === "unsure") && own.session !== undefined
+                && (other ? (ownSession ? ownSession.state === "exited" || ownSession.state === "lost" : checkedExited.has(checkKey))
+                    : own.session === session?.id && (session.state === "exited" || session.state === "lost"));
+            const effectiveBegins = other ? false : begins, effectiveLoaded = other ? !checking : loaded;
             const runtime = session?.refs.runtime ?? "", hasSession = Boolean(session);
             const refusedText = runtime === "claude" ? "세션이 이 말을 받지 않았습니다. 터미널에서 일을 멈췄다면, 터미널에서 한 번 입력한 뒤에 다시 받습니다."
                 : runtime === "codex" ? "세션이 이 말을 받지 않았습니다. 터미널에 확인 창이나 오류가 떠 있는지 확인한 뒤 다시 보내세요."
                 : hasSession ? "세션이 이 말을 받지 않았습니다. 터미널 상태를 확인한 뒤 다시 보내세요." : "세션이 이 말을 받지 않았습니다.";
-            put("own:" + own.id,own.state + dead + canSay + begins + waits + (runs && listens) + loaded + starting + opening?.held + (own.failed ?? "") + busy + runtime + hasSession,() => {
+            const openDead = other
+                ? (ownSession ? () => { choose(ownSession.id,"terminal"); app.select({project:ownSession.project,session:ownSession.id}); } : undefined)
+                : acts.terminal;
+            put("own:" + own.id,own.state + dead + other + checking + (ownSession?.id ?? "") + (ownSession?.state ?? "") + canSay + effectiveBegins + waits + (runs && listens) + effectiveLoaded + starting + opening?.held + (own.failed ?? "") + busy + runtime + hasSession,() => {
                 const drop = button("지우기",async () => { if (await takeBack(own,target(),dead)) draw(); },{kind:"quiet",data:{key:"drop " + own.id}});
                 const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target(),dead),{kind:"quiet",data:{key:"again " + own.id}});
-                const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? hasSession && button("터미널 열기",acts.terminal,{kind:"quiet",data:{key:"terminal " + own.id}}) : again,drop] : dead ? ["답하기 전에 프로그램이 끝났습니다. 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet",data:{key:"terminal " + own.id}}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? (loaded ? ["전달됐는지 확인하지 못했습니다.",again,drop] : ["보내는 중"])
+                const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? hasSession && button("터미널 열기",acts.terminal,{kind:"quiet",data:{key:"terminal " + own.id}}) : again,drop] : dead ? ["답하기 전에 프로그램이 끝났습니다. 터미널에 까닭이 남아 있습니다.",openDead && button("까닭 보기",openDead,{kind:"quiet",data:{key:"terminal " + own.id}}),again,drop] : (own.state === "unsure" || own.state === "sending") && effectiveBegins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? (effectiveLoaded ? ["전달됐는지 확인하지 못했습니다.",again,drop] : ["보내는 중"])
                     : own.state === "refused" ? [refusedText,hasSession && button("터미널 열기",acts.terminal,{kind:"quiet",data:{key:"terminal " + own.id}}),again,drop]
                     : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
-                    : own.state === "waiting" && busy ? ["지금 하는 일이 끝나면 전달합니다.",drop] : own.state === "sending" ? [opening?.held ? "아직 보내지 않았습니다. 아래에서 고르면 보냅니다." : (loaded || starting) && own.opens && !(runs && listens) ? "대화를 시작하는 중입니다. 처음에는 조금 걸릴 수 있습니다." : "보내는 중"] : [];
+                    : own.state === "waiting" && busy ? ["지금 하는 일이 끝나면 전달합니다.",drop] : own.state === "sending" ? [opening?.held ? "아직 보내지 않았습니다. 아래에서 고르면 보냅니다." : (effectiveLoaded || starting) && own.opens && !(runs && listens) ? "대화를 시작하는 중입니다. 처음에는 조금 걸릴 수 있습니다." : "보내는 중"] : [];
                 return h("div",{class:"talk-own"},...words(own.text),note.length > 0 && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},note[0]),...note.slice(1)));
             },"내 말");
         };
@@ -657,10 +730,13 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             const canSay = opening ? !opening.cannot : true;
             takesWords = canSay;
             shutTo(!canSay);
-            const open = pending(mine.own.values(),{said:[],entered:[]});
+            const same = [...mine.own.values()].filter(o => !isOtherSession(o,session));
+            const others = [...mine.own.values()].filter(o => isOtherSession(o,session)).map(otherOwnState);
+            const otherIds = new Set(others.map(o => o.id));
+            const open = [...pending(same,{said:[],entered:[]}),...others].sort((a,b) => a.at - b.at);
             const isStartingNew = !!session && open.some(o => o.opens && !o.left && o.session === session!.id);
             if (!isStartingNew) put("loading","",() => loading("대화를 불러오는 중","talk"));
-            for (const own of open) putOwn(own,{canSay,begins:false,waits:false,runs:session?.state === "running",listens:false,busy:false,loaded:false,starting:isStartingNew});
+            for (const own of open) putOwn(own,{canSay,begins:false,waits:false,runs:session?.state === "running",listens:false,busy:false,loaded:false,starting:isStartingNew,other:otherIds.has(own.id)});
             stuck ||= toEnd || !log.childElementCount;
             for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
             for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
@@ -704,13 +780,17 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         shutTo(!canSay);
         // The first words go with the start of the program. Before it takes them it may ask something, like whether the user trusts the folder.
         const asks = runs && session?.activity?.state === "waiting", waits = asks && isPatient(!now.asks?.length), begins = runs && !now.asks?.length && (asks || session?.activity === undefined && Date.now() - (session?.createdAt ?? 0) < 300_000);
-        const open = pending(mine.own.values(),now), isOpen = new Set(open.map(o => o.id)), arrived = [...mine.own.values()].filter(o => o.left && !isOpen.has(o.id)), targetOf = about();
-        for (const own of open) if (isConfirmed(own.state)) flushMark(mine.own.get(own.id),targetOf);
-        for (const [id,own] of mine.own) if (!isOpen.has(id)) flushMark(own,targetOf);
+        const same = [...mine.own.values()].filter(o => !isOtherSession(o,session) || carriedIn(o,now));
+        const others = [...mine.own.values()].filter(o => isOtherSession(o,session) && !carriedIn(o,now)).map(otherOwnState);
+        const otherIds = new Set(others.map(o => o.id));
+        const openSame = pending(same,now), isOpenSame = new Set(openSame.map(o => o.id)), arrived = same.filter(o => o.left && !isOpenSame.has(o.id)), targetOf = about();
+        for (const own of openSame) if (isConfirmed(own.state)) flushMark(mine.own.get(own.id),targetOf);
+        for (const own of same) if (!isOpenSame.has(own.id)) flushMark(own,targetOf);
         // It had arrived before the earlier page ended.
         for (const own of arrived) { mine.own.delete(own.id); clearFailed(own.id); }
         if (arrived.length) rooms.save();
-        for (const own of open) putOwn(own,{canSay,begins,waits,runs,listens:now.listens,busy:now.busy});
+        const open = [...openSame,...others].sort((a,b) => a.at - b.at);
+        for (const own of open) putOwn(own,{canSay,begins,waits,runs,listens:now.listens,busy:now.busy,other:otherIds.has(own.id)});
         for (const ask of now.asks ?? []) put("ask:" + ask.id,"",() => cardOf(ask));
         if (!wanted.length) put("empty","",() => h("div",{class:"talk-mark" + (opening ? " talk-first" : "")},opening?.empty ?? (session?.forkOf ? "앞의 대화를 이어받은 사본입니다. 말을 하면 여기서 이어집니다." : "아직 나눈 대화가 없습니다")));
         stuck ||= toEnd || !log.childElementCount;
@@ -834,24 +914,82 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         setVisible(next: boolean) { visible = next; if (!next) drop(); if (next && (session || opening)) refresh(); sync(); if (next) draw(); },
         /** The conversation has another key from now on, for example because its tool only now named it. */
         move:(from: string, to: string) => { conversations.move(from,to); },
-        /** Drops session-bound pending messages that no longer belong to the current conversation, and optionally clears stale cached transcript. */
-        prune(key: string, keep: (own: Own) => boolean, clearAnswer = false) {
+        /** Records which session accepted a pending message before a refresh prunes earlier-session messages. */
+        bind(key: string, id: string, sid: string) { const own = rooms.known(key)?.own.get(id); if (own) own.session = sid; },
+        /** Removes session-bound pending messages ONLY when their own session confirms arrival, and optionally clears stale cached transcript. */
+        prune(key: string, keep: (own: Own) => boolean, clearAnswer = false, lookupProject?: (sessionId: string) => string | undefined, sameConversation = false) {
             const mine = rooms.known(key);
             if (!mine) return;
             let changed = false;
-            for (const [id,own] of [...mine.own]) if (!keep(own)) {
-                mine.own.delete(id);
-                clearFailed(id);
-                changed = true;
+            const verify: Own[] = [];
+            for (const [id,own] of [...mine.own]) {
+                if (keep(own) || own.session === undefined) continue;
+                if (mine.answer && (mine.answerSession === own.session || sameConversation && carriedIn(own,mine.answer))) {
+                    if (arrivedIn(own,mine.answer)) {
+                        mine.own.delete(id);
+                        clearFailed(id);
+                        changed = true;
+                        continue;
+                    }
+                    if (sameConversation && mine.answerSession !== undefined && mine.answer.said.some(s => s.id === own.id)) {
+                        own.session = mine.answerSession;
+                        delete own.detached;
+                        changed = true;
+                        continue;
+                    }
+                }
+                if (!own.detached) { own.detached = true; changed = true; }
+                verify.push(own);
             }
-            if (clearAnswer && (mine.answer || mine.listened)) {
+            if (clearAnswer && (mine.answer || mine.listened || mine.answerSession)) {
                 delete mine.answer;
+                delete mine.answerSession;
                 delete mine.listened;
                 changed = true;
             }
             if (changed) {
                 rooms.save();
                 if (key === here) late(redraw);
+            }
+            for (const own of verify) {
+                const sid = own.session!, checkKey = own.id + " " + sid;
+                if (inFlightChecks.has(checkKey) || checkedExited.has(checkKey)) continue;
+                const s = lookupSession(sid), sProject = s?.project ?? lookupProject?.(sid) ?? (session || opening ? about().project : undefined);
+                if (!sProject) continue;
+                inFlightChecks.add(checkKey);
+                void app.request<Answer>("talkRead",{project:sProject,session:sid,wait:0}).then(answer => {
+                    inFlightChecks.delete(checkKey);
+                    checkedOnce.add(checkKey);
+                    if (disposed) return;
+                    const roomNow = rooms.known(key);
+                    if (!roomNow || roomNow.own.get(own.id) !== own) return;
+                    if (arrivedIn(own,answer)) {
+                        roomNow.own.delete(own.id);
+                        clearFailed(own.id);
+                        rooms.save();
+                        if (key === here) late(redraw);
+                        return;
+                    }
+                    const latest = lookupSession(sid);
+                    if (latest && (latest.state === "exited" || latest.state === "lost")) checkedExited.add(checkKey);
+                    if (key === here) late(redraw);
+                },error => {
+                    inFlightChecks.delete(checkKey);
+                    checkedOnce.add(checkKey);
+                    if (disposed) return;
+                    if (error instanceof RequestError && error.code === "not-found") {
+                        const roomNow = rooms.known(key);
+                        if (roomNow?.own.get(own.id) === own && sameConversation && roomNow.answer && finder(roomNow.answer.entries ?? [])(own.text,own.at)) {
+                            roomNow.own.delete(own.id);
+                            clearFailed(own.id);
+                            rooms.save();
+                            if (key === here) late(redraw);
+                            return;
+                        }
+                        checkedExited.add(checkKey);
+                    }
+                    if (key === here) late(redraw);
+                });
             }
         },
         /** What was written for a session that the user removed cannot be reached any more, so it is no reason to ask. */
@@ -862,6 +1000,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             clearTimeout(again);
             for (const timer of sentTimers) clearTimeout(timer);
             sentTimers.clear();
+            inFlightChecks.clear();
+            checkedOnce.clear();
+            checkedExited.clear();
             sizes?.disconnect();
             waiting.clear();
             pendingSuggest = undefined;

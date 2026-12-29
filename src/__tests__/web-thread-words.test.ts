@@ -149,3 +149,83 @@ it("categorizes empty exited threads as lost with terminal guidance and matches 
     expect(open.textContent).toContain("터미널로 보기");
     view.dispose();
 });
+
+it("keeps unarrived main words across session switch and reload, while dropping confirmed arrivals (R5 H1)", async () => {
+    standInPage();
+    vi.stubGlobal("Node",StandInElement);
+    vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
+    const storage = new Map<string,string>();
+    vi.stubGlobal("localStorage",{
+        getItem:(k: string) => storage.get(k) ?? null,
+        setItem:(k: string, v: string) => { storage.set(k,v); },
+        removeItem:(k: string) => { storage.delete(k); },
+    });
+    const create = document.createElement.bind(document);
+    Object.assign(document,{activeElement:null,removeEventListener() {},createElement:(tag: string) => Object.assign(create(tag),{toggleAttribute() {}})});
+    const project = {id:"p",name:"p",checkouts:[{id:"c",path:"/p",state:"ready"}]};
+    const sessions = new Map<string,object>([
+        ["s1",{id:"s1",project:"p",source:"ccc",title:"메인 대화",state:"exited",refs:{runtime:"claude",cwdRef:"c",environment:"local"}}],
+        ["s2",{id:"s2",project:"p",source:"ccc",title:"메인 대화",state:"running",refs:{runtime:"claude",cwdRef:"c",environment:"local"}}],
+    ]);
+    let mainState: object | undefined = {session:"s1",conversation:"c1",tool:"claude",runs:false};
+    let s1Answer: {entries: object[]; said: object[]; entered: string[]; listens: boolean; busy: boolean; state: string} = {state:"1",entries:[],said:[],entered:[],listens:false,busy:false};
+    const s2Answer = {state:"2",entries:[{id:"u2",at:Date.now() + 1000,kind:"user",text:"다른 부탁 둘"},{id:"a2",at:Date.now() + 1001,kind:"answer",text:"둘째 답"}],said:[],entered:[] as string[],listens:true,busy:false};
+    let changed: (events: object[]) => void = () => undefined;
+    setPage({store:{on:() => () => undefined,load:async () => undefined,loadSessions:async () => undefined,projects:() => [project],project:() => project,session:(_p: string, id?: string) => id ? sessions.get(id) : undefined,sessions:() => [...sessions.values()],rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]})},connection:{onChange:() => () => undefined}} as never);
+    let sayCount = 0;
+    const change = createChange({allow:async () => false,isRead:a => a === "threadRead" || a === "talkRead" || a === "threadTalk",failed:vi.fn(),say:vi.fn(),send:async (action: string) => {
+        if (action === "talkUnsay") return {taken:false};
+        sayCount++;
+        return {session:sayCount === 1 ? "s1" : "s2",project:"p"};
+    },tell() {},projectName:() => undefined});
+    const makeView = () => {
+        const app = {select:vi.fn(),failed:vi.fn(),say:vi.fn(),change:(wanted: Change<unknown>) => change({...wanted,shown:() => true}),onEvents:(_types: string[],react: typeof changed) => { changed = react; return () => undefined; },
+            request:async (action: string, params?: {session?: string; wait?: number}, signal?: AbortSignal) => {
+                if (action === "threadRead") return {main:mainState,threads:[],turns:1,stopped:false,most:3,decisions:[]};
+                if (action === "talkRead") {
+                    if (params?.wait && params.wait > 0) return new Promise((_,reject) => { signal?.addEventListener("abort",() => reject(new RequestError("aborted","aborted"))); });
+                    return params?.session === "s1" ? s1Answer : s2Answer;
+                }
+                return {entries:[],more:false,readable:true};
+            }} as unknown as App;
+        const view = createProjectTalk(app,() => document.createElement("div"));
+        view.show(project as never,false);
+        view.setVisible(true);
+        return {view,root:view.root as unknown as StandInElement};
+    };
+    const first = makeView();
+    const mainSection = first.root.querySelector(".thread-main")!;
+    const field = mainSection.querySelector("textarea")! as StandInElement & {value: string; oninput(event: object): void};
+    await vi.waitFor(() => { expect(mainSection.textContent).toBeDefined(); });
+    // Send 1 -> s1 (exits without taking it), then Send 2 -> s2 (resumes & answers).
+    field.value = "중요한 부탁 하나"; field.oninput({target:field});
+    mainSection.querySelector(".talk-send")!.press();
+    await vi.waitFor(() => { expect(sayCount).toBe(1); });
+    mainState = {session:"s2",conversation:"c1",tool:"claude",runs:true};
+    field.value = "다른 부탁 둘"; field.oninput({target:field});
+    mainSection.querySelector(".talk-send")!.press();
+    await vi.waitFor(() => { expect(sayCount).toBe(2); });
+    await vi.waitFor(() => { expect(mainSection.textContent).toContain("둘째 답"); });
+    // Unarrived words MUST stay with 다시 보내기!
+    expect(mainSection.textContent).toContain("중요한 부탁 하나");
+    expect(mainSection.textContent).toContain("답하기 전에 프로그램이 끝났습니다");
+    expect(mainSection.textContent).toContain("다시 보내기");
+    first.view.dispose();
+
+    // Reload: saved draft restores "중요한 부탁 하나" and STILL keeps it because s1 did not take it!
+    const reloaded = makeView();
+    const reloadMain = reloaded.root.querySelector(".thread-main")!;
+    await vi.waitFor(() => { expect(reloadMain.textContent).toContain("둘째 답"); });
+    expect(reloadMain.textContent).toContain("중요한 부탁 하나");
+    expect(reloadMain.textContent).toContain("다시 보내기");
+
+    // Now simulate s1 actually having taken the message -> next sync deletes it cleanly!
+    s1Answer = {...s1Answer,entries:[{id:"u1",at:Date.now(),kind:"user",text:"중요한 부탁 하나"}]};
+    // Trigger reload where s1 confirms arrival.
+    reloaded.view.dispose();
+    const confirmed = makeView();
+    const confMain = confirmed.root.querySelector(".thread-main")!;
+    await vi.waitFor(() => { expect(confMain.textContent).toContain("둘째 답"); });
+    await vi.waitFor(() => { expect(confMain.textContent).not.toContain("중요한 부탁 하나"); });
+    confirmed.view.dispose();
+});
