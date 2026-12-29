@@ -5,7 +5,7 @@ type Handler = ($: unknown, e: Record<string,unknown>, next: (e: unknown) => unk
 // Claude Code compiles it, with types that only it has.
 const path = "../../scripts/claude-link/hooks/register.ts";
 async function claude() {
-    const {register} = await import(path) as {register(on: (name: string, run: Handler) => void): void};
+    const {register} = await import(path) as {register(on: (name: string, ...rest: [Handler] | [object,Handler]) => void): void};
     const handlers = new Map<string,Handler>(), sent: {path: string; data: Record<string,unknown>}[] = [], orders: object[] = [], abort = vi.fn(() => Promise.resolve()), marks: string[] = [];
     const notes: string[] = [], rows: {toolUses: object[]}[] = [], tools = [{name:"ToolSearch",description:"",mcp:false},{name:"Skill",description:"",mcp:false}], commands: {name: string; description: string; source: string}[] = [{name:"help",description:"Help",source:"builtin"}];
     const settings: Record<string,unknown> = {}, disk: Record<string,string> = {};
@@ -16,7 +16,7 @@ async function claude() {
         fs:{read:(path: string) => path in disk ? Promise.resolve(disk[path]) : Promise.reject(new Error("missing")),list:(folder: string) => {
             const names = new Map(Object.keys(disk).filter(p => p.startsWith(folder + "/")).map(p => p.slice(folder.length + 1).split("/")).map(([name,...rest]) => [name,rest.length ? "directory" : "file"]));
             return names.size ? Promise.resolve([...names].map(([name,kind]) => ({name,kind}))) : Promise.reject(new Error("missing"));
-        }},turn:{abort},clock:{every:(_ms: number, run: () => Promise<void>) => { tick = run; }},
+        }},turn:{abort},clock:{every:(_ms: number, run: () => Promise<void>) => { tick = run; },sleep:(ms: number) => new Promise(done => setTimeout(done,ms))},
         prompt:{submit:() => new Promise((done,fail) => { entered = done; broken = fail; })},
         http:{fetch:(url: string, {body}: {body: string}) => {
             const path = url.split("/link/")[1];
@@ -24,8 +24,8 @@ async function claude() {
             sent.push({path,data:JSON.parse(body) as Record<string,unknown>});
             return Promise.resolve({status,text:JSON.stringify(path === "next" ? orders.shift() ?? {op:"none"} : {})});
         }}};
-    register((name,run) => { handlers.set(name,run); });
-    const event = (name: string, e = {}) => handlers.get(name)!($,e,() => undefined);
+    register((name,...rest) => { handlers.set(name,rest.at(-1) as Handler); });
+    const event = (name: string, e = {}, next: (e: unknown) => unknown = () => undefined) => handlers.get(name)!($,e,next);
     await event("session.start");
     return {$,settings,disk,notes,marks,rows,tools,commands,sent,abort,event,tick:() => tick(),order:(o: object) => { orders.push(o); },enter:() => { entered({}); },drop:() => { entered({drop:"busy"}); },fail:() => { broken(new Error("x")); },away(is: boolean) { away = is; },answers(with_: number) { status = with_; }};
 }
@@ -55,6 +55,26 @@ it("leaves a mark in the conversation where the user stopped a turn, and none wh
     expect(c.marks).toEqual(["ccc-link.stopped"]);
     c.abort.mockRejectedValueOnce(new Error("The turn has ended")); c.order({op:"stop"}); await c.tick(); await new Promise(done => setTimeout(done,0));
     expect(c.marks).toHaveLength(1);
+});
+
+it("ends the command of a turn that the user stopped, and only then the turn. A command of an agent in the background goes on", async () => {
+    const c = await claude(), soon = () => new Promise(done => setTimeout(done,0));
+    let over: (value: object) => void = () => undefined;
+    await c.event("turn.start",{turnId:"t1"});
+    const command = c.event("tool.call",{tool:"Bash",command:"python long.py"},() => new Promise(done => { over = done; })), agents = vi.fn();
+    void c.event("tool.call",{tool:"Bash",command:"python other.py",agentId:"a1"},() => new Promise(() => undefined)).then(agents);
+    c.order({op:"stop"}); await c.tick();
+    expect(await command).toEqual({deny:"The user stopped this command."});
+    await soon(); expect(c.abort).not.toHaveBeenCalled();
+    over({deny:"aborted"}); await soon(); expect(c.abort).toHaveBeenCalledWith({turnId:"t1"}); expect(agents).not.toHaveBeenCalled();
+});
+
+it("ends a turn also when its command does not end, and leaves one alone that ended by itself", async () => {
+    const c = await claude();
+    await c.event("turn.start",{turnId:"t1"});
+    expect(await c.event("tool.call",{tool:"Bash",command:"true"},() => Promise.resolve({result:"ok"}))).toEqual({result:"ok"});
+    void c.event("tool.call",{tool:"Bash",command:"stuck"},() => new Promise(() => undefined));
+    c.order({op:"stop"}); await c.tick(); await vi.waitFor(() => { expect(c.abort).toHaveBeenCalledTimes(1); },3000);
 });
 
 it("reports every turn, also after it had nothing to report for a while", async () => {

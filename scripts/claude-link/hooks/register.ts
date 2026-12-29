@@ -84,8 +84,17 @@ async function tellSetup($: EngineInterface, isOver: () => boolean) {
   if (style) toldStyle = style.name
 }
 
+/** Commands of the running turn: what ends one, and when it is over. */
+const commands = new Map<() => void, Promise<unknown>>()
+/** So long the end of a turn waits for the end of its commands. */
+const commandMs = 1000
+
 /** Ends a turn as Esc does. For a plugin Claude Code writes no mark into the conversation, so the page could not tell that the user stopped it. The model does not read this one. */
 async function stopTurn($: EngineInterface, turnId: string) {
+  // Claude Code ends them with the turn when the user presses Esc, but for a plugin it lets them go on in the background.
+  const over = [...commands.values()]
+  for (const end of commands.keys()) end()
+  if (over.length) await Promise.race([Promise.allSettled(over), $.clock.sleep(commandMs)])
   await $.turn.abort({ turnId })
   await $.session.append({ message: { type: 'system', name: 'ccc-link.stopped', content: [{ type: 'text', text: 'Stopped by the user in CCC' }] } })
 }
@@ -179,6 +188,16 @@ export const register: Register = (on) => {
       } catch { /* The server is away or restarts. */ } finally { isAsking = false }
     })
     return result
+  })
+
+  on('tool.call', { tool: ['Bash', 'PowerShell'] }, async ($, e, next) => {
+    // Agents in the background outlive the turn, and their commands with them.
+    if (e.agentId !== undefined) return next(e)
+    let end = () => undefined as void
+    const stopped = new Promise<{ deny: string }>((done) => { end = () => { done({ deny: 'The user stopped this command.' }) } }), run = next(e)
+    commands.set(end, run)
+    // An answer before the command is over ends the command.
+    try { return await Promise.race([run, stopped]) } finally { commands.delete(end) }
   })
 
   on('turn.start', async ($, e, next) => {
