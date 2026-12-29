@@ -3,6 +3,8 @@ import { expect, it, vi } from "vitest";
 import { createNativeContainerExecPorts } from "../container/composition/container-exec.js";
 import * as runtime from "../container-runtime.js";
 import { preloadNativeRuntimeFixture } from "./helpers/native-runtime-fixture.js";
+import { keepEndWord } from "../terminal/adapters/program-end.js";
+import { endMark, endVariable } from "../terminal/domain/program-end.js";
 
 const files = vi.hoisted(() => ({ fstatSync: vi.fn() }));
 vi.mock("fs", async original => ({ ...await original<typeof import("fs")>(), ...files }));
@@ -40,4 +42,14 @@ it.each(["null device", "closed"] as const)("waits for no input from a %s", asyn
 it("keeps the terminal of a person, and takes no input for a command of CCC itself", async () => {
     expect(await started("pipe", { interactive: true, terminal: true })).toEqual(["exec", "-it"]);
     expect(await started("pipe", { interactive: false, terminal: false })).toEqual(["exec"]);
+});
+
+it("tells the window at once that the program has ended, long before the container is stopped", async () => {
+    vi.stubEnv(endVariable, "w");
+    const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    try {
+        keepEndWord();
+        await started("pipe");
+        expect(write.mock.calls).toEqual([[endMark("w")]]);
+    } finally { write.mockRestore(); vi.unstubAllEnvs(); }
 });

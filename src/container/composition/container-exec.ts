@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { fstatSync, type Stats } from "node:fs";
 import { observeContainerSetup } from "../adapters/setup-record.js";
 import { PROGRESS_STDIO, writeProgress } from "../../progress-output.js";
+import { tellProgramEnd } from "../../terminal/adapters/program-end.js";
 import { terminalSafe } from "../../typed-command.js";
 import { accountEnvironment } from "../../credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
@@ -314,7 +315,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
             const session = randomUUID();
             return runContainerCommand(prepared.runtime,
                 [...prepared.prefix, ...(interaction.terminal ? ["-it", ...prepared.terminalEnvironment] : interaction.interactive && inputIsHandedOver() ? ["-i"] : []), "-e", `${sessionMarker}=${session}`, prepared.target, ...prepared.command],
-                interaction.interactive, prepared.runner, ["exec", prepared.target, "/bin/sh", "-c", finishScript, "ccc", session]);
+                interaction.interactive, prepared.runner, ["exec", prepared.target, "/bin/sh", "-c", finishScript, "ccc", session]).finally(tellProgramEnd);
         },
         disposeCommand: prepared => prepared.dispose(),
         reportConversationFiles(target, projectId) {
@@ -331,7 +332,11 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         setupToolFailure: cause => new Error("Failed to install tools in container", { cause }),
         handoffFailure: () => new Error("Container became unavailable before the session handoff."),
         invalidRuntimeFailure: () => new Error("Invalid session container runtime."),
-        cleanupSession,
+        cleanupSession() {
+            // It may never have come to a program.
+            tellProgramEnd();
+            return cleanupSession();
+        },
         report: presentContainerExecReport,
     };
     // These ports keep their operation binding across awaited prompts and returned work.
