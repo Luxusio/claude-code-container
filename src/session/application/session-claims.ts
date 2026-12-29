@@ -3,7 +3,7 @@ import { CleanupResponsibilityIncomplete, encodeSessionClaim, sessionClaimName, 
 import { canTransferSessionClaimObligation, currentSessionClaimAuthority, sessionClaimPeerVetoes } from "../domain/session-claim-observation.js";
 import type { SessionClaimRuntimeEquality } from "../domain/session-claim-observation.js";
 import { isUnfinishedClaim, sessionLockOwner, type SessionLockLiveness, type SessionLockOwner } from "../domain/session-lock.js";
-import { withoutProxyLogins } from "../../runtime/domain/proxy-login.js";
+import { withoutProxyLogins } from "../../runtime/domain/index.js";
 import type { NativeRuntimeInvocation } from "../../runtime/ports/index.js";
 import type { SessionClaimObservationSnapshot } from "../ports/session-claim-observation.js";
 import type { LeftDuty, SessionClaimsPorts, SessionClaimResponsibilityPorts } from "../ports/session-claims.js";

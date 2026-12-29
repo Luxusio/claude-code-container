@@ -1,10 +1,9 @@
 // The program in the container has ended and CCC still stops the container: from then on the keyboard belongs to the shell of the user.
 import { EventEmitter } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
-import { keepEndWord, tellProgramEnd } from "../terminal/adapters/program-end.js";
 import { inWindow } from "../terminal/adapters/window.js";
 import type { Outcome, Window } from "../terminal/application/attached.js";
-import { endFinder, endMark, endVariable } from "../terminal/domain/program-end.js";
+import { endFinder, endMark, endVariable, keepEndWord, tellProgramEnd } from "../program-end.js";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 

@@ -64,7 +64,7 @@ import {
 import { liveSessionsOfProfile } from "./profile-sessions.js";
 import { getToolByName, getAllTools, type ToolDefinition } from "./tool-registry.js";
 import { endWhenAsked } from "./terminal/adapters/asked.js";
-import { keepEndWord } from "./terminal/adapters/program-end.js";
+import { keepEndWord } from "./program-end.js";
 import { heldVariable, staysOpen } from "./terminal/domain/held.js";
 import { resolveTool, getDefaultToolPreference, setDefaultToolPreference } from "./tool-detect.js";
 import { formatRuntimeSummary, runtimeSpawnSync, getRuntimeInvocation, lacksContainerRuntime, runWithNativeRuntimeInvocation, setRuntimeOverride } from "./container-runtime.js";

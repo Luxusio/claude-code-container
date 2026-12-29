@@ -3,8 +3,7 @@ import { expect, it, vi } from "vitest";
 import { createNativeContainerExecPorts } from "../container/composition/container-exec.js";
 import * as runtime from "../container-runtime.js";
 import { preloadNativeRuntimeFixture } from "./helpers/native-runtime-fixture.js";
-import { keepEndWord } from "../terminal/adapters/program-end.js";
-import { endMark, endVariable } from "../terminal/domain/program-end.js";
+import { endMark, endVariable, keepEndWord } from "../program-end.js";
 
 const files = vi.hoisted(() => ({ fstatSync: vi.fn() }));
 vi.mock("fs", async original => ({ ...await original<typeof import("fs")>(), ...files }));

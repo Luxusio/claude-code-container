@@ -96,7 +96,7 @@ await task("G52","전부터 쓰던 사람의 손에 익은 하루",async t => {
         const known = [t.server()?.identity?.pid ?? t.server()?.pid,t.owner()?.identity?.pid].map(String), rows = [];
         const parentOf = pid => /^PPid:\s*(\d+)/m.exec(readFileSync(`/proc/${pid}/status`,"utf8"))[1], below = pid => { for (let at = pid; at > 1; at = parentOf(at)) if (known.includes(at)) return true; return false; };
         for (const pid of readdirSync("/proc").filter(p => /^\d+$/.test(p))) try {
-            if (!below(pid) && !readFileSync(`/proc/${pid}/environ`,"utf8").includes("HOME=" + t.home + "\0")) continue;
+            if (!below(pid) && !readFileSync(`/proc/${pid}/environ`,"utf8").includes("=" + t.home + "\0")) continue;
             const held = known.includes(pid) || below(pid) ? readdirSync(`/proc/${pid}/fd`).map(fd => { try { return ports.get(/^socket:\[(\d+)\]$/.exec(readlinkSync(`/proc/${pid}/fd/${fd}`))?.[1]); } catch { return undefined; } }).filter(Boolean) : [];
             rows.push({pid,command:readFileSync(`/proc/${pid}/cmdline`,"utf8").replaceAll("\0"," ").trim(),held});
         } catch { /* it ended meanwhile, or belongs to another user */ }

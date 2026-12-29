@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { fstatSync, type Stats } from "node:fs";
 import { observeContainerSetup } from "../adapters/setup-record.js";
 import { PROGRESS_STDIO, writeProgress } from "../../progress-output.js";
-import { tellProgramEnd } from "../../terminal/adapters/program-end.js";
+import { tellProgramEnd } from "../../program-end.js";
 import { terminalSafe } from "../../typed-command.js";
 import { accountEnvironment } from "../../credentials/domain/session-account.js";
 import { spawnSync } from "child_process";

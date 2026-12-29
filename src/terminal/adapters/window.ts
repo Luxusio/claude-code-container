@@ -1,6 +1,6 @@
 import { StringDecoder } from "node:string_decoder";
 import type { Outcome, Window } from "../application/attached.js";
-import { endFinder } from "../domain/program-end.js";
+import { endFinder } from "../../program-end.js";
 
 /** Whether this process has a terminal of its own, for everything it reads and writes. */
 export const hasWindow = () => process.stdin.isTTY === true && process.stdout.isTTY === true && process.stderr.isTTY === true;

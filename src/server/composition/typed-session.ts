@@ -12,7 +12,7 @@ import { listSessions, openTerminal, ownerClient, fenceInput, type OwnerClient, 
 import { hasWindow, inWindow, windowSize } from "../../terminal/adapters/window.js";
 import { attached, type HeldSession } from "../../terminal/application/attached.js";
 import { Hold } from "../../terminal/application/hold.js";
-import { endVariable } from "../../terminal/domain/program-end.js";
+import { endVariable } from "../../program-end.js";
 import { TerminalError } from "../../terminal/domain/session.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { runningServer, startTyped, type TypedSession } from "../adapters/state.js";
