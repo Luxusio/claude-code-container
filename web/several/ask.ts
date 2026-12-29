@@ -97,7 +97,7 @@ export function createSeveralAsk(app: App, acts: Acts) {
         root.replaceChildren(questionView(question,view,{picks:chosen,write,next:part => next(q,part),onpick() { /* `chosen` has it. */ },
             onview(to) { view = to; draw(); },onback:close,
             onagain:() => change("비교 정리","severalCompare",{question:q.id}),
-            async onthread({tool}) { const made = await change<{thread: string}>("따로 대화","severalOpen",{question:q.id,tool}); if (made) { close(); await acts.thread(made.thread); } },
+            async onthread({tool}) { const made = await change<{thread: string}>("따로 대화","severalOpen",{question:q.id,tool}); if (made) { await acts.thread(made.thread); close(); } },
             onsend() { const text = asWords(question,chosen); close(); void acts.say(text); },
             async oncopy() { try { await navigator.clipboard.writeText(asWords(question,chosen)); app.say("정리한 내용을 복사했습니다."); } catch { app.say("복사하지 못했습니다. 브라우저에서 클립보드 사용을 허용하세요."); } }}));
         root.querySelector(".several-body")!.scrollTop = top;

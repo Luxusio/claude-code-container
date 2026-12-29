@@ -75,14 +75,16 @@ await task("B16","여러 AI에게 함께 묻기",async t => {
     await t.step("the result goes to the main conversation",async () => {
         await view.getByRole("tab",{name:"한눈에 비교"}).click(); await view.getByText("서버에 저장하세요.").waitFor();
         await view.getByRole("button",{name:"메인 대화로 보내기"}).click();
+        // It may change files, so where it works is asked once more.
+        await page.getByRole("button",{name:"이 컴퓨터에서 실행"}).click();
         await log.getByText("잘 받았습니다.").waitFor(); await t.picture(page,"7-main");
         assert.equal(await log.locator(".several-card").count(),1);
     });
-    for (const [name,word] of [["Codex","답: 따로 묻는 말"],["Claude","답: 따로 묻는 말"]]) await t.also("on with " + name + " alone, as a thread",async () => {
+    for (const [name,word] of [["Codex","코덱스에게"],["Claude","클로드에게"]]) await t.also("on with " + name + " alone, as a thread",async () => {
         await log.locator(".several-card").click(); await view.getByRole("tab",{name:"답변 나란히 보기"}).click();
-        await view.locator(".several-answer",{hasText:name}).getByRole("button",{name:"따로 대화"}).click();
+        await view.locator(".several-column",{hasText:name}).getByRole("button",{name:"따로 대화"}).click(); await view.waitFor({state:"hidden"});
         const beside = page.locator(".thread-open").getByRole("textbox"); await beside.waitFor(); await t.picture(page,"8-" + name);
-        await write(beside,"따로 묻는 말"); await page.locator(".thread-open").getByText(word).first().waitFor(); await t.picture(page,"9-" + name);
+        await write(beside,word); await page.locator(".thread-open").getByText("답: " + word).first().waitFor(); await t.picture(page,"9-" + name);
     });
     await t.step("everything is there after a restart",async () => {
         await server.stop(); server = await t.serve(project); await page.goto(server.url); await page.getByText("가게 shop").first().click();

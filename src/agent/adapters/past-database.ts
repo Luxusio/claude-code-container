@@ -49,6 +49,8 @@ export async function rowsOf(path: string, wanted: readonly Wanted[], root?: str
     if (!existsSync(process.execPath)) throw new Error("Node.js was updated. Restart the CCC server to read " + path);
     return new Promise((done,failed) => {
         const child = spawn(process.execPath,["--no-warnings","-e",reader,String(limit + 1000)],{cwd:dirname(process.execPath),stdio:["pipe","pipe","pipe"],windowsHide:true,
+            // Ctrl+C in the terminal of the server is not meant for it. It ends by itself after its time.
+            detached:process.platform !== "win32",
             env:process.platform === "win32" ? {SystemRoot:process.env.SystemRoot} : {}});
         const parts: Buffer[] = [];
         let size = 0, problem = "", why: Error | undefined;

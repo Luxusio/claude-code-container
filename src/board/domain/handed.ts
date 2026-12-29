@@ -4,8 +4,10 @@ export const howToReport = {
     main:"\n\n(From the main conversation of this project in CCC. " + rule,
     assistant:"\n\n(From the user's main agent in CCC. " + rule,
 };
+/** Goes with a question to several AIs, the same for each of them. */
+export const askRule = "\n\n(CCC asks several AIs the same, each on its own. Answer here, completely and from your own judgment. You may read the project, but change no files and start no work.)";
 /** The words without what CCC adds for the agent. `from`: who gave the work away. Undefined: these are words of the user. */
 export function orderIn(said: string): {text: string; from?: keyof typeof howToReport} {
     for (const from of ["main","assistant"] as const) if (said.includes(howToReport[from])) return {text:said.replace(howToReport[from],""),from};
-    return {text:said};
+    return {text:said.replace(askRule,"")};
 }

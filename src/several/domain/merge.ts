@@ -2,8 +2,6 @@ import { z } from "zod";
 import { limits, type Asked, type Merged, type Question, type Round } from "./question.js";
 
 const letters = "ABCDEFGH";
-/** Added to the words of the user, the same for each AI. */
-export const askRule = "\n\n(CCC asks several AIs the same, each on its own. Answer here, completely and from your own judgment. You may read the project, but change no files and start no work.)";
 /** The answers in an order that says nothing about whose they are. The same request always gives the same order. */
 export function unnamed({parts}: Round, request: string) {
     const key = (tool: string) => { let sum = 7; for (const c of request + tool) sum = Math.imul(sum ^ c.charCodeAt(0),16777619) >>> 0; return sum; };

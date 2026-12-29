@@ -1,5 +1,7 @@
 import { CccError } from "../../failure/domain/index.js";
-import { askRule, mergedIn, mergeTask, soFar, unnamed } from "../domain/merge.js";
+import { askRule } from "../../board/domain/index.js";
+import { filesIn, withFiles } from "../../talk/domain/index.js";
+import { mergedIn, mergeTask, soFar, unnamed } from "../domain/merge.js";
 import { isReady, limits, roundOf, stateOf, titleOf, type Asked, type Failure, type Merging, type Part, type Place, type Question, type Round } from "../domain/index.js";
 
 export class SeveralError extends CccError {
@@ -43,7 +45,10 @@ export function createSeveral(ports: Ports) {
     }
     async function start(project: string, q: Question, {tool,request}: Part): Promise<unknown> {
         const {place,title} = q, talk = q.talks[tool];
-        const run = async (text: string, more = {}) => ports.run(project,{tool,place,title,request,text:await ports.hand(project,place,text) + askRule,...more});
+        const run = async (said: string, more = {}) => {
+            const {text,paths} = filesIn(said);
+            return ports.run(project,{tool,place,title,request,text:await ports.hand(project,place,withFiles(text + askRule,paths)),...more});
+        };
         try {
             const {text} = roundOf(q), session = talk === undefined ? await run(text) : await run(text,{talk}).catch((error: unknown) => {
                 if (!(error instanceof CccError) || error.code !== "conversation-gone") throw error;

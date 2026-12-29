@@ -14,6 +14,8 @@ export interface PastConversation {
     title?: string;
     /** The folder in which its CLI was started, as the CLI saw the path. */
     cwd: string;
+    /** A program held it without the user (`claude -p`, `codex exec`). No list shows it, but whoever knows it can go on with it. */
+    run?: true;
     /** Its own CLI has it archived, since about then. */
     archivedAt?: number;
     /** Its CLI has a command that archives it and brings it back. */
