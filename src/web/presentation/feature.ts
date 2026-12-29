@@ -2,10 +2,16 @@ import { z } from "zod";
 import { factsOf } from "../../agent/domain/index.js";
 import { applySettings, portableSettings, previewSettings, SettingsChanged, settingsProblem } from "../../home/presentation/settings.js";
 import { listProfiles } from "../../profile.js";
+import { realPath } from "../../real-path.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
+import { folderOf } from "../../talk/adapters/files.js";
 import { localTools } from "../../tool/adapters/local.js";
 
+/** Where Codex on this computer keeps its conversations, as Codex itself names it. Nothing if it never ran here. */
+function codexFolder() {
+    try { return realPath(folderOf({runtime:"codex",environment:"local",profile:"default"})); } catch { return undefined; }
+}
 const invalid = () => new ServerError("invalid","The settings have an invalid format or value.");
 
 /** Settings, choices for a new session, and the quota bar below a session. */
@@ -17,7 +23,7 @@ export const createPageFeature = (now = Date.now): FeatureFactory => ({sessions,
             await Promise.race([look,new Promise(done => { setTimeout(done,2000).unref(); })]);
             const {defaultTool,inbox} = portableSettings();
             return {profiles:services.accounts?.profiles() ?? listProfiles().map(id => ({id,name:id})),
-                defaultTool,missing:localTools.missing(),refreshSeconds:inbox.refreshSeconds,platform:process.platform};
+                defaultTool,missing:localTools.missing(),refreshSeconds:inbox.refreshSeconds,platform:process.platform,codexFolder:codexFolder()};
         }),
         pageSettings:reading(z.strictObject({}),() => ({...portableSettings(),...settingsProblem()})),
         pageSettingsApply:action(z.strictObject({candidate:z.unknown(),expected:z.unknown()}),({candidate,expected}) => {

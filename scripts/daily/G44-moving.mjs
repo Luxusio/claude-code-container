@@ -51,15 +51,20 @@ await task("G44","새 컴퓨터로 옮기기",async t => {
         await t.session(page,"가게 shop","claude"); await field().waitFor(); await say("끝난 일"); const {sessions} = await api("sessionList",{project:ids["가게 shop"]}), done = sessions.toSorted((a,b) => b.createdAt - a.createdAt)[0];
         await api("sessionComplete",{project:ids["가게 shop"],id:done.id,completed:true}); await api("projectArchive",{project:ids["지난 일"],archived:true});
         // One talk without CCC, as somebody has them from before.
-        const terminal = t.terminal(made["블로그"],{env:{...before,...windows ? {CODEX_HOME:join(old,".codex")} : {}}}); for (const words of ["터미널에서 한 말","터미널에서 또 한 말"]) { terminal.enter("claude"); if ((await terminal.sees(/Make auto mode your default|\? for shortcuts/))[0].startsWith("Make")) { await delay(500); terminal.type("\x1b"); await terminal.sees("? for shortcuts"); } terminal.type(words); await delay(500); terminal.enter(); await terminal.sees("답: " + words); terminal.enter("/exit"); await terminal.sees(/Resume this session/); await terminal.run("clear"); } terminal.close();
+        const terminal = t.terminal(made["블로그"],{env:{...before,...windows ? {CODEX_HOME:join(old,".codex")} : {}}}); for (const words of ["터미널에서 한 말","터미널에서 또 한 말"]) { terminal.enter("claude"); if ((await terminal.sees(/Make auto mode your default|\? for shortcuts/))[0].startsWith("Make")) { await delay(500); terminal.type("\x1b"); await terminal.sees("? for shortcuts"); } terminal.type(words); await delay(500); terminal.enter(); await terminal.sees("답: " + words); terminal.enter("/exit"); await terminal.sees(/claude --resume [\w-]+\s*\n\s*\S/); await terminal.run("clear"); } terminal.close();
         const {id,revision} = await api("automationCreate",{requestId:uuid(),name:"아침 정리",project:ids["가게 shop"],draft:{trigger:{type:"schedule",settings:{zone:"Asia/Seoul",time:"09:00",days:[1,2,3,4,5]}},limit:1,steps:[{id:"note",type:"transform",input:{text:"아침"}}]}}); await api("automationActivate",{rule:id,revision});
         await row("블로그").locator("button").first().click(); await look("01-old");
         kept = await everything();
     });
-    const state = home => join(home,".ccc/server/state/server.json"), owner = home => join(home,".ccc/server/pty/owner.json");
+    let held;
+    const lockOf = home => join(home,".ccc/server/state/server.lock"), state = home => join(home,".ccc/server/state/server.json"), owner = home => join(home,".ccc/server/pty/owner.json");
     await t.step("the old computer ends in the middle of the work, and its home is copied",async () => {
         for (const file of [state(old),owner(old)]) { const {pid} = json(file).identity; kill(pid); await until(() => !alive(pid),"it ended"); }
         server.terminal.close();
+        // The next one is killed while it starts, so what it leaves is what CCC itself writes.
+        const starting = t.terminal(made["가게 shop"],{env:{...before,GIT_CONFIG_GLOBAL:join(old,".gitconfig"),...windows ? {CODEX_HOME:join(old,".codex")} : {}}}); starting.enter("ccc agent serve");
+        for (const end = Date.now() + 30000; !held; await delay(2)) { assert(Date.now() < end,"a server that starts holds its lock"); try { held = json(lockOf(old)); } catch { /* not yet, or half written */ } }
+        kill(held.pid); await until(() => !alive(held.pid),"it ended"); assert.deepEqual(json(lockOf(old)),held); starting.close();
         // Windows moves no folder in which a program still works.
         if (windows) { for (const {pid} of t.programs()) kill(pid); await delay(2000); }
         const work = join(old,"일"), away = join(dirname(old),"stick"); renameSync(work,away);
@@ -72,8 +77,8 @@ await task("G44","새 컴퓨터로 옮기기",async t => {
     await t.step("what the dead computer left names a program that runs here too",async () => {
         // The numbers of processes are given out anew, so one of them is somebody else's by now.
         for (const file of [state(t.home),owner(t.home)]) { const value = json(file); value.identity.pid = process.pid; writeFileSync(file,JSON.stringify(value)); }
-        const lock = JSON.stringify({token:uuid(),pid:process.pid,startToken:"linux:1",createdAt:Date.now() - 86400000});
-        writeFileSync(join(t.home,".ccc/server/state/server.lock"),lock); writeFileSync(join(t.home,".ccc/server/projects.json.lock"),lock);
+        const lock = JSON.stringify({...held,pid:process.pid,processIdentity:{...held.processIdentity,pid:process.pid}});
+        for (const file of [lockOf(t.home),join(t.home,".ccc/server/projects.json.lock")]) writeFileSync(file,lock);
     });
     if (windows) t.skip("other rights","Windows keeps no such rights with a file"); else await t.step("CCC says what the copy changed, with the command that helps",async () => {
         const terminal = t.terminal(t.home), first = await terminal.run("ccc agent serve"); console.log(first.text);
@@ -109,14 +114,17 @@ await task("G44","새 컴퓨터로 옮기기",async t => {
     for (const title of ["메뉴판 만들기","글 쓰기"]) await t.also("the talk goes on where it was: " + title,async () => {
         await go(title); await press("대화 이어가기");
         // Claude asks once about a folder that is new to it.
-        await t.sees(page,"Trust this folder?"); await delay(300); await page.keyboard.press("ArrowDown"); await t.sees(page,/❯ Yes/); await page.keyboard.press("Enter");
+        await t.sees(page,"Trust this folder?"); await delay(300); await page.keyboard.press("ArrowDown"); await t.sees(page,/[❯>] Yes/); await page.keyboard.press("Enter");
         await field().waitFor(); await say(title + " 다음"); await look("09-" + title); assert.equal(await log().getByText("답: " + title,{exact:true}).count(),1);
     });
     await t.also("the talk with Codex goes on where it was",async () => {
         await go("사진 정리"); await press("대화 이어가기"); await here();
+        // Codex 0.180 wrote down whole paths and finds no conversation of a home that had another name, also without CCC. CCC says what helps, and the user does just that.
         if (/Failed to resume session/.test(await t.screen(page))) {
-            await look("10-codex"); t.note("Codex 0.180 wrote down whole paths and finds no conversation of a home that had another name, also without CCC. It makes its list anew once that is out of the way.");
-            const tool = join(t.home,".codex"), aside = join(tool,"aside"); mkdirSync(aside); for (const name of readdirSync(tool)) if (name.startsWith("state_")) renameSync(join(tool,name),join(aside,name));
+            const told = page.locator(".thread-open:visible .ui-notice, .term:visible .ui-notice").filter({hasText:"예전 폴더 위치"}).first(); await told.waitFor({timeout:5000}); await look("10-codex");
+            assert.doesNotMatch(await told.innerText(),/설치하세요/); const commands = (await told.locator(".ui-output").innerText()).trim().split("\n"), tool = join(t.home,".codex"), lists = () => readdirSync(tool,{recursive:true}).filter(name => /state_\d+\.sqlite$/.test(name)), had = lists();
+            const terminal = t.terminal(t.home); for (const command of commands) { const {text,code} = await terminal.run(command); console.log(command + "\n" + text); assert.equal(code,0,command); } terminal.close();
+            assert.equal(had.length,1); assert.equal(lists().length,1,"the list is kept"); assert.notDeepEqual(lists(),had);
             await press("대화 이어가기"); await here();
         }
         await field().waitFor(); await say("사진 정리 다음"); await look("10-codex-on"); assert.equal(await log().getByText("답: 사진 정리",{exact:true}).count(),1);
@@ -130,8 +138,8 @@ await task("G44","새 컴퓨터로 옮기기",async t => {
         copy(join(made.stick,"나중에 올 것"),join(t.home,"work","나중에 올 것")); await connect("나중에 올 것"); await go("다음 달 계획"); await log().getByText("답: 다음 달 계획",{exact:true}).waitFor();
     });
     await t.also("a folder that gets another name on this computer keeps its talks",async () => {
-        const {id} = (await api("sessionList",{project:ids["블로그"]})).sessions.find(s => s.state === "running") ?? {};
-        if (id && windows) { const own = {project:ids["블로그"],id,client:uuid()}; await api("sessionClaim",own); await api("sessionStop",own); await delay(2000); }
+        // Windows moves no folder in which a program still works.
+        if (windows) { for (const {id} of (await api("sessionList",{project:ids["블로그"]})).sessions.filter(s => s.state === "running")) { const own = {project:ids["블로그"],id,client:uuid()}; await api("sessionClaim",own); await api("sessionStop",own); } await delay(2000); }
         renameSync(join(t.home,"work","블로그"),join(t.home,"work","내 블로그")); await row("블로그").locator("button").first().click(); await row("블로그").getByText("폴더 없음").waitFor({timeout:10000});
         await connect("블로그","내 블로그"); await go("글 쓰기"); await log().getByText("답: 글 쓰기",{exact:true}).waitFor();
         const talk = (await everything()).talks.find(talk => talk.title === "터미널에서 또 한 말"); assert.equal(talk?.folder,join(t.home,"work","내 블로그"));

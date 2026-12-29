@@ -3,7 +3,7 @@ import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
-import { inspectDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
+import { inspectDeviceRuntimeProcessIdentity, inspectDeviceRuntimeProcessIdentityAsync } from "@ccc/device-lab/device-lab-process-identity.js";
 import { cccHome, runDir } from "../../home-layout.js";
 import { readPrivateJson, refusedFile } from "../../private-json.js";
 import { origins } from "../domain/origin.js";
@@ -144,6 +144,18 @@ export async function socketAnswers(directory: string) {
     return (await Promise.all(answers)).includes(true);
 }
 
+const ownerLooks = new Map<string,ReturnType<typeof lookAtOwner>>();
+const lookAtOwner = async ({identity}: OwnerDescriptor) => (await inspectDeviceRuntimeProcessIdentityAsync(identity,identity.pid)).status;
+/** What became of the process of a silent owner. Its number can belong to another program by now, and then the look at that one starts a PowerShell on
+ *  Windows. Every request of a session asks this, so they share one look, and nobody looks again for an owner that has ended. */
 export function ownerProcess(value: OwnerDescriptor) {
-    return inspectDeviceRuntimeProcessIdentity(value.identity,value.identity.pid).status;
+    const key = JSON.stringify(value.identity);
+    let look = ownerLooks.get(key);
+    if (!look) {
+        look = lookAtOwner(value);
+        ownerLooks.set(key,look);
+        const again = () => { ownerLooks.delete(key); };
+        look.then(status => { if (status !== "exited" && status !== "mismatch") again(); },again);
+    }
+    return look;
 }
