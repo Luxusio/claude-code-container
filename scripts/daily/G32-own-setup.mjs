@@ -138,7 +138,7 @@ await task("G32","쓰던 설정 그대로",async t => {
     await t.also("bare Codex, to compare with",async () => {
         const w = t.terminal(project,{cols:140,rows:50}); w.enter("codex"); await w.sees("Ask Codex",20000);
         // It loses an Enter while it still starts its servers. One of them never comes, which it says as a warning.
-        await w.sees(/\d warnings?/,15000); await delay(3000); await typed(w,"안녕"); await until(() => got.codex.length === 1 && readFileSync(told,"utf8").trim(),"notify",10000); w.close();
+        await w.sees(/\d warnings?/,40000); await delay(3000); await typed(w,"안녕"); await until(() => got.codex.length === 1 && readFileSync(told,"utf8").trim(),"notify",10000); w.close();
         assert.match(JSON.stringify(got.codex[0].input),/참외[^]*앵두/);
     });
     // Both programs write their own settings files anew. From here on nothing may.
