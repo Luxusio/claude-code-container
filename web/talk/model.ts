@@ -71,8 +71,12 @@ const reachesTo = ({entries = [],more}: Pick<Answer,"entries" | "more">, at: num
 /** The user said other words in a new session before the ones that it was opened for, for example while Codex asked whether it may trust the folder. Codex then never gets those. */
 export const beganOtherwise = (own: Own, {entries = [],more}: Pick<Answer,"entries" | "more">) =>
     reachesTo({entries,more},own.at) && entries.some(e => saidIn(e) !== undefined && e.at >= own.at) && !finder(entries)(own.text,own.at);
+/** The CLI has taken it, and since then nothing at all came into the conversation: right after it, or for good if the CLI could not write, for example on a full disk. */
+export const isUnwritten = ({id,at}: Pick<Own,"id" | "at">, {entered,entries = []}: Pick<Answer,"entered" | "entries">) => entered.includes(id) && !entries.some(e => e.at >= at);
+/** A CLI writes at once, so later than this it could not. */
+export const writesMs = 5000;
 /** What still has to stand below the conversation: until its CLI has entered it, or longer if nobody can tell. */
-export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" | "entries" | "more">): (Own & {state: Reach | "sending" | "failed"})[] {
+export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" | "entries" | "more"> & {busy?: boolean}): (Own & {state: Reach | "sending" | "failed" | "unwritten"})[] {
     // The conversation can have it before its CLI says so.
     const has = finder(now.entries ?? []);
     const begins = (at: number) => { const since = (now.entries ?? []).filter(e => e.at >= at); return since.length > 0 && (!reachesTo(now,at) || !since.some(e => saidIn(e) !== undefined)); };
@@ -83,6 +87,7 @@ export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" 
         const reach = now.said.find(s => s.id === o.id)?.reach;
         // One that waits or was refused is not in the conversation. An equal one is another message.
         const isThere = !isApart(reach) && (has(o.text,o.at) || !reach && o.opens && o.sent && begins(o.at));
+        if (!isThere && !reach && now.busy === false && isUnwritten(o,now) && Date.now() - o.at >= writesMs) { out.push({...o,state:"unwritten"}); continue; }
         if (isThere || !reach && now.entered.includes(o.id)) continue;
         out.push({...o,state:reach ?? (o.failed !== undefined ? "failed" : o.sent ? "unsure" : "sending")});
     }
