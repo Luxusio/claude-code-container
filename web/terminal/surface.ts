@@ -2,7 +2,7 @@ import type { App } from "../app/contract";
 import { sessionState } from "../app/labels";
 import { page } from "../app/page";
 import type { Session } from "../app/store";
-import { h, notice, type NoticeContent, type NoticeStep } from "../ui";
+import { h, notice, restFocus, type NoticeContent, type NoticeStep } from "../ui";
 import { listsHooks, openingQuestion, type Opening } from "./opening";
 import { terminalFor } from "./pool";
 import type { TerminalStatus, TerminalView } from "./terminal";
@@ -49,7 +49,9 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
         explained.hidden = !next;
         // Right below the question, so that nothing on the screen moves or is covered while there is room. Without room it covers
         // the question, which it explains, and not the answers at the end of it.
-        if (next) explained.style.top = (end + 34 + explained.offsetHeight + 8 <= stage.clientHeight ? end + 34 : 0) + "px";
+        // The empty row between them is the first to go.
+        const last = stage.clientHeight - explained.offsetHeight - 8;
+        if (next) explained.style.top = (last < end + 12 ? 0 : Math.min(end + 34,last)) + "px";
     }
     /** A program that prints all the time does not keep this from happening, nor make it happen all the time. */
     function look(again = false) {
@@ -113,14 +115,17 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
         nodes:[stage,note],
         show(next: Session | undefined, focus = false) {
             // The terminal that the user types in has ended and left its place to another one.
-            const typed = held() && view!.root.contains(document.activeElement);
+            const typed = held() && view!.root.contains(document.activeElement), begun = typed && view!.begun(), before = view;
             if (next?.id !== session?.id) detach();
             session = next;
             // A hidden surface holds nothing. It takes the view when it is shown.
             if (next && visible) attach(next);
             if (next && held()) view!.known(next.state);
             draw();
-            if ((focus || typed) && visible) view?.focus();
+            if (!visible) return;
+            // The rest of a line that was begun there, and its Enter, are not meant for the other one.
+            if (begun && !focus && view && view !== before) restFocus(stage);
+            else if (focus || typed) view?.focus();
         },
         /** Whether the user is in the middle of a line in this session. */
         typing:(id: string) => session?.id === id && held() && view!.typing(),
