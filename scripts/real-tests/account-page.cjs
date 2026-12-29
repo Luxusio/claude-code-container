@@ -215,7 +215,7 @@ sandbox(async t => {
     await preview.getByText("로그인은 건드리지 않습니다").waitFor();
     await press("연결 해제");
     await work.locator(".acct-item b",{hasText:"회사"}).waitFor({state:"detached"});
-    assert.equal(await opener.evaluate(b => b === document.activeElement),true,"the focus stays in the card of the profile");
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.card),"p:work","the card of the profile has the focus, no other button of it");
     assert.equal(statSync(file).mode & 0o777,0,"the login is as its CLI left it");
     console.log("ok connecting and disconnecting leave the login alone; no style of another panel reaches this one");
 });
