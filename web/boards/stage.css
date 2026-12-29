@@ -3,4 +3,4 @@
 .board-search{margin-bottom:8px}.board-search[hidden]{display:none}.board-search>input{width:100%}
 .board .ui-row{min-height:44px}.board .ui-details{margin-top:18px}
 .board .ui-meter{flex:none;width:96px;height:5px;margin-right:8px}
-.board .inbox-list:empty{display:none}
+.board .inbox-list:empty{padding:0}

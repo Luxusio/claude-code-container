@@ -50,7 +50,12 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
             const i = of(n), project = catalog.projects.find(p => p.id === n.project)?.name;
             return i && {title:i.title,detail:[i.key,project].filter(Boolean).join(" · ")};
         },
-        count(number,sessions = []) { asked = number; answered = new Set(sessions); draw(); }});
+        count(number,sessions = []) {
+            asked = number;
+            answered = new Set(sessions);
+            // The notices still have to give the focus of an answered question to their list, which may be hidden then.
+            queueMicrotask(() => { if (root.contains(body)) draw(); });
+        }});
     let answered = new Set<string>();
     menu(options,() => [{label:"새로 읽기",icon:"refresh",run:() => void refresh()},{label:"목록 설정",icon:"edit",run:() => void edit().catch(e => app.failed(e))}]);
     root.classList.add("board");

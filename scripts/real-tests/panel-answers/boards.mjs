@@ -6,14 +6,21 @@ const {pickFrom,offeredBy} = createRequire(import.meta.url)("../pick.cjs");
 const list = {id:"w",type:"ccc.issues",rect:[0,0,6,5],automationId:"r",settings:{connection:"c",connectionName:"Jira",query:"project = A"}};
 const doc = {schemaVersion:1,id:"one",title:"홈",columns:12,widgets:[list],home:{order:[],hidden:[]}};
 /** The editor of a home with one list of issues in it. */
-async function begin(t,{issues = [],projects = [{id:"p",name:"가게"}],connections = [{id:"c",name:"Jira",kind:"jira-cloud",token:true,tracks:true}]} = {}) {
+async function begin(t,{issues = [],projects = [{id:"p",name:"가게"}],connections = [{id:"c",name:"Jira",kind:"jira-cloud",token:true,tracks:true}]} = {},panel = "dashboard") {
     const answers = {dashboardList:{items:[{id:"one",revision:1,builtin:false,doc}],selected:"one",standard:{...doc,id:"standard"}},appletList:{applets:[]},
         dashboardCatalog:{automations:[{id:"r",title:"개발",enabled:true}],projects:projects.map(({id,name}) => ({id,name})),widgets:[{id:"ccc.issues",title:"이슈",minimum:[4,2],settings:[],source:{query:"issues"},available:true}]},
         projectList:{projects},integrationState:{connections,watches:[]},boardIssues:{connection:"c",more:false,issues},
         boardProgress:{progress:Object.fromEntries(issues.flatMap(i => i.progress ? [[i.key,i.progress]] : []))}};
     for (const [action,answer] of Object.entries(answers)) await t.on(action,{answer});
-    await t.panel("dashboard",{});
+    await t.panel(panel,{});
     await t.settle();
+}
+/** The same list as a tile of 홈, where questions about an issue are answered. */
+async function tile(t,notices,options) {
+    const answers = {assistantRead:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[],more:false,work:{},rules:{}},
+        inboxList:{notices},dashboardQuery:{rows:[]},automationRuns:{runs:[]},taskList:{tasks:[]},automationList:{rules:[]},boardReviews:{services:[]}};
+    for (const [action,answer] of Object.entries(answers)) await t.on(action,{answer});
+    await begin(t,options,"home");
 }
 
 export const parts = {
@@ -56,6 +63,21 @@ export const parts = {
         await t.tell("integration.changed");
         await t.page.getByText("이슈 2").waitFor({state:"detached"});
         assert.equal(await t.page.evaluate(() => document.activeElement.className),"dash-content");
+    },
+    async "the focus stays with the issues after a question about one is answered by keyboard"(t) {
+        const doing = {state:"attention",why:"waiting",session:{project:"p",session:"s"}}, issue = progress => ({key:"A-1",title:"이슈 1",status:"To Do",url:"https://j.example/A-1",progress});
+        const asked = {id:"n",revision:1,kind:"question",state:"open",title:"어디에?",text:"어디에?",at:1,feature:"session",project:"p",session:"s",attention:true,answerable:true,read:false,choices:[{id:"1",label:"시험 서버"},{id:"2",label:"운영 서버"}]};
+        await tile(t,[asked],{issues:[issue(doing)]});
+        await t.on("inboxAnswer",{answer:{}});
+        await t.on("inboxList",{answer:{notices:[]}});
+        await t.on("boardProgress",{answer:{progress:{"A-1":{...doing,state:"doing",why:undefined}}}});
+        const choice = t.page.getByRole("button",{name:"운영 서버"});
+        await choice.press("Enter");
+        await t.tell("inbox.changed");
+        await choice.waitFor({state:"detached"});
+        await t.settle();
+        await t.page.getByText(/A-1 · /).getByText("진행 중").waitFor();
+        assert.equal(await t.page.evaluate(() => !!document.activeElement.closest(".board") && document.activeElement.checkVisibility() && !document.activeElement.matches("button,a,input,textarea")),true);
     },
     async "a press on an issue counts when its list is drawn anew in the middle of it"(t) {
         const issue = n => ({key:"A-" + n,title:"이슈 " + n,status:"To Do",url:"https://j.example/A-" + n});

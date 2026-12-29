@@ -29,7 +29,7 @@ export function redraw(content: HTMLElement, body: HTMLElement, rows: Node[]) {
 export function keepAt(area: HTMLElement, draw: () => void) {
     const focused = document.activeElement, isInside = area.contains(focused), {key = ""} = isInside ? (focused as HTMLElement).dataset : {};
     draw();
-    const isLost = () => isInside && document.activeElement === document.body;
+    const isLost = () => isInside && (document.activeElement === document.body || !document.activeElement!.checkVisibility());
     if (!isLost()) return;
     const now = (wanted: string) => area.querySelector<HTMLElement>(`[data-key="${CSS.escape(wanted)}"]:not(:disabled)`), line = now(key.replace(/:\w+$/,":row"));
     if (!key.endsWith(":row")) now(key)?.focus({preventScroll:true});
