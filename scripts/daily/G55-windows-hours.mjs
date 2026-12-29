@@ -190,8 +190,9 @@ await task("G55","몇 시간 동안 터미널과 대화",async t => {
     /** What runs, one line each round. */
     let first;
     async function ledger(left) {
-        const quiet = left.find(([kind]) => kind === "quiet")?.[1];
-        if (quiet) { console.log("  the program left behind " + (alive(quiet) ? "runs" : "is gone")); if (alive(quiet)) { kill(quiet); await delay(2500); } }
+        // A program that was sent to the background goes on, and on Windows its console with it. Both have to be gone together.
+        for (const [kind,pid] of left) if (pid && kind !== "closed" && alive(pid)) { console.log(`  the ${kind} program left behind goes on`); kill(pid); }
+        await delay(2500);
         const all = programs(), serverPid = t.server()?.identity?.pid ?? t.server()?.pid, ownerPid = t.owner()?.identity?.pid ?? t.owner()?.pid, by = new Map(all.map(p => [p.pid,p]));
         const consoles = all.filter(p => /^(openconsole|conhost)/i.test(p.name)), ours = consoles.filter(p => p.parent === ownerPid), kinds = {};
         for (const p of t.running().map(r => by.get(r.pid)).filter(Boolean).concat(consoles)) { const what = p.pid === serverPid ? "SERVER" : p.pid === ownerPid ? "OWNER" : p.name.replace(/\.exe$/i,""); const e = kinds[what] ??= {n:0,h:0,t:0,mb:0,seen:new Set()}; if (e.seen.has(p.pid)) continue; e.seen.add(p.pid); e.n++; e.h += p.handles; e.t += p.threads; e.mb += p.mb; }
@@ -205,21 +206,23 @@ await task("G55","몇 시간 동안 터미널과 대화",async t => {
         const orphans = all.filter(p => p.pid !== process.pid && !by.has(p.parent) && /^(openconsole|conhost|node|cmd|powershell|claude|codex|sh|bash)/i.test(p.name) && (p.command.includes(t.home) || /openconsole|conhost/i.test(p.name)));
         if (orphans.length) console.log("  without a parent: " + orphans.map(p => `${p.pid} ${p.name} ${p.command.slice(-90)}`).join(" ; ").slice(0,900));
         if (round <= 1 || round % 8 === 0) for (const p of [by.get(serverPid),by.get(ownerPid),...under(ownerPid)].filter(Boolean)) console.log(`    ${p.pid} < ${p.parent} ${p.name} ${p.handles}h ${p.threads}t ${p.mb}MB ${p.command.replaceAll(t.home,"~").slice(0,110)}`);
-        for (const [kind,pid] of left) if (pid) { const is = alive(pid); console.log(`  left behind (${kind}): ${pid} ${is ? "STILL RUNS" : "gone"}`); if (is && kind !== "closed") { kill(pid); await delay(1500); } if (is && kind !== "quiet" && kind !== "noisy") await act("a closed session ends its program",() => assert.fail(pid + " still runs")); }
+        for (const [kind,pid] of left) if (pid) { const is = alive(pid); console.log(`  left behind (${kind}): ${pid} ${is ? "STILL RUNS" : "gone"}`); if (is) await act("a closed session ends its program",() => assert.fail(pid + " still runs")); }
         first ??= now;
         await act("one console for each terminal",() => { if (windows) assert.equal(ours.length,running,`${ours.length} consoles for ${running} running sessions: ${ours.map(p => p.pid).join()}`); });
         return now;
     }
     async function restart() {
-        restarts++;
-        await act("the talks work while the server goes",async () => { await go("claude"); await say("claude","오래 걸리는 일 r" + restarts,false); await until(() => given("claude","오래 걸리는 일 r" + restarts),"Claude has it"); });
+        restarts++; const slow = "오래 걸리는 일 r" + String(restarts).padStart(3,"0");
+        await act("the talks work while the server goes",async () => { await go("claude"); await say("claude",slow,false); await until(() => given("claude",slow),"Claude has it"); });
         await go("cmd"); const before = (await t.screen(page)).trim(), url = server.url;
         await server.stop(); await delay(4000); server = await t.serve(project); restarted = Date.now();
         console.log("     the address is " + (server.url === url ? "the same" : "another one"));
         const from = Date.now(); await act("the page finds the server again",() => until(() => list().then(l => l.length,() => 0),"the sessions again",15000)); measure("page is back",Date.now() - from);
+        // The new server doesn't know the address of the old one, and the browser reports that.
+        for (let i; (i = t.problems.findIndex(p => p.includes("status of 404"))) >= 0;) t.problems.splice(i,1);
         await act("the terminal is the same after a restart",async () => { await until(async () => (await t.screen(page)).trim() === before,"the screen from before",20000); });
         await act("cmd goes on after a restart",async () => { await go("cmd"); await enter("echo back" + restarts); await line("back" + restarts); });
-        await act("claude after a restart",async () => { await go("claude"); await log().getByText("답: 오래 걸리는 일 r" + restarts,{exact:true}).waitFor({timeout:40000}); await whole("claude"); });
+        await act("claude after a restart",async () => { await go("claude"); await log().getByText("답: " + slow,{exact:true}).waitFor({timeout:40000}); await whole("claude"); });
     }
     async function idle() {
         console.log(clock() + " nobody does anything for " + idleFor / 60000 + " minutes");
