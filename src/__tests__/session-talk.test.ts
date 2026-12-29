@@ -11,7 +11,7 @@ import { coordinator } from "../agent/adapters/server.js";
 import { createAsks } from "../agent/application/asks.js";
 import { createSaid, type SavedSaid } from "../agent/application/said.js";
 import { transcript } from "../talk/adapters/transcript.js";
-import { claudeLine } from "../talk/domain/claude.js";
+import { claudeLine, claudeLines } from "../talk/domain/claude.js";
 import { codexLine } from "../talk/domain/codex.js";
 import { isUnanswered, talk, type TalkEntry } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
@@ -166,6 +166,34 @@ describe("a conversation file", () => {
         expect((await file.read()).entries.at(-1)).toMatchObject({text:"둘"});
         writeFileSync(path,line("c","새"));
         expect((await file.read()).entries).toMatchObject([{id:"c"}]);
+    });
+});
+
+describe("a conversation of Claude that goes on from an earlier place", () => {
+    const said = (uuid: string, parentUuid: string | null | undefined, content: unknown = uuid) => ({type:"user",uuid,parentUuid,timestamp:at,message:{content}});
+    const answer = (uuid: string, parentUuid: string) => ({type:"assistant",uuid,parentUuid,timestamp:at,message:{content:[{type:"text",text:uuid}]}});
+    const begun = [said("하나",null),answer("a1","하나"),said("둘","a1"),answer("a2","둘")];
+    const backs = (...lines: object[]) => { const read = claudeLines(); return lines.flatMap((line,i) => read(line,i + 1)).flatMap(t => "kind" in t && t.kind === "note" && t.what === "back" ? [[t.id.slice(5),t.to]] : []); };
+    it("says so before the words that follow a step back", () => {
+        expect(backs(...begun,said("셋","a2"))).toEqual([]);
+        expect(backs(...begun,said("다시","a1"),answer("a3","다시"),said("그다음","a3"))).toEqual([["다시","하나"]]);
+        expect(backs(...begun,said("처음부터",null))).toEqual([["처음부터",undefined]]);
+    });
+    it("says so each time when two programs write to it", () => {
+        expect(backs(...begun,said("왼쪽","a2"),answer("l","왼쪽"),said("오른쪽","a2"),answer("r","오른쪽"),said("왼쪽 또","l"))).toEqual([["오른쪽","둘"],["왼쪽 또","왼쪽"]]);
+    });
+    it("takes a summary, several steps at once and words during the work for no step back", () => {
+        const step = (uuid: string, parentUuid: string) => ({type:"assistant",uuid,parentUuid,timestamp:at,message:{content:[{type:"tool_use",id:uuid,name:"Read",input:{}}]}});
+        const result = (uuid: string, parentUuid: string) => said(uuid,parentUuid,[{type:"tool_result",tool_use_id:parentUuid}]);
+        expect(backs(...begun,{type:"system",subtype:"compact_boundary",uuid:"s",parentUuid:null,logicalParentUuid:"a2",timestamp:at},said("셋","s"),answer("a3","셋"),said("넷","a3"))).toEqual([]);
+        expect(backs(said("하나",null),step("t1","하나"),step("t2","t1"),result("r1","t1"),{type:"attachment",uuid:"q",parentUuid:"r1",timestamp:at,attachment:{type:"queued_command",prompt:"끼어든 말"}},result("r2","t2"),answer("a1","r2"),said("둘","a1"))).toEqual([]);
+    });
+    it("says nothing where the file does not tell, and begins anew when it is read again", () => {
+        expect(backs(said("하나",undefined),said("둘",undefined))).toEqual([]);
+        expect(backs(said("하나","cut"),said("둘","cut"))).toEqual([]);
+        expect(backs(said("하나",null),said("x","y"),said("y","x"))).toEqual([]);
+        const read = claudeLines();
+        for (const again of [1,2]) expect(begun.flatMap((line,i) => read(line,i + 1)).filter(t => "kind" in t && t.kind === "note"),String(again)).toEqual([]);
     });
 });
 

@@ -263,8 +263,8 @@ it.runIf(process.platform === "win32")("knows a folder in other letter case", as
     expect((await list()).map(t => t.id)).toEqual([id]);
 });
 
-it.runIf(process.platform === "win32")("says which one Claude has open now, and does not open it a second time", async () => {
-    const running = claude(1,"열린 대화"), ended = claude(2,"닫힌 대화"), folder = join(home,".claude/sessions"), began = windowsTicks(readStableProcessStart(process.pid));
+it.runIf(process.platform !== "darwin")("says which one Claude has open now, and does not open it a second time", async () => {
+    const running = claude(1,"열린 대화"), ended = claude(2,"닫힌 대화"), folder = join(home,".claude/sessions"), since = readStableProcessStart(process.pid), began = windowsTicks(since) ?? since?.replace("linux:","");
     mkdirSync(folder,{recursive:true});
     for (const [name,sessionId,procStart] of [["1",running,began],["2",ended,"134427470835591385"]]) writeFileSync(join(folder,name + ".json"),JSON.stringify({pid:process.pid,sessionId,procStart}));
     expect((await list()).map(t => [t.id,t.open])).toEqual([[ended,undefined],[running,true]]);

@@ -1,4 +1,4 @@
-import { cut, list, longest, record, word, unknown, type Told, type Why } from "./entry.js";
+import { cut, list, longest, record, saidIn, word, unknown, type Told, type Why } from "./entry.js";
 import { piecesOf, type Proof } from "./wrapped.js";
 
 /** The one argument that tells a person what a tool was used for. */
@@ -59,4 +59,33 @@ export function claudeLine(value: unknown): Told[] {
     const strange = parts.filter(p => p.type !== "text" && !files.has(word(p.type))).map(() => unknown);
     if (texts.some(t => t.startsWith("[Request interrupted by user"))) return [{id,at,kind:"note",what:"stopped"}];
     return [...strange,...messageOf(id,at,texts,given,line,origin)];
+}
+/** All lines of one file in their order. Claude only adds to it: what it has forgotten since stays there, and each line names the one that it follows. */
+export function claudeLines() {
+    let last = 0, asked: string | undefined;
+    const before = new Map<string,string | null | undefined>(), said = new Map<string,string>();
+    /** Where the conversation goes on, if not after the last words of the user. Undefined: it does, or the file does not tell. */
+    function backTo(id: string): {to?: string} | undefined {
+        let at = before.get(id);
+        // Lines that name each other in a circle are no conversation.
+        for (let left = before.size; at && !said.has(at) && left; left--) at = before.get(at);
+        if (at === null) return {};
+        return at === undefined || at === asked || !said.has(at) ? undefined : {to:said.get(at)};
+    }
+    return (value: unknown, number: number): Told[] => {
+        // The file is read from its beginning again.
+        if (number <= last) { before.clear(); said.clear(); asked = undefined; }
+        last = number;
+        const told = claudeLine(value), line = record(value), id = word(line.uuid);
+        if (!id || line.isSidechain === true) return told;
+        // A summary follows nothing, and what it says about the time before is known.
+        before.set(id,line.subtype === "compact_boundary" ? undefined : line.parentUuid === null ? null : word(line.parentUuid) || undefined);
+        // Words that came while Claude worked can stand beside the steps of that turn.
+        const words = line.type === "user" ? told.flatMap(t => "kind" in t && saidIn(t) || []) : [];
+        if (!words.length) return told;
+        const back = asked === undefined ? undefined : backTo(id);
+        said.set(id,cut(words.join(" ").replace(/\s+/g," ").trim(),60));
+        asked = id;
+        return back ? [{id:"back:" + id,at:Date.parse(word(line.timestamp)),kind:"note",what:"back",...back},...told] : told;
+    };
 }
