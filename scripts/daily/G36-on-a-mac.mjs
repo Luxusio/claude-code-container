@@ -1,6 +1,7 @@
 // G36: a day on a Mac: PATH only in the files of a zsh login shell, a compinit that asks, a start by a program without that PATH, names with the letters
 // of a syllable apart, .DS_Store everywhere, a disk that knows no letter case, the command key, Option, a project below /tmp, a folder that macOS holds back.
 // Linux can try most of it, with a page that takes its computer for a Mac. Sleep and a clock that jumps are in F3 and G3.
+import { trialHome } from "../real-tests/trial-home.cjs";
 import { strict as assert } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
@@ -173,9 +174,9 @@ await task("G36","맥에서 보내는 하루",async t => {
         // The account of these machines has another login shell than a new Mac, so only its name is given here. The question to it is the real one.
         const named = write(join(t.home,"zsh.cjs"),`const os=require("node:os"),own=os.userInfo;os.userInfo=()=>({...own(),shell:${JSON.stringify(zsh)}});require("node:module").syncBuiltinESMExports();\n`);
         const asks = `const {userEnvironment}=await import(${JSON.stringify(new URL("../../desktop/src/environment.ts",import.meta.url).href)});console.log(JSON.stringify(await userEnvironment(process.execPath)))`, from = Date.now();
-        const answer = spawnSync(process.execPath,["-r",named,"--input-type=module","-e",asks],{cwd:"/",env:{HOME:t.home,PATH:system,USER:t.env.USER},encoding:"utf8"}), {env,failed} = JSON.parse(answer.stdout || assert.fail(answer.stderr));
+        const answer = spawnSync(process.execPath,["-r",named,"--input-type=module","-e",asks],{cwd:"/",env:{...trialHome(t.home),PATH:system,USER:t.env.USER},encoding:"utf8"}), {env,failed} = JSON.parse(answer.stdout || assert.fail(answer.stderr));
         t.note("the login shell answered in " + (Date.now() - from) + " ms"); assert.equal(failed,undefined); assert.equal(env.FROM_PROFILE,"1"); assert.equal(env.FROM_RC,"1");
-        const child = spawn(process.execPath,[join(ccc,"../lib/node_modules/claude-code-container/dist/index.js"),"agent","serve"],{cwd:"/",env:{...t.env,...env,HOME:t.home,GIT_CONFIG_GLOBAL:t.env.GIT_CONFIG_GLOBAL},stdio:["ignore","pipe","pipe"]});
+        const child = spawn(process.execPath,[join(ccc,"../lib/node_modules/claude-code-container/dist/index.js"),"agent","serve"],{cwd:"/",env:{...t.env,...env,...trialHome(t.home),GIT_CONFIG_GLOBAL:t.env.GIT_CONFIG_GLOBAL},stdio:["ignore","pipe","pipe"]});
         let out = ""; child.stdout.on("data",d => { out += d; }); child.stderr.on("data",d => { out += d; }); t.after(() => { child.kill("SIGKILL"); });
         [url] = await until(() => /http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/.exec(out),"the address, but " + out,30000); page = await open(url); k = page.keyboard;
         await t.session(page,name,"claude"); await delay(1500); await t.picture(page,"16-launched"); await field().waitFor(); await say("셋째 안녕");
