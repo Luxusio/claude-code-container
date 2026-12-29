@@ -91,8 +91,11 @@ export const parts = {
         await t.settle();
         assert.equal(await typed(),"가");
         await select();
-        // One key and its text. xterm looks for the text right after the key.
-        await Promise.all([press(),keys.send("Input.insertText",{text:"1"})]);
+        // One key and its text in one step, as the browser does it: xterm looks for the text right after the key.
+        await field(t).evaluate(e => {
+            e.dispatchEvent(new KeyboardEvent("keydown",{key:"Process",keyCode:229,bubbles:true,cancelable:true}));
+            document.execCommand("insertText",false,"1");
+        });
         await t.settle();
         assert.equal(await typed(),"가1");
     },
