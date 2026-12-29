@@ -142,8 +142,9 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
     if (kept) follow();
     return drafts;
 }
+/** The same words, left by an earlier page and typed again, stay there once. */
+export const joinTexts = (...texts: string[]) => [...new Set(texts.filter(text => text.trim()))].join("\n\n");
 /** Plain text, for a panel with one field per thing. `name`: of all kinds, only this one has it. */
-export const joinTexts = (...texts: string[]) => texts.filter(text => text.trim()).join("\n\n");
 export const createTexts = (name: string, moved?: Kind<string>["moved"], isWorth = (text: string) => !!text.trim()) =>
     createDrafts<string>({fresh:() => "",written:text => !!text.trim(),join:joinTexts,moved,
         kept:{name,out:text => isWorth(text) ? text : undefined,in:value => typeof value === "string" ? value : undefined}});
