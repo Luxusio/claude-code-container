@@ -4,29 +4,30 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { LoginItem } from "../ports/system.js";
 import { keptPlaces } from "./login-places.js";
-import { lessMemory, nodeProgram, serverProcess } from "./installation.js";
+import { lastingPath, lessMemory, nodeProgram, serverProcess } from "./installation.js";
 
 const unit = "ccc-server.service";
 /** systemd reads backslashes, quotes and `%` everywhere, and `$` in commands. */
 const quoted = (text: string) => '"' + text.replace(/[\\"]/g,"\\$&").replace(/%/g,"%%").replace(/\n/g,"\\n") + '"';
 const word = (text: string) => quoted(text).replace(/\$/g,"$$$$");
-/** systemd takes the first word of a command as it stands, so a path with `$` or a quote could not be the first one. */
-const env = "/usr/bin/env";
-const program = /^ExecStart=\/usr\/bin\/env "((?:[^"\\]|\\.)*)"/m;
+/** systemd takes the first word of a command as it stands, so a path with `$` or a quote could not be the first one. The shell only becomes the
+ *  program: `env` would take a path with `=` for a variable. */
+const start = "/bin/sh -c " + word('exec "$0" "$@"');
+const program = /^ExecStart=\/bin\/sh -c "(?:[^"\\]|\\.)*" "((?:[^"\\]|\\.)*)"/m;
 const plain = (text: string) => text.replace(/\$\$/g,"$").replace(/%%/g,"%").replace(/\\(.)/g,"$1");
 
 const lines = (environment: NodeJS.ProcessEnv) => keptPlaces(environment).map(([name,value]) => "Environment=" + quoted(name + "=" + value));
 function service(entry: string, environment: NodeJS.ProcessEnv) {
-    const start = [["PATH",environment.PATH],["LANG",environment.LANG]].flatMap(([name,value]) => value ? ["Environment=" + quoted(name + "=" + value)] : []);
+    const variables = [["PATH",environment.PATH && lastingPath(environment.PATH)],["LANG",environment.LANG]].flatMap(([name,value]) => value ? ["Environment=" + quoted(name + "=" + value)] : []);
     // The terminals and the next server after an update are its children, and they go on when this process ends.
     return `[Unit]
 Description=CCC server
 
 [Service]
-ExecStart=${env} ${[nodeProgram(environment.PATH),lessMemory,serverProcess(entry),"serve"].map(word).join(" ")}
+ExecStart=${start} ${[nodeProgram(environment.PATH),lessMemory,serverProcess(entry),"serve"].map(word).join(" ")}
 WorkingDirectory=~
 KillMode=process
-${[...start,...lines(environment)].join("\n")}
+${[...variables,...lines(environment)].join("\n")}
 
 [Install]
 WantedBy=default.target

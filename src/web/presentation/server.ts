@@ -57,6 +57,8 @@ export function reply(res: ServerResponse, status: number, value: unknown) {
 export const maxRequest = 20 * 1024 * 1024;
 
 /** Views of plugins, and the pages of other computers. Those come and go while a page is open, each at a port of its own, and the page itself names them. */
+/** Every program at 127.0.0.1 gets the cookies of all of them, and a page can set many. A smaller limit would refuse every request from then on. */
+export const maxHeaderSize = 1024 * 1024;
 const allFrames = "http://127.0.0.1:*";
 /** One loopback address with a private path that is new at every start. Serves the page, its files and its requests, nothing else. */
 export async function startPage(options: {address?: PageAddress; assets?: Assets; automation?: boolean} = {}) {
@@ -83,6 +85,8 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
         res.setHeader("Cross-Origin-Resource-Policy","same-origin");
         res.setHeader("Referrer-Policy","no-referrer");
         res.setHeader("X-Content-Type-Options","nosniff");
+        // The page of another computer stands in a frame of this one, and both are the same site. One that never ends its work must not stop the other.
+        res.setHeader("Origin-Agent-Cluster","?1");
         res.setHeader("Content-Security-Policy","default-src 'none'; connect-src 'self'; script-src 'nonce-" + nonce + "' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src blob:; media-src blob:; frame-src data: " + (seen ? seen.views : allFrames) + "; frame-ancestors " + (seen ? seen.around.join(" ") : "'none'") + "; base-uri 'none'; form-action 'none'");
         const {host = ""} = req.headers;
         const {url = "",method} = req, origin = "http://" + host, isJson = req.headers["content-type"] === "application/json";
@@ -158,7 +162,7 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
         reply(res,status,body);
     }
     const handle = (req: IncomingMessage, res: ServerResponse, seen?: Seen) => void answer(req,res,seen).catch(error => { if (res.headersSent) res.destroy(); else refuse(res,error); });
-    const create = () => createServer((req,res) => handle(req,res));
+    const create = () => createServer({maxHeaderSize},(req,res) => handle(req,res));
     const server = create(), servers = [server];
     const listen = async (port: number, on = server) => { on.listen(port,"127.0.0.1"); await once(on,"listening"); };
     const wanted = options.address?.ports ?? [];

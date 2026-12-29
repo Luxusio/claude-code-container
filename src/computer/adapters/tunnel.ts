@@ -7,6 +7,8 @@ import type { Sent } from "./reach.js";
 const ofConnection = ["cookie","set-cookie","connection","keep-alive","proxy-connection","te","trailer","upgrade"];
 const without = (all: IncomingMessage["headers"], more: string[] = []) => Object.fromEntries(Object.entries(all).filter(([name]) => !ofConnection.includes(name) && !more.includes(name)));
 
+/** Every program at 127.0.0.1 gets the cookies of all of them, and a page can set many. A smaller limit would refuse every request from then on. */
+const maxHeaderSize = 1024 * 1024;
 /** The page of another computer at two addresses of this one, on loopback only. A browser takes only such an address, or one with a certificate that it
  *  trusts, for safe enough to check whom it talks to. The other CCC answers every request, so its version may be another one. */
 export async function openTunnel({ports,around,send}: {ports: {page?: number; views?: number}; /** Addresses of the page of CCC here, which shows it in a frame. */ around(): string[]; send(what: Sent): Promise<IncomingMessage>}) {
@@ -23,7 +25,7 @@ export async function openTunnel({ports,around,send}: {ports: {page?: number; vi
             answer.pipe(res);
         }
         // Without an answer the page takes the connection for lost, and tries again by itself.
-        return createServer((req,res) => { if (own(req)) void pass(req,res).catch(() => { res.destroy(); }); else res.writeHead(404).end(); });
+        return createServer({maxHeaderSize},(req,res) => { if (own(req)) void pass(req,res).catch(() => { res.destroy(); }); else res.writeHead(404).end(); });
     }
     const servers = {page:lead("page"),views:lead("views")};
     async function listen(kind: "page" | "views") {

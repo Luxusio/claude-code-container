@@ -1,4 +1,5 @@
 import { randomInt, randomUUID } from "node:crypto";
+import { lookup } from "node:dns/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
@@ -9,11 +10,11 @@ import { connectHost, type Host } from "../../computer/adapters/host.js";
 import { beFound, lookAround, ownAddress } from "../../computer/adapters/nearby.js";
 import { isProof, proofOf, slowKey } from "../../computer/adapters/proof.js";
 import { ask, NotReached, ProvenAgent, reach } from "../../computer/adapters/reach.js";
-import { localPage, openPort, type OpenPort } from "../../computer/adapters/ports.js";
+import { openPort, type OpenPort } from "../../computer/adapters/ports.js";
 import { machineName, usualName, type SavedHost } from "../../computer/adapters/records.js";
 import { openTunnel, type Tunnel } from "../../computer/adapters/tunnel.js";
 import { createLink, createPairing, type Link } from "../../computer/application/index.js";
-import { readAddress, readCode, showAddress, shownCode, type Overview } from "../../computer/domain/index.js";
+import { localPage, nameOfPrograms, readAddress, readCode, showAddress, shownCode, type Overview } from "../../computer/domain/index.js";
 import { ServerError } from "../adapters/errors.js";
 import { action, here, reading, typed, type FeatureFactory } from "../presentation/feature.js";
 import { computerOverview } from "./computer-overview.js";
@@ -53,15 +54,16 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
     const guestOf = (guest: string) => store.look().guests.find(g => g.id === guest);
     function makeDoor() {
         return createDoor({identity:own(),report,allowed:guest => guestOf(guest) !== undefined,
-            async enter(guest,guestName,proof,from) {
-                const entered = await pairing.enter(guest,proof,from);
+            async enter(guest,guestName,proof,from,gone) {
+                const entered = await pairing.enter(guest,proof,from,gone);
                 if (entered === "busy" || entered?.answer === undefined) return entered;
                 store.update(state => { state.guests = [...state.guests.filter(g => g.id !== guest),{id:guest,name:guestName,since:Date.now(),seen:Date.now()}]; });
                 changed();
                 return entered;
             },
             self:() => ({name:selfName(),machine:machineName()}),overview,path:() => page.path,own:() => [...(context.origins?.() ?? [context.origin()]).map(o => Number(new URL(o).port)),...page.address.ports,...(page.address.views ? [page.address.views] : [])],page:page.through,view:page.views.through,
-            left:dismiss,
+            // A code that counts now is meant for another one.
+            left:forget,
             changed(guest) {
                 store.update(state => { const found = state.guests.find(g => g.id === guest); if (found) found.seen = Date.now(); });
                 stayAwake();
@@ -99,9 +101,12 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
         awake.set(false);
     }
     function dismiss(guest: string) {
-        store.update(state => { state.guests = state.guests.filter(g => g.id !== guest); });
         // It may have seen the code that counts now.
         pairing.close();
+        forget(guest);
+    }
+    function forget(guest: string) {
+        store.update(state => { state.guests = state.guests.filter(g => g.id !== guest); });
         door?.door.cut(guest);
         stayAwake();
         changed();
@@ -124,14 +129,15 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
         }});
         shown.set(host,{host:connected,link,number:randomUUID(),ended:false,ports:new Map()});
     }
-    async function hide(host: string, leave: boolean) {
+    /** `left`: where the other computer is that should forget this one. */
+    async function hide(host: string, left?: SavedHost) {
         const one = shown.get(host);
         shown.delete(host);
         if (!one) return;
         one.ended = true;
         one.link.end();
-        // So that the other computer does not keep one in its list that will never come again. It can also be removed there.
-        if (leave && one.link.state() === "connected") await one.host.leave().catch(() => undefined);
+        // So that it does not keep one in its list that will never come again. It can also be removed there, so nobody waits for this.
+        if (left) void one.host.leave(left).catch(() => undefined);
         one.host.close();
         for (const port of one.ports.values()) void port.then(p => p.close(),() => undefined);
         await (await one.tunnel?.catch(() => undefined))?.close();
@@ -143,7 +149,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
         return tunnel;
     })().catch((error: unknown) => { one.tunnel = undefined; throw error; });
 
-    async function portOf(one: Shown, port: number) {
+    async function portOf(host: string, one: Shown, port: number) {
         const through = async () => {
             const socket = await one.host.port(port);
             if (!socket) throw new ServerError("computer-refused","No program answers at this port.",{name:one.link.overview()?.name,port});
@@ -154,7 +160,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
         if (one.ended) throw unknown();
         let open = one.ports.get(port);
         if (!open) {
-            const made = open = openPort(port,through,() => { if (one.ports.get(port) === made) one.ports.delete(port); changed(); });
+            const made = open = openPort(nameOfPrograms(host),port,through,() => { if (one.ports.get(port) === made) one.ports.delete(port); changed(); });
             one.ports.set(port,made);
             made.then(changed,() => one.ports.delete(port));
         }
@@ -173,18 +179,23 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
             if (host === own().id) throw new ServerError("computer-itself","This is the address of this computer.",{field:"address"});
             const ends = {guest:mine.id,host}, key = await slowKey(code,ends);
             if (socket.destroyed) throw away();
-            const {status,body} = await ask<{code?: string; proof?: string; name?: string; machine?: string}>(agent,"/pair",{version:1,name:selfName(),proof:proofOf("guest",key,ends)},{timeout:15_000,signal:AbortSignal.timeout(20_000)})
+            const signal = AbortSignal.timeout(20_000), until = Date.now() + 15_000;
+            const enter = () => ask<{code?: string; proof?: string; name?: string; machine?: string}>(agent,"/pair",{version:1,name:selfName(),proof:proofOf("guest",key,ends)},{timeout:15_000,signal})
                 .catch((error: unknown) => { throw error instanceof SyntaxError ? error : away(); });
+            let answer = await enter();
+            // Somebody else tries, too. Chance decides who is next.
+            while (answer.body.code === "code-busy" && Date.now() < until) { await delay(200 + randomInt(300)); answer = await enter(); }
+            const {status,body} = answer;
             if (body.code === "code-busy") throw new ServerError("pair-busy","The other computer still checks another code.",{field:"code"});
             // Whoever does not know the code either is not the computer that shows it.
             if (status !== 200 || !isProof(String(body.proof),proofOf("host",key,ends))) throw wrongCode();
-            // There it still stands in the list under its earlier key.
-            await hide(host,true);
             keys.keep(host,mine);
             store.update(state => {
                 const before = state.hosts.find(h => h.id === host);
                 state.hosts = [...state.hosts.filter(h => h.id !== host),{...before,id:host,name:String(body.name || address.host).slice(0,100),...(body.machine ? {machine:String(body.machine).slice(0,253)} : {}),address,since:Date.now()}];
             });
+            // There it still stands in the list under its earlier key.
+            await hide(host,savedHost(host));
         } finally { agent.destroy(); socket.destroy(); }
         show(host);
         changed();
@@ -243,10 +254,10 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
                 changed();
             })),
             computerRemove:here(action(z.strictObject({id}),async ({id}) => {
+                const left = savedHost(id);
                 store.update(state => { state.hosts = state.hosts.filter(h => h.id !== id); });
-                await hide(id,true);
-                keys.keep(id);
-                changed();
+                // Before anything is waited for: it may be connected again meanwhile, with a new key.
+                try { keys.keep(id); } finally { await hide(id,left); changed(); }
             })),
             computerDismiss:here(action(z.strictObject({id}),({id}) => { dismiss(id); })),
             /** Where its page can be opened now. */
@@ -259,7 +270,13 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
             computerPort:here(action(z.strictObject({id,url:z.string().max(4096)}),async ({id,url}) => {
                 const found = one(id), local = localPage(url);
                 if (!local) throw new ServerError("url-invalid","열 수 없는 주소입니다.");
-                try { return {url:local.at(await portOf(found,local.port))}; }
+                const at = nameOfPrograms(id);
+                try {
+                    const port = await portOf(id,found,local.port);
+                    // Browsers know what such a name means. Only Safari asks the system, and an earlier macOS does not know it.
+                    const known = process.platform !== "darwin" || await lookup(at).then(() => true,() => false);
+                    return {url:local.at(at,port),...(known ? {} : {unknown:true})};
+                }
                 catch (error) { throw error instanceof NotReached ? away() : error; }
             })),
             /** Gives a port back, for example because a program of this computer needs it. */
@@ -270,6 +287,6 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
             for (const {id} of hosts) show(id);
             if (on) await inTurn(openDoor);
         },
-        async stop() { await Promise.all([inTurn(closeDoor),...[...shown.keys()].map(host => hide(host,false))]); },
+        async stop() { await Promise.all([inTurn(closeDoor),...[...shown.keys()].map(host => hide(host))]); },
     };
 };

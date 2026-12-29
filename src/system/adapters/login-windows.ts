@@ -45,9 +45,10 @@ export function registryLogin(entry: string, {reg,environment = process.env}: {r
         const node = nodeProgram(environment.PATH ?? environment.Path), next = starter() + "." + process.pid;
         mkdirSync(dirname(next),{recursive:true,mode:0o700});
         writeFileSync(next,script(node,program(entry)),{mode:0o600,flush:true});
-        renameSync(next,starter());
         // Without conhost a window of the terminal would stay open for as long as the server runs.
         await must(["add",run,"/v",name,"/t","REG_SZ","/d",`"${join(system,"conhost.exe")}" --headless "${node}" ${lessMemory} "${starter()}"`,"/f"]);
+        // Last, because `renew` sees by this file whether everything is up to date.
+        renameSync(next,starter());
     }
     return {
         async renew() {

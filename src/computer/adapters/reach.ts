@@ -39,9 +39,11 @@ export function reach(address: Address, own: Identity, wanted?: string, signal?:
 /** Connections to one computer, all of them proven. `address` is asked for each new one. */
 export class ProvenAgent extends Agent {
     private readonly made = new Set<Duplex>();
+    private ended = false;
     constructor(private readonly open: () => Promise<Duplex>) { super({keepAlive:true,keepAliveMsecs:30_000,timeout:0}); }
     override createConnection(_options: unknown, done?: (error: Error | null, stream: Duplex) => void): undefined {
         this.open().then(socket => {
+            if (this.ended) { socket.destroy(); return done?.(new NotReached("ended"),undefined as never); }
             this.made.add(socket);
             socket.once("close",() => this.made.delete(socket));
             done?.(null,socket);
@@ -49,12 +51,18 @@ export class ProvenAgent extends Agent {
     }
     /** One of them has died without a word, so all of them may have. Whoever waits for an answer hears it now, and the next request makes a new one. */
     drop() { for (const socket of this.made) socket.destroy(); }
+    /** Also what is still being connected. */
+    override destroy() { this.ended = true; this.drop(); super.destroy(); }
 }
 export interface Sent { method: string; path: string; headers?: OutgoingHttpHeaders; body?: Buffer | NodeJS.ReadableStream; signal?: AbortSignal; timeout?: number }
 export const send = (agent: Agent, {method,path,headers,body,signal,timeout}: Sent) => new Promise<IncomingMessage>((done,fail) => {
     const out = request({agent,host:"ccc",method,path,headers,signal,...(timeout ? {timeout} : {})},done);
     out.once("error",fail);
-    if (timeout) out.once("timeout",() => out.destroy(new NotReached("time")));
+    // After a sleep of this computer the time is over at once, although the answer has long been here. So it gets a moment to be read.
+    if (timeout) out.on("timeout",() => {
+        const before = out.socket?.bytesRead;
+        setTimeout(() => { if (out.socket?.bytesRead === before) out.destroy(new NotReached("time")); },300);
+    });
     if (body && !Buffer.isBuffer(body)) { body.once("error",error => out.destroy(error)); body.pipe(out); } else out.end(body);
 });
 /** Leads to a port that only the other computer reaches. Undefined: no program answers there. */

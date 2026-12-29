@@ -11,6 +11,7 @@ import { placeName, placeOptions } from "./places";
 import { whenText } from "./simple";
 import { askSkill, skillName, type ChosenSkill, type Skill } from "./skills";
 import { edited, type Work } from "./work";
+import { workComputer } from "../app/within";
 
 export interface FlowPorts {
     catalog: Catalog;
@@ -35,7 +36,7 @@ export interface FlowPorts {
     attempt(w: Work): Promise<unknown>;
     failed(error: unknown): void;
 }
-const placeText = (environment: string) => environment === "docker" ? "Docker 컨테이너에서 실행" : "이 컴퓨터에서 실행, 내 권한 전체";
+const placeText = (environment: string) => environment === "docker" ? "Docker 컨테이너에서 실행" : workComputer() + "에서 실행, 내 권한 전체";
 const dragged = "application/x-ccc-block";
 
 /** What the first field of an agent's block is called, also where it is said to be empty. */
@@ -317,7 +318,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
             const {profiles} = ports.choices();
             return [tool?.root,h("div",{class:"auto-fields"},
                 field("프로젝트",select(placeOptions(ports.projects,w.project),{value:w.project ?? "",onchange(v) { w.project = v || undefined; ports.moved(w); }})).root,
-                using && field("실행할 곳",select([{value:"local",label:"이 컴퓨터"},{value:"docker",label:"Docker 컨테이너"}],{value:using.environment,onchange(v) { blocks.setCrew(d(),{environment:v}); if (v !== "docker") delete d().profile; draw(); }}),
+                using && field("실행할 곳",select([{value:"local",label:workComputer()},{value:"docker",label:"Docker 컨테이너"}],{value:using.environment,onchange(v) { blocks.setCrew(d(),{environment:v}); if (v !== "docker") delete d().profile; draw(); }}),
                     {hint:using.environment === "docker" ? undefined : "내 권한 전체로 실행합니다."}).root,
                 using?.environment === "docker" && profiles.length > 1 && field("계정(프로필)",select([{value:"",label:"기본값"},...profiles.map(p => ({value:p.id,label:p.label}))],{value:d().profile ?? "",
                     onchange(v) { if (v) d().profile = v; else delete d().profile; }})).root),

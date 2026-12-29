@@ -49,7 +49,7 @@ export async function startViews(wanted: number | undefined, pages: string[]) {
             frameDomains:domains("frame"),baseUriDomains:domains("base")},around));
         res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"}).end(proxy(seen ? [seen.page] : pages));
     }
-    const server = createServer((req,res) => answer(req,res));
+    const server = createServer({maxHeaderSize:1024 * 1024},(req,res) => answer(req,res));
     const listen = async (port: number) => { server.listen(port,"127.0.0.1"); await once(server,"listening"); };
     if (wanted === undefined) await listen(0); else await listen(wanted).catch(() => listen(0));
     const {port} = server.address() as {port: number};

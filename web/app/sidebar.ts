@@ -195,7 +195,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         const add = iconButton("plus",name + "에 프로젝트 만들기",() => actions.newThere(id));
         add.disabled = state !== "connected";
         return [h("div",{class:"far" + (away ? " away" : "")},contextMenu(h("div",{class:"group"},icon("monitor"),bare({class:"clip",data:{key:"c:" + id + ":"},onclick:show("")},name),add),
-            () => [{label:"이 컴퓨터의 설정",run:show("v/settings")},{label:"컴퓨터 연결 관리",run:() => store.show({page:"computers"})}]),...rows)];
+            () => [{label:name + " 설정",run:show("v/settings")},{label:"컴퓨터 연결 관리",run:() => store.show({page:"computers"})}]),...rows)];
     }
     function fill(query: string) {
         const others = computers?.all() ?? [];

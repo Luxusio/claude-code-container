@@ -2,6 +2,7 @@ import type { Operation as Running, Request, Status } from "../../src/git/domain
 import { button, h } from "../ui";
 import type { Git } from "./git";
 import { joined, operations, short } from "./words";
+import { workComputer } from "../app/within";
 
 /** Where a merge, rebase or series of commits stands. */
 function progress(o: Running) {
@@ -62,13 +63,13 @@ export class Operation {
         const has = (start: string) => wanted.commands.some(command => command.startsWith(start));
         const text = "컨테이너나 다른 프로그램이 이 저장소에 적었을 수 있는 내용입니다. 직접 만든 것이 맞을 때만 허용하세요. 내용이 바뀌면 다시 묻습니다.\n\n"
             + (has("링크 ") ? "링크: 허용하면 Git이 화살표가 가리키는 곳의 파일을 바꿉니다.\n" : "")
-            + (has("rebase가 ") ? "rebase 명령: 계속하면 남은 커밋 사이에 이 컴퓨터에서 실행됩니다.\n" : "")
-            + (has("훅 ") ? "훅: 커밋, 브랜치 전환, push 같은 작업 때 이 컴퓨터에서 실행됩니다. 훅은 프로젝트의 다른 파일도 실행할 수 있고, 그 파일이 바뀔 때는 다시 묻지 않습니다.\n"
+            + (has("rebase가 ") ? "rebase 명령: 계속하면 남은 커밋 사이에 " + workComputer() + "에서 실행됩니다.\n" : "")
+            + (has("훅 ") ? "훅: 커밋, 브랜치 전환, push 같은 작업 때 " + workComputer() + "에서 실행됩니다. 훅은 프로젝트의 다른 파일도 실행할 수 있고, 그 파일이 바뀔 때는 다시 묻지 않습니다.\n"
                 + "이 프로젝트의 컨테이너가 켜져 있으면 그 안의 프로그램이 훅이나 훅 옆의 파일을 실행 직전에 바꿀 수 있습니다.\n" : "")
-            + (wanted.commands.some(command => /^[^\n]* = /.test(command)) ? "설정: 명령은 파일을 읽거나 커밋, fetch, push할 때 이 컴퓨터에서 실행됩니다. 프록시, 주소, 인증서, 로그인 설정은 fetch와 push에 쓰이고, "
+            + (wanted.commands.some(command => /^[^\n]* = /.test(command)) ? "설정: 명령은 파일을 읽거나 커밋, fetch, push할 때 " + workComputer() + "에서 실행됩니다. 프록시, 주소, 인증서, 로그인 설정은 fetch와 push에 쓰이고, "
                 + "Git 로그인이 다른 서버로 전달될 수 있습니다. •••는 숨긴 로그인 정보입니다.\n" : "")
             + "\n" + wanted.commands.join("\n");
-        if (!await app.confirm({title:"이 컴퓨터에서 허용할 내용",text,action:"허용",danger:true}) || !here()) return;
+        if (!await app.confirm({title:workComputer() + "에서 허용할 내용",text,action:"허용",danger:true}) || !here()) return;
         await folder.change("허용",() => "허용했습니다.",(send,at) => send("gitTrust",{...at,id:wanted.id,...(request ? {request} : {})}));
     }
 }
