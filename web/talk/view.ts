@@ -425,7 +425,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (part.kind === "wrapped") return h("div",{class:"talk-wrapped"},...wrapped(part.raw,part.proof,words),!!part.files && h("span",{class:"talk-file"},"사진 " + part.files + "장"));
         if (part.kind === "answer") return h("div",{class:"talk-answer"},...markdown(part.text));
         if (part.kind === "note") return h("div",{class:"talk-mark"},part.what === "woken" ? "다른 대화의 소식을 읽었습니다" : part.what === "summary" ? "앞의 대화를 요약했습니다" : part.what === "left" ? "그 앞의 작업 일부는 터미널에 있습니다" : "멈췄습니다");
-        if (part.kind === "failed") return h("div",{class:"talk-mark"},failureOf(part.why,runtimes.codex) + " ",button("까닭 보기",acts.terminal,{kind:"quiet"}));
+        if (part.kind === "failed") return h("div",{class:"talk-mark"},failureOf(part.why,runtimes[session?.refs.runtime ?? opening?.tool ?? ""] ?? "AI",session?.state === "running") + " ",button("까닭 보기",acts.terminal,{kind:"quiet"}));
         const failed = part.steps.filter(s => s.state === "failed").length;
         return details(summary(part.steps) + (failed ? ` · 실패 ${failed}` : ""),[h("ul",{class:"talk-steps"},...part.steps.map(s =>
             h("li",{data:{state:s.state}},h("span",{},verbOf(s.tool)),h("code",{class:"clip",tip:s.about},...aboutOf(s.about)),s.state === "failed" && h("small",{class:"warn"},"실패"))))]);
@@ -493,7 +493,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             if (!part) { markCut(); continue; }
             showUntil(part.at);
             const more = part.kind === "steps" ? acts.cards?.(part.steps) : undefined;
-            put(part.id,JSON.stringify(part) + (more?.key ?? ""),() => more ? h("div",{class:"talk-made"},make(part),...more.elements()) : make(part));
+            put(part.id,JSON.stringify(part) + (part.kind === "failed" ? session?.state : "") + (more?.key ?? ""),() => more ? h("div",{class:"talk-made"},make(part),...more.elements()) : make(part));
         }
         showUntil(Infinity);
         if (behind < 0) markCut();

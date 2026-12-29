@@ -3,7 +3,7 @@ import { answerTo, isAnswer, mainAgent, operator, talkRuntimes } from "../../age
 import { forUserOnly, meaningOf, orderIn, quiet, standingOf, startup, type Seen, type Standing } from "../../board/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
-import { finder, withFiles, type KeptPlace, type KeptTalk } from "../../talk/domain/index.js";
+import { finder, whyNow, withFiles, type KeptPlace, type KeptTalk } from "../../talk/domain/index.js";
 import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, failures, give, inWords, isBehind, isOver, know, limits, mainTitle, mark, noteOf, owesNothing, pageOf, quietMs, rest, sent, settle, sinceThen, stampOf as wordsNow, takeBack, wordsOf,
     type Decision, type Reach, type State, type Thread, type ThreadState, type Wish, type Words, type Work } from "../domain/index.js";
 
@@ -207,7 +207,7 @@ export function createThreads(ports: Ports) {
         if (work.rested && isOver(work)) return undefined;
         if (since !== undefined || work.rested && standing.state === "ended") {
             await fill([t]);
-            return {meaning:"quiet|" + (since ?? work.at),what:since === work.moved && since !== undefined ? "was interrupted, because its program ended. CCC opened it again, and it waits there. Its task may be unfinished. Its last words" : t.words?.failed ? "got no answer from its AI, because " + failures[t.words.failed] + ". Its task is not finished" + (t.words.answer ? ". Its last words" : "") : "ended its turn without a report on its task",text:t.words?.answer};
+            return {meaning:"quiet|" + (since ?? work.at),what:since === work.moved && since !== undefined ? "was interrupted, because its program ended. CCC opened it again, and it waits there. Its task may be unfinished. Its last words" : t.words?.failed ? "got no answer from its AI, because " + failures[whyNow(t.words.failed,t.runs)] + ". Its task is not finished" + (t.words.answer ? ". Its last words" : "") : "ended its turn without a report on its task",text:t.words?.answer};
         }
         if (standing.state === "doing") return {meaning};
         return {meaning,what:{done:"reported its task as done",attention:"needs the user" + (standing.why ? " (" + standing.why + ")" : ""),ended:"ended without a report"}[standing.state],text:standing.text};
