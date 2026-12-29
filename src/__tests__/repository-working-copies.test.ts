@@ -118,9 +118,9 @@ describe("refusals", () => {
         // The folder and the file of the branch would each get a name that the system does not take.
         if (process.platform === "linux") for (const name of ["가".repeat(100),"가".repeat(84)])
             expect(await ask(fork(undefined,name))).toMatchObject({code:"branch-invalid",details:{long:true}});
-        // The second repository fails after the first worktree exists: a branch name Git cannot store beside `taken`.
-        git(second,"branch","part");
-        expect((await ask(fork(undefined,"part/one"),fork(undefined,"part/one",b.id))).code).toBe("git-failed");
+        // The second repository fails after the first worktree exists: another Git still holds the lock of the branch.
+        writeFileSync(join(second,".git/refs/heads/late.lock"),"");
+        expect((await ask(fork(undefined,"late"),fork(undefined,"late",b.id))).code).toBe("git-failed");
         expect(state()).toEqual(before);
         expect((await repositories.overview(project)).others).toEqual([]);
         // A clear name works, and an existing free branch is continued.
@@ -149,9 +149,10 @@ it("says of a repository without a commit that it has none", async () => {
 
 it("tells every window when a copy that could not be made is not being made any more", async () => {
     const folder = repository("work"), {projects,repositories,events} = client(), project = projects.open(folder).project.id;
-    git(folder,"branch","part");
+    // Only making it shows that another Git still holds the lock of the branch.
+    writeFileSync(join(folder,".git/refs/heads/late.lock"),"");
     const before = events.since(0).events.length;
-    await refusal(repositories.prepare({requestId:id(),project,repositories:[{repository:repositories.list(project)[0].id,mode:"fork",branch:"part/one"}]}));
+    expect((await refusal(repositories.prepare({requestId:id(),project,repositories:[{repository:repositories.list(project)[0].id,mode:"fork",branch:"late"}]}))).code).toBe("git-failed");
     expect(events.since(0).events.slice(before).map(e => e.type)).toContain("repository.changed");
 });
 
