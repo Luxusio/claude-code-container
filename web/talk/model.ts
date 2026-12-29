@@ -28,7 +28,7 @@ export function parts(entries: readonly TalkEntry[]): Part[] {
 export const commands = /^(Bash|PowerShell|shell|exec|exec_command|local_shell|write_stdin|wait)$/;
 const verbs: [RegExp,string][] = [[/^(Read|NotebookRead|view_image)$/,"파일 읽기"],[/^(Edit|Write|MultiEdit|NotebookEdit|apply_patch)$/,"파일 고치기"],
     [commands,"명령 실행"],[/^(Grep|Glob|LS)$/,"찾아보기"],[/^(WebSearch|WebFetch|web_search)$/,"웹 찾아보기"],
-    [/^(Task|Agent|spawn_agent)$/,"일 나누기"],[/^(TodoWrite|TaskCreate|TaskUpdate|update_plan)$/,"할 일 정리"],[/^AskUserQuestion$/,"질문"],
+    [/^(Task|Agent|spawn_agent)$/,"일 나누기"],[/^(TodoWrite|TaskCreate|TaskUpdate|update_plan)$/,"할 일 정리"],[/^(AskUserQuestion|request_user_input)$/,"질문"],
     [/^ToolSearch$/,"도구 찾기"]];
 const ownVerbs: [RegExp,string][] = [[/^thread_(list|read)$/,"스레드 보기"],[/^thread_(start|message)$/,"스레드에 맡기기"],[/^thread_done$/,"스레드 정리"],[/^decision_(add|list)$/,"결정 사항"],[/^task_(add|update|list|show)$/,"할 일 정리"],
     [/^file_show$/,"파일 보여 주기"],[/^folder_request$/,"폴더 요청"],[/^(spawn_agent|list_child_agents|get_agent_result|cancel_agent)$/,"일 나누기"],

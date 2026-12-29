@@ -45,6 +45,21 @@ it("stops a turn that the user stopped before it began, and only that one", asyn
     expect(c.abort).toHaveBeenCalledTimes(1);
 });
 
+it("is busy until the turn of a waiting prompt is over, although another turn ends before it", async () => {
+    const c = await claude(), busy = async () => { await c.tick(); return c.sent.filter(s => s.path === "next").at(-1)!.data.busy; };
+    // Claude was started with words of its own, whose turn has not begun.
+    c.order(prompt); await c.tick();
+    await c.event("turn.start",{turnId:"first"}); await c.event("turn.complete",{turnId:"first",answer:"",reason:"answer"});
+    expect(await busy()).toBe(true);
+    c.enter(); await new Promise(done => setTimeout(done,0));
+    expect(await busy()).toBe(true);
+    await c.event("turn.start",{turnId:"own"}); expect(await busy()).toBe(true);
+    await c.event("turn.complete",{turnId:"own",answer:"",reason:"answer"}); expect(await busy()).toBe(false);
+    // Its turn can begin before Claude says that it entered.
+    c.order(prompt); await c.tick(); await c.event("turn.start",{turnId:"next"}); c.enter(); await new Promise(done => setTimeout(done,0));
+    await c.event("turn.complete",{turnId:"next",answer:"",reason:"answer"}); expect(await busy()).toBe(false);
+});
+
 it("ends the command that Claude lets go on when CCC stops its turn, and no other one", async () => {
     const c = await claude(), leaves = {result:{backgroundTaskId:"b1",backgroundedByTurnAbort:true}};
     await c.event("turn.start",{turnId:"t1"});

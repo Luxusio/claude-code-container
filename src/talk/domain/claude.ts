@@ -1,4 +1,5 @@
 import { cut, list, longest, record, word, unknown, type Told } from "./entry.js";
+import { spoken } from "./files.js";
 import { piecesOf, type Proof } from "./wrapped.js";
 
 /** The one argument that tells a person what a tool was used for. */
@@ -12,7 +13,7 @@ function proofOf(line: Record<string,unknown>, origin: string, raw: string): Pro
 }
 /** A message as it stands in the conversation. What only Claude reads is left out. */
 function messageOf(id: string, at: number, texts: string[], given: number, line: Record<string,unknown>, origin: string): Told[] {
-    const raw = texts.join("\n").trim(), files = given ? {files:given} : {}, proof = proofOf(line,origin,raw), pieces = piecesOf(raw,proof);
+    const raw = spoken(texts.join("\n")), files = given ? {files:given} : {}, proof = proofOf(line,origin,raw), pieces = piecesOf(raw,proof);
     if (!pieces) return raw || given ? [{id,at,kind:"user",text:cut(raw,longest.text),...files}] : [];
     if (!given && pieces.every(p => p.by === "machine" && p.what === "fixed")) return [];
     return [{id,at,kind:"wrapped",raw:cut(raw,longest.text),...(proof ? {proof} : {}),...files}];

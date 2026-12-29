@@ -96,6 +96,12 @@ describe("a line of a conversation file", () => {
     });
 });
 
+it("names a tool of a server that Codex used, and keeps the indentation of pasted code", () => {
+    const codex = (payload: object) => codexLine({timestamp:at,type:"response_item",payload},7), code = "    if (a) {\n        b();\n    }";
+    expect(codex({type:"function_call",call_id:"c",name:"file_show",namespace:"mcp__ccc_agent",arguments:"{}"})).toMatchObject([{tool:"mcp__ccc_agent__file_show"}]);
+    expect(codex({type:"message",role:"user",content:[{type:"input_text",text:"\n" + code + "\n"}]})).toMatchObject([{text:code}]);
+    expect(claude("user","\n" + code + "\n")).toMatchObject([{text:code}]);
+});
 it("knows that a command of Codex failed or was not allowed, although its output does not say so", () => {
     const steps = talk(), take = (type: string, payload: object) => { for (const told of codexLine({timestamp:at,type,payload},7)) steps.take(told); };
     for (const [id,status] of [["c1","failed"],["c2","declined"],["c3","completed"]]) {

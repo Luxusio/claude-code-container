@@ -1,4 +1,5 @@
 import { cut, list, longest, record, word, unknown, type Told } from "./entry.js";
+import { spoken } from "./files.js";
 import { piecesOf } from "./wrapped.js";
 
 function about(input: string) {
@@ -32,6 +33,8 @@ const own = [
     // Around each picture.
     /^\s*<\/?image(?:\s[^>]*)?>\s*$/,
 ];
+/** A tool of an MCP server stands there without it. */
+const nameOf = ({name,namespace}: Record<string,unknown>) => (word(namespace).startsWith("mcp__") ? word(namespace) + "__" : "") + word(name);
 /** One line of a conversation file of Codex. `number`: its place in the file, because these lines have no ID of their own. */
 export function codexLine(value: unknown, number: number): Told[] {
     const line = record(value), item = record(line.payload), at = Date.parse(word(line.timestamp)), id = "line:" + number;
@@ -41,7 +44,7 @@ export function codexLine(value: unknown, number: number): Told[] {
     if (line.type !== "response_item") return [];
     if (item.type === "custom_tool_call" && item.name === "exec") return [{id:word(item.call_id),at,kind:"step",tool:"exec",about:"",state:"running"}];
     if (item.type === "function_call" || item.type === "custom_tool_call")
-        return [{id:word(item.call_id),at,kind:"step",tool:word(item.name),about:about(word(item.arguments) || word(item.input)),state:"running"}];
+        return [{id:word(item.call_id),at,kind:"step",tool:nameOf(item),about:about(word(item.arguments) || word(item.input)),state:"running"}];
     // What the script did stands in the list by itself. A script that failed may have done nothing else.
     const script = item.type === "custom_tool_call_output" ? /^Script (completed|running|failed)/.exec(word(list(item.output)[0]?.text))?.[1] : undefined;
     if (script) return [{ends:word(item.call_id),failed:script === "failed",...(script === "failed" ? {} : {gone:true as const})}];
@@ -51,7 +54,7 @@ export function codexLine(value: unknown, number: number): Told[] {
     if (!Array.isArray(item.content)) return [unknown];
     const parts = list(item.content), texts = parts.map(p => word(p.text)), files = parts.filter(p => p.type === "input_image").length;
     if (item.role === "assistant") return texts.join("").trim() ? [{id,at,kind:"answer",text:cut(texts.join("\n"),longest.text)}] : [];
-    const text = texts.filter(t => !own.some(o => o.test(t))).join("\n").trim(), given = files ? {files} : {}, pieces = piecesOf(text);
+    const text = spoken(texts.filter(t => !own.some(o => o.test(t))).join("\n")), given = files ? {files} : {}, pieces = piecesOf(text);
     if (item.role !== "user" || !text && !files || pieces?.every(p => p.by === "machine" && p.what === "fixed")) return [];
     // Codex takes conversations over from Claude, with the summaries that Claude wrote for itself.
     if (text.startsWith("This session is being continued from a previous conversation")) return [{id,at,kind:"note",what:"summary"}];

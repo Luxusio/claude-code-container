@@ -34,16 +34,15 @@ async function tellTools($: EngineInterface) {
 export const register: Register = (on) => {
   let isBusy = false
   let turn: string | undefined
-  /** A prompt was handed to Claude, and its turn has not begun. `isStopped`: the user stopped it before that. */
+  /** A prompt was handed to Claude, and its turn has not begun. Another turn can begin and end before it. `isIn`: the next one is its own. `isStopped`: the user stopped it before that. */
   let isEntering = false
+  let isIn = false
   let isStopped = false
   /** The turns that the user stopped here. */
   const stopped: string[] = []
   /** How the last turns ended, as far as CCC does not know it yet. The turn tells CCC a report that it had already. */
   const ends: { turn: string; answer: string; reason: string; at: number }[] = []
   let telling: Promise<boolean> | undefined
-  /** Tells whether CCC gave something new while the end of a turn was reported. */
-  let prompts = 0
 
   /** Tells CCC how turns ended, the oldest first. What it did not take is told again before the next message is asked for. False: CCC is away. */
   async function tellEnds(send: (data: object) => Promise<{ status: number }>): Promise<boolean> {
@@ -91,7 +90,8 @@ export const register: Register = (on) => {
     })
     /** No turn begins with it, so a stop that came meanwhile has nothing left to stop. */
     function dropped(ids: string[], unsure = false) {
-      isBusy = isEntering = isStopped = false
+      isEntering = isIn = isStopped = false
+      isBusy = turn !== undefined
       return ask('refused', { ids, ...(unsure ? { unsure } : {}) })
     }
     async function follow(order: Order) {
@@ -105,14 +105,18 @@ export const register: Register = (on) => {
       const { ids, text, asUser } = order
       isBusy = true
       isEntering = true
-      isStopped = false
-      prompts++
+      isIn = isStopped = false
       // The prompt matters more than the list.
       await tellTools($).catch(() => undefined)
       // It waits until the session is idle, so it must not keep a later stop from getting through.
       $.prompt.submit({ text, ...(asUser ? { asUser: true as const } : {}) }).then(
         async (entered) => {
-          if (entered.drop === undefined) return ask('entered', { ids })
+          if (entered.drop === undefined) {
+            // It waits for the end of a turn that runs, so one that runs now is its own.
+            if (turn === undefined) isIn = isEntering
+            else isEntering = false
+            return ask('entered', { ids })
+          }
           return dropped(ids)
         },
         // It failed, and nobody knows whether before or after it entered.
@@ -137,7 +141,7 @@ export const register: Register = (on) => {
     if (e.agentId !== undefined) return next(e)
     isBusy = true
     turn = e.turnId
-    isEntering = false
+    if (isIn) isEntering = isIn = false
     if (isStopped) {
       isStopped = false
       abort($, e.turnId)
@@ -147,7 +151,6 @@ export const register: Register = (on) => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
-      const before = prompts
       turn = undefined
       const url = await $.env.get('CCC_AGENT_URL')
       const key = await $.env.get('CCC_AGENT_KEY')
@@ -158,7 +161,8 @@ export const register: Register = (on) => {
           method: 'POST', headers: { Authorization: 'Bearer ' + key }, timeoutMs: 5000, body: JSON.stringify(data),
         }))
       }
-      if (prompts === before) isBusy = false
+      // CCC may have given something new meanwhile.
+      isBusy = isEntering || turn !== undefined
     }
     return next(e)
   })

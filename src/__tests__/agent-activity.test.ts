@@ -105,6 +105,22 @@ it("follows answers that do not say what they are about", () => {
     expect(stillAsked(one,{key:"c",took:9},2)).toEqual(one);
 });
 
+it("waits for the user while Codex asks a question of its own, for which it runs no hook", async () => {
+    const {host,url,state} = await serve(), {id,key} = host.open("codex"), choices = [{question:"어디에?",options:[{label:"여기"}]}];
+    const ask = (question: string, signal?: AbortSignal) => fetch(url + "/asking",{method:"POST",headers:{Authorization:"Bearer " + key},signal,body:JSON.stringify({id:question,tool:"AskUserQuestion",about:{},choices})}).then(r => r.json(),() => undefined);
+    host.registry.heard(id,"UserPromptSubmit");
+    const first = randomUUID(), answer = ask(first);
+    await vi.waitFor(() => { expect(host.asks.read(id)).toHaveLength(1); });
+    expect(state(id)).toBe("waiting");
+    void host.asks.answer(id,first,{allow:true,answers:{"어디에?":"여기"}});
+    expect(await answer).toMatchObject({decision:{allow:true}}); expect(state(id)).toBe("working");
+    // Answered in the terminal: Codex gives up its question here.
+    const gone = new AbortController(), other = ask(randomUUID(),gone.signal);
+    await vi.waitFor(() => { expect(state(id)).toBe("waiting"); });
+    gone.abort(); await other;
+    await vi.waitFor(() => { expect(state(id)).toBe("working"); });
+});
+
 it("still waits when a turn of the main agent begins or ends while a helper asks", async () => {
     const {host} = await serve(), {registry} = host, {id} = host.open("claude"), state = () => registry.list().find(s => s.id === id)?.activity?.state;
     registry.heard(id,"UserPromptSubmit");
