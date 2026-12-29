@@ -35,8 +35,6 @@ jobs:
           node node_modules/@anthropic-ai/claude-code/install.cjs
           npx playwright-core install chromium
           node -e 'console.log("DAILY_TOOLS=" + process.cwd())' >> "$GITHUB_ENV"
-      - run: npx vitest run src/__tests__/workspace-spellings.test.ts src/__tests__/repository-removal.test.ts
-        continue-on-error: true
       - run: node scripts/daily/run.mjs $IDS
       - if: always()
         uses: actions/upload-artifact@v5
