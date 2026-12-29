@@ -287,7 +287,8 @@ sandbox(async t => {
     // Later still: 49560, because what the user wrote and did not send comes back after the page has closed.
     // The morning after: 50401, because of what a failed save, a missing program and an ended session say.
     // 2026-12-29: 51338, because of about sixty repairs of what goes wrong in everyday use.
-    assert(first < 52200,"the first screen grew to " + first);
+    // Later that day: 53362, because projects of other computers stand in the list on the left, and a lost connection says what to do.
+    assert(first < 54200,"the first screen grew to " + first);
     assert(later > 0 && later < 4000,"what follows the first screen by itself grew to " + later);
     // The conversation with the main agent stands there first, and beside it every list, so they come with the page.
     // 2026-12-28: 90181, 86300 before, because the lists, tips and checkboxes there are drawn by CCC and not by the browser.
