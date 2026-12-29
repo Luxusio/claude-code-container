@@ -25,7 +25,9 @@ function fixtureInvocation(executable: string, home: string): NativeRuntimeInvoc
         transport: { kind: "docker", host: "unix:///fixture/engine-a.sock", configDirectory: join(home, ".docker"),
             tls: { enabled: false, verify: false, caFile: null, certFile: null, keyFile: null } },
         selectors: Object.fromEntries(NATIVE_RUNTIME_SELECTOR_KEYS.map(key => [key,
-            key === "HOME" || key === "USERPROFILE" ? home : process.env[key] ?? null])) as NativeRuntimeSelectors,
+            // The guardian gets it whole, and the record beside the claim has only the address.
+            key === "HTTPS_PROXY" ? "http://ann:word@proxy.invalid:3128"
+                : key === "HOME" || key === "USERPROFILE" ? home : process.env[key] ?? null])) as NativeRuntimeSelectors,
     };
 }
 
