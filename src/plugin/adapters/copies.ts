@@ -63,7 +63,8 @@ export async function readFolder(path: string): Promise<Content & {path: string}
         if (!lstatSync(join(root,pluginFile)).isFile()) throw new Error();
     } catch (error) {
         if (isSystem(error) && !isAbsent(error)) throw unreadable(root ?? path,error);
-        throw new PluginError("folder-invalid","이 폴더에 " + missingManifest(root !== undefined && existsSync(join(root,formerFile))));
+        if (root === undefined) throw new PluginError("folder-invalid","이 경로에 폴더가 없습니다. 옮기거나 이름을 바꾸지 않았는지 확인하세요.");
+        throw new PluginError("folder-invalid","이 폴더에 " + missingManifest(existsSync(join(root,formerFile))));
     }
     const named: string[] = [];
     const all = await readTree(root,(p,directory) => {
@@ -169,7 +170,7 @@ export function decodePackage(text: string): Content {
     const files = value.files.map(({path,sha256:expected,content}) => {
         checkPath(path);
         const bytes = Buffer.from(content,"base64");
-        if (sha256(bytes) !== expected) throw new PluginError("integrity","패키지의 파일 내용이 기록된 해시와 다릅니다: " + path);
+        if (sha256(bytes) !== expected) throw new PluginError("integrity","패키지의 파일 내용이 기록된 해시와 다릅니다: " + path + ". 파일을 다시 받으세요.");
         return {path,bytes};
     });
     if (revisionOf(files) !== value.revision) throw new PluginError("integrity","패키지의 파일 목록이 기록된 해시와 다릅니다. 파일을 다시 받으세요.");

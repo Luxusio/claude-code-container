@@ -43,6 +43,15 @@ const grace = 3000;
 /** A server on another computer no longer knows the connection, for example after a restart. It did not carry the request out.
  *  Many servers say 400 instead of 404 for it, the examples of the SDK too. A request that is wrong itself fails again on the new connection. */
 const isForgotten = (error: unknown) => error instanceof StreamableHTTPError && (error.code === 404 || error.code === 400);
+/** Why a server did not start, for the user. Anything else is said in the words of the program or the system. */
+function reasonOf(error: unknown, server: PluginServer): string {
+    const {code,syscall,cause} = error as NodeJS.ErrnoException & {cause?: {code?: unknown; message?: unknown}};
+    if (error instanceof McpError && error.code === (ErrorCode.ConnectionClosed as number)) return "프로그램이 연결되기 전에 끝났습니다.";
+    if (error instanceof McpError && error.code === (ErrorCode.RequestTimeout as number)) return startLimit / 1000 + "초 안에 응답하지 않았습니다.";
+    if (server.type === "stdio") return code === "ENOENT" && syscall?.startsWith("spawn") ? "이 컴퓨터에 없는 프로그램입니다: " + server.command : error instanceof Error ? error.message : String(error);
+    // `fetch` tells the reason only below.
+    return cause ? "서버에 연결하지 못했습니다: " + new URL(server.url).host + " (" + String(cause.code ?? cause.message) + ")" : error instanceof Error ? error.message : String(error);
+}
 /** One MCP server of a plugin in one space. All sessions of the space share it. It starts with the first use. */
 export function pluginServer(server: PluginServer, {root,data,env:saved = {},secrets = () => [],prepare,started}: ServerPlace, {report,changed = () => undefined,failed = () => undefined}: ServerEvents) {
     /** Resources whose changes somebody wants to hear about. */
@@ -57,14 +66,14 @@ export function pluginServer(server: PluginServer, {root,data,env:saved = {},sec
 
     const off = () => new PluginError("plugin-stopped","플러그인이 꺼졌거나 다른 버전으로 바뀌었습니다. 다시 시도하세요.");
     const expand = (value: string) => value.replaceAll("${PLUGIN_ROOT}",() => root).replaceAll("${PLUGIN_DATA}",() => data);
-    async function transport() {
+    async function transport(heard: (text: string) => void) {
         await mkdir(data,{recursive:true,mode:0o700});
         if (server.type === "streamable-http") return new StreamableHTTPClientTransport(new URL(server.url),{requestInit:{headers:server.headers}});
         const command = server.command.startsWith("./") ? join(root,server.command) : server.command, cwd = expand(server.cwd);
         const env = Object.fromEntries(Object.entries(server.env).map(([key,value]) => [key,expand(value)]));
         // A folder in the copy exists since the installation. One in the data is the server's own, and it cannot make it before it starts.
         if (cwd.startsWith(data)) await mkdir(cwd,{recursive:true,mode:0o700});
-        return serverProcess({command,args:server.args.map(expand),cwd,env:{...own(),...env,...saved,PLUGIN_ROOT:root,PLUGIN_DATA:data},printed:output.add,started});
+        return serverProcess({command,args:server.args.map(expand),cwd,env:{...own(),...env,...saved,PLUGIN_ROOT:root,PLUGIN_DATA:data},printed:heard,started});
     }
     /** Nobody gets this client any more. */
     function forget(client: Client) {
@@ -74,10 +83,10 @@ export function pluginServer(server: PluginServer, {root,data,env:saved = {},sec
     }
     async function start(): Promise<Client> {
         const recent = failures.filter(at => Date.now() - at < within);
-        if (recent.length >= attempts) throw new PluginError("crashed","플러그인 서버가 10분 동안 " + attempts + "번 시작하지 못했거나 종료되어 다시 시작하지 않습니다." + (cause ? " 마지막 원인: " + cause.replace(/[.\s]+$/,"") + "." : "") + " 원인을 고친 뒤 설정의 플러그인에서 껐다가 켜면 바로 다시 시작합니다.");
+        if (recent.length >= attempts) throw new PluginError("crashed","플러그인 서버가 10분 동안 " + attempts + "번 시작하지 못했거나 종료되어 다시 시작하지 않습니다." + (cause ? " 마지막 원인: " + cause.replace(/[.\s]+$/,"") + "." : "") + " 원인을 고친 뒤 설정의 플러그인에서 껐다가 켜세요.");
         await prepare?.();
         if (isEnded) throw off();
-        const client = new Client({name:"ccc",version:"0.1.0"}), way = await transport();
+        const client = new Client({name:"ccc",version:"0.1.0"}), latest = printed(secrets), way = await transport(text => { output.add(text); latest.add(text); });
         let isGone = false, told: Error | undefined;
         client.onerror = error => {
             // It only tells that nobody reads any more.
@@ -101,8 +110,8 @@ export function pluginServer(server: PluginServer, {root,data,env:saved = {},sec
             await client.close().catch(report);
             // Windows starts a program that it does not have all the same, and says only then that there is none.
             const real = told && error instanceof McpError && error.code === (ErrorCode.ConnectionClosed as number) ? told : error;
-            cause = output.mask(real instanceof Error ? real.message : String(real));
-            const last = output.text().trim().slice(-600);
+            cause = output.mask(reasonOf(real,server));
+            const last = latest.text().trim().slice(-600);
             const failure = new PluginError("activation-failed","플러그인 서버를 시작하지 못했습니다: " + cause + (last ? "\n마지막 출력: " + last : ""));
             failed(failure);
             throw failure;

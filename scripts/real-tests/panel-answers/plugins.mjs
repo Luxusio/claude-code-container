@@ -1,0 +1,127 @@
+import { strict as assert } from "node:assert";
+
+const content = (more = {}) => ({permissions:[],provides:[],domains:[],skills:["say"],servers:[],automations:[],needs:[],views:[],...more});
+const none = {permissions:[],provides:[],domains:[],main:false,servers:false};
+const version = (revision,more = {}) => ({revision,version:"1.0.0",at:1,approved:true,ran:true,added:none,...content(),...more});
+const plugin = (more = {}) => ({id:"notes",name:"메모",description:"",follow:true,active:"a",state:"running",projects:["p0"],source:{type:"folder",path:"/w/notes"},versions:[version("a")],
+    settings:[],contributions:[],output:"",inUse:0,omitted:[],doubtful:[],...more});
+/** One that nobody has turned on yet. */
+const fresh = (more = {}) => plugin({active:undefined,state:"review",projects:[],versions:[version("a",{approved:false,ran:false})],waiting:version("a",{approved:false,ran:false,files:[]}),...more});
+const projects = [{id:"p0",name:"가게"},{id:"p1",name:"책"}];
+const list = (plugins,more = {}) => ({shipped:[],builtin:[],plugins,projects,...more});
+async function begin(t,first,scope = {}) {
+    await t.on("pluginList",{answer:first});
+    await t.panel("plugins",scope);
+    await t.settle();
+    const card = id => t.page.locator(`.plugin-card[data-id="${id}"]`);
+    return {card,news:async next => { await t.on("pluginList",{answer:next}); await t.tell("plugin.changed"); await t.settle(); },
+        /** Answers a request that waits, and what is read after it. */
+        done:async (action,next) => { await t.on("pluginList",{answer:next}); await t.answer((await t.open(action)).number,next); await t.settle(); },
+        focus:() => t.page.evaluate(() => { const e = document.activeElement; return e === document.body ? "" : e.name || e.textContent; })};
+}
+
+export const parts = {
+    async "choosing the projects of a plugin keeps the list open, where it is, and the focus"(t) {
+        const many = Array.from({length:40},(_,i) => ({id:"p" + i,name:"프로젝트 " + i})), own = (projects) => list([plugin({projects})],{projects:many});
+        const {card,done,focus} = await begin(t,own(["p0"])), open = () => card("notes").locator("details[open]").count(), scrolled = () => card("notes").locator(".plugin-projects").evaluate(e => e.scrollTop);
+        await t.on("pluginProjects",{held:true});
+        await card("notes").getByText("프로젝트 1개에서 사용").click();
+        const last = card("notes").locator('[name="project/p39"]');
+        await last.focus();
+        const before = await scrolled();
+        assert(before > 100,"the list scrolls");
+        await t.page.keyboard.press("Space");
+        await t.settle();
+        assert.deepEqual([await focus(),await open(),await scrolled()],["project/p39",1,before]);
+        // While it is saved another press changes nothing.
+        await t.page.keyboard.press("Space");
+        assert.equal((await t.calls("pluginProjects")).length,1);
+        await done("pluginProjects",own(["p0","p39"]));
+        assert.deepEqual([await focus(),await last.isChecked(),await open(),await scrolled()],["project/p39",true,1,before]);
+        // The label is another one then.
+        await card("notes").locator('[name="project/all"]').focus();
+        await t.page.keyboard.press("Space");
+        await done("pluginProjects",own("all"));
+        assert.deepEqual([await focus(),await open()],["project/all",1]);
+        await t.page.keyboard.press("Space");
+        await done("pluginProjects",own([]));
+        assert.deepEqual([await focus(),await open()],["project/all",1]);
+    },
+    async "the focus stays with a plugin when the pressed button is gone, and with the panel when the plugin is"(t) {
+        const {card,done,focus} = await begin(t,list([plugin()]));
+        for (const action of ["pluginEnable","pluginRemove","pluginApprove"]) await t.on(action,{held:true});
+        await card("notes").getByRole("button",{name:"끄기"}).focus();
+        await t.page.keyboard.press("Enter");
+        await done("pluginEnable",list([plugin({state:"disabled"})]));
+        assert.equal(await focus(),"켜기");
+        await t.page.keyboard.press("Enter");
+        await done("pluginEnable",list([fresh()]));
+        await card("notes").locator('[name="project/p1"]').check();
+        await card("notes").getByRole("button",{name:"확인하고 켜기"}).focus();
+        await t.page.keyboard.press("Enter");
+        await done("pluginApprove",list([plugin()]));
+        assert.equal(await focus(),"메모");
+        await card("notes").getByRole("button",{name:"제거"}).focus();
+        await t.page.keyboard.press("Enter");
+        await done("pluginRemove",list([]));
+        assert.equal(await focus(),"플러그인 추가");
+    },
+    async "the projects chosen for a plugin are not chosen for its next installation"(t) {
+        const {card,news} = await begin(t,list([fresh()]));
+        await card("notes").locator('[name="project/all"]').check();
+        await news(list([]));
+        await news(list([fresh()]));
+        assert.equal(await card("notes").locator('[name="project/all"]').isChecked(),false);
+        assert.equal(await card("notes").locator('[name="project/p1"]').count(),1);
+    },
+    async "a project that is gone is not counted"(t) {
+        const {card} = await begin(t,list([plugin({projects:["old"]})]));
+        await card("notes").getByText("사용하는 프로젝트 없음").waitFor();
+    },
+    async "a plugin without a version has no gaps in its words"(t) {
+        const nameless = more => version("a",{version:"",...more}), waiting = version("b",{version:"",from:"",base:"a",files:[],approved:false,ran:false});
+        const {card,news} = await begin(t,list([plugin({versions:[nameless(),version("b",{version:""})],waiting})])), text = () => card("notes").innerText();
+        assert.match(await text(),/^내용만 바뀜$/m);
+        assert.match(await text(),/지금 버전을 계속 사용합니다/);
+        await card("notes").getByText("버전 2개").click();
+        assert.match(await text(),/번호 없는 버전 \(사용 중\)/);
+        await news(list([plugin({versions:[nameless()],waiting:{...waiting,version:"2.0.0"}})]));
+        assert.match(await text(),/버전 번호 없음 → 2\.0\.0/);
+    },
+    async "a source that could not be read is not called a failed start"(t) {
+        const problem = {code:"git-failed",message:"저장소를 읽지 못했습니다.",at:1};
+        const {card,news} = await begin(t,list([plugin({state:"disabled",problem})])), title = () => card("notes").locator(".plugin-problem strong").first().innerText();
+        assert.equal(await title(),"새 버전을 불러오지 못했습니다");
+        await news(list([plugin({follow:false,problem})]));
+        assert.equal(await title(),"새 버전을 불러오지 못해 지금 버전을 계속 사용합니다");
+        await news(list([plugin({state:"failed",problem:{...problem,revision:"a"}})]));
+        assert.equal(await title(),"실행하지 못했습니다");
+    },
+    async "an empty package file is refused before it is sent"(t) {
+        await begin(t,list([]));
+        await t.page.getByRole("button",{name:"플러그인 추가"}).click();
+        const dialog = t.page.locator("dialog[open]");
+        await dialog.getByRole("tab",{name:"파일"}).click();
+        await dialog.locator("input[type=file]").setInputFiles({name:"a.cccplugin",mimeType:"text/plain",buffer:Buffer.from("")});
+        assert.match(await dialog.getByRole("button",{name:"추가",exact:true}).getAttribute("aria-description"),/빈 파일/);
+    },
+    async "a view that the plugin made wrong does not ask the user to correct an entry"(t) {
+        await t.on("pluginList",{answer:list([plugin()])});
+        await t.on("pluginOpen",{held:true});
+        await t.pluginView("notes",{project:"p0"});
+        await t.fail((await t.open("pluginOpen")).number,{code:"manifest-invalid",kind:"input",text:"화면을 여는 도구는 readOnlyHint여야 합니다: open"});
+        await t.settle();
+        assert.equal(await t.page.locator(".panel-failed strong").first().innerText(),"플러그인 화면을 열지 못했습니다");
+        assert.doesNotMatch(await t.page.locator(".panel-failed").innerText(),/입력/);
+        await t.page.getByRole("button",{name:"플러그인 설정 열기"}).click();
+        assert.equal((await t.opened()).at(-1)[0],"plugins");
+    },
+    async "a view whose server does not start leads to the plugin"(t) {
+        await t.on("pluginList",{answer:list([plugin()])});
+        await t.on("pluginOpen",{held:true});
+        await t.pluginView("notes",{project:"p0"});
+        await t.fail((await t.open("pluginOpen")).number,{code:"crashed",kind:"outside",text:"플러그인 서버가 종료되었습니다."});
+        await t.page.getByRole("button",{name:"플러그인 설정 열기"}).click();
+        assert.equal((await t.opened()).at(-1)[0],"plugins");
+    },
+};

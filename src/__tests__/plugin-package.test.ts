@@ -66,7 +66,7 @@ it.each<[string,string,(value: ReturnType<typeof json>) => void]>([
 
 it("tells the user of a plugin for a later CCC to update, whatever else is new in it", () => {
     const later = (change: object) => changed("plugin.json",v => { Object.assign(v.extensions[ccc],{api:"0.9",...change}); });
-    for (const change of [{},{gestures:[]},{permissions:["everything"]}]) expect(() => parsePlugin(later(change),"linux")).toThrow("API 0.9");
+    for (const change of [{},{gestures:[]},{permissions:["everything"]}]) expect(() => parsePlugin(later(change),"linux")).toThrow(/API 0\.9용.*CCC를 업데이트하세요\.$/);
     expect(() => checkApi(later({}))).toThrow("API 0.9");
     expect(() => checkApi(files)).not.toThrow();
     // Whoever made it for a later CCC did not say so in `api`.

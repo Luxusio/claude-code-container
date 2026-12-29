@@ -251,3 +251,12 @@ describe("an installed plugin", () => {
         expect(state).toBe("running");
     });
 });
+
+it("says in the words of the user why a server did not start, with the output of that start alone", async () => {
+    const server = start("console.error('no settings'); process.exit(3);");
+    await expect(server.connect()).rejects.toMatchObject({code:"activation-failed",message:"플러그인 서버를 시작하지 못했습니다: 프로그램이 연결되기 전에 끝났습니다.\n마지막 출력: no settings"});
+    await expect(server.connect()).rejects.toMatchObject({message:expect.stringMatching(/마지막 출력: no settings$/)});
+    const remote = pluginServer({type:"streamable-http",url:"http://127.0.0.1:1/mcp",headers:{}},{root,data},{report:() => undefined});
+    cleanup.push(() => remote.stop());
+    await expect(remote.connect()).rejects.toMatchObject({message:expect.stringMatching(/서버에 연결하지 못했습니다: 127\.0\.0\.1:1 \(.+\)$/)});
+});
