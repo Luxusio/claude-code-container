@@ -172,4 +172,65 @@ export const parts = {
         await t.answer(second.number,{html:"<p>p1</p>",tool:{name:"open"},result:{},state:[],reading:[],revision:"1",title:"화면",address:"http://localhost/p1"});
         await t.page.locator('iframe[src="http://localhost/p1"]').waitFor();
     },
+    async "a polling view still updates to revision 2 after plugin-replaced, and unconfirmed pluginChange keeps polling pluginOutcome after project switch (M4 & L5)"(t) {
+        const v1Html = `<!doctype html><script>
+            window.addEventListener("message", e => {
+                if (e.data?.method === "ui/notifications/sandbox-resource-ready") {
+                    window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/initialized"}, "*");
+                    setInterval(() => window.parent.postMessage({jsonrpc:"2.0",id:1,method:"resources/read",params:{uri:"u"}}, "*"), 400);
+                }
+            });
+            window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/sandbox-proxy-ready"}, "*");
+        </script>`;
+        const v2Html = `<!doctype html><script>
+            window.addEventListener("message", e => {
+                if (e.data?.method === "ui/notifications/sandbox-resource-ready") {
+                    window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/initialized"}, "*");
+                    window.parent.postMessage({jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"mutate",arguments:{}}}, "*");
+                } else if (e.data?.method === "ui/resource-teardown") {
+                    window.parent.postMessage({jsonrpc:"2.0",id:e.data.id,result:{}}, "*");
+                }
+            });
+            window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/sandbox-proxy-ready"}, "*");
+        </script>`;
+        await t.page.route("http://localhost/v1", route => route.fulfill({contentType:"text/html",body:v1Html}));
+        await t.page.route("http://localhost/v2", route => route.fulfill({contentType:"text/html",body:v2Html}));
+        await t.on("pluginList",{answer:list([plugin()])});
+        await t.on("pluginRead",{answer:{contents:[]}});
+        await t.on("pluginOpen",{answer:{html:"<p>v1</p>",tool:{name:"open"},result:{},state:[],reading:[],revision:"1",title:"화면",address:"http://localhost/v1"}});
+        await t.pluginView("notes",{project:"p0"});
+        await t.page.locator('iframe[src="http://localhost/v1"]').waitFor();
+        // Wait for v1 to start polling resources/read, then switch server to revision 2 and fail pluginRead with plugin-replaced.
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "pluginRead"));
+        await t.on("pluginChange",{held:true});
+        await t.on("pluginOutcome",{held:true});
+        await t.on("pluginOpen",{answer:{html:"<p>v2</p>",tool:{name:"open"},result:{},state:[],reading:[],revision:"2",title:"화면",address:"http://localhost/v2"}});
+        await t.on("pluginRead",{failure:{code:"plugin-replaced",kind:"state",text:"replaced"}});
+        // M4: despite plugin-replaced firing every 400ms during the 1.5s farewell, v2 must still mount.
+        await t.page.locator('iframe[src="http://localhost/v2"]').waitFor({timeout:4000});
+
+        // L5: v2 sends pluginChange -> unconfirmed -> pluginOutcome offline -> switch project -> pluginOutcome still polls and reports cancelled.
+        const change = await t.open("pluginChange");
+        await t.fail(change.number,{code:"unconfirmed",kind:"unsure",text:"확인 필요"});
+        const firstOutcome = await t.open("pluginOutcome",0);
+        await t.on("pluginOpen",{held:true});
+        await t.scope({project:"p1"});
+        await t.open("pluginOpen",0);
+        await t.fail(firstOutcome.number,{code:"offline",kind:"outside",text:"offline"});
+        const secondOutcome = await t.open("pluginOutcome",0);
+        await t.fail(secondOutcome.number,{code:"cancelled",kind:"state",text:"취소되었습니다."});
+        await t.page.waitForFunction(() => globalThis.t.failures.some(s => s.includes("취소되었습니다")));
+
+        // Also when pluginOutcome resolves (processed, result lost) after switching away: reports the real message, never CCC 내부 오류.
+        const p1Open = await t.open("pluginOpen",0);
+        await t.answer(p1Open.number,{html:"<p>v2</p>",tool:{name:"open"},result:{},state:[],reading:[],revision:"2",title:"화면",address:"http://localhost/v2"});
+        const change2 = await t.open("pluginChange",0);
+        await t.fail(change2.number,{code:"unconfirmed",kind:"unsure",text:"확인 필요"});
+        const outcome2 = await t.open("pluginOutcome",0);
+        await t.scope({project:"p0"});
+        await t.open("pluginOpen",0);
+        await t.answer(outcome2.number,{done:true});
+        await t.page.waitForFunction(() => globalThis.t.failures.some(s => s.includes("플러그인이 요청을 처리했지만 결과를 받지 못했습니다")));
+        assert.equal((await t.failures()).some(s => s.includes("화면에서 오류가 났습니다")),false,"must not report a defect");
+    },
 };

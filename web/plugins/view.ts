@@ -27,23 +27,19 @@ const farewell = 1500, slowFrame = 10000, patience = 60000;
 const isLoopback = ({hostname}: URL) => /^(localhost|.*\.localhost|127\.[\d.]+|\[::1\]|0\.0\.0\.0)$/.test(hostname);
 
 /** Sends a change once. If its answer is lost, it asks what became of it. It never sends the change again. */
-async function changeOnce(send: Send, call: object, signal: AbortSignal): Promise<unknown> {
+async function changeOnce(send: Send, call: object): Promise<unknown> {
     try { return await send("pluginChange",call); }
     catch (error) {
         if (!(error instanceof RequestError && error.code === "unconfirmed")) throw error;
-        const sleep = () => new Promise<void>(next => {
-            const done = () => { clearTimeout(timer); signal.removeEventListener("abort",done); next(); };
-            const timer = setTimeout(done,500);
-            signal.addEventListener("abort",done,{once:true});
-        });
-        for (const end = Date.now() + patience; !signal.aborted && Date.now() < end; await sleep()) {
+        for (const end = Date.now() + patience; Date.now() < end; await new Promise(next => setTimeout(next,500))) {
             try { await send("pluginOutcome",call); }
             catch (later) {
                 if (later instanceof RequestError && later.code === "cancelled") throw later;
                 if (later instanceof RequestError && later.code === "offline") continue;
                 throw error;
             }
-            throw new Refused(refusedCode,"플러그인이 요청을 처리했지만 결과를 받지 못했습니다. 지금 상태를 확인하세요.");
+            const done = "플러그인이 요청을 처리했지만 결과를 받지 못했습니다. 지금 상태를 확인하세요.";
+            throw new RequestError("unconfirmed",done,undefined,{kind:"unsure",action:"pluginOutcome",original:done});
         }
         throw error;
     }
@@ -86,7 +82,8 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         const {project} = shown, call = {project,plugin,...(isLeaving() ? {} : {revision:shown.revision}),tool:name,input};
         if (shown.reading.includes(name)) return app.request("pluginAsk",call,signal);
         return app.change({about:title,of:{project},shown:() => !signal.aborted,done:() => undefined,
-            run:send => createIntent().run("",requestId => changeOnce(send,{...call,requestId},signal))}).then(({value}) => value);
+            why:error => error instanceof RequestError && error.action === "pluginOutcome" ? error.original : undefined,
+            run:send => createIntent().run("",requestId => changeOnce(send,{...call,requestId}))}).then(({value}) => value);
     }
     async function limited<T>(work: () => Promise<T>): Promise<T> {
         const now = Date.now(), {signal} = lifetime;
@@ -250,7 +247,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             }
             await sayFarewell();
             // What changed meanwhile is read again afterwards. Waiting for quiet could ask the old view forever.
-            if (!disposed && !again && !isMoving && visible && project === scope.project) show({...next,project});
+            if (!disposed && !isMoving && visible && project === scope.project) show({...next,project});
         } catch (error) {
             // A lost connection is no reason to take away what the user reads or types. The page says that it is lost.
             stopped = error instanceof RequestError && ["activation-failed","crashed"].includes(error.code);
