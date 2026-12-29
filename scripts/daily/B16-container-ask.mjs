@@ -12,7 +12,7 @@ import { task } from "./kit.mjs";
 await task("B16","다른 AI의 의견을 컨테이너에서 부탁하기",async t => {
     const {status,stdout} = spawnSync(engine,["info","--format","{{.OSType}}"],{encoding:"utf8",windowsHide:true});
     if (engine !== "docker" || status !== 0 || !stdout.startsWith("linux")) return t.skip("all","no Docker with Linux containers on this computer");
-    const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n","mise.toml":"[tools]\n"}});
+    const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게 shop\n","mise.toml":"[tools]\n"}});
     t.settleClaude(project);
     try {
         const terminal = t.terminal(project);
@@ -31,7 +31,7 @@ await task("B16","다른 AI의 의견을 컨테이너에서 부탁하기",async 
             await log.getByText("세 곳에 물었습니다.").waitFor({timeout:90000}); await t.picture(page,"c1-asked");
             await log.getByText("정리: Codex:").waitFor({timeout:90000}); await t.picture(page,"c2-together");
             const said = await log.getByText("정리: Codex:").innerText();
-            assert.match(said,/Codex: 서버에 저장하세요\. .*Claude: 브라우저에 저장하는 편이 간단합니다\./); assert.deepEqual([[...asked].sort(),woken],[["claude","codex"],["claude"]]);
+            assert.match(said,/Codex: 서버에 저장하세요\. .*Claude: 브라우저에 저장하는 편이 간단합니다\./s); assert.deepEqual([[...asked].sort(),woken],[["claude","codex"],["claude"]]);
             console.log("     " + said); assert.equal(t.git(project,"status","--porcelain"),"","nothing was written");
         });
         await server.stop();

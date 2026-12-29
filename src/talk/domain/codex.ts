@@ -6,7 +6,7 @@ function about(input: string) {
     try { given = record(JSON.parse(input)); } catch { /* a free text */ }
     const command = given.command ?? given.cmd, first = Array.isArray(command) ? command.at(-1) : command;
     const patch = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/m.exec(input)?.[1];
-    return cut((patch ?? (word(first) || word(given.path) || word(given.query) || word(given.title) || word(given.thread) || word(record(list(given.questions)[0]).question) || (Object.keys(given).length ? "" : input))).trim().split("\n")[0],longest.about);
+    return cut((patch ?? (word(first) || word(given.path) || word(given.query) || word(given.question) || word(given.title) || word(given.thread) || word(record(list(given.questions)[0]).question) || (Object.keys(given).length ? "" : input))).trim().split("\n")[0],longest.about);
 }
 /** What Codex keeps for itself or says a second time. */
 const quiet = new Set(["reasoning","agent_message","configuration_update","additional_tools","ghost_snapshot","compaction","context_compaction","tool_search_output"]);
