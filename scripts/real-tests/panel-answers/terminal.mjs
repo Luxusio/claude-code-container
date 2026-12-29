@@ -173,4 +173,19 @@ export const parts = {
         const above = await explained.boundingBox(), first = await row("1. Trust").boundingBox();
         assert.ok(above.y + above.height <= first.y,JSON.stringify([above,first]));
     },
+    async "what is pasted before the terminal is connected is refused for that reason, and only until then"(t) {
+        await t.on("sessionRead",{held:true});
+        await begin(t,shell("a"));
+        await field(t).waitFor({state:"attached"});
+        await field(t).evaluate(e => {
+            const clipboardData = new DataTransfer();
+            clipboardData.setData("text/plain","ls");
+            e.dispatchEvent(new ClipboardEvent("paste",{clipboardData,bubbles:true,cancelable:true}));
+        });
+        const note = t.page.getByText(/아직 연결하는 중이라/);
+        await note.waitFor();
+        await t.answer((await t.open("sessionRead")).number,output("$ "));
+        await note.waitFor({state:"detached"});
+        assert.equal((await t.calls("sessionInput")).length,0);
+    },
 };
