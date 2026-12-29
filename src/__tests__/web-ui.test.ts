@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { button, choice, clock, field, iconButton, input, notice, row, select, setButton, tabs, toggle, type NoticeKind } from "../../web/ui/index.js";
 import { focusKeeper } from "../../web/ui/atoms/rest.js";
+import { contextMenu } from "../../web/ui/context.js";
+import { lateDrawing } from "../../web/ui/organisms/late.js";
 import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
 
 beforeEach(standInPage);
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it("does nothing when a blocked button is pressed, and says why to a screen reader", () => {
     const run = vi.fn(), made = button("저장",run,{submit:true,blocked:"이름을 입력하세요."}), element = inPage(made);
@@ -158,4 +160,112 @@ it("scopes focusKeeper inside its page boundary and handles null safely", () => 
     pageA.remove(); btnA.isConnected = false;
     restore();
     expect(focusB).not.toHaveBeenCalled();
+});
+
+it("holds lateDrawing while a non-keyed/input control has aria-busy='true', flushes when cleared, and allows keyed buttons to redraw (L4)", async () => {
+    vi.stubGlobal("HTMLElement",StandInElement);
+    vi.stubGlobal("CSS",{escape:(s: string) => s});
+    vi.stubGlobal("window",{addEventListener:() => undefined});
+    const observers: {cb: () => void; disconnected: boolean}[] = [];
+    vi.stubGlobal("MutationObserver",class {
+        entry: {cb: () => void; disconnected: boolean};
+        constructor(cb: () => void) { this.entry = {cb,disconnected:false}; observers.push(this.entry); }
+        observe() {}
+        disconnect() { this.entry.disconnected = true; }
+    });
+    const box = new StandInElement("div");
+    box.isConnected = true;
+    const sw = new StandInElement("input");
+    (sw as unknown as {tagName: string; type: string}).tagName = "INPUT";
+    (sw as unknown as {type: string}).type = "checkbox";
+    sw.setAttribute("role","switch");
+    sw.dataset.key = "rule-1";
+    sw.setAttribute("aria-busy","true");
+    sw.matches = () => false;
+    const keyedBtn = new StandInElement("button");
+    (keyedBtn as unknown as {tagName: string}).tagName = "BUTTON";
+    keyedBtn.dataset.key = "test:1";
+    keyedBtn.setAttribute("aria-busy","true");
+    box.append(sw,keyedBtn);
+    box.querySelectorAll = (sel: string) => sel.includes("aria-busy") ? box.all.filter(e => e.getAttribute("aria-busy") === "true") : [];
+    box.querySelector = (sel: string) => box.all.find(e => e.dataset.key && sel.includes(e.dataset.key)) ?? null;
+    (document as unknown as {activeElement: unknown}).activeElement = sw;
+    const draw = vi.fn();
+    const {late} = lateDrawing(box as unknown as HTMLElement,draw);
+    late();
+    expect(draw).not.toHaveBeenCalled();
+    // Even if focus moves away, unfocused aria-busy switch inside box still holds late().
+    (document as unknown as {activeElement: unknown}).activeElement = document.body;
+    late();
+    expect(draw).not.toHaveBeenCalled();
+    // Clearing aria-busy on the switch triggers observer callback -> disconnects and flushes even while keyed button stays busy!
+    sw.removeAttribute("aria-busy");
+    expect(observers.length).toBeGreaterThan(0);
+    const activeObserver = observers.at(-1)!;
+    activeObserver.cb();
+    expect(activeObserver.disconnected).toBe(true);
+    await new Promise(r => setTimeout(r,10));
+    expect(draw).toHaveBeenCalledTimes(1);
+});
+
+it("opens contextMenu on a redrawn row with the same data-key inside a visible scope, and skips if deleted or hidden (L25)", async () => {
+    vi.stubGlobal("HTMLElement",StandInElement);
+    vi.stubGlobal("CSS",{escape:(s: string) => s});
+    const menuModule = await import("../../web/ui/molecules/menu.js");
+    const openSpy = vi.fn();
+    vi.spyOn(menuModule,"rowMenu").mockReturnValue({open:openSpy,close:vi.fn()} as never);
+
+    const aside = new StandInElement("aside");
+    aside.isConnected = true;
+    (aside as unknown as {checkVisibility: () => boolean}).checkVisibility = () => true;
+    const row1 = new StandInElement("div");
+    row1.isConnected = true;
+    const btn1 = new StandInElement("button");
+    btn1.isConnected = true;
+    btn1.dataset.key = "p:1";
+    row1.append(btn1);
+    aside.append(row1);
+    row1.querySelector = (sel: string) => sel === "button" ? btn1 : null;
+    aside.querySelector = (sel: string) => aside.all.find(e => e.dataset.key && sel.includes(e.dataset.key)) ?? null;
+
+    let releaseItems!: (v: {label: string; run(): void}[]) => void;
+    contextMenu(row1 as unknown as HTMLElement,() => new Promise(r => { releaseItems = r; }));
+    const ev = Object.assign(new Event("contextmenu",{cancelable:true}),{clientX:10,clientY:20});
+    Object.defineProperty(ev,"target",{value:btn1});
+    btn1.closest = (sel: string) => sel.includes("input") ? null : aside;
+    row1.dispatchEvent(ev);
+    // Sidebar redraws row1 -> row1 & btn1 detached, new btn2 with same data-key="p:1" mounted in aside!
+    row1.remove();
+    row1.isConnected = false;
+    btn1.isConnected = false;
+    const btn2 = new StandInElement("button");
+    btn2.isConnected = true;
+    btn2.dataset.key = "p:1";
+    aside.append(btn2);
+    releaseItems([{label:"이름 변경",run:() => undefined}]);
+    await vi.waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
+    expect(openSpy.mock.calls[0][2]()).toBe(btn2);
+
+    // If scope becomes hidden while items() loads, menu must NOT open.
+    openSpy.mockClear();
+    const row2 = new StandInElement("div");
+    row2.isConnected = true;
+    const btn3 = new StandInElement("button");
+    btn3.isConnected = true;
+    btn3.dataset.key = "p:2";
+    row2.append(btn3);
+    aside.append(row2);
+    row2.querySelector = (sel: string) => sel === "button" ? btn3 : null;
+    btn3.closest = (sel: string) => sel.includes("input") ? null : aside;
+    contextMenu(row2 as unknown as HTMLElement,() => new Promise(r => { releaseItems = r; }));
+    const ev2 = Object.assign(new Event("contextmenu",{cancelable:true}),{clientX:10,clientY:20});
+    Object.defineProperty(ev2,"target",{value:btn3});
+    row2.dispatchEvent(ev2);
+    row2.remove();
+    row2.isConnected = false;
+    btn3.isConnected = false;
+    (aside as unknown as {checkVisibility: () => boolean}).checkVisibility = () => false;
+    releaseItems([{label:"이름 변경",run:() => undefined}]);
+    await new Promise(r => setTimeout(r,10));
+    expect(openSpy).not.toHaveBeenCalled();
 });

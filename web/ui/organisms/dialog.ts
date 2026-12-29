@@ -103,7 +103,8 @@ export interface DialogOptions {
     draft?(title: string, box: Element): (keep: boolean) => void;
 }
 /** A modal dialog. `body` gets the way to close it. Resolves with the value it was closed with, and with nothing after Escape. */
-export function dialog<T>(title: string, body: (close: (value?: T) => void) => Child[], {wide = false,signal,back,sudden = answered || typing(),draft:drafted}: DialogOptions = {}): Promise<T | undefined> {
+export function dialog<T>(title: string, body: (close: (value?: T) => void) => Child[], {wide = false,signal,back,sudden,draft:drafted}: DialogOptions = {}): Promise<T | undefined> {
+    const wasTyping = typing(), justEntered = answered;
     answered = false;
     if (signal?.aborted) return Promise.resolve(undefined);
     return new Promise(done => {
@@ -116,9 +117,10 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
         const onAbort = () => { if (!held(box)) box.close(leftFor); };
         signal?.addEventListener("abort",onAbort,{once:true});
         const draft = drafted?.(title,box);
-        // What asks for it goes before the first field. A sudden dialog rests on its title so a second Enter neither agrees nor submits unread.
+        // What asks for it goes before the first field. A sudden dialog rests on its title so a stray Enter does not confirm or submit unread.
         const first = box.querySelector<HTMLElement>("[autofocus]") ?? box.querySelector<HTMLElement>(firstFields);
-        const initial = sudden ? heading : first ?? undefined;
+        const rest = sudden === true || (sudden === undefined && (wasTyping || justEntered && (!first || immediateAction(first))));
+        const initial = rest ? heading : first ?? undefined;
         if (initial === heading && !heading.hasAttribute("tabindex")) heading.tabIndex = -1;
         openBox(box,left => {
             signal?.removeEventListener("abort",onAbort);
@@ -131,6 +133,9 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
         box.scrollTop = 0;
     });
 }
+/** Controls where a stray Enter would immediately confirm, navigate, or toggle. */
+const immediateAction = (element: Element) =>
+    element.matches("button:not(.ui-select),a[href],input[type=checkbox],input[type=radio],input[type=button],input[type=submit],input[type=reset]");
 const typing = () => {
     const at = document.activeElement;
     return at instanceof HTMLElement && (at.isContentEditable || at.matches("input:not([type=checkbox],[type=radio]),textarea"));

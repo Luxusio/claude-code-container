@@ -1,5 +1,15 @@
 import { isControl, restFocus } from "../atoms/rest";
 
+/** A control whose busy state lives only on its DOM element (unlike keyed buttons, which keep busy across redraws). */
+const isBusyOwned = (el: HTMLElement) => el.getAttribute("aria-busy") === "true" && !(el.tagName === "BUTTON" && el.dataset.key !== undefined);
+/** Any control in `box` whose own change is still in flight and would lose its busy/checked state if replaced. */
+function busyIn(box: Element): HTMLElement | null {
+    const at = document.activeElement;
+    if (at instanceof HTMLElement && box.contains(at) && isBusyOwned(at)) return at;
+    const all = box.querySelectorAll?.<HTMLElement>('[aria-busy="true"]');
+    if (all) for (const el of all) if (isBusyOwned(el)) return el;
+    return null;
+}
 /** Something is being typed or chosen in the box, or the focus stands on what nobody would find again after a drawing. */
 const working = (box: Element) => {
     const at = document.activeElement;
@@ -47,13 +57,31 @@ export function pressing(box: HTMLElement, ended: () => void) {
  *  user types or chooses there, a late drawing waits until they leave the field, so it takes neither the text nor the focus away. A press
  *  that ends in the form counts to its end, because a button that is drawn anew meanwhile never gets the click. */
 export function lateDrawing(box: HTMLElement, draw: () => void) {
-    let due = false;
+    let due = false, stopBusy: MutationObserver | undefined;
+    const clearBusyWatch = () => { stopBusy?.disconnect(); stopBusy = undefined; };
     function now() {
         due = false;
+        clearBusyWatch();
         draw();
     }
     function late() {
-        if (!due || !box.isConnected || pressed() || working(box)) return;
+        if (!due || !box.isConnected) { clearBusyWatch(); return; }
+        if (pressed()) return;
+        const busy = busyIn(box);
+        if (busy) {
+            if (typeof MutationObserver !== "undefined") {
+                clearBusyWatch();
+                stopBusy = new MutationObserver(() => {
+                    if (busy.getAttribute("aria-busy") !== "true") {
+                        clearBusyWatch();
+                        setTimeout(late);
+                    }
+                });
+                stopBusy.observe(busy,{attributes:true,attributeFilter:["aria-busy"]});
+            }
+            return;
+        }
+        if (working(box)) return;
         const wasInside = box.contains(document.activeElement);
         const key = wasInside ? (document.activeElement as HTMLElement).dataset.key : undefined;
         now();

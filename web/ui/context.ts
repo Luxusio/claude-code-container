@@ -22,18 +22,23 @@ export function contextMenu<T extends HTMLElement>(element: T, items: Items): T 
         event.preventDefault();
         const active = document.activeElement, held = active instanceof HTMLElement && element.contains(active) ? active : element.querySelector<HTMLElement>("button") ?? element;
         const scope = held.closest<HTMLElement>("dialog,.page,.dock-panel,aside,header,footer");
-        const place = at ? {left:at.x,top:at.y,width:0,height:0} : held.getBoundingClientRect(), {key} = held.dataset, turn = ++asked;
+        const place = at ? {left:at.x,top:at.y,width:0,height:0} : held.getBoundingClientRect(), key = held.dataset.key ?? element.dataset.key, turn = ++asked;
+        const shown = (node: HTMLElement | null) => !!node && node.isConnected && node.checkVisibility?.() !== false;
+        const findReplacement = () => {
+            if (key === undefined) return null;
+            if (scope && !shown(scope)) return null;
+            const found = (scope ?? document).querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
+            return shown(found) ? found : null;
+        };
         if (++pending === 1) stopDismiss = onDismiss(() => { asked++; });
         try {
             const [{rowMenu},all] = await Promise.all([import("./molecules/menu"),items()]);
-            // The list can have been drawn anew or navigated away meanwhile.
-            if (turn !== asked || !element.isConnected || element.checkVisibility?.() === false) return;
-            rowMenu().open(place,all,() => {
-                if (held.isConnected && held.checkVisibility?.() !== false) return held;
-                if (key === undefined) return null;
-                if (scope && (!scope.isConnected || scope.checkVisibility?.() === false)) return null;
-                return (scope ?? document).querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
-            });
+            if (turn !== asked) return;
+            // The list can have been drawn anew (same data-key inside a still-visible scope) or navigated away meanwhile.
+            const live = element.isConnected ? (shown(element) ? element : null) : findReplacement();
+            if (!live) return;
+            const anchor = at ? place : (shown(held) ? held : findReplacement() ?? live).getBoundingClientRect();
+            rowMenu().open(anchor,all,() => shown(held) ? held : findReplacement());
         } finally {
             if (--pending === 0) { stopDismiss?.(); stopDismiss = undefined; }
         }
