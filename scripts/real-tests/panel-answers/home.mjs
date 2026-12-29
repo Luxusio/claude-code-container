@@ -224,14 +224,32 @@ export const parts = {
         assert.deepEqual(await t.calls("dashboardSave"),[]);
         assert.match((await t.failures()).join(),/그 사이 삭제되었습니다/);
     },
+    async "a settings file of which nothing is taken is not said to be applied"(t) {
+        const doc = {schemaVersion:1,id:"one",title:"내 홈",columns:12,widgets:[]}, same = {kind:"dashboard",id:"one",exists:true,used:false,revision:1,changes:[],problems:[],doc};
+        await t.on("dashboardCatalog",{answer:{...catalog([]),panels:[]}});
+        await t.on("dashboardList",{answer:{items:[{id:"one"}]}});
+        await t.on("settingsApply",{answer:{written:0,chosen:[]}});
+        await t.on("settingsReview",{answer:{general:{current:{defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}},incoming:{}},documents:[same]}});
+        await t.panel("settings-file",{});
+        const chooser = t.page.waitForEvent("filechooser");
+        await t.page.getByRole("button",{name:"파일 가져오기"}).click();
+        await (await chooser).setFiles({name:"ccc.json",mimeType:"application/json",buffer:Buffer.from("{}")});
+        await t.page.getByRole("button",{name:"적용",exact:true}).click();
+        await t.page.locator("dialog").waitFor({state:"detached"});
+        assert.equal((await t.said()).at(-1),"가져온 내용이 없습니다.");
+    },
     async "an app that is deleted leaves every home"(t) {
         await begin(t,{homes:[home("one"),home("two")]});
         await t.on("dashboardSave",{answer:{}});
         await t.on("appletRemove",{answer:{}});
+        await t.on("appletList",{answer:{applets:[]}});
+        await t.on("dashboardList",{answer:{items:["one","two"].map(id => home(id,{doc:doc(id,{widgets:[]})})),selected:"one"}});
         await t.page.getByRole("button",{name:"요약 메뉴"}).click();
         await t.page.getByRole("menuitem",{name:"앱 삭제"}).click();
         await t.settle();
         assert.deepEqual((await t.calls("dashboardSave")).map(c => [c.params.id,c.params.doc.widgets.length]),[["one",0],["two",0]]);
+        assert.equal(await t.page.getByRole("button",{name:"요약 메뉴"}).count(),0);
+        assert.equal(await t.page.evaluate(() => !!document.activeElement.closest(".tile")),true);
     },
     async "an arrangement that somebody else changed meanwhile can still be saved"(t) {
         await begin(t);
@@ -243,6 +261,170 @@ export const parts = {
         await t.page.getByRole("button",{name:"내 내용으로 저장"}).click();
         await t.page.getByRole("button",{name:"완료",exact:true}).waitFor({state:"detached"});
         assert.deepEqual((await t.calls("dashboardSave")).map(c => c.params.base),[1,7]);
+    },
+    async "a name of spaces is refused by the field itself, for a home and for something to do"(t) {
+        await begin(t);
+        const dialog = t.page.locator("dialog"), asked = [["새 홈",() => t.newHome(),"만들기","이름을 입력하세요."],["할 일",() => t.page.getByRole("button",{name:"할 일 추가"}).click(),"추가","할 일을 입력하세요."]];
+        for (const [title,open,action,said] of asked) {
+            await open();
+            const field = dialog.locator("input").first();
+            await field.fill("   ");
+            await dialog.getByRole("button",{name:action,exact:true}).click();
+            await dialog.getByText(said).waitFor();
+            assert.equal(await field.evaluate(e => e === document.activeElement),true,title);
+            await field.press("a");
+            assert.equal(await dialog.getByText(said).count(),0);
+            await t.page.keyboard.press("Escape");
+            await dialog.waitFor({state:"detached"});
+        }
+        assert.deepEqual([...await t.calls("dashboardSave"),...await t.calls("taskAdd")],[]);
+    },
+    async "the focus stays with the tiles while they are arranged, and goes back to where that began"(t) {
+        const widget = {id:"s",type:"ccc.recentSessions",rect:[0,0,6,4],settings:{}};
+        await begin(t,{homes:[home("one",{doc:doc("one",{widgets:[widget]})})],widgets:[{id:"ccc.recentSessions",title:"최근 세션",minimum:[3,2],settings:[],source:{query:"recentSessions"},available:true}]});
+        await t.page.getByRole("button",{name:"할 일 추가"}).focus();
+        await t.edit();
+        await t.page.getByRole("button",{name:"최근 세션 설정"}).click();
+        await t.page.locator("dialog input").first().fill("내 세션");
+        await t.page.getByRole("button",{name:"적용"}).click();
+        await t.page.getByRole("button",{name:"내 세션 설정"}).waitFor();
+        const label = () => t.page.evaluate(() => document.activeElement.ariaLabel);
+        await t.settle();
+        assert.equal(await label(),"내 세션 설정");
+        await t.page.getByRole("button",{name:"취소"}).click();
+        await t.settle();
+        assert.equal(await label(),"할 일 추가");
+    },
+    async "an app that was opened gives the focus back to the button that opened it"(t) {
+        await begin(t);
+        await t.page.getByRole("button",{name:"요약 펼치기"}).click();
+        await t.page.locator(".tile[data-open]").waitFor();
+        await t.page.keyboard.press("Escape");
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement.ariaLabel),"요약 펼치기");
+    },
+    async "the focus stays in an app that is made anew, and with the editor of the dashboards"(t) {
+        await begin(t);
+        const label = () => t.page.evaluate(() => document.activeElement.ariaLabel || document.activeElement.className);
+        await t.page.getByRole("button",{name:"요약 메뉴"}).focus();
+        await t.on("appletList",{answer:{applets:[{...applet,name:"정리",revision:2}]}});
+        await t.tell("applet.changed",{});
+        await t.page.getByRole("button",{name:"정리 메뉴"}).waitFor();
+        await t.settle();
+        assert.equal(await label(),"정리 메뉴");
+        await t.on("dashboardList",{answer:{items:[home("one")],selected:"one",standard:doc("standard")}});
+        await t.close();
+        await t.panel("dashboard",{});
+        for (const name of ["편집","편집 끝내기"]) {
+            await t.page.getByRole("button",{name,exact:true}).click();
+            await t.settle();
+            assert.equal(await label(),"dash-root",name);
+        }
+    },
+    async "without automations the focus stays with the parts while they are arranged"(t) {
+        await t.page.evaluate(() => { document.documentElement.dataset.automation = "off"; });
+        const widgets = [{id:"s",type:"ccc.recentSessions",rect:[0,0,6,4],settings:{}},{id:"a",type:"ccc.app",rect:[6,0,6,3],settings:{applet:"app"}}];
+        const long = "띄어쓰기없이계속이어지는이름".repeat(6), session = {id:"s1",project:"p",projectName:"가게",title:long,runtime:"claude",state:"exited",completed:true,createdAt:1};
+        await begin(t,{homes:[home("one",{doc:doc("one",{widgets})})],widgets:[{id:"ccc.recentSessions",title:"최근 세션",minimum:[3,2],settings:[],source:{query:"recentSessions"},available:true}]});
+        await t.on("dashboardQuery",{answer:{rows:[session]}});
+        await t.tell("session.changed",{});
+        // An app works only with automations, and a long name ends inside of the page.
+        await t.page.locator(".home-side .dash-widget .ui-row").waitFor();
+        assert.equal(await t.page.locator(".home-side .dash-widget").count(),1);
+        assert.ok(await t.page.locator(".home-side .dash-widget").evaluate(e => e.getBoundingClientRect().width <= e.closest(".home-side").getBoundingClientRect().width));
+        await t.page.getByRole("button",{name:"할 일 추가"}).focus();
+        await t.edit();
+        await t.page.locator(".home-editing").waitFor();
+        await t.page.locator('[data-hide="work"]').click();
+        const active = () => t.page.evaluate(() => document.activeElement.dataset.hide ?? document.activeElement.dataset.key ?? document.activeElement.ariaLabel);
+        await t.settle();
+        assert.equal(await active(),"todo");
+        await t.page.locator('.dash-edit [data-id="s"]').press("Enter");
+        await t.page.locator("dialog input").first().fill("내 세션");
+        await t.page.getByRole("button",{name:"적용"}).click();
+        await t.page.locator('.dash-edit [data-id="s"]').getByText("내 세션").waitFor();
+        await t.settle();
+        assert.equal(await active(),"widget:s");
+        await t.page.getByRole("toolbar",{name:"홈 편집"}).getByRole("button",{name:"취소"}).click();
+        await t.settle();
+        assert.equal(await active(),"할 일 추가");
+    },
+    async "who arranges a home is asked about the change of somebody else in words and not in code"(t) {
+        await begin(t);
+        await t.edit();
+        await t.page.getByRole("button",{name:"요약 빼기"}).click();
+        const finish = () => t.page.getByRole("button",{name:"완료",exact:true}).click(), dialog = t.page.locator("dialog");
+        await t.on("dashboardSave",{failure:{code:"changed",details:{revision:7,doc:doc("one"),changes:[{path:"home.order",kind:"changed",before:["work"],after:["plan"]}]}}});
+        await finish();
+        await dialog.getByText("다른 화면에서 바꾼 배치는 없어집니다.").waitFor();
+        assert.equal(await dialog.getByText("home.order").count(),0);
+        await dialog.getByRole("button",{name:"계속 편집"}).click();
+        await dialog.waitFor({state:"detached"});
+        await t.on("dashboardSave",{failure:{code:"changed",details:{revision:0,changes:[]}}});
+        await finish();
+        await dialog.getByRole("heading",{name:"다른 화면에서 삭제했습니다"}).waitFor();
+        await dialog.getByRole("button",{name:"내 변경 버리기"}).waitFor();
+    },
+    async "the focus goes along when an app shows its run instead of its inputs, also when it starts or ends"(t) {
+        await begin(t);
+        const run = {id:"run",createdAt:1,status:"running",sessions:[{project:"p",session:"s"}],subject:{key:"가".repeat(120)}};
+        const inside = () => t.page.evaluate(() => { const e = document.activeElement; return e.closest(".applet-now") ? "run" : e.closest(".applet-form") ? "form" : e.tagName; });
+        await t.on("appletRun",{failure:{}});
+        await t.page.locator(".applet-inputs textarea").fill("글");
+        await t.page.getByRole("button",{name:"실행",exact:true}).click();
+        await t.settle();
+        assert.equal(await inside(),"form");
+        await t.on("appletRun",{answer:{run:"run"}});
+        await t.on("automationRuns",{answer:{runs:[run]}});
+        await t.on("automationRun",{answer:{...run,event:{},steps:[]}});
+        await t.page.getByRole("button",{name:"실행",exact:true}).click();
+        await t.page.getByRole("button",{name:"중지"}).waitFor();
+        assert.equal(await inside(),"run");
+        // A long word ends inside of the tile.
+        assert.ok(await t.page.locator(".applet-going").evaluate(e => e.scrollWidth <= e.clientWidth));
+        await t.page.getByRole("button",{name:"중지"}).focus();
+        await t.on("automationRuns",{answer:{runs:[{...run,status:"done",endedAt:2}]}});
+        await t.tell("automation.run",{});
+        await t.page.getByRole("button",{name:"다시"}).waitFor();
+        assert.equal(await inside(),"run");
+    },
+    async "an input of an app keeps its row when its kind changes, and the focus stays when one goes"(t) {
+        await begin(t,{applets:[{...applet,inputs:["하나","둘","셋"].map(name => ({name,kind:"text"}))}]});
+        await t.page.getByRole("button",{name:"요약 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"앱 설정"}).click();
+        const rows = t.page.locator(".applet-edit"), away = t.page.getByRole("button",{name:"하나 빼기"});
+        await rows.first().locator(".ui-select").click();
+        await t.page.getByRole("option",{name:"고르기"}).or(t.page.getByRole("menuitemradio",{name:"고르기"})).click();
+        const top = e => e.getBoundingClientRect().top;
+        assert.ok(Math.abs(await away.evaluate(top) - await rows.first().locator(".ui-select").evaluate(top)) < 8);
+        await t.page.getByRole("button",{name:"저장",exact:true}).click();
+        await t.page.getByText("하나: 고를 수 있는 값을 하나 이상 적으세요.").waitFor();
+        await away.click();
+        assert.equal(await t.page.evaluate(() => document.activeElement.ariaLabel),"둘 빼기");
+    },
+    async "an app that was not made keeps its sentence until another one is there"(t) {
+        const making = {project:"p",session:"s",text:"영수증을 정리해 줘"};
+        await t.on("appletSetupState",{answer:{state:"completed",answer:"앱이 될 수 없습니다."}});
+        await begin(t,{homes:[home("one",{doc:doc("one",{widgets:[{id:"w",type:"ccc.app",rect:[0,0,6,3],settings:{making}}]})})]});
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        await t.on("pluginSkills",{answer:{skills:[]}});
+        await t.page.getByRole("button",{name:"다시 만들기"}).click();
+        await t.page.locator("dialog textarea").waitFor();
+        await t.page.locator("dialog").getByRole("button",{name:"취소"}).click();
+        await t.page.locator("dialog").waitFor({state:"detached"});
+        await t.settle();
+        assert.deepEqual(await t.calls("dashboardSave"),[]);
+    },
+    async "the design of an app shows its inputs before it is added"(t) {
+        const making = {project:"p",session:"s",text:"보고서"}, {rule:_rule,id:_id,revision:_revision,enabled:_enabled,...draft} = applet;
+        await t.on("appletSetupState",{answer:{state:"completed",draft:{...draft,inputs:["대상","길이","메모"].map(name => ({name,kind:"long"}))}}});
+        await begin(t,{homes:[home("one",{doc:doc("one",{widgets:[{id:"w",type:"ccc.app",rect:[0,0,6,3],settings:{making}}]})})]});
+        const inputs = t.page.locator(".applet-making .applet-inputs");
+        await inputs.waitFor();
+        assert.ok(await inputs.evaluate(e => e.clientHeight >= e.scrollHeight && e.clientHeight > 100));
+        // What an agent wrote for another one is read before the app is added.
+        assert.ok(await t.page.locator(".applet-work p").evaluate(e => e.getBoundingClientRect().bottom <= e.closest(".tile").querySelector(".applet-making>.applet-foot").getBoundingClientRect().top));
+        assert.ok(await t.page.getByRole("button",{name:"홈에 추가"}).evaluate(e => { const r = e.getBoundingClientRect(), tile = e.closest(".tile").getBoundingClientRect(); return r.bottom <= tile.bottom; }));
     },
     async "the wish to arrange the page waits until the page is there"(t) {
         await begin(t,{held:true});

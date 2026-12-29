@@ -36,7 +36,7 @@ it("an app that could not work is refused with its reason", () => {
     const app = draft();
     expect(problemOf(app)).toBeUndefined();
     expect(problemOf({...app,inputs:[app.inputs[0],app.inputs[0]]})).toMatch("겹칩니다");
-    expect(problemOf({...app,inputs:[{name:"a",kind:"choice"}]})).toMatch("하나 이상");
+    expect(problemOf({...app,inputs:[{name:"a",kind:"choice"}]})).toBe("a: 고를 수 있는 값을 하나 이상 적으세요.");
     expect(problemOf({...app,inputs:[{name:"a",kind:"text",bare:true},{name:"b",kind:"text"}]})).toBeTruthy();
     expect(problemOf({...app,work:{task:"{{event.data}}"}})).toBeTruthy();
     expect(problemOf({...app,work:{task:" - 하나\n- 둘"}})).toMatch("시작할 수 없습니다");

@@ -17,6 +17,8 @@ const names: Record<Size,string> = {small:"작게",medium:"보통",large:"크게
  *  Resolves when the user has finished. Nothing is saved before that. */
 export async function editTiles({app,page,board,chosen,catalog,tiles,doc,change}: Place): Promise<void> {
     const homes = shared(), before = JSON.stringify(doc()), covers = new Map<HTMLElement,HTMLElement>();
+    /** Where the user began. The focus goes back there with the editor. */
+    const began = document.activeElement;
     const live = h("span",{class:"tiles-said",attrs:{"aria-live":"polite"}}), done = button("완료",() => finish(true),{kind:"main",data:{action:"done"}});
     const bar = h("div",{class:"tiles-bar",attrs:{role:"toolbar","aria-label":"홈 편집"}},h("strong",{},"홈 편집"),live,h("div",{class:"ui-actions"},
         !chosen.builtin && button("삭제",() => remove(),{kind:"quiet",data:{action:"remove"}}),button("홈 설정",() => setup(),{kind:"quiet",data:{action:"setup"}}),
@@ -61,7 +63,10 @@ export async function editTiles({app,page,board,chosen,catalog,tiles,doc,change}
     }
     async function settings(tile: Shown) {
         const next = tile.entry && await askWidget(tile.entry,catalog,chosen.id);
-        if (next) set(updateWidget(doc(),tile.entry!.id,next));
+        if (!next) return;
+        set(updateWidget(doc(),tile.entry!.id,next));
+        // The tile was made anew, and its button with it.
+        covers.get(tiles().find(t => t.id === tile.id)!.element)?.querySelector<HTMLElement>("[data-settings]")?.focus();
     }
     /** Lies on the tile, so nothing in it is pressed while the user arranges. */
     function coverOf(tile: Shown) {
@@ -85,7 +90,7 @@ export async function editTiles({app,page,board,chosen,catalog,tiles,doc,change}
             event.preventDefault();
             moveTo(tile,Math.max(0,tiles().findIndex(t => t.id === id) + by));
             cover.focus();
-        }},away,tile.entry && tile.entry.type !== "ccc.issues" && tile.entry.type !== "ccc.app" && iconButton("edit",title + " 설정",() => settings(tile)),sizes);
+        }},away,tile.entry && tile.entry.type !== "ccc.issues" && tile.entry.type !== "ccc.app" && iconButton("edit",title + " 설정",() => settings(tile),{data:{settings:""}}),sizes);
         cover.addEventListener("pointerdown",event => follow(event,tile,cover));
         element.append(cover);
         return cover;
@@ -126,16 +131,18 @@ export async function editTiles({app,page,board,chosen,catalog,tiles,doc,change}
         } catch (error) {
             const theirs = theirsOf(error);
             if (!theirs) return app.failed(error);
-            const choice = await askWhose(theirs);
+            const choice = await askWhose(theirs,true);
             if (choice === "mine") return finish(true,theirs.revision ?? 0);
             if (!choice) return;
             await homes.load().catch(app.failed);
         }
         seen.disconnect();
+        const inside = page.contains(document.activeElement);
         for (const [element,cover] of covers) { cover.remove(); for (const child of element.children) (child as HTMLElement).inert = false; }
         bar.remove();
         page.classList.remove("tiles-editing");
         delete page.dataset.changed;
+        if (inside && began instanceof HTMLElement) began.focus({preventScroll:true});
         ended();
     }
     page.prepend(bar);

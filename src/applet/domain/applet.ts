@@ -26,7 +26,8 @@ export const maximumInputs = 6, longestValue = 8000;
 export function problemOf({inputs,work}: Pick<AppletDraft,"inputs" | "work">): string | undefined {
     const names = inputs.map(i => i.name.trim());
     if (new Set(names).size < names.length) return "입력칸의 이름이 겹칩니다.";
-    if (inputs.some(i => i.kind === "choice" && !i.choices?.length)) return "고를 수 있는 값을 하나 이상 적으세요.";
+    const empty = inputs.find(i => i.kind === "choice" && !i.choices?.length);
+    if (empty) return empty.name.trim() + ": 고를 수 있는 값을 하나 이상 적으세요.";
     if (inputs.length > 1 && inputs.some(i => i.bare)) return "이름 없이 넘기는 입력칸은 하나만 있을 때 쓸 수 있습니다.";
     if ("task" in work && work.task.includes("{{")) return "맡길 일에는 {{를 쓸 수 없습니다.";
     if ("task" in work && work.task.trim().startsWith("-")) return "맡길 일은 -로 시작할 수 없습니다. 앞에 한 문장을 쓰거나 다른 기호를 쓰세요.";

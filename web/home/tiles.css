@@ -45,7 +45,7 @@ body>main:has([data-page=home]:not([hidden]) .tiles){background:var(--wall)}
 .tile :is(textarea,input:not([type=checkbox])).ui-input{padding:10px 14px;border:0;border-radius:var(--radius-dialog);background:var(--tile-fill)}
 .tile .dash-content>.ui-empty{padding:0}.tile .dash-usage{padding:4px 0 8px}.tile .dash-meter .ui-meter:not(.low)>i{background:var(--ring)}
 .tile .dash-meter .ui-meter{background:var(--tile-fill)}.tile .dash-further{position:static;margin:6px 0 0;padding:0;background:none}.tile .dash-foot{padding:4px 0}.tile .dash-action{padding:0}
-.tile-invite{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;min-height:128px}.tile-invite p{line-height:1.5}
+.tile-invite{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;min-height:128px;gap:8px}.tile-invite p{line-height:1.5}
 /* How much is done. */
 .home-ring{position:relative;display:grid;place-items:center;flex:none;width:26px;height:26px;border-radius:50%}
 .home-ring:before{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--ring) var(--part),var(--tile-fill) 0);mask:radial-gradient(closest-side,transparent 67%,black 69%)}
@@ -82,7 +82,7 @@ body>main:has([data-page=home]:not([hidden]) .tiles){background:var(--wall)}
 @media(prefers-reduced-motion:no-preference){.tile-new{animation:tile-new .9s ease-out}}
 @keyframes tile-new{from{box-shadow:0 0 0 3px var(--focus)}to{box-shadow:0 0 0 12px transparent}}
 @container (max-width:920px){.tiles-board{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@container (max-width:560px){.tiles{padding-inline:12px}.tiles-board{gap:12px;grid-auto-rows:184px}.tile{padding:16px}.tile-icon{left:16px;top:16px}.tiles-said,.tiles-bar strong{display:none}}
+@container (max-width:560px){.tiles{padding-inline:12px}.tiles-board{gap:12px;grid-auto-rows:184px}.tile{padding:16px}.tile-icon{left:16px;top:16px}.tiles-said,.tiles-bar strong{display:none}.tile .tile-invite{min-height:100%;font-size:var(--size)}.tile .tile-invite p{line-height:1.4}}
 /* An app fills its tile. A large one keeps the inputs above the result; opened, what it did before stands on the left and the chosen result on the right. */
 .tile-body:has(.applet){display:flex;flex-direction:column}.tile-body>.panel-body:has(.applet){flex:1;display:flex;flex-direction:column;min-height:0}
 .tile[data-size=large] .applet[data-view=now]{grid-template:auto minmax(0,1fr)/minmax(0,1fr);gap:14px}
@@ -95,6 +95,6 @@ body>main:has([data-page=home]:not([hidden]) .tiles){background:var(--wall)}
 .tile[data-open] .applet>.applet-past{display:block;grid-area:2/1;overflow:auto;scrollbar-width:none}
 .tile[data-open] .applet[data-view] :is(.applet-last,[data-again]){display:none}
 .tile[data-open] .applet-field{grid-column:1/-1}
-.tile-body:has(>.panel-body>.applet-making)>.panel-body{height:100%;display:flex;flex-direction:column}
+.tile-body:has(>.panel-body>.applet-making)>.panel-body{height:auto;min-height:100%;display:flex;flex-direction:column}
 @container (max-width:720px){.tile[data-open] .applet[data-view]{grid-template:auto minmax(0,1fr) auto/minmax(0,1fr)}.tile[data-open] .applet[data-view]>.applet-now{grid-area:2/1;padding:0;border:0}.tile[data-open] .applet>.applet-past{grid-area:3/1;max-height:150px}}
 .tile[data-open] [data-expand]{display:none}
