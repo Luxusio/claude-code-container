@@ -8,6 +8,7 @@ import type { Project } from "../app/store";
 import { iconButton } from "../ui/atoms/button";
 import { h } from "../ui/element";
 import { contextMenu } from "../ui/context";
+import { isStarting, wish } from "./opening";
 import type { FoundTalk } from "./past";
 import { toolIcon } from "../ui/atoms/icon";
 import { indented, placeMark } from "./parts/session";
@@ -58,14 +59,19 @@ async function connected(app: App, {path,loose,project:own,origin,inner}: Pick<T
 }
 /** Goes on in a conversation. Its folder becomes a project if it is none yet. */
 export async function openTalk(app: App, folder: TalkFolder, talk: FoundTalk) {
+    if (isStarting(app,talk)) return true;
+    const given = wish();
     // The first view does without it.
     const {continueTalk} = await load(() => import("./past"));
     // Nothing is connected for something that cannot be opened.
     if (talk.app || talk.unopenable) return (await load(() => import("./talk-archive"))).showWhyNot(app,talk);
-    const project = await connected(app,folder), checkout = project.checkouts.find(c => c.path === folder.path) ?? project.checkouts[0];
+    if (given()) return true;
+    const project = await connected(app,folder);
+    if (given()) return true;
+    const checkout = project.checkouts.find(c => c.path === folder.path) ?? project.checkouts[0];
     // If it cannot start, the project is there and lists the conversation.
     if (!folder.loose) app.select({project:project.id});
-    return continueTalk(app,project,{...talk,checkout:checkout.id});
+    return continueTalk(app,project,{...talk,checkout:checkout.id},given);
 }
 
 /** Projects stay where the user saw them first. Otherwise one would jump away under the pointer when a click connects its folder. */
@@ -110,16 +116,22 @@ export function createTalks(app: App, changed: () => void) {
         try { await work(); } catch (error) { app.failed(error); }
         finally { busy.delete(what); void read(); }
     }
-    let before: Promise<unknown> = Promise.resolve();
-    /** Something is opened only after what was pressed before, so the last press decides what the user sees in the end. */
-    const opening = (what: string, work: () => Promise<unknown>) => doing(() => {
-        const mine = before.then(work);
-        before = mine.catch(() => undefined);
-        return mine;
-    },what);
+    /** Connects a folder and goes on there, unless the user has pressed something else meanwhile. */
+    async function openFolder(path: string, then: (project: string) => void) {
+        const given = wish();
+        try {
+            const {id} = await connected(app,{path});
+            if (!given()) then(id);
+        } catch (error) { app.failed(error); }
+        finally { void read(); }
+    }
     const archive = (talk: FoundTalk) => doing(async () => (await load(() => import("./talk-archive"))).archiveTalk(app,talk),talk.id);
     const opened = new Set<string>();
-    const go = (folder: TalkFolder, talk: FoundTalk) => opening("t:" + talk.id,() => { opened.add("t:" + talk.id); return openTalk(app,folder,talk); });
+    async function go(folder: TalkFolder, talk: FoundTalk) {
+        opened.add("t:" + talk.id);
+        try { await openTalk(app,folder,talk); } catch (error) { app.failed(error); }
+        finally { void read(); }
+    }
     function talkRow({folder,talk}: Placed, alone = false) {
         const name = talkName(talk), words = [name,placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.unopenable && "이어갈 수 없음",talk.environment === "docker" && "Docker",talk.open && "다른 곳에서 실행 중"].filter(Boolean).join(" · ");
         const line = bare({class:"session talk",tip:words + "\n" + folder.path,ariaLabel:words,data:{key:"t:" + talk.id},onclick:() => void go(folder,talk)},
@@ -169,8 +181,8 @@ export function createTalks(app: App, changed: () => void) {
             const found = [...others].flatMap(([path,parts]) => {
                 const name = folderName(path), named = !!query && holds(path,query), below = [...held.get(path) ?? [],...rows(path,parts,query,{named})];
                 if (!below.length) return [];
-                const twice = names.filter(n => n === name).length > 1 && folderName(path.slice(0,-name.length)), open = () => connected(app,{path});
-                const show = () => void opening("f:" + path,async () => app.select({project:(await open()).id})), create = () => opening("n:" + path,async () => newSession((await open()).id));
+                const twice = names.filter(n => n === name).length > 1 && folderName(path.slice(0,-name.length));
+                const show = () => void openFolder(path,project => app.select({project})), create = () => openFolder(path,newSession);
                 return [{path,rows:[contextMenu(h("div",{class:"project"},bare({tip:path,data:{key:"f:" + path},onclick:show},
                     icon("folder"),h("span",{class:"clip"},name),twice && h("small",{class:"clip"},twice)),
                     iconButton("plus",name + "에 새 스레드",create,{data:{key:"n:" + path}})),
