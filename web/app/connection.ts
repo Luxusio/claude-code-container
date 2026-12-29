@@ -65,10 +65,8 @@ export function createConnection({key,build}: {key: string; build: string}) {
         const full = open >= maxConnections;
         stuck = false;
         const challenge = hex(crypto.getRandomValues(new Uint8Array(32)));
-        const ask = () => fetch("/probe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({challenge}),signal:AbortSignal.timeout(4000)});
         let response: Response;
-        // Safari can take a connection that the server or the network has closed meanwhile, and does not ask again by itself. Asking twice changes nothing.
-        try { response = await ask().catch(error => { if (error instanceof TypeError) return ask(); throw error; }); }
+        try { response = await fetch("/probe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({challenge}),signal:AbortSignal.timeout(4000)}); }
         catch (error) { stuck = full && (error as Error).name === "TimeoutError"; return false; }
         if (response.status === 503) return false; // still starting
         let answer: {path: string; instance: string; build: string; happened?: number};
