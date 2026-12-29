@@ -4,6 +4,7 @@ import { jsonStore } from "../../server/adapters/json-store.js";
 import type { Before } from "../domain/first-look.js";
 import type { Json } from "../domain/json.js";
 import type { Definition, Origin, Rule } from "../domain/rule.js";
+import { notBeforeFirst } from "../domain/rule-state.js";
 import { comparisons, type Test } from "../domain/template.js";
 
 const json: z.ZodType<Json> = z.json();
@@ -48,11 +49,8 @@ const fromFirst = (content: unknown) => !Array.isArray(content) ? content : (con
     if (!before) return r;
     return {...r,by:{...r.by,...(before.active !== r.active ? {wrote:true} : r.draft ? {before:{...before,draft:r.draft}} : {})}};
 });
-/** Version 3 moved both times back for good when the clock was behind them. No rule is on before it has a version, so such a one is known by that. */
-const fromThird = (content: unknown) => !Array.isArray(content) ? content : (content as Rule[]).map(r => {
-    const first = r.versions?.[0]?.at;
-    return r.enabled && r.on !== undefined && r.on < first ? {...r,since:Math.max(r.since,first),on:first} : r;
-});
+/** Version 3 moved both times back for good when the clock was behind them. */
+const fromThird = (content: unknown) => !Array.isArray(content) ? content : (content as Rule[]).map(notBeforeFirst);
 /** Version 4 kept one time only. */
 const fromFourth = (content: unknown) => !Array.isArray(content) ? content : (content as (Omit<Rule,"behind"> & {behind?: {at: number; wrong?: true}})[]).map(({behind,...r}) =>
     behind ? {...r,behind:{at:behind.wrong ? [] : [behind.at]}} : r);
