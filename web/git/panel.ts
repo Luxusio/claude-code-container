@@ -55,7 +55,7 @@ function keepFull(full: boolean) {
     catch { /* It holds until the page is closed. */ }
 }
 /** Creates the parts, puts them in their places and tells them what is new. */
-class GitPanel implements Panel, Git {
+export class GitPanel implements Panel, Git {
     readonly main = h("div",{class:"git-main nofile",data:{tab:"work"}});
     readonly folder: Folder;
     readonly message: Message;
@@ -137,7 +137,7 @@ class GitPanel implements Panel, Git {
             },
         });
         this.wished = scope.merge;
-        this.message = new Message(app,() => this.folder.poll());
+        this.message = new Message(app,() => this.folder.poll(),() => { this.showPart(this.message.root,false); });
         this.history = new History(this);
         this.rowMenu = createMenu();
         this.branch.classList.add("git-branch");
@@ -455,7 +455,7 @@ class GitPanel implements Panel, Git {
         const stopped = folder.blocked || (folder.busy ? "다른 변경을 처리하는 중입니다." : ""), {label} = this.undo;
         setTip(this.undoButton,label);
         const {plain} = this.undo;
-        this.plainUndo.hidden = !plain;
+        this.showPart(this.plainUndo,!!plain);
         if (plain) setButton(this.plainUndo,{label:plain,blocked:stopped});
         this.plainBranch.textContent = name;
         setTip(this.plainBranch,name && "저장하면 이 브랜치에 기록됩니다: " + name);
@@ -463,6 +463,11 @@ class GitPanel implements Panel, Git {
         setButton(this.branchButton,{blocked:stopped || (status?.head ? "" : "커밋이 아직 없습니다.")});
         setButton(this.stashButton,{blocked:stopped || (folder.changes ? "" : "넣을 변경이 없습니다.")});
         setButton(this.popButton,{blocked:stopped || (folder.refs?.stashes.length ? "" : "꺼낼 stash가 없습니다.")});
+    }
+    showPart(part: HTMLElement, shown: boolean) {
+        const isLeft = !shown && part.contains(document.activeElement);
+        part.hidden = !shown;
+        if (isLeft) this.history.graph.body.focus();
     }
     private branchMenu() {
         // The list of the branches is read after the state, so right after a change it still calls the former one the current one.

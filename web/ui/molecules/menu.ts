@@ -84,8 +84,9 @@ export function movingMenu() {
     let items: MenuItem[] = [], back: () => HTMLElement | null = () => null;
     const anchor = h("button",{type:"button",class:"ui-menu-anchor",tabIndex:-1,attrs:{"aria-hidden":"true"}}), list = menu(anchor,() => items);
     list.addEventListener("toggle",event => {
-        // Whoever chose something that has the focus now keeps it there.
-        if ((event as ToggleEvent).newState !== "open" && document.activeElement === document.body) back()?.focus({preventScroll:true});
+        const now = document.activeElement;
+        // Whoever chose something that has the focus now keeps it there. The browser can leave it for a moment in the list that is closed.
+        if ((event as ToggleEvent).newState !== "open" && (now === document.body || list.contains(now))) back()?.focus({preventScroll:true});
     });
     return {
         /** `back`: what gets the focus when the menu closes. */
@@ -100,8 +101,22 @@ export function movingMenu() {
             list.showPopover();
         },
         close() { if (list.isConnected) list.hidePopover(); },
+        isOpen:() => list.isConnected && list.matches(":popover-open"),
     };
 }
 let shared: ReturnType<typeof movingMenu> | undefined;
 /** The one menu for the right mouse button, see `context.ts`. */
 export const rowMenu = () => shared ??= movingMenu();
+
+/** The same for a button in a list, which can be drawn again while its menu is open. Its `data-key` finds it again. */
+export function listMenu(opener: HTMLButtonElement, items: () => MenuItem[]) {
+    const {key = ""} = opener.dataset, now = () => opener.isConnected ? opener : document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
+    let closes = false;
+    const open = () => { shownFor = key; rowMenu().open(opener.getBoundingClientRect(),items(),now); };
+    mark(opener,"aria-haspopup","menu");
+    // The press closes an open menu before the click comes.
+    opener.addEventListener("pointerdown",() => { closes = shownFor === key && rowMenu().isOpen(); });
+    opener.addEventListener("click",() => { if (!closes) open(); closes = false; });
+    opener.addEventListener("keydown",event => { if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); open(); } });
+}
+let shownFor: string | undefined;
