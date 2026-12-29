@@ -52,8 +52,8 @@ export function kill(pid) {
     for (const id of all) try { process.kill(id,"SIGKILL"); } catch { /* ended meanwhile */ }
 }
 
-/** Command lines of this computer that name one of the folders. */
-function running(...folders) {
+/** Programs of this computer whose command line names one of these: a folder, or a port that only this run uses. */
+export function running(...folders) {
     const lines = windows
         ? execFileSync("powershell.exe",["-NoProfile","-Command",windowsSystemModulesOnly + "; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"],{encoding:"utf8",windowsHide:true,maxBuffer:32 * 1024 * 1024})
         : execFileSync("ps",["-axwwo","pid=,args="],{encoding:"utf8",maxBuffer:32 * 1024 * 1024});
