@@ -55,6 +55,8 @@ export function createAsks(now: () => number, changed: (session: string) => void
             all.set(ask.id,{ask,at:now(),heard:now(),holding:0,decided});
             changed(session);
         },
+        /** CCC does not need the answer any more. */
+        withdraw(session: string, id: string) { if (sessions.get(session)?.delete(id)) changed(session); },
         /** Whether CCC itself asks something for this session. */
         pending:(session: string) => since(session) !== undefined,
         since,

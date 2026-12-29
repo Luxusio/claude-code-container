@@ -5764,6 +5764,143 @@
    "type": "array"
   }
  },
+ "borrow/browsers.json": {
+  "1": {
+   "items": {
+    "properties": {
+     "address": {
+      "type": "string"
+     },
+     "agreed": {
+      "items": {
+       "properties": {
+        "address": {
+         "type": "string"
+        },
+        "project": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "project",
+        "address"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "at": {
+      "type": "number"
+     },
+     "id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "address",
+     "at",
+     "agreed"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  }
+ },
+ "borrow/notes.json": {
+  "1": {
+   "items": {
+    "properties": {
+     "browser": {
+      "type": "string"
+     },
+     "project": {
+      "type": "string"
+     },
+     "session": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "session",
+     "project",
+     "browser"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  }
+ },
+ "borrow/phones.json": {
+  "1": {
+   "items": {
+    "properties": {
+     "agreed": {
+      "items": {
+       "properties": {
+        "address": {
+         "type": "string"
+        },
+        "project": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "project",
+        "address"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "at": {
+      "type": "number"
+     },
+     "id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "own": {
+      "items": {
+       "properties": {
+        "app": {
+         "type": "string"
+        },
+        "first": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "app",
+        "first"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "serial": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "serial",
+     "at",
+     "agreed",
+     "own"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  }
+ },
  "containers/folders.json": {
   "1": {
    "properties": {

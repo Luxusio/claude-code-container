@@ -19,11 +19,11 @@ import { CLI_VERSION } from "../../utils.js";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
 import { agentsDirectory, openFolder, publishServer, republishServer, runningServer, serverDirectory, serverLock, withdrawServer } from "../adapters/state.js";
 import { removeOldBackups } from "../adapters/json-store.js";
-import { endKey } from "../../inbox/adapters/agents.js";
 import { closedSessions, laterArchives, restoredSessions } from "../adapters/closed.js";
 import { sessionNames } from "../adapters/names.js";
 import { sessionEnd } from "../adapters/jobs.js";
 import { createEvents } from "../application/events.js";
+import { endKey } from "../presentation/services.js";
 import { sessionApi } from "../presentation/api.js";
 import { askBeforeDisconnect, type Feature, type FeatureContext } from "../presentation/feature.js";
 import { earlierContainers } from "../../folders-of-containers.js";
@@ -37,7 +37,7 @@ import { pastedImage } from "../../web/presentation/images.js";
 import { startPage } from "../../web/presentation/server.js";
 import { agentHosts } from "./agent-hosts.js";
 import { delegation } from "./delegation.js";
-import { offered, withAutomation } from "./features.js";
+import { offered, withAutomation } from "../../features.js";
 import { nativeOperations } from "./operations.js";
 import { outsideRequests } from "./outside-requests.js";
 import { sessionClosing } from "./closing.js";
@@ -90,8 +90,8 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         events.publish({type:"session.started",project,session:id,data:{runtime,checkouts,...(requestId ? {requestId} : {}),...(parent ? {parent} : {})}});
         observe(project,id,runtime);
     }
-    const accounts = () => services.accounts, plugins = () => services.plugins, tasks = () => services.tasks, assistant = () => services.assistant, threads = () => services.threads, talk = () => services.talk, environments = () => services.environments, automations = () => services.automations, applets = () => services.applets;
-    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,plugins,tasks,assistant,threads,talk,environments,automations,applets,started,report,names,commits:agentsCommit,
+    const accounts = () => services.accounts, plugins = () => services.plugins, tasks = () => services.tasks, assistant = () => services.assistant, threads = () => services.threads, talk = () => services.talk, environments = () => services.environments, borrow = () => services.borrow, automations = () => services.automations, applets = () => services.applets;
+    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,plugins,tasks,assistant,threads,talk,environments,borrow,automations,applets,started,report,names,commits:agentsCommit,
         usualProfile:project => services.environments?.standard(project).profile});
     const hosts = agentHosts({projects,owner,client,sessions:() => sessions,inbox:() => services.inbox,coordinate:work.coordinate,report});
     const {refresh,hosted,hosting} = hosts;

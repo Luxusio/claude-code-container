@@ -1,4 +1,5 @@
 import type { AgentReports } from "../../server/presentation/feature.js";
+import { endKey } from "../../server/presentation/services.js";
 import { sessionWords } from "../../agent/domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Inbox } from "../application/index.js";
@@ -11,8 +12,6 @@ const titles = {input:"에서 답변을 기다립니다",conflict:"에서 충돌
 type Question = keyof typeof titles;
 const asks = (kind: Reported["kind"]): kind is Question => kind in titles;
 const feature = "agent";
-/** A session ends once, whoever reports it first. */
-export const endKey = (session: string) => "ended:" + session;
 
 /** Connects the questions of running agents, which their coordinator only keeps in memory, with the stored inbox.
  *  `runs` asks who holds the terminals. Undefined: nobody can tell now. */

@@ -64,8 +64,8 @@ export const unasked = ["task_list","task_add","task_update","automation_guide",
     "thread_list","thread_read","thread_start","thread_message","thread_done","decision_list","decision_add",
     // It gives the user a copy of a file of the session's own folders. Nothing leaves this computer.
     "file_show",
-    // It asks the user itself.
-    "folder_request",
+    // They ask the user themselves, wherever something needs a yes.
+    "folder_request","device_borrow","borrowed_see","borrowed_act","borrowed_log","borrowed_install","borrowed_run","borrowed_return",
     // They read the session's own messages, say what became of one, and tell the user something. A question would stop a session that was woken for a message.
     "read_agent_inbox","report_agent_message","notify_operator",
     // It is a question to the user itself.

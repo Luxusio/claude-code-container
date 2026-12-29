@@ -23,6 +23,7 @@ import { textarea, tooLong } from "../ui/atoms/input";
 import { h } from "../ui/element";
 import { loading } from "../ui/molecules/empty";
 import { details } from "../ui/molecules/layout";
+import { borrowedPicture } from "../borrow/picture";
 import { answerAsk, askCard } from "./ask";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
 import { parts, beganOtherwise, cutOff, doingNow, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
@@ -185,7 +186,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
 
     /** What CCC itself asks. No terminal shows that, so it stands above the terminal while the user looks at that. */
     const own = h("div",{class:"talk-above",hidden:true}), ownCards = new Map<string,HTMLElement>();
-    const cardOf = (ask: NonNullable<Answer["asks"]>[number]) => askCard(ask,{terminal:acts.terminal,decide:(allow,answers) => act("물음에 답하기","talkAnswer",{id:ask.id,allow,...(answers ? {answers} : {})})});
+    const cardOf = (ask: NonNullable<Answer["asks"]>[number]) => askCard(ask,{terminal:acts.terminal,picture:(card,index) => borrowedPicture(app,session!.id,card,index),decide:(allow,answers) => act("물음에 답하기","talkAnswer",{id:ask.id,allow,...(answers ? {answers} : {})})});
     function drawOwn() {
         const open = session && root.hidden ? room().answer?.asks?.filter(a => a.own) ?? [] : [];
         for (const id of ownCards.keys()) if (!open.some(a => a.id === id)) ownCards.delete(id);

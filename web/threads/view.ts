@@ -18,6 +18,7 @@ import { lacksContainer } from "../sessions/place";
 import { openPrepared } from "../sessions/prepared";
 import { startSession, undecided } from "../sessions/start";
 import { complete, sessionMenu } from "../sessions/menu";
+import { borrowedPicture } from "../borrow/picture";
 import { answerAsk, askCard } from "../talk/ask";
 import { choose } from "../talk/choice";
 import { createTalk, type Opening } from "../talk/view";
@@ -284,7 +285,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const askCards = new Map<string,{key: string; element: HTMLElement}>();
     function askOf(thread: ShownThread) {
         const of = project!.id, [ask] = thread.asks ?? [], from = bare({class:"thread-from",data:{thread:thread.id},onclick:() => show(thread)},toolIcon(thread.tool),h("span",{class:"clip"},thread.title || toolName(thread.tool)),h("small",{class:"thread-waits"},wordOf(thread)));
-        return h("article",{class:"thread-ask"},from,ask ? askCard(ask,{terminal:() => { inTerminal(thread.session); },decide:(allow,answers) => change("물음에 답하기","talkAnswer",{project:thread.project ?? of,session:thread.session,id:ask.id,allow,...(answers ? {answers} : {})})})
+        return h("article",{class:"thread-ask"},from,ask ? askCard(ask,{terminal:() => { inTerminal(thread.session); },picture:(card,index) => borrowedPicture(app,thread.session ?? "",card,index),decide:(allow,answers) => change("물음에 답하기","talkAnswer",{project:thread.project ?? of,session:thread.session,id:ask.id,allow,...(answers ? {answers} : {})})})
             : h("div",{class:"thread-words"},h("p",{},lineOf(thread)),button("답하기",() => { show(thread); })));
     }
     /** The tool that the next words go to: what the user chose here, that of the main conversation, or what they used last. */

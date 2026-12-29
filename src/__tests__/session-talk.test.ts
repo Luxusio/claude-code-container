@@ -358,7 +358,7 @@ describe("what a CLI asks", () => {
         expect(asks.since("s")).toBe(1000);
         await asks.answer("s","a",{allow:true});
         expect(asks.since("s")).toBe(2000);
-        await asks.answer("s","c",{allow:false});
+        asks.withdraw("s","c"); asks.withdraw("s","c");
         expect([asks.since("s"),changed.mock.calls]).toEqual([undefined,[["s"],["s"],["s"],["s"]]]);
     });
     it("is gone when it was answered in the terminal, and stays while its hook only asks again", async () => {
