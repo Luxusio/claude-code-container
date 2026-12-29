@@ -50,8 +50,8 @@ export async function dropFiles(page, target, ...files) {
     await page.evaluate(({contents,x,y}) => {
         const data = new DataTransfer(), at = document.elementFromPoint(x,y);
         for (const [name,text] of contents) {
-            const file = new File(text === undefined ? [] : [Uint8Array.from(atob(text),c => c.charCodeAt(0))],name);
-            // A folder comes as a file that cannot be read.
+            const file = new File(text === undefined ? [] : [Uint8Array.from(atob(text),c => c.charCodeAt(0))],name,{type:/\.png$/.test(name) ? "image/png" : /\.jpe?g$/.test(name) ? "image/jpeg" : ""});
+            // The browser knows pictures by their names. A folder comes as a file that cannot be read.
             if (text === undefined) for (const read of ["arrayBuffer","text","slice","stream"]) Object.defineProperty(file,read,{value() { throw new DOMException("not readable","NotReadableError"); }});
             data.items.add(file);
         }
