@@ -135,13 +135,16 @@ export class History {
     private find() {
         const words = this.search.value.trim(), {git} = this;
         this.show("graph");
-        if (words.length < 2) return undefined;
+        // It was about the words before.
+        git.message.done("nothing");
+        if (!words) return undefined;
+        if (words.length < 2) return git.message.say("검색어는 두 글자부터 쓸 수 있습니다. 더 적고 Enter를 누르세요.",{kind:"state",about:"nothing",choice:git.choices.now("commit")});
         git.showTab("graph");
         return git.attempt("search",async current => {
             const {commits} = await git.folder.read<{commits: Found[]}>("gitSearch",{words});
             if (!current()) return;
             if (commits.length === 1) return void this.locate(commits[0].sha);
-            if (!commits.length) return git.message.say(`"${words}"에 맞는 커밋이 없습니다.`);
+            if (!commits.length) return git.message.say(`"${words}"에 맞는 커밋이 없습니다.`,{about:"nothing",choice:git.choices.now("commit")});
             const most = 20, more = commits.length - most;
             git.menu(this.search,[...commits.slice(0,most).map(({sha,subject,author}) =>
                 ({label:`${short(sha)}  ${subject.slice(0,70)}  · ${author}`,run:() => void this.locate(sha)})),

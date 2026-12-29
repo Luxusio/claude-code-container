@@ -1,7 +1,7 @@
 import type { FileChange, Outcome, Preview, Request } from "../../src/git/domain/model";
 import { RequestError } from "../app/contract";
 import { explain } from "../app/errors";
-import { button, checkbox, details, dialog, draftOf, field, h, input, leaveDialog, loading, marked, notice, setButton } from "../ui";
+import { button, checkbox, details, dialog, draftOf, field, h, input, leaveDialog, loading, marked, notice, restFocus, setButton } from "../ui";
 import { factsOf, fileText, newsOf, tinted, type Seen } from "./facts";
 import { isCancelled, maybeDone } from "./folder";
 
@@ -144,7 +144,12 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         const save = button("이름 저장하고 계속",() => void keep(),{kind:"main"});
         async function keep() {
             setButton(save,{busy:true});
-            try { await host.author(name.value,email.value); await look(); }
+            try {
+                await host.author(name.value,email.value);
+                const looked = look();
+                restFocus(body);
+                await looked;
+            }
             catch (error) {
                 setButton(save,{busy:false});
                 const shown = explain(error);
@@ -183,8 +188,8 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         const {untrusted} = preview;
         if (request && untrusted) body.append(h("div",{class:"ui-actions"},button("내용 보기…",() => void host.allow(request,untrusted).then(() => {
             const looked = look();
-            // The button is gone. The keys go on where they were at the start.
-            (body.closest("dialog")?.querySelector<HTMLElement>("[autofocus]") ?? cancel).focus();
+            // The button is gone. The keys go on where the answer will stand.
+            restFocus(body);
             return looked;
         },tell))));
         else if (confirm) body.append(h("div",{class:"git-confirm"},checkbox(confirm.message + " 확인했습니다.",{onchange(checked) {

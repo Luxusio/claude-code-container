@@ -81,10 +81,10 @@ export class Message {
     giveBack(text: string, words: string) {
         // It was said that this edit cannot be saved, and now it is here.
         this.done("edit");
-        const one = h("div",{},notice({kind:"state",text},{close:() => {
+        const one = h("div",{},notice({kind:"state",text},{close:() => this.held(() => {
             one.remove();
             this.returned.hidden = !this.returned.childElementCount;
-        }}),h("pre",{class:"git-output",tabIndex:0},words));
+        })}),h("pre",{class:"git-output",tabIndex:0},words));
         this.returned.prepend(one);
         this.returned.hidden = false;
     }

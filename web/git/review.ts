@@ -1,4 +1,4 @@
-import { button, h, iconButton, select, setButton, setOptions, textarea, bare } from "../ui";
+import { button, h, iconButton, restFocus, select, setButton, setOptions, textarea, bare } from "../ui";
 import { createIntent } from "../app/change";
 import { createDrafts } from "../app/drafts";
 import type { Git } from "./git";
@@ -44,6 +44,8 @@ export class Review {
     private readonly asking = createIntent(undefined,"review");
     private sending = false;
     private drawn = "";
+    /** The remarks in the list. Drawn anew without need, it would take a press and the keys away. */
+    private listed: readonly Note[] = [];
     private reading = 0;
     private readonly spot = h("p",{class:"ui-quiet"});
     private readonly words = textarea({label:"의견",placeholder:"무엇을 어떻게 고칠지 적으세요",rows:2,oninput:() => { this.type(); this.enable(); }});
@@ -107,7 +109,10 @@ export class Review {
     }
     private remove(note: Note) {
         this.setNotes(this.folder,this.notes.filter(n => n !== note));
-        this.draw();
+        this.git.held(() => {
+            this.draw();
+            if (this.notes.length) restFocus(this.list);
+        });
     }
     private enable() {
         setButton(this.add,{blocked:this.words.value.trim() ? "" : "의견을 적으세요."});
@@ -125,7 +130,8 @@ export class Review {
     }
     /** The folder is only known now, and there may be remarks about it. */
     arrive() { if (this.drawn !== this.folder) { this.draw(); void this.refresh(); } }
-    draw() {
+    draw() { this.git.held(() => this.paint()); }
+    private paint() {
         this.drawn = this.folder;
         this.resume();
         const {notes,place,receivers} = this, {app,folder:{scope}} = this.git;
@@ -133,10 +139,11 @@ export class Review {
         this.editor.hidden = !place;
         this.spot.textContent = place ? where(place) : "";
         this.list.hidden = this.foot.hidden = !notes.length;
-        this.list.replaceChildren(...notes.map(note => h("li",{},
+        if (notes.length !== this.listed.length || notes.some((note,i) => note !== this.listed[i])) this.list.replaceChildren(...notes.map(note => h("li",{},
             bare({class:"git-remark-text",tip:note.version + "\n" + where(note),onclick:() => this.write(note)},
                 h("span",{},note.words),h("small",{class:"ui-quiet"},where(note))),
             iconButton("close","의견 지우기",() => this.remove(note)))));
+        this.listed = notes;
         const known = receivers?.map(id => ({value:id,label:scope.project && app.sessionName?.(scope.project,id) || "세션"})) ?? [];
         setOptions(this.target,known,known.some(o => o.value === this.target.value) ? this.target.value : known[0]?.value);
         this.target.hidden = this.send.hidden = !known.length;
