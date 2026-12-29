@@ -118,6 +118,16 @@ export const parts = {
         await t.on("integrationState",{answer:state({connections:[]})});
         assert.equal(await at("연결 삭제"),"");
     },
+    async "what leads to another tab takes the keyboard along"(t) {
+        const waiting = record({state:"waiting",reason:"mapping",text:"값이 없습니다.",main:undefined,session:undefined});
+        const {tab,news} = await begin(t,state({records:[waiting]})), at = async () => { await t.settle(); return t.page.evaluate(() => document.activeElement.dataset.key ?? document.activeElement.innerText); };
+        await t.page.getByRole("button",{name:"매핑 설정"}).press("Enter");
+        assert.equal(await at(),"samples");
+        await tab("이슈");
+        await news(state({connections:[],watches:[]}));
+        await t.page.getByRole("tabpanel").getByRole("button",{name:"연결 추가"}).first().press("Enter");
+        assert.match(await at(),/^이슈 서비스와 원격 저장소는 선택 사항입니다/);
+    },
     async "a press on an issue or a connection counts when the list is drawn anew in the middle of it"(t) {
         const waiting = record({state:"waiting",reason:"environment",text:"컨테이너",main:undefined,session:undefined}), first = state({records:[waiting]});
         const {tab} = await begin(t,first);

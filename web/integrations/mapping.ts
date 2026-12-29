@@ -225,8 +225,10 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         },
         sample(solution,cycle) {
             samples.splice(0,samples.length,{solution:solution.join(", "),cycle:cycle.join(", ")});
+            const isInside = element.contains(document.activeElement);
             draw();
             sampleList.scrollIntoView({block:"center"});
+            if (isInside) restFocus(sampleList);
         },
     };
 }
