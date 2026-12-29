@@ -1,4 +1,7 @@
 import { strict as assert } from "node:assert";
+import { createRequire } from "node:module";
+
+const {pickFrom,offeredBy} = createRequire(import.meta.url)("../pick.cjs");
 
 const list = {id:"w",type:"ccc.issues",rect:[0,0,6,5],automationId:"r",settings:{connection:"c",connectionName:"Jira",query:"project = A"}};
 const doc = {schemaVersion:1,id:"one",title:"홈",columns:12,widgets:[list],home:{order:[],hidden:[]}};
@@ -17,16 +20,13 @@ export const parts = {
     async "the folder of a session without a project is no choice for the work on an issue"(t) {
         await begin(t,{projects:[{id:"p",name:"가게"},{id:"l",name:"20261228-1",loose:true},{id:"q",name:"창고"}]});
         await t.page.getByRole("button",{name:"목록 설정"}).click();
-        await t.page.getByRole("combobox",{name:/개발 시작/}).click();
-        await t.page.getByRole("option",{name:"Claude로 개발 시작"}).click();
-        await t.page.getByRole("combobox",{name:"프로젝트"}).click();
-        assert.deepEqual(await t.page.getByRole("option").allInnerTexts(),["가게","창고"]);
+        await pickFrom(t.page.getByRole("combobox",{name:/개발 시작/}),"new:claude");
+        assert.deepEqual(await offeredBy(t.page.getByRole("combobox",{name:"프로젝트"})),["가게","창고"]);
     },
     async "a form without words for the agent shows the field that is missing them"(t) {
         await begin(t);
         await t.page.getByRole("button",{name:"목록 설정"}).click();
-        await t.page.getByRole("combobox",{name:/개발 시작/}).click();
-        await t.page.getByRole("option",{name:"Claude로 개발 시작"}).click();
+        await pickFrom(t.page.getByRole("combobox",{name:/개발 시작/}),"new:claude");
         const more = t.page.getByText("에이전트에게 보낼 말",{exact:true}), words = t.page.getByRole("textbox",{name:"첫 메시지"});
         await more.click();
         await words.fill("");
@@ -35,10 +35,10 @@ export const parts = {
         await t.page.getByText("에이전트에게 보낼 말을 입력하세요.").waitFor();
         assert.ok(await words.evaluate(e => e === document.activeElement));
     },
-    async "an issue whose work begins or stops keeps the focus"(t) {
+    async "an issue whose work begins or stops keeps the focus, and a second Enter does nothing"(t) {
         const issue = n => ({key:"A-" + n,title:"이슈 " + n,status:"To Do",url:"https://j.example/A-" + n});
         await begin(t,{issues:[issue(1),issue(2)]});
-        const at = () => t.page.evaluate(() => document.activeElement.closest(".ui-row")?.querySelector("[data-issue]").dataset.issue);
+        const at = () => t.page.evaluate(() => document.activeElement.matches("button,a") ? "a control of " + document.activeElement.innerText : document.activeElement.querySelector("[data-issue]").dataset.issue);
         await t.page.getByRole("button",{name:"개발 시작"}).first().focus();
         const goes = async progress => { await t.on("boardProgress",{answer:{progress:{"A-1":progress}}}); await t.tell("board.changed"); await t.settle(); };
         await t.on("boardStart",{answer:{progress:{state:"doing",run:"u"}}});
@@ -50,7 +50,21 @@ export const parts = {
         assert.equal(await at(),"A-1");
         await t.page.getByRole("link",{name:/이슈 2/}).focus();
         await goes({state:"done",over:true,run:"u"});
-        assert.equal(await at(),"A-2");
+        assert.match(await at(),/^a control of 이슈 2/);
+        await t.page.getByRole("button",{name:"개발 시작"}).focus();
+        await t.on("boardIssues",{answer:{connection:"c",more:false,issues:[issue(1)]}});
+        await t.tell("integration.changed");
+        await t.page.getByText("이슈 2").waitFor({state:"detached"});
+        assert.equal(await t.page.evaluate(() => document.activeElement.className),"dash-content");
+    },
+    async "a press on an issue counts when its list is drawn anew in the middle of it"(t) {
+        const issue = n => ({key:"A-" + n,title:"이슈 " + n,status:"To Do",url:"https://j.example/A-" + n});
+        await begin(t,{issues:[issue(1),issue(2)]});
+        await t.on("boardStart",{answer:{progress:{state:"doing",run:"u"}}});
+        await t.on("boardProgress",{answer:{progress:{"A-2":{state:"doing",run:"v"}}}});
+        await t.slowly(t.page.getByRole("button",{name:"개발 시작"}).first(),() => t.tell("board.changed"),"boardProgress");
+        assert.deepEqual((await t.calls("boardStart")).map(c => c.params.key),["A-1"]);
+        await t.page.getByText(/A-2 · /).getByText("진행 중").waitFor();
     },
     async "a connection without its token is not told as one that does not exist"(t) {
         const other = {id:"d",name:"다른",kind:"github",token:true,tracks:true};
