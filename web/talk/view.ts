@@ -59,9 +59,9 @@ function roomOut({draft,files,own,since}: Room) {
     return draft.trim() || given.length || said.length ? {draft,files:given,own:said,since} : undefined;
 }
 function roomIn(value: unknown): Room | undefined {
-    const {draft = "",files = [],own = [],since} = (value ?? {}) as Partial<{since: number; draft: string; files: {name: string; path: string}[]; own: Own[]}>;
+    const {draft = "",files = [],own = [],since} = (value ?? {}) as Partial<{since: number; draft: string; files: {name: string; path: string}[]; own: (Own & {tool?: string})[]}>;
     return {since,draft,files:files.map(f => ({...f,id:f.path,stop:new AbortController()})),
-        own:new Map(own.map(o => [o.id,{...o,left:true,...(o.sent || o.failed !== undefined ? {} : {failed:"CCC가 닫혀 보내지 못했습니다."})}]))};
+        own:new Map(own.map(({tool:_tool,...o}) => [o.id,{...o,left:true,...(o.sent || o.failed !== undefined ? {} : {failed:"CCC가 닫혀 보내지 못했습니다."})}]))};
 }
 type Moved = (from: string, to: string) => void;
 /** What the user wrote in each conversation, and what is known of it. One for all places of the page that show conversations: the same one can be the main one of its
@@ -367,9 +367,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         await sayNew(withFiles(text,paths),to);
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
-    async function say(id: string, text: string, {mine,of,open}: Target, tool = mine().own.get(id)?.tool ?? open?.tool): Promise<boolean> {
+    async function say(id: string, text: string, {mine,of,open}: Target, tool = open?.tool): Promise<boolean> {
         clearFailed(id);
-        const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true,...(tool ? {tool} : {})} : {})};
+        const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true} : {})};
         mine().own.set(id,own);
         rooms.save();
         draw(room() === mine());
@@ -432,7 +432,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         repeating.add(own.id);
         try {
             if (own.state === "failed") { await say(own.id,own.text,to); return; }
-            if (await takeBack(own,to,ended)) await sayNew(own.text,to,own.tool ?? to.open?.tool);
+            if (await takeBack(own,to,ended)) await sayNew(own.text,to,to.open?.tool);
         } finally { repeating.delete(own.id); }
     }
     const bytesOf = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0));

@@ -21,6 +21,12 @@ export interface Read {
 }
 /** Whether the main entry represents a real conversation that would be continued (not a session that exited before any conversation started). */
 export const continuesMain = (main: Read["main"]) => !!main && !main.empty;
+/** Identity of the continuing main conversation/session the page last saw, or "" if none. */
+export const mainIdOf = (main: Read["main"]) => continuesMain(main) ? main!.talk?.id ?? main!.conversation ?? main!.session ?? "" : "";
+/** Whether `main` still matches the identity `seen` (mirrors server `matchesMain`). */
+export const matchesMain = (main: Read["main"], seen: string) => continuesMain(main)
+    ? seen !== "" && (main!.talk?.id === seen || main!.session === seen || main!.conversation === seen)
+    : seen === "";
 export type State = Thread["state"];
 /** `running`: its program is open and waits for the next words. A thread that rests has none, and the next words open one. */
 type Place = State | "elsewhere" | "running" | "lost";

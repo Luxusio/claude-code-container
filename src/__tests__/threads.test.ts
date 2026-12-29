@@ -657,6 +657,44 @@ it("preserves a recorded Codex main conversation when its reopened session exits
     expect((startedC[0] as Record<string,unknown>).resumeOf).toBeUndefined();
 });
 
+it("refuses stale two-window threadSay with main-changed while allowing matching main and same-tool back-to-back sends (H4)", async () => {
+    const pid = randomUUID(), started: unknown[] = [], saidIn: unknown[] = [];
+    const s2 = {id:"s2",title:"메인 대화",state:"running",source:"ccc",createdAt:200,refs:{runtime:"codex",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    talks.set("s2","C2");
+    threadStore(pid).update(state => { state.main = {session:"s2",tool:"codex",conversation:"C2",since:200}; });
+    const ctx = {
+        projects:{list:() => [{id:pid,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}],shown:() => ctx.projects.list()},
+        report,
+        services:{
+            accounts:{conversationsOf:(ids: string[]) => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : []))},
+            tasks:{work:async (of: string, ids: string[]) => ids.map(id => ({session:id,project:of,runs:true,asks:false,tasks:[]}))},
+            environments:{standard:() => ({environment:"local",profile:"default"})},
+            delegation:{registry:() => ports().registry(pid),asks:() => undefined,said:() => ({read:() => ({listens:true}),say:(...args: unknown[]) => { saidIn.push(args); }})},
+        },
+        events:{publish() {},subscribe:() => () => undefined},
+        sessions:{list:async () => ({sessions:[s2]}),pastFolders:async () => ({incomplete:false,folders:[]}),start:async (req: unknown) => { started.push(req); return {id:"s3"}; }},
+    } as unknown as FeatureContext;
+    const made = createThreadFeature(ctx);
+    const runSay = (input: object) => made.actions!.threadSay.run(made.actions!.threadSay.input.parse({project:pid,text:"안녕",requestId:randomUUID(),...input}) as never);
+
+    // Stale expectedMain without tool -> rejected with main-changed, never enters C2.
+    await expect(runSay({main:"C1"})).rejects.toMatchObject({code:"main-changed"});
+    // Stale expectedMain with different tool -> rejected with main-changed, never replaces C2.
+    await expect(runSay({main:"C1",tool:"claude"})).rejects.toMatchObject({code:"main-changed"});
+    await expect(runSay({main:"",tool:"claude"})).rejects.toMatchObject({code:"main-changed"});
+    expect([started.length,saidIn.length]).toEqual([0,0]);
+
+    // Matching session ID (s2) even after s2 learned C2 -> enters s2.
+    await expect(runSay({main:"s2"})).resolves.toMatchObject({session:"s2"});
+    expect(saidIn).toHaveLength(1);
+    // Same-tool back-to-back send with main:"" when server main is already Codex -> enters s2.
+    await expect(runSay({main:"",tool:"codex"})).resolves.toMatchObject({session:"s2"});
+    expect(saidIn).toHaveLength(2);
+    // Explicit tool switch matching current main C2 -> replaces with Claude.
+    await expect(runSay({main:"C2",tool:"claude"})).resolves.toMatchObject({session:"s3"});
+    expect(started[0]).toMatchObject({runtime:"claude"});
+});
+
 it("uses the existing Codex main conversation when threadSay omits tool, and allows Codex slash prompts", async () => {
     const started: unknown[] = [];
     const shared = {sessions:[{...session("m1"),refs:{runtime:"codex",environment:"local",profile:"default"}}],begins:[] as string[]};

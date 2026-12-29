@@ -258,15 +258,17 @@ export const parts = {
         await t.on("threadTalk",{held:true});
         await t.answer(firstRead.number,read([],{main:{talk:{id:"m",at:1,runtime:"codex",environment:"local",profile:"default",checkout:"cp"},tool:"codex",runs:false}}));
         const sent = await t.open("threadSay");
-        assert.equal(sent.params.tool,"codex");
-        // If that send fails while conversation entries are still loading (!now), retry and delete buttons appear and retry still targets Codex.
+        assert.equal(sent.params.tool,undefined,"continuing existing main without explicit override omits tool");
+        assert.equal(sent.params.main,"m");
+        // If that send fails while conversation entries are still loading (!now), retry and delete buttons appear and retry still targets main "m" without pinning a tool.
         await t.fail(sent.number,{code:"offline",kind:"outside",text:"연결이 끊겼습니다."});
         const retry = main.getByRole("button",{name:"다시 보내기"});
         await retry.waitFor();
         assert.equal(await main.getByRole("button",{name:"지우기"}).count(),1);
         await retry.click();
         const second = await t.open("threadSay");
-        assert.equal(second.params.tool,"codex");
+        assert.equal(second.params.tool,undefined);
+        assert.equal(second.params.main,"m");
     },
     async "after a main session exits before starting a conversation, this computer can still be chosen and conversation-unknown is explained"(t) {
         await begin(t,read([],{main:{session:"m0",tool:"claude",runs:false,empty:true}}));
@@ -348,5 +350,63 @@ export const parts = {
         await t.answer(subTalk.number,{state:"1",entries:[],listens:false,busy:false,said:[],entered:[]});
         await side.getByText("대화가 시작되기 전에 프로그램이 종료되어 여기서 이어갈 수 없습니다.").waitFor();
         await side.getByRole("button",{name:"터미널로 보기"}).waitFor();
+    },
+    async "retry follows updated main AI instead of stale first tool, and explicit tool choice clears after send (H3, H4, L1)"(t) {
+        const claudeTalk = {id:"c1",at:1,runtime:"claude",environment:"local",profile:"default",checkout:"cp"};
+        const codexTalk = {id:"c2",at:2,runtime:"codex",environment:"local",profile:"default",checkout:"cp"};
+        await t.on("threadTalk",{answer:{entries:[entry("1","앞의 말")]}});
+        const {news} = await begin(t,read([],{main:{talk:claudeTalk,tool:"claude",runs:false}}));
+        const main = t.page.locator(".thread-main"), field = main.getByLabel("세션에 할 말");
+        await t.on("threadSay",{held:true});
+        // H4: sending on continuing main without picking a tool omits `tool` and passes `main: "c1"`.
+        await field.fill("첫 말");
+        await field.press("Enter");
+        const first = await t.open("threadSay");
+        assert.deepEqual([first.params.tool,first.params.main],[undefined,"c1"]);
+        // Server rejects with main-changed after another window switched main to Codex c2.
+        await t.on("threadRead",{answer:read([],{main:{talk:codexTalk,tool:"codex",runs:false}})});
+        await t.fail(first.number,{code:"main-changed",kind:"state",text:"changed"});
+        await main.getByText(/다른 창에서 메인 대화가 바뀌었습니다/).waitFor();
+        await t.page.waitForFunction(() => document.querySelector(".thread-main .ui-select")?.value === "codex");
+        // H3: clicking 다시 보내기 sends to updated Codex main "c2" without stale tool:"claude".
+        await main.getByRole("button",{name:"다시 보내기"}).click();
+        const retried = await t.open("threadSay");
+        assert.deepEqual([retried.params.tool,retried.params.main],[undefined,"c2"]);
+        await t.answer(retried.number,{session:"s-c2",project:"p"});
+        // L1: explicitly pick Claude -> warning appears -> send with tool:"claude" -> choice clears once carried out!
+        await main.locator(".ui-select").click();
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"Claude"}).click();
+        await main.getByText(/Claude로 새 메인 대화가 시작됩니다/).waitFor();
+        await field.fill("클로드로");
+        await field.press("Enter");
+        const switched = await t.open("threadSay");
+        assert.deepEqual([switched.params.tool,switched.params.main],["claude","c2"]);
+        const claudeNew = {id:"c3",at:3,runtime:"claude",environment:"local",profile:"default",checkout:"cp"};
+        await t.on("threadRead",{answer:read([],{main:{talk:claudeNew,tool:"claude",runs:false}})});
+        await t.answer(switched.number,{session:"s-c3",project:"p"});
+        await t.settle();
+        // Another window now switches main back to Codex c4 -> picker follows Codex without warning, and sending omits tool!
+        const codexNew = {id:"c4",at:4,runtime:"codex",environment:"local",profile:"default",checkout:"cp"};
+        await news(read([],{main:{talk:codexNew,tool:"codex",runs:false}}));
+        assert.equal(await main.locator(".ui-select").evaluate(e => e.value),"codex");
+        assert.equal(await main.getByText(/새 메인 대화가 시작됩니다/).isVisible(),false);
+        await field.fill("다시 코덱스로");
+        await field.press("Enter");
+        const afterClear = await t.open("threadSay");
+        assert.deepEqual([afterClear.params.tool,afterClear.params.main],[undefined,"c4"]);
+        // Cold-eyes #1 & #3: if main-changed's refresh fails offline, retry does not replay stale c4; and lacksContainer with changed main fails fast without preparing a container.
+        await t.on("threadRead",{failure:{code:"offline",kind:"outside",text:"연결이 끊겼습니다."}});
+        await t.fail(afterClear.number,{code:"main-changed",kind:"state",text:"changed"});
+        await main.getByRole("button",{name:"다시 보내기"}).waitFor();
+        const claude5 = {id:"c5",at:5,runtime:"claude",environment:"docker",profile:"default",checkout:"cp"};
+        await t.on("threadRead",{answer:read([],{main:{talk:claude5,tool:"claude",runs:false}})});
+        await main.getByRole("button",{name:"다시 보내기"}).click();
+        const afterOffline = await t.open("threadSay");
+        assert.deepEqual([afterOffline.params.tool,afterOffline.params.main],[undefined,"c5"]);
+        const codex6 = {id:"c6",at:6,runtime:"codex",environment:"docker",profile:"default",checkout:"cp"};
+        await t.on("threadRead",{answer:read([],{main:{talk:codex6,tool:"codex",runs:false}})});
+        await t.fail(afterOffline.number,{code:"environment-not-ready",kind:"outside",text:"준비되지 않았습니다."});
+        await main.getByText(/다른 창에서 메인 대화가 바뀌었습니다/).waitFor();
+        assert.equal(await t.page.locator(".thread-prepare").count(),0,"does not open container preparation after main changed");
     },
 };
