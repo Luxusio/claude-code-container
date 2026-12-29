@@ -87,12 +87,9 @@ it("finds what Claude and Codex kept for a folder, on this computer and in every
     const a = claude(1,"결제 오류 고쳐 줘\n자세한 내용"), b = codex(2,"테스트 추가"), c = claude(3,"문서 정리",{folder:profile("work","claude"),cwd:inContainer()});
     const d = codex(4,"배포 확인",{folder:profile("default","codex"),cwd:inContainer()});
     // Of another folder whose name Claude writes the same way, of a program, and of agents inside of Codex.
-    claude(5,"다른 폴더",{cwd:join(home,"my-app")}); const runs = [claude(6,"job",{entrypoint:"sdk-cli"}),codex(8,"job",{meta:{originator:"codex_exec"}})]; codex(7,"sub",{meta:{parent_thread_id:randomUUID()}});
-    codex(9,"other",{cwd:home});
+    claude(5,"다른 폴더",{cwd:join(home,"my-app")}); claude(6,"job",{entrypoint:"sdk-cli"}); codex(7,"sub",{meta:{parent_thread_id:randomUUID()}});
+    codex(8,"job",{meta:{originator:"codex_exec"}}); codex(9,"other",{cwd:home});
     const at = {checkout};
-    // Whoever knows the conversation of a program can still go on with it.
-    await expect(start({conversation:runs[0]})).resolves.toBeDefined(); await expect(start({conversation:runs[1],runtime:"codex"})).resolves.toBeDefined();
-    open = [];
     expect(await list()).toEqual([
         {id:d,at:4000,title:"배포 확인",runtime:"codex",environment:"docker",profile:"default",...at},
         {id:c,at:3000,title:"문서 정리",runtime:"claude",environment:"docker",profile:"work",...at},
@@ -329,10 +326,4 @@ it("reads a long prompt in one go, whatever it repeats", () => {
     for (const text of ["# " + many("\n") + "x",many("<message "),many('<message from="human">'),"x " + many("pin "),"x " + many("password "),"-u " + many("a")]) { firstName([text]); quoted(text); }
     expect(performance.now() - began).toBeLessThan(5000);
     expect(firstName(["고쳐 줘 " + many("그리고 ")])).toMatch(/^고쳐 줘 그리고 .*…$/);
-});
-
-it("lists a run without a terminal only if the user has opened it", async () => {
-    const run = claude(6,"함께 물은 것",{entrypoint:"sdk-cli"});
-    expect((await sessions.pastFolders()).folders.flatMap(f => f.talks)).toEqual([]);
-    expect((await sessions.pastFolders(new Set([run]))).folders.flatMap(f => f.talks)).toMatchObject([{id:run,title:"함께 물은 것",at:6000}]);
 });

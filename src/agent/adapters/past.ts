@@ -22,11 +22,12 @@ async function claudeHead(place: Place, path: string): Promise<Head> {
     while (promptsOf().every(isCommand) && Buffer.byteLength(text) >= length && length < longestPrompt) all = lines(text = await beginning(place,path,length *= 4));
     const prompts = promptsOf();
     const cwd = all.find(l => typeof l.cwd === "string")?.cwd as string | undefined;
-    const run = all.some(l => l.entrypoint === "sdk-cli") ? {run:true as const} : {};
+    // `claude -p` works for a program, not for the user.
+    if (all.some(l => l.entrypoint === "sdk-cli")) return {settled:true};
     if (cwd === undefined || prompts.every(isCommand) && !(prompts.length && all.some(isAnswer))) return {settled:false};
     // An app can put what was said before into the conversation as its own words.
     const title = firstName([...prompts,...all.filter(l => l.type === "user" && l.isMeta).flatMap(l => quoted(object.safeParse(l.message).data?.content))]);
-    return {found:{cwd,id:basename(path,".jsonl"),title,...run},settled:title !== undefined};
+    return {found:{cwd,id:basename(path,".jsonl"),title},settled:title !== undefined};
 }
 const mark = z.object({archived:z.literal(true),at:z.string()});
 /** Something that the user wrote, also a command. Results of tools and what Claude adds itself have the same type. */
@@ -73,15 +74,14 @@ async function codexHead(place: Place, path: string): Promise<Head> {
     for (let length = 4 * chunk; !text.includes("\n") && length <= longestLine; length *= 4) text = await beginning(place,path,length);
     const end = text.indexOf("\n"), first = meta.safeParse(parsed(end < 0 ? text : text.slice(0,end))).data?.payload;
     if (!first) return {settled:end >= 0};
-    // Agents inside of Codex have files of their own.
-    if (first.parent_thread_id || typeof first.source === "object" && first.source !== null) return {settled:true};
-    const run = first.source === "exec" || first.originator === "codex_exec" ? {run:true as const} : {};
+    // Agents inside of Codex, and `codex exec`, have files of their own.
+    if (first.parent_thread_id || typeof first.source === "object" && first.source !== null || first.source === "exec" || first.originator === "codex_exec") return {settled:true};
     const length = Buffer.byteLength(text) + 4 * chunk, more = await beginning(place,path,length), rest = end < 0 ? "" : more.slice(end);
     const prompts = lines(rest).map(l => object.safeParse(l.payload).data).filter(p => p?.type === "message" && p.role === "user").map(p => p!.content);
     // Codex begins a file as soon as its window opens. Until somebody writes there it holds no conversation.
     if (!prompts.length && Buffer.byteLength(more) < length) return {settled:false};
     const title = firstName(prompts);
-    return {found:{cwd:first.cwd,id:first.id,title,...run},settled:title !== undefined};
+    return {found:{cwd:first.cwd,id:first.id,title},settled:title !== undefined};
 }
 /** Codex keeps the names of its conversations in one file. The last line of each counts. */
 async function codexTitles(place: Place, folder: string) {

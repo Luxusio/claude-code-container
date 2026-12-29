@@ -1,5 +1,5 @@
 import type { Ask, Decision as Answer } from "../../agent/application/index.js";
-import { answerTo, isAnswer, mainAgent, operator, talkRuntimes } from "../../agent/domain/index.js";
+import { answerTo, isAnswer, isEnd, mainAgent, operator, talkRuntimes } from "../../agent/domain/index.js";
 import { forUserOnly, meaningOf, orderIn, quiet, standingOf, startup, type Seen, type Standing } from "../../board/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
@@ -107,9 +107,9 @@ export function createThreads(ports: Ports) {
     /** All threads as they are now, the newest first. Nothing of it is stored. */
     async function look(project: string): Promise<Look> {
         // In this order: a conversation that is opened meanwhile is in both, and never in neither.
-        const past = await ports.past(project), all = await ports.list(project), talks = ports.conversations(all.map(s => s.id)), isOwn = (s: ListedSession) => s.origin !== "agent", open = new Set(all.filter(isOwn).flatMap(s => talks.get(s.id) ?? []));
+        const past = await ports.past(project), all = await ports.list(project), talks = ports.conversations(all.map(s => s.id)), open = new Set(talks.values());
         // While a session starts, its claim is listed before its terminal is, like one of another program. But CCC knows its conversation.
-        const listed = all.filter(s => (s.source === "ccc" || talks.has(s.id)) && isTalk(s.refs.runtime) && isOwn(s));
+        const listed = all.filter(s => (s.source === "ccc" || talks.has(s.id)) && isTalk(s.refs.runtime) && s.origin !== "agent");
         let state = store(project).read();
         // The conversation of a new one is known once it has answered.
         const given = new Set(state.notes.flatMap(n => n.work ? [n.work.session] : []));
@@ -291,7 +291,8 @@ export function createThreads(ports: Ports) {
                 if (!byUser && (state.stopped || state.turns <= 0)) return false;
                 store(project).update(s => { if (byUser) s.turns = automaticTurns; s.turns--; });
                 ports.changed(project);
-            } else if (!byUser && !waiting.some(m => m.from === mainAgent)) return false;
+                // It gave work away itself and goes on with the result.
+            } else if (!byUser && !waiting.some(m => m.from === mainAgent || isEnd(m.id))) return false;
             return true;
         },
         /** For the next prompt of a session. */

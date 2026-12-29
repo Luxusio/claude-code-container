@@ -43,8 +43,6 @@ export interface Session extends Beginning {
     /** Kept after the end, because children still start where their parent worked. Missing: nobody knows it. */
     place?: Place;
     result?: string;
-    /** The conversation of a finished job. In memory only, like its result. */
-    conversation?: string;
     /** `result` is the confirmed final answer and not the reason why there is none. In memory only. */
     answered?: boolean;
     /** In memory only. */
@@ -73,7 +71,7 @@ export interface Session extends Beginning {
     turn?: "given" | "user" | "other";
 }
 /** What survives a server. Task and result texts are left out on purpose. */
-export type SavedSession = Omit<Session, "result" | "conversation" | "answered" | "subagents" | "unconfirmed">;
+export type SavedSession = Omit<Session, "result" | "answered" | "subagents" | "unconfirmed">;
 
 /** Reasons a request of an agent or the page was refused. The message tells an agent what to do.
  *  `not-saved` is the exception: what the request takes back applies already. */

@@ -50,8 +50,6 @@ const tools: Record<string,string[]> = {
     gemini:["M12 1.500C12.900 8 16 11.100 22.500 12 16 12.900 12.900 16 12 22.500 11.100 16 8 12.900 1.500 12 8 11.100 11.100 8 12 1.500z"],
     // A frame.
     opencode:["M5.500 4h13v16h-13z"],
-    // One line that goes on as three.
-    several:["M4 12h5M9 12c4 0 3-6.500 8-6.500h3M9 12h11M9 12c4 0 3 6.500 8 6.500h3"],
     shell:paths.prompt,
     plugin:paths.plugin,
 };

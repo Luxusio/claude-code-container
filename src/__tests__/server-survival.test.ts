@@ -34,7 +34,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 const ownerOf = (call: (method: string, params: any) => unknown) => ({leftovers:() => [],call:async (method: string, params: any) => call(method,params)}) as unknown as OwnerClient;
-const answer = JSON.stringify({type:"result",subtype:"success",is_error:false,result:"다 했습니다",session_id:"talk-1"}) + "\n";
+const answer = JSON.stringify({type:"result",subtype:"success",is_error:false,result:"다 했습니다"}) + "\n";
 
 describe("a delegated job",() => {
     /** `ends`: ends the process. */
@@ -62,7 +62,7 @@ describe("a delegated job",() => {
         let failures = 3;
         const {finish,ends} = job(() => { if (failures-- > 0) throw new TerminalError("internal","x"); return {data:answer,cursor:answer.length,exited:true}; });
         ends();
-        await vi.waitFor(() => expect(finish).toHaveBeenCalledWith(true,"다 했습니다","talk-1"));
+        await vi.waitFor(() => expect(finish).toHaveBeenCalledWith(true,"다 했습니다"));
     });
     it("is not called failed if nobody could read its answer, and is left to the next server if this one closes",async () => {
         const lost = job(() => { throw new TerminalError("not-found","x"); });

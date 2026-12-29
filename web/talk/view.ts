@@ -140,11 +140,7 @@ export interface Opening {
     tools?: HTMLElement;
     /** Which one a new session would use now. */
     tool?: string;
-    /** What is written in the box goes to these instead. `taken`: it has left the box. */
-    asks?: {tool: string; taken(): void};
-    /** What stands between the words at its time, for example a question to several AIs. `key` changes with what it says. */
-    asides?: readonly {id: string; at: number; key: string; build(): HTMLElement}[];
-    /** `send`: of the change that this is a part of, which also tells the end. Answers with the session that got the words, or "" if they went somewhere else, which shows them. */
+    /** `send`: of the change that this is a part of, which also tells the end. Answers with the session that got the words. */
     say(id: string, text: string, send: Send, tool?: string): Promise<string>;
 }
 
@@ -313,9 +309,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         drop();
         mine.files = [];
         drawFiles();
-        const {asks} = to.open ?? {};
-        asks?.taken();
-        await sayNew(withFiles(text,paths),to,asks?.tool);
+        await sayNew(withFiles(text,paths),to);
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
     async function say(id: string, text: string, {mine,of,open}: Target, tool = mine().own.get(id)?.tool ?? open?.tool) {
@@ -332,7 +326,6 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 // Read here, because a failure that the page has told elsewhere has no words any more.
                 catch (error) { failure = explain(error); throw error; }
             }});
-            if (open && value === "") { mine().own.delete(id); rooms.save(); draw(); return; }
             own.arrived = true;
             if (open) own.session = value as string;
             rooms.save();
@@ -478,12 +471,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (now.missed) put("missed","",() => h("div",{class:"talk-mark"},"이 버전의 CCC가 알아보지 못한 내용이 있습니다. ",button("터미널에서 보기",acts.terminal,{kind:"quiet"})));
         if (now.more) put("more","",() => h("div",{class:"talk-mark"},"더 앞의 대화는 터미널에 있습니다"));
         const files = [...now.shown ?? []];
-        const asides = [...opening?.asides ?? []];
-        const showUntil = (at: number) => {
-            while (asides.length && asides[0].at < at) { const one = asides.shift()!; showFiles(one.at); put("aside:" + one.id,one.key,() => one.build()); }
-            showFiles(at);
-        };
-        const showFiles = (at: number) => { while (files.length && files[0].at < at) { const s = files.shift()!; put("shown:" + s.id,JSON.stringify(s) + (s.by === undefined ? "" : acts.source?.(s.by)?.title ?? ""),() => given(s)); } };
+        const showUntil = (at: number) => { while (files.length && files[0].at < at) { const s = files.shift()!; put("shown:" + s.id,JSON.stringify(s) + (s.by === undefined ? "" : acts.source?.(s.by)?.title ?? ""),() => given(s)); } };
         const all = now.entries ?? [], isCut = session?.restored !== undefined && cutOff(all,session.createdAt ?? 0), behind = isCut ? all.findIndex(e => e.id === isCut.next) : -1;
         const early = behind < 0 ? all : all.slice(0,behind);
         /** Nothing else says that CCC opened the session again, and that nobody goes on with the work by itself. */
@@ -595,8 +583,6 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     return {
         root,own,
-        /** Says it in this conversation, as if the user had typed it. */
-        say:(text: string) => sayNew(text,target()),
         /** Its CLI has listened to the page, so nothing keeps the user in the terminal. While a server starts again the view stays as it is. */
         listens:(id: string) => rooms.known(keyOfSession(id))?.listened === true,
         /** Whether something that the user wrote there would be lost with it. */

@@ -28,13 +28,6 @@ export interface Services {
     applets?: AppletService;
     threads?: ThreadService;
     talk?: TalkService;
-    several?: SeveralService;
-}
-
-/** src/several. Questions that the user asked several AIs at once. */
-export interface SeveralService {
-    /** Conversations with one of them that the user goes on with alone. */
-    opened(project: string): {id: string; at: number; title: string; runtime: "claude" | "codex" | "antigravity"; environment: "local" | "docker"; profile: string}[];
 }
 
 /** src/applet. The small apps on 홈. */
@@ -78,8 +71,6 @@ export interface ThreadService {
     briefing(project: string, session: string, first: boolean, fits?: (text: string) => boolean): string | undefined;
     /** Whether CCC may begin a turn of this idle session for the messages that wait there. */
     wakes(project: string, session: string, waiting: {id: string; from: string}[]): boolean;
-    /** Where the main conversation works, or where a new one would. `home`: the project that it belongs to. */
-    place(project: string): Promise<{home: string; environment: string; profile: string}>;
 }
 /** src/integration. Issues of the connected services. `connection`: its name or ID, or "" if there is only one. */
 export interface IssueService {
@@ -157,9 +148,6 @@ export interface Work {
     continues?: string;
     /** The user wrote `prompt` on the page just now. The session counts as theirs. */
     said?: boolean;
-    /** Only an answer is wanted. Every CLI then runs without a terminal and may change no files, and neither lists nor the inbox show it: that is up to
-     *  whoever asked. `conversation`: goes on in this one of its CLI, refused as `conversation-gone` if that no longer has it. */
-    answers?: {conversation?: string};
     /** What it is about, shown in the session list before the name of its runtime. Not part of what a repeated request has to match. */
     title?: string;
     /** Values that the agent has to report besides its answer. Not for Antigravity. */
@@ -168,7 +156,7 @@ export interface Work {
 /** `answer`: the confirmed final answer, its last 32,768 characters. Missing although `completed`: its text is no longer kept.
  *  `reason`: why there is none. `unknown`: nobody can tell how it ended, so do not repeat it unasked.
  *  `waiting`: it needs the user, who can answer in its terminal. */
-export interface WorkOutcome { state: "running" | "completed" | "failed" | "cancelled" | "unknown"; answer?: string; /** A yes or no may be `unknown`. */ fields?: Record<string,FieldValue>; reason?: string; waiting?: boolean; /** Of a run without a terminal: the one it had. */ conversation?: string }
+export interface WorkOutcome { state: "running" | "completed" | "failed" | "cancelled" | "unknown"; answer?: string; /** A yes or no may be `unknown`. */ fields?: Record<string,FieldValue>; reason?: string; waiting?: boolean }
 /** src/agent. Set by the server, which hosts the coordinators. */
 export interface DelegationService {
     /** Sessions, links, permissions and messages of one project. Undefined while an earlier CCC server still serves it. */

@@ -222,6 +222,8 @@ it("wakes a thread for the main conversation or the user, but not for any other 
     expect(t.wakes(project,"a",[])).toBe(false);
     expect(t.wakes(project,"a",[{id:"1",from:"b"}])).toBe(false);
     expect(t.wakes(project,"a",[{id:"2",from:"main-agent"}])).toBe(true);
+    // The end of a job that it started itself.
+    expect(t.wakes(project,"a",[{id:"ended:b",from:"b"}])).toBe(true);
     expect(t.wakes(project,"a",[{id:"3",from:"operator"}])).toBe(true);
     // What the user decided on a card comes from CCC, under the ID of an answer.
     expect([t.wakes(project,"a",[{id:"4",from:"ccc"}]),t.wakes(project,"a",[{id:"answer:4",from:"ccc"}])]).toEqual([false,true]);
@@ -367,20 +369,6 @@ it("shows the conversations of a folder at once when it has just become a projec
     expect(await threads("a")).toEqual(["one"]);
     all.push(at("b","/w/b"));
     expect(await threads("b")).toEqual(["two"]);
-});
-
-it("shows a conversation with one of several AIs as its CLI keeps it, and loses no thread if those cannot be read", async () => {
-    // Its folder was moved, so nothing resolves there any more.
-    const all = [{id:"a",name:"a",archived:false,checkouts:[{id:"c-a",path:"/w/a",state:"missing"}]}], wanted: unknown[] = [];
-    const opened = vi.fn(() => ["kept","shelved","unlisted"].map(id => ({id,at:1,title:"물음",runtime:"claude",environment:"local",profile:"default"})));
-    const folders = [{path:"/w/a",project:"a",checkout:"c-a",talks:[talk("one"),talk("kept",{title:"진짜 제목"}),talk("shelved",{archived:true})]}];
-    const feature = createThreadFeature({projects:{list:() => all,shown:() => [...all],resolve() { throw new Error("moved"); }},services:{several:{opened}},report,events:{publish() {},subscribe:() => () => undefined,since:() => ({events:[]})},
-        sessions:{list:async () => ({sessions:[]}),pastFolders:async (ids?: ReadonlySet<string>) => { wanted.push([...ids ?? []]); return {incomplete:false,folders}; }}} as unknown as FeatureContext);
-    const threads = async () => ((await feature.actions!.threadRead.run({project:"a"} as never) as {threads: {id: string; title: string}[]}).threads).map(t => t.id + " " + t.title).sort();
-    expect((await threads()).filter(t => !t.startsWith("one"))).toEqual(["kept 진짜 제목","unlisted 물음"]);
-    expect(wanted).toEqual([["kept","shelved","unlisted"]]);
-    opened.mockImplementation(() => { throw new Error("newer"); });
-    expect((await threads()).some(t => t.startsWith("one"))).toBe(true); expect(report).toHaveBeenCalledOnce(); report.mockClear();
 });
 
 /** What was given away and what became of it. */

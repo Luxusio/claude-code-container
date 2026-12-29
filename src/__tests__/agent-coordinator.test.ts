@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { once } from "node:events";
 import { coordinator } from "../agent/adapters/server.js";
 import { envelope } from "../agent/adapters/rpc.js";
-import { nativeArguments, finalText } from "../agent/adapters/native.js";
+import { conversationIn, failureIn, finalText, nativeArguments } from "../agent/adapters/native.js";
 import { runHook, type HookCommand } from "./helpers/hook-command.js";
 
 let host: ReturnType<typeof coordinator>;
@@ -25,11 +25,21 @@ function post(path: string, data: object, key = host.admin) {
         Authorization: "Bearer " + key, "Content-Type": "application/json", Accept: "application/json, text/event-stream",
     },body: JSON.stringify(data)});
 }
+/** Again, in a project whose sessions CCC may wake. */
+async function awake() {
+    host.shutdown();
+    host = coordinator((key, _provider, _text, finish) => { jobs.push({key,finish}); return cancel; }, 100, undefined, {threads:{tools() {},briefing:() => "",wakes:() => true}});
+    host.server.listen(0,"127.0.0.1"); await once(host.server,"listening");
+    url = "http://127.0.0.1:" + (host.server.address() as {port:number}).port;
+    const a = await open();
+    return {a,next:(ms = 300) => fetch(url + "/link/next",{method:"POST",headers:{Authorization:"Bearer " + a.key,"Content-Type":"application/json"},body:JSON.stringify({busy:false}),signal:AbortSignal.timeout(ms)})
+        .then(async r => ((await r.json()) as {op: string}).op,() => "nothing")};
+}
 async function open() { return await (await post("open", {provider: "claude"})).json() as {id:string;key:string}; }
 async function tool(key:string,name:string,args:object) {
     const res = await post("mcp",{jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}},key);
     const payload = await res.json() as {result:{content:{text:string}[];isError?:boolean}};
-    if (payload.result.isError) throw new Error("rejected");
+    if (payload.result.isError) throw new Error("rejected: " + payload.result.content[0].text);
     return JSON.parse(payload.result.content[0].text);
 }
 
@@ -95,6 +105,50 @@ it("accepts a caller-bound MCP spawn, feedback and result, with no sibling or ad
     await expect(tool(b.key,"get_agent_result",child)).rejects.toThrow();
     expect((await post("inbox",{},jobs[0].key)).status).toBe(403);
     expect(await (await post("list",{})).json()).toContainEqual(expect.objectContaining({id:child.id,parent:a.id}));
+});
+
+it("asks several AIs the same once each, and wakes the one that asked when all have ended", async () => {
+    const {a,next} = await awake(), request = {agents:["codex","antigravity","claude"],question:"어디에 저장할까요?",request_id:"019a0b6e-3c1f-7d20-9a55-0242ac120002"};
+    expect(await next()).toBe("nothing");
+    const {asked,next:then} = await tool(a.key,"ask_agents",request) as {asked: {agent: string; id: string}[]; next: string};
+    expect(then).toContain("End your turn"); expect(jobs).toHaveLength(3);
+    expect((await tool(a.key,"ask_agents",request) as {asked: unknown}).asked).toEqual(asked); expect(jobs).toHaveLength(3);
+    // Nothing more fits now. That is said for this one, and nothing else is lost.
+    expect((await tool(a.key,"ask_agents",{...request,agents:["codex"],request_id:"019a0b6e-3c1f-7d20-9a55-0242ac120003"}) as {asked: unknown[]}).asked).toEqual([{agent:"codex",not_asked:expect.stringContaining("3 active children")}]);
+    jobs[0].finish(true,"서버"); jobs[1].finish(false,"Quota exceeded");
+    expect(await next()).toBe("nothing");
+    jobs[2].finish(true,"브라우저");
+    expect(await next()).toBe("prompt");
+    expect(await tool(a.key,"get_agent_result",{id:asked[1].id,wait:true})).toMatchObject({provider:"antigravity",phase:"failed",result:"Quota exceeded"});
+    expect(host.registry.notifications()).toEqual([]);
+});
+
+it("does not go on for its jobs without end while the user is away", async () => {
+    const now = vi.spyOn(Date,"now"); let at = 1e12, woken = 0; now.mockImplementation(() => at);
+    try {
+        const {a,next} = await awake();
+        for (let i = 0; i < 22; i++) { await tool(a.key,"spawn_agent",{provider:"codex",task:"일"}); jobs[i].finish(true,"끝"); at += 10_000; if (await next(100) === "prompt") woken++; await tool(a.key,"read_agent_inbox",{}); }
+        expect(woken).toBe(20);
+        host.registry.heard(a.id,"UserPromptSubmit",undefined,true);
+        await tool(a.key,"spawn_agent",{provider:"codex",task:"일"}); jobs[22].finish(true,"끝"); expect(await next()).toBe("prompt");
+    } finally { now.mockRestore(); }
+});
+
+it("reads the answer, the conversation and the reason of a failure from what each CLI writes", () => {
+    const agy = JSON.stringify({conversation_id:"c-1",status:"SUCCESS",response:"네"},null,2);
+    expect([finalText("antigravity","Starting\n" + agy),conversationIn(agy)]).toEqual(["네","c-1"]);
+    expect(failureIn("antigravity",JSON.stringify({status:"ERROR",response:"",error:"no login"}))).toBe("no login");
+    const claude = JSON.stringify({type:"result",is_error:true,result:"Please run /login"});
+    expect([finalText("claude",claude),failureIn("claude",claude)]).toEqual([undefined,"Please run /login"]);
+    expect(failureIn("codex",[{type:"thread.started",thread_id:"t-1"},{type:"turn.failed",error:{message:"limit"}}].map(e => JSON.stringify(e)).join("\n"))).toBe("limit");
+});
+
+it("lets a run that is only asked change no files", () => {
+    const given = {text:"묻기",mode:"job",reads:true} as const;
+    expect(nativeArguments("codex","http://x",undefined,given)).toEqual(expect.arrayContaining(["--sandbox=read-only","--skip-git-repo-check"]));
+    expect(nativeArguments("codex","http://x",undefined,{text:"일",mode:"job"})).not.toContain("--skip-git-repo-check");
+    expect(nativeArguments("claude","http://x",undefined,given)).toEqual(expect.arrayContaining(["--permission-mode=dontAsk","--disallowedTools=Edit,Write,NotebookEdit"]));
+    expect(nativeArguments("claude","http://x",undefined,{text:"일",mode:"job"}).join(" ")).not.toContain("--disallowedTools");
 });
 
 it("bounds active jobs and keeps cancellation pending until process exit", async () => {

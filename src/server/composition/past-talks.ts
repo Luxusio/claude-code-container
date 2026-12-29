@@ -24,7 +24,7 @@ type Place = Pick<PastTalk,"runtime" | "environment" | "profile" | "checkout">;
 /** Which conversation of which CLI, without the folder. */
 export type TalkPlace = Omit<Place,"checkout">;
 /** `inTool`: its CLI has it archived. `archives`: that has a command for it. */
-export interface Kept { talk: FoundTalk; cwd: string; inTool: boolean; archives: boolean; copyOf?: string; run?: true; /** When this look began, see `settled`. */ look: number }
+export interface Kept { talk: FoundTalk; cwd: string; inTool: boolean; archives: boolean; copyOf?: string; /** When this look began, see `settled`. */ look: number }
 /** Conversations by the folder in which they were held. `project` and `checkout`: it is connected. `loose`: it stands for no project of the user.
  *  `origin`: it belongs to the project of this folder, as another working tree of its repository (`tree`) or as a folder inside of one (`inner`). */
 export interface TalkFolder { path: string; origin?: string; tree?: true; branch?: string; inner?: true; project?: string; checkout?: string; loose?: true; talks: FoundTalk[]; /** There are earlier ones. */ older?: true }
@@ -97,9 +97,9 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
     const isOutdated = (key: string, look: number) => changing.has(key) || look < (settled.get(key) ?? 0);
     function kept(look: number, found: PastConversation[], placeOf: (cwd: string) => TalkPlace, opened?: ReadonlySet<string>) {
         const noted = archived.read();
-        return found.map(({cwd,archivedAt,archives,copyOf,run,...talk}): Kept => {
+        return found.map(({cwd,archivedAt,archives,copyOf,...talk}): Kept => {
             const place = placeOf(cwd), hidden = isArchived({at:talk.at,archivedAt},noted(place.runtime,talk.id));
-            return {cwd,look,inTool:archivedAt !== undefined,archives:archives === true,...(copyOf === undefined ? {} : {copyOf}),...(run ? {run} : {}),
+            return {cwd,look,inTool:archivedAt !== undefined,archives:archives === true,...(copyOf === undefined ? {} : {copyOf}),
                 talk:{...talk,...place,...(opened?.has(talk.id) ? {open:true as const} : {}),...(hidden ? {archived:true as const} : {})}};
         });
     }
@@ -145,8 +145,8 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
         const look = ++clock, [found,opened] = await Promise.all([files[runtime](folder,environment === "docker"),open[runtime](folder)]);
         return kept(look,found,() => ({runtime,environment,profile}),opened);
     }
-    /** `incomplete`: some files could not be read. `opened`: these count although a run without a terminal began them. */
-    async function everywhere(opened: ReadonlySet<string> = new Set()) {
+    /** `incomplete`: some files could not be read. */
+    async function everywhere() {
         const looks = talkRuntimes.flatMap(runtime => isShared(runtime) ? [() => shared(runtime)] : [{runtime,environment:"local" as const,profile:"default"},
             ...profiles().map(profile => ({runtime,environment:"docker" as const,profile}))].map(place => () => at(place)));
         const before = leftOut;
@@ -157,7 +157,7 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
             return [];
         })));
         // A copy that nobody went on with says the same as its original, which is in the list.
-        const found = all.flat().filter(k => !k.run || opened.has(k.talk.id)), originals = new Set(found.map(k => k.talk.runtime === "claude" ? k.talk.id : undefined));
+        const found = all.flat(), originals = new Set(found.map(k => k.talk.runtime === "claude" ? k.talk.id : undefined));
         return {kept:found.filter(k => k.copyOf === undefined || !originals.has(k.copyOf)),incomplete:incomplete || leftOut !== before};
     }
     /** Real paths of the folders on this computer in which conversations began. Those that are gone have none. */

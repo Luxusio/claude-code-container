@@ -89,7 +89,7 @@ async function become(entry: string, folder?: string) {
         if (runtime !== "antigravity" || !accounts?.conversation || accounts.conversationsOf?.([id]).has(id)) return;
         const found = (await sessions.list(project)).sessions.find(s => s.id === id && s.source === "ccc");
         if (!found || !("mode" in found) || found.mode !== "pipe") return;
-        const conversation = conversationIn("antigravity",await outputOf(owner,{project,id,client}));
+        const conversation = conversationIn(await outputOf(owner,{project,id,client}));
         if (conversation !== undefined) accounts.conversation(id,conversation,{runtime:"antigravity",...(found.refs.environment === "docker" ? {profile:found.refs.profile} : {})});
     }
     const services: FeatureContext["services"] = {};

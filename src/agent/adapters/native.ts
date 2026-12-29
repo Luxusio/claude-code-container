@@ -66,6 +66,8 @@ export const unasked = ["task_list","task_add","task_update","automation_guide",
     "file_show",
     // It asks the user itself.
     "folder_request",
+    // They may ask other AIs, which can only read, and hear the answers.
+    "ask_agents","get_agent_result","list_child_agents",
     // They read the session's own messages, say what became of one, and tell the user something. A question would stop a session that was woken for a message.
     "read_agent_inbox","report_agent_message","notify_operator",
     // It is a question to the user itself.
@@ -146,10 +148,9 @@ function* objectsIn(stdout: string) {
         if (typeof value === "object" && value !== null) yield value as Record<string,any>;
     }
 }
-const conversationField = {claude:"session_id",codex:"thread_id",antigravity:"conversation_id"} as const;
-/** The conversation that a job began or went on with. Antigravity names it only here, together with its answer. */
-export function conversationIn(provider: Provider, stdout: string): string | undefined {
-    for (const event of objectsIn(stdout)) { const id = event[conversationField[provider]]; if (typeof id === "string" && /^[\w-]{1,200}$/.test(id)) return id; }
+/** The conversation of a run of Antigravity, which names it only here, together with its answer. */
+export function conversationIn(stdout: string): string | undefined {
+    for (const {conversation_id:id} of objectsIn(stdout)) if (typeof id === "string" && /^[\w-]{1,200}$/.test(id)) return id;
     return undefined;
 }
 /** Why a job has no answer, in the words of its CLI. */
