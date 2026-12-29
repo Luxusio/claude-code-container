@@ -345,7 +345,7 @@ export const parts = {
         await t.page.locator('.dash-edit [data-id="s"]').getByText("내 세션").waitFor();
         await t.settle();
         assert.equal(await active(),"widget:s");
-        await t.page.getByRole("button",{name:"취소"}).click();
+        await t.page.getByRole("toolbar",{name:"홈 편집"}).getByRole("button",{name:"취소"}).click();
         await t.settle();
         assert.equal(await active(),"할 일 추가");
     },
