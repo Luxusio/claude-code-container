@@ -69,6 +69,8 @@ export function sessionNotices(inbox: Inbox, context: FeatureContext, active: ()
                 looks.set(project,look);
             }
             if (!session || type !== "session.started" && type !== "session.ended") return;
+            // The user goes on with the conversation, so nothing is left to do about the end of the earlier session.
+            if (type === "session.started" && typeof data?.resumeOf === "string") inbox.close(endKey(data.resumeOf));
             if (type === "session.started") { if (project) running.update(list => { if (!list.some(s => s.id === session)) list.push({project,id:session}); }); return; }
             const look = project === undefined ? undefined : looks.get(project);
             if (!look && agreed.delete(session)) return forget(session);

@@ -586,3 +586,12 @@ it("tells the end of sessions that outlived the end of their container, and of n
     await vi.waitFor(async () => expect(await s.list()).toMatchObject([{title:"Claude 2 · 오류로 종료됨 (코드 4)"}]));
     await new Promise(done => setTimeout(done,50)); expect(await s.list()).toHaveLength(1);
 });
+
+it("takes back the failure of a session once the user goes on with its conversation", async () => {
+    const make = (title: string) => ({id:randomUUID(),source:"ccc",title,state:"exited",exitCode:255,mode:"pty",completed:false,refs:{runtime:"claude",cwdRef:"c1"}}), listed = [make("Claude 1"),make("Claude 2")];
+    const s = await server(undefined,undefined,{projects:{list:() => [{id:project,checkouts:[]}]},sessions:{list:async () => ({sessions:structuredClone(listed)})}});
+    for (const {id} of listed) s.events.publish({type:"session.ended",project,session:id,data:{known:true,exitCode:255}});
+    await vi.waitFor(async () => expect(await s.list()).toHaveLength(2));
+    s.events.publish({type:"session.started",project,session:randomUUID(),data:{runtime:"claude",resumeOf:listed[0].id}});
+    expect((await s.list()).filter(n => n.attention).map(n => n.title)).toEqual(["Claude 2 · 오류로 종료됨 (코드 255)"]);
+});
