@@ -76,11 +76,11 @@ await task("G42","서버 여러 개로 웹 개발하기",async t => {
     const at = {};
 
     await t.step("three servers and a watcher in four terminals",async () => {
-        for (const n of names) { at[n] = await shell(); await type(`cd packages/${n}; ${run(n)}`); await started(n); await t.sees(page,`http://localhost:${port[n]}/`); }
-        at.test = await shell(); await type("cd packages/web; node watch.mjs"); await t.sees(page,"run 1"); await shot("four");
+        for (const n of names) { at[n] = await shell(); await type(`cd packages/${n} && ${run(n)}`); await started(n); await t.sees(page,`http://localhost:${port[n]}/`); }
+        at.test = await shell(); await type("cd packages/web && node watch.mjs"); await t.sees(page,"run 1"); await shot("four");
     });
     await t.also("a server that is started twice says that its port is taken, and the first goes on",async () => {
-        const h = await shell(); await type("cd packages/web; node dev.mjs web " + port.web); await t.sees(page,"is already in use"); await prompt(); assert.ok(await answers(port.web)); await shot("taken"); await close();
+        const h = await shell(); await type("cd packages/web && node dev.mjs web " + port.web); await t.sees(page,"is already in use"); await prompt(); assert.ok(await answers(port.web)); await shot("taken"); await close();
     });
     await t.also("a crash is seen in its terminal, and the server starts again in the same place",async () => {
         await go(at.admin); pids("admin").forEach(p => known.add(p)); const [,child] = pids("admin");
@@ -89,17 +89,17 @@ await task("G42","서버 여러 개로 웹 개발하기",async t => {
         if (alive(child)) process.kill(child); await type(run("admin")); await started("admin");
     });
     await t.also("a server that prints without end: Ctrl+C is heard, others go on, the port is free",async () => {
-        const h = await shell(), p = await freePort(); await type(`cd packages/api; node dev.mjs api ${p} loud`); await started("api",p); await delay(3000);
+        const h = await shell(), p = await freePort(); await type(`cd packages/api && node dev.mjs api ${p} loud`); await started("api",p); await delay(3000);
         const from = Date.now(); await go(at.test); await press("a"); await t.sees(page,"run 2",undefined,3000); t.note("another terminal after " + (Date.now() - from) + " ms");
         await go(h); const pressed = Date.now(); await press("Control+c"); await until(async () => !await answers(p),"the port is free",5000); await prompt(); t.note("Ctrl+C and prompt after " + (Date.now() - pressed) + " ms"); await shot("loud");
         await type(`node dev.mjs api ${p} loud`); await started("api",p); await delay(1500); const mine = pids("api"); await close(); await until(() => !mine.some(alive),"the loud server ended",45000); assert.equal(await answers(p),false);
     });
     await t.also("a server that does not listen to Ctrl+C is gone when its terminal is closed",async () => {
-        await shell(); const p = await freePort(); await type(`cd packages/api; node dev.mjs api ${p} deaf`); await started("api",p); await press("Control+c"); await t.sees(page,"hears SIGINT"); assert.ok(await answers(p)); await shot("deaf");
+        await shell(); const p = await freePort(); await type(`cd packages/api && node dev.mjs api ${p} deaf`); await started("api",p); await press("Control+c"); await t.sees(page,"hears SIGINT"); assert.ok(await answers(p)); await shot("deaf");
         const mine = pids("api"); await close(); await until(async () => !await answers(p),"the port is free",45000); await until(() => !mine.some(alive),"the compiler too",3000);
     });
     if (!windows) await t.also("the same behind a program that runs servers and ends them itself",async () => {
-        await shell(); const p = await freePort(); await type(`cd packages/api; node manage.mjs api ${p} deaf`); await started("api",p);
+        await shell(); const p = await freePort(); await type(`cd packages/api && node manage.mjs api ${p} deaf`); await started("api",p);
         const mine = pids("api"); await close(); await until(async () => !await answers(p),"the port is free",45000); await until(() => !mine.some(alive),"the compiler too",3000);
     });
     let talk;
