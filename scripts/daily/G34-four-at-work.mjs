@@ -106,7 +106,8 @@ await task("G34","네 세션이 한 일 살펴보기",async t => {
         await panel.getByText("파일이 바뀌어 다시 읽었습니다").waitFor({timeout:10000}); await shot("remark-changed");
         assert.equal(await review.getByLabel("의견",{exact:true}).inputValue(),"떡볶이는 빼 주세요");
         await press("의견 추가"); await remark("차림표 31 라면","쓰다 만 의견");
-        await page.reload(); await review.waitFor(); await shot("remark-reloaded");
+        // Nobody reaches the key for it within a tenth of a second. So long the page may take to keep the words, and it asks before it is left then.
+        await delay(300); await page.reload(); await review.waitFor(); await shot("remark-reloaded");
         await until(async () => (await review.innerText()).includes("떡볶이는 빼 주세요") && await review.getByLabel("의견",{exact:true}).inputValue() === "쓰다 만 의견","both remarks");
         await press("취소",review);
     });

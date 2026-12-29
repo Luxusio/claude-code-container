@@ -3,7 +3,7 @@
 import { strict as assert } from "node:assert";
 import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { task, until } from "./kit.mjs";
+import { delay, task, until, windows } from "./kit.mjs";
 
 const day = 86400000;
 
@@ -27,12 +27,14 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
     let folder = t.folder("주간 보고",{files:{"김민수.txt":"이번 주: 고객 방문 3건\n","이서연.txt":"이번 주: 견적서 5건 발송\n"}});
     t.settleClaude(folder);
     let server = await t.serve(folder);
+    // Windows gives no folder another name while a terminal stands in it. From now on CCC is started elsewhere.
+    if (windows) { await server.stop(); server = await t.serve(); }
     const browser = await t.browser();
     let page = await browser.open(server.url);
     const press = (name, where = page) => where.getByRole("button",{name,exact:true}).first().click(), home = () => page.getByText("홈",{exact:true}).first().click();
     const plan = () => page.locator("[data-part=plan]"), notices = () => page.locator("[data-part=notices]"), block = name => page.locator(".auto-main").getByText(name,{exact:true});
     /** Only to look. */
-    const look = action => page.evaluate(async action => (await fetch(location.pathname.replace(/\/$/,"") + "/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action})})).json(),action);
+    const look = (action, params = {}) => page.evaluate(async body => (await fetch(location.pathname.replace(/\/$/,"") + "/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})).json(),{...params,action});
     const runs = async () => (await look("automationRuns")).runs.sort((a,b) => a.createdAt - b.createdAt), rule = async () => (await look("automationList")).rules[0];
     /** As many runs as this, and the newest waits for the answer of the user. */
     const asks = (count, timeout) => until(async () => { const all = await runs(); return all.length === count && all.at(-1).status === "answer"; },`report ${count} waits for the answer`,timeout);
@@ -123,6 +125,12 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
         await page.getByRole("button",{name:"더보기",exact:true}).last().click();
         await page.getByText("저장소",{exact:true}).last().click();
         await page.getByText("Git 없는 폴더").waitFor();
+        // Nor does it while a program still works in the folder, and the Claude of the last reports is one.
+        if (windows) {
+            const {id:project} = (await look("projectList")).projects.find(p => p.name === "주간 보고");
+            for (const {id} of (await look("sessionList",{project})).sessions.filter(s => s.state === "running")) { const own = {project,id,client:crypto.randomUUID()}; await look("sessionClaim",own); await look("sessionStop",own); }
+            await delay(2000);
+        }
         renameSync(folder,folder += " 1월");
         // The page looks at all projects every ten seconds.
         await page.getByRole("button",{name:"새 위치 연결",exact:true}).first().waitFor({timeout:15000});
@@ -145,7 +153,7 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
         await t.sees(page,"Trust this folder?");
         await page.locator('[data-panel="session"] .xterm-screen:visible').first().click();
         await page.keyboard.press("ArrowDown");
-        await t.sees(page,/❯ Yes, I trust/,undefined,5000);
+        await t.sees(page,/[❯>] Yes, I trust/,undefined,5000);
         await page.keyboard.press("Enter");
         await asks(3);
         await answer();

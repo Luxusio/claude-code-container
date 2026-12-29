@@ -395,6 +395,8 @@ describe("container-setup.ts module", () => {
                 expect((call[2] as { timeout: number }).timeout).toBeLessThanOrEqual(CONTAINER_TOOL_MUTATION_TIMEOUT_MS);
             }
             expect(packageCalls[0][1]).toEqual(expect.arrayContaining(["apt-get", "update"]));
+            // A package source that is not needed may be out of reach. In this mode it would stop everything.
+            expect((packageCalls[0][1] as string[]).join(" ")).not.toContain("Error-Mode");
             expect(packageCalls[1][1]).toEqual(expect.arrayContaining(["DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "bubblewrap"]));
             const normalProbes = calls.map(call => call[1] as string[]).filter(isProbe);
             expect(normalProbes).toHaveLength(2);

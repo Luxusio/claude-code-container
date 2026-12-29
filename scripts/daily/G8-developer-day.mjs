@@ -95,6 +95,8 @@ await task("G8","개발자의 하루",async t => {
     });
     await t.step("the work is committed in the copy of the session",async () => {
         await wholeGit();
+        // The file was written a moment ago by another program. Whoever stages everything has seen it in the list.
+        await panel().getByRole("listbox",{name:"변경된 파일"}).getByText("cart.js").first().waitFor({timeout:10000});
         await commit("할인을 원 단위로");
         await until(() => t.git(discount,"log","-1","--format=%s") === "할인을 원 단위로","the commit");
         assert.deepEqual([t.git(discount,"status","--short"),t.git(shop,"log","-1","--format=%s")],["","처음"]);

@@ -70,8 +70,8 @@ async function become(entry: string, folder: string | undefined, findable: (end:
     const first = folder === undefined ? undefined : projects.open(folder);
     // Before anything else touches a folder, because one on a drive that is gone would keep the page from opening.
     await projects.look();
-    let closing = false;
-    const report = reporter(() => closing);
+    let closing = false, unwanted = false;
+    const report = reporter(() => closing || unwanted);
     removeOldBackups(Date.now(),report);
     removeUnsent(Date.now(),report);
     turnLog(loginLog());
@@ -185,7 +185,7 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         await Promise.race([Promise.all(ending),new Promise(done => { limit = setTimeout(done,5000); })]);
         clearTimeout(limit);
     }
-    let stopping: Promise<void> | undefined, unwanted = false;
+    let stopping: Promise<void> | undefined;
     /** Resolves when a successor can take over every port and file. */
     function stop() { return stopping ??= shut(); }
     /** The user wants no server, so a restart that was just accepted no longer counts. */

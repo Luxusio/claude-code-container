@@ -999,10 +999,11 @@ function nativeContainerToolInstallation() {
                     if (!result.error && result.status === 42) return { kind: "missing" };
                     return result.error || result.status !== 0 ? failed(result) : { kind: "available" };
                 },
+                // Another package source may be out of reach, for example behind the certificate of a company. Whether bubblewrap was found, the installation tells.
                 updatePackageIndex: () => effect(runner.spawnSync([
                     "exec", "-u", "root", containerName,
                     "timeout", "-k", "5s", `${CONTAINER_TOOL_MUTATION_INNER_TIMEOUT_SECONDS}s`,
-                    "apt-get", "-o", "APT::Update::Error-Mode=any", "update",
+                    "apt-get", "update",
                 ], { stdio: PROGRESS_STDIO, timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS })),
                 install: () => effect(runner.spawnSync([
                     "exec", "-u", "root", containerName,

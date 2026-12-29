@@ -135,10 +135,12 @@ await task("G32","쓰던 설정 그대로",async t => {
         await delay(4000); await typed(w,"여기 금지어 있음"); await w.sees(/우리 팀은 금지어를\s+쓰지\s+않습니다/); w.close();
         assert.deepEqual(first,Object.keys(marks)); assert.match(bare["금지된 일"].back,/denied/); assert.match(bare["훅이 막는 일"].back,/팀 규칙이 막았습니다/); assert.match(bare["작은 도구"].back,/안녕하세요 길동 반갑습니다/);
     });
+    // While PowerShell still writes the line, Windows lets nobody read the file.
+    const notified = () => { try { return readFileSync(told,"utf8"); } catch (error) { if (windows && error.code === "EBUSY") return ""; throw error; } };
     await t.also("bare Codex, to compare with",async () => {
         const w = t.terminal(project,{cols:140,rows:50}); w.enter("codex"); await w.sees("Ask Codex",20000);
         // It loses an Enter while it still starts its servers. One of them never comes, which it says as a warning.
-        await w.sees(/\d warnings?/,15000); await delay(3000); await typed(w,"안녕"); await until(() => got.codex.length === 1 && readFileSync(told,"utf8").trim(),"notify",10000); w.close();
+        await w.sees(/\d warnings?/,15000); await delay(3000); await typed(w,"안녕"); await until(() => got.codex.length === 1 && notified().trim(),"notify",10000); w.close();
         assert.match(JSON.stringify(got.codex[0].input),/참외[^]*앵두/);
     });
     // Both programs write their own settings files anew. From here on nothing may.
@@ -173,7 +175,7 @@ await task("G32","쓰던 설정 그대로",async t => {
     await t.also("their files are as they were",same);
     await t.also("Codex on the page: rules, notify and the server, which asks as in the terminal",async () => {
         forget(); await t.session(page,"가게 shop","codex"); await field.waitFor(); await say("안녕"); await talk.getByText("답: 안녕",{exact:true}).waitFor({timeout:15000}); const text = JSON.stringify(got.codex[0].input);
-        for (const part of ["참외","앵두"]) assert.ok(text.includes(part),part); await until(() => readFileSync(told,"utf8").includes("agent-turn-complete"),"notify",10000);
+        for (const part of ["참외","앵두"]) assert.ok(text.includes(part),part); await until(() => notified().includes("agent-turn-complete"),"notify",10000);
         await say("작은 도구"); await page.getByRole("button",{name:"터미널에서 답하기"}).click(); await t.sees(page,"Allow the mini MCP server",undefined,10000); await t.picture(page,"8-codex-asks"); await take(); await page.keyboard.press("Enter"); await toTalk(); await talk.getByText("안녕하세요 길동 반갑습니다",{exact:false}).waitFor({timeout:15000}); await t.picture(page,"9-codex");
     });
     await t.also("the bare programs in a terminal of the page, Codex with a profile",async () => {

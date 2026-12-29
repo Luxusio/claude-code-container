@@ -86,7 +86,10 @@ await task("G3","주변이 잘못될 때",async t => {
         await page.getByRole("button",{name:"저장소 열기"}).first().click();
         await page.getByRole("button",{name:"새 위치 연결"}).click(); await look("moved-connect",500);
         await page.getByLabel("새 위치").fill(away); await page.keyboard.press("Enter"); await look("moved-connected",3000);
-        assert.equal(await page.getByText("폴더 없음").count(),0);
+        const missing = page.getByText("폴더 없음").filter({visible:true});
+        assert.equal(await missing.count(),0);
+        // A panel that is covered is drawn anew once it is shown.
+        await page.locator('[data-tab="git"]').click(); await until(async () => await missing.count() === 0,"the changes know the new place",5000); await look("moved-git-again",1500); assert.equal(await missing.count(),0);
         await t.session(page,"가게 shop","claude"); await field.waitFor(); await say("셋"); await log.getByText("답: 셋").waitFor();
         project = away;
     });
