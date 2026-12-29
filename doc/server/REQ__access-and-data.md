@@ -104,7 +104,7 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `projects.json` | Projects, the paths of their folders, and whether automations may work in them | No |
 | `pty/owner.json` | Address and key of the terminal owner | Key. [The server types into sessions with it](../terminal/REQ__session-server.md#what-is-on-disk) |
 | `pty/sessions.json` | Sessions with folder, title and state, without environment, input and output | The title, as in `sessions/names.json` |
-| `pty/used-requests`, `pty/spawn-helper`, `pty/conpty-<content>.node`, `pty/owner.log`, `pty/owner.log.old` | Hashes of the IDs of older starts; a program (macOS) and the library (Windows) of node-pty; errors of the terminal owner. A start sets a log of more than 1 MiB aside as `.old`, in place of the one before | No |
+| `pty/used-requests`, `pty/spawn-helper`, `pty/console-<content>`, `pty/owner.log`, `pty/owner.log.old` | Hashes of the IDs of older starts; a program (macOS) and the library with its console (Windows) of node-pty; errors of the terminal owner. A start sets a log of more than 1 MiB aside as `.old`, in place of the one before | No |
 | `repositories/git-<hash>.run.json` | Folder and process of a Git command that changes a repository now | No |
 | `repositories/records.json` | Repositories and working copies | No |
 | `sessions/closed.json` | Sessions that the user closed: ID, project and time | No |

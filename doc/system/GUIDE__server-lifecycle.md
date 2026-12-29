@@ -23,7 +23,7 @@ The server reads all page files into memory when it starts, so until the restart
 | --- | --- | --- |
 | Terminal owner | `protocol` in `src/terminal/adapters/state.ts`, asked with `hello` | A new session is refused. Running ones continue. |
 | `spawn-helper` of node-pty, macOS only. The owner starts every terminal through it. | Nothing: the owner runs a private copy of the one it was started with | It goes on, also if the installed one moved, is missing or has no executable bit. |
-| `conpty.node` of node-pty, Windows only. Windows lets nobody delete it while the owner has it loaded. | Nothing: the owner loads a private copy, which stays in `~/.ccc/server/pty` until an owner needs another one | npm can update or remove CCC while sessions run. |
+| `conpty.node`, `conpty.dll` and `OpenConsole.exe` of node-pty, Windows only. Windows lets nobody delete them while they are in use. | Nothing: the owner loads a private copy, which stays in `~/.ccc/server/pty` until an owner needs another one | npm can update or remove CCC while sessions run. |
 | Plugin process | `plugin` in `src/system/domain/helpers.ts` | A running one continues. One that ended is not started again. A version that the user confirms or returns to now runs after the restart. After such a return the folder of the plugin is no longer followed. |
 | Container check and preparation | `environment`, same file | Nothing is started or recorded. |
 | `ccc` command of an agent in Docker | `session`, same file | Refused before a session exists. |
