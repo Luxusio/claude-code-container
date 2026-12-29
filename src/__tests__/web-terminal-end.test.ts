@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StandInElement, standInPage } from "./helpers/page-elements.js";
 
-interface Drawn { options: {linkHandler: {activate(event: unknown, address: string): void}; macOptionClickForcesSelection?: boolean; altClickMovesCursor?: boolean}; modes: {mouseTrackingMode?: string}; type(data: string): void; asks: ((params: number[]) => boolean)[] }
+interface Drawn { options: {linkHandler: {activate(event: unknown, address: string): void}; macOptionClickForcesSelection?: boolean; altClickMovesCursor?: boolean}; modes: {mouseTrackingMode?: string}; type(data: string): void; click(data: string): void; asks: ((params: number[]) => boolean)[] }
 const {ask,drawn} = vi.hoisted(() => ({ask:vi.fn(async (_question: {text?: string; signal?: AbortSignal}) => true),drawn:[] as unknown[]}));
 vi.mock("../../web/app/questions",() => ({ask}));
 vi.mock("@xterm/xterm",() => ({Terminal:class {
@@ -11,6 +11,8 @@ vi.mock("@xterm/xterm",() => ({Terminal:class {
     loadAddon() { /* nothing to load */ }
     focus() { /* nobody types */ }
     onData(type: (data: string) => void) { this.type = type; }
+    click: (data: string) => void = () => undefined;
+    onBinary(click: (data: string) => void) { this.click = click; }
     attachCustomKeyEventHandler() { /* nobody types */ }
     open(root: StandInElement) { const screen = new StandInElement("div"); screen.className = "xterm-screen"; root.append(screen); }
     /** Answers what the program asks about the terminal. */
@@ -106,9 +108,9 @@ it("does not take a session that the list knows as ended for a lost one, also wh
 /** A terminal that this window types into, whose program prints what the test says. */
 async function typing() {
     let output = "", fail = false, waiting = false, wake = () => { /* nobody reads yet */ };
-    const sent: string[] = [];
-    const request = async (name: string, input: {after: number; wait: number; data: string}, signal?: AbortSignal) => {
-        if (name === "sessionInput") { sent.push(input.data); return {}; }
+    const sent: string[] = [], bytes: string[] = [];
+    const request = async (name: string, input: {after: number; wait: number; data: string; bytes?: true}, signal?: AbortSignal) => {
+        if (name === "sessionInput") { sent.push(input.data); if (input.bytes) bytes.push(input.data); return {}; }
         if (name !== "sessionRead") return {};
         if (input.wait && input.after === output.length) {
             waiting = true;
@@ -124,8 +126,18 @@ async function typing() {
     view.setVisible(true);
     print("$ ");
     await vi.waitFor(() => expect(view.status()).toMatchObject({owner:true,answered:true}));
-    return {view,term,sent,image,print,waits:() => vi.waitFor(() => expect(waiting).toBe(true)),cut(next: boolean) { fail = next; wake(); }};
+    return {view,term,sent,bytes,image,print,waits:() => vi.waitFor(() => expect(waiting).toBe(true)),cut(next: boolean) { fail = next; wake(); }};
 }
+
+it("tells a program of the mouse that takes its place as bytes, and marks what is no text", async () => {
+    const {view,term,sent,bytes} = await typing(), near = "\x1b[M !!", far = "\x1b[M \xa0!", up = "\x1b[M#\xa0!";
+    for (const report of [near,far,up]) term.click(report);
+    await vi.waitFor(() => expect(sent).toEqual([near,far,up]));
+    expect(bytes).toEqual([far,up]);
+    expect(view.typing()).toBe(false);
+    view.dispose();
+});
+
 const question = "\x1b[c", answer = "\x1b[?1;2c";
 
 it("answers a program only while it follows the output, not what was asked while it was hidden or cut off", async () => {

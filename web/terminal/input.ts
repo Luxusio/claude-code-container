@@ -4,7 +4,8 @@ import { meansFiles } from "../app/pasted";
 /** Problems the user has to know about. Input is never sent a second time. `unknown`: it is being checked. `undecided`: nobody can tell. */
 export type InputProblem = "undelivered" | "unknown" | "undecided" | "too-large" | "offline" | "image";
 export interface InputPorts {
-    send(data: string, lease: number, sequence: number): Promise<{duplicate?: boolean}>;
+    /** `bytes`: every character stands for one byte. */
+    send(data: string, lease: number, sequence: number, bytes?: boolean): Promise<{duplicate?: boolean}>;
     /** Stores an image where the program can read it, and returns what to paste for it. */
     image(image: Blob): Promise<string>;
     /** Time for the program to take one image before the next one arrives. */
@@ -16,7 +17,7 @@ export interface InputPorts {
 /** The last request may or may not have arrived. `typed`: it has input of the user. `dropped`: something typed after it was not sent. */
 export interface Doubt { sequence: number; lease: number; typed: boolean; dropped: boolean }
 /** `typed` is false for what the terminal sends by itself. The user never hears about its loss. */
-interface Item { data: string | Blob; typed: boolean }
+interface Item { data: string | Blob; typed: boolean; bytes?: boolean }
 /** A person pastes whole logs, as into any terminal. What waits for a server that is away has an end all the same. */
 const maxPending = 2 * 1024 * 1024, chunk = 4096, apart = 200;
 
@@ -35,8 +36,9 @@ export function createInput(ports: InputPorts) {
     function next(): Item {
         if (typeof items[0].data !== "string") return items.shift()!;
         together = false;
+        if (items[0].bytes) return items.shift()!;
         let text = "", typed = false;
-        while (typeof items[0]?.data === "string" && text.length < chunk) {
+        while (typeof items[0]?.data === "string" && !items[0].bytes && text.length < chunk) {
             // Programs take keys that arrive together for a paste, and an Enter among them for a new line of it.
             if (text === "\r" || text && items[0].data === "\r") break;
             const item = items.shift()!;
@@ -62,10 +64,10 @@ export function createInput(ports: InputPorts) {
         if (about.typed) ports.problem("undecided");
         else if (about.dropped) ports.problem("undelivered");
     }
-    async function deliver(data: string, typed: boolean) {
+    async function deliver(data: string, typed: boolean, bytes?: boolean) {
         const now = {lease:lease!,sequence:++sequence};
         try {
-            if (!(await ports.send(data,now.lease,now.sequence)).duplicate) return true;
+            if (!(await ports.send(data,now.lease,now.sequence,...(bytes ? [true] : []))).duplicate) return true;
             // An earlier request that looked lost arrived first and used this number.
             if (typed || typedWaits()) ports.problem("undelivered");
         } catch (error) {
@@ -94,9 +96,9 @@ export function createInput(ports: InputPorts) {
                     await ports.settle(early);
                     continue;
                 }
-                const {data,typed} = next();
+                const {data,typed,bytes} = next();
                 if (typeof data === "string") {
-                    if (!await deliver(data,typed)) break;
+                    if (!await deliver(data,typed,bytes)) break;
                     if (together) burst = performance.now();
                     continue;
                 }
@@ -126,17 +128,17 @@ export function createInput(ports: InputPorts) {
     }
     return {
         /** Input of the user. */
-        push(data: string | Blob) {
+        push(data: string | Blob, bytes?: boolean) {
             if (!ready) {
                 if (doubt) doubt.dropped = true;
                 return ports.problem("offline");
             }
             if (typeof data === "string" && !fits(data)) return ports.problem("too-large");
-            add({data,typed:true});
+            add({data,typed:true,bytes});
         },
         /** What the terminal sends by itself. If it cannot be sent, it is dropped without a word. */
-        report(data: string) {
-            if (ready && fits(data)) add({data,typed:false});
+        report(data: string, bytes?: boolean) {
+            if (ready && fits(data)) add({data,typed:false,bytes});
         },
         /** Call before a read, and pass the result to `accept`, so an answer from before a failure is not believed. */
         mark: () => clock,
@@ -201,6 +203,9 @@ export function pastedContent<T extends {name: string; type: string}>(text: stri
 // eslint-disable-next-line no-control-regex
 const automatic = /^\x1b(?:\[[IO]|\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M|\[[?>]?[\d;]*c|\[0n|\[\??\d+;\d+\$y|\[[468];\d+;\d+t|\]\d[\d;]*;rgb:.*|P[01]\$r.*)$/s;
 export const automaticAnswer = (data: string) => automatic.test(data);
+/** The same of a mouse for a program that takes its place as bytes, as older ones do. */
+// eslint-disable-next-line no-control-regex
+export const movedMouse = (data: string) => /^\x1b\[M[CGKOSW[_]/.test(data);
 
 /** Whether a line that nobody has handed over stands in the terminal. `digit`: only one digit, which most likely answered a menu. */
 export type Line = boolean | "digit";

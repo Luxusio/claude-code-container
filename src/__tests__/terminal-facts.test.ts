@@ -88,6 +88,18 @@ local.for(process.platform === "linux" ? [false,true] : [false])("confirms the e
     expect(await done.kill()).toBe(true);
 });
 
+local("gives a program the bytes of a report about the mouse as they are, and a text as text", async () => {
+    mkdirSync(directory,{recursive:true,mode:0o700});
+    let output = "";
+    const shell = nativeTerminalHost(() => {},directory).open({mode:"pty",file:"/bin/sh",args:["-c","stty raw -echo; echo go; exec od -An -tx1 -N8"],cwd:home,env:{PATH:"/usr/bin:/bin"}},{cols:80,rows:24},
+        data => { output += data; },() => undefined);
+    await vi.waitFor(() => expect(output).toContain("go"),{timeout:8000});
+    shell.write("\x1b[M \xa0",true);
+    shell.write("가");
+    await vi.waitFor(() => expect(output).toMatch(/1b 5b 4d 20 a0 ea b0 80/),{timeout:8000});
+    await shell.kill();
+});
+
 local("gives a file that gets the number of a closed terminal nothing of its input, and a slow program all of a large paste", async () => {
     mkdirSync(directory,{recursive:true,mode:0o700});
     const host = nativeTerminalHost(() => {},directory), pause = (ms: number) => new Promise(done => setTimeout(done,ms));

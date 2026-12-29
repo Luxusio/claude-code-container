@@ -9,7 +9,7 @@ import { isLetter, windows } from "../app/keys";
 import { ask } from "../app/questions";
 import { onTheme } from "../app/theme";
 import { h, type NoticeContent } from "../ui";
-import { automaticAnswer, createInput, droppedPath, isImage, lineAfter, pastedContent, pastedText, type Line } from "./input";
+import { automaticAnswer, createInput, droppedPath, isImage, lineAfter, movedMouse, pastedContent, pastedText, type Line } from "./input";
 import { inputProblem, readProblem } from "./texts";
 import { terminalTheme } from "./theme";
 
@@ -103,7 +103,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         for (const listener of [...listeners]) listener();
     }
     const input = createInput({
-        send:(data,lease,sequence) => ports.request("sessionInput",{...holder,data,lease,sequence}),
+        send:(data,lease,sequence,bytes) => ports.request("sessionInput",{...holder,data,lease,sequence,...(bytes ? {bytes} : {})}),
         image:async image => droppedPath((await ports.image(project,id,image)).path,term.modes.bracketedPasteMode),
         // Programs collect a paste for a moment. Two images in one collection would become one text.
         settle:(ms = 400) => wait(ms),
@@ -129,6 +129,15 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         unsent = lineAfter(unsent,data);
         if (before && !unsent) for (const listener of [...sent]) listener();
         input.push(data);
+    });
+    // Programs that know only the old way to hear of the mouse get its place as bytes. Text would make two of a byte for a column behind the 95th.
+    term.onBinary(data => {
+        if (!status.owner) return;
+        // eslint-disable-next-line no-control-regex
+        const bytes = /[^\x00-\x7f]/.test(data) || undefined;
+        if (movedMouse(data)) return input.report(data,bytes);
+        if (status.note) tell({note:undefined});
+        input.push(data,bytes);
     });
     // The question about the cursor. Its answer looks like a key, so an old question is not even asked, and xterm answers a new one right after this.
     for (const prefix of ["","?"]) term.parser.registerCsiHandler({...(prefix ? {prefix} : {}),final:"n"},([about]) => {
