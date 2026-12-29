@@ -30,4 +30,19 @@ export const parts = {
         await press();
         assert.notEqual((await ids())[3],first);
     },
+    async "a refusal about Docker stands in the open question, and nothing is said twice"(t) {
+        await begin(t);
+        const box = t.page.getByRole("switch"), asked = t.page.locator("dialog[open]");
+        await t.on("environmentSocket",{failure:{code:"busy",kind:"state"}});
+        await box.click();
+        await asked.getByRole("button",{name:"켜기"}).click();
+        await t.settle();
+        assert.equal(await asked.locator(".ui-notice").count(),1);
+        assert.deepEqual(await t.failures(),[]);
+        await t.on("environmentSocket",{answer:{}});
+        await asked.getByRole("button",{name:"켜기"}).click();
+        await t.settle();
+        assert.equal(await asked.count(),0);
+        assert.deepEqual(await t.said(),[]);
+    },
 };

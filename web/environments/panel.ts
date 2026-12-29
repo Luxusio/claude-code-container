@@ -55,6 +55,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const shown = shownProfile();
         return {project,...(checkout ? {checkout} : {}),...(shown ? {profile:shown} : {})};
     }
+    /** Whether the panel still shows this container. The page only knows what it was opened with, and not what was chosen here. */
+    const shows = (at: Scope) => JSON.stringify(target()) === JSON.stringify(at);
     const chosen = () => projects.find(p => p.id === project);
     const question = questions();
     /** The project that the open question is about. None for a container that has no project any more. */
@@ -111,12 +113,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function openedFolder({path,readonly,leaving}: NonNullable<State["folders"]>[number]) {
         const at = target(), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
         return h("div",{class:"env-left"},h("span",{},path),leaving ? h("span",{class:"ui-quiet"},"컨테이너에서 아직 쓰고 있을 수 있습니다. 컨테이너를 중지하면 끝납니다.") : !!readonly && h("span",{class:"ui-quiet"},"읽기만"),button(leaving ? "다시 거두기" : "거두기",async () => {
-            try { await app.change({about:name + " 폴더 거두기",of:at,done:() => "폴더를 거뒀습니다.",run:request => request("environmentFolderClose",{...at,path})}); }
+            try { await app.change({about:name + " 폴더 거두기",of:at,shown:() => shows(at),done:() => "폴더를 거뒀습니다.",run:request => request("environmentFolderClose",{...at,path})}); }
             finally { await load(); }
         },{data:{key:"folder-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => ask("stop"),{data:{key:"folder-stop-" + path}}));
     }
     async function allowSocket(allowed: boolean) {
-        const at = target(), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
+        const at = target(), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => shows(at),done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
             run:request => request("environmentSocket",{...at,allowed})});
         if (!allowed) { await send(); return load(); }
         const agreed = await form({signal:nextQuestion(project),title:"컨테이너에서 Docker를 쓰게 할까요?",about:"",action:"켜기",danger:true,
@@ -387,9 +389,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     async function start() {
         const at = target(), check = here(load,at), folder = chosen()?.checkouts.find(c => c.id === at.checkout);
-        const shown = () => JSON.stringify(target()) === JSON.stringify(at), about = named(folder?.path ?? "프로젝트 폴더",at.profile) + " 컨테이너 준비";
+        const about = named(folder?.path ?? "프로젝트 폴더",at.profile) + " 컨테이너 준비";
         try {
-            await app.change({about,of:{project:at.project},shown,done:() => "시작했습니다.",
+            await app.change({about,of:{project:at.project},shown:() => shows(at),done:() => "시작했습니다.",
                 run:send => states.during(() => preparing.run(at,requestId => send("environmentPrepare",{...at,requestId})))});
         }
         catch (error) { app.failed(error,{check}); }
