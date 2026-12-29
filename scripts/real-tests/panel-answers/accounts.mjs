@@ -241,4 +241,13 @@ export const parts = {
         await begin(t,{real:[{key:"k",runtime:"claude",account:"a",places:[],identified:true}],accounts:[account],logins:[],profiles:[profile("default"),profile("work",["a"])]},"docker");
         await t.page.getByText("프로필 work에는 지금 다른 Claude 계정이 로그인되어 있습니다.").waitFor();
     },
+    async "an account mismatch names the profile whose Claude login changed, never undefined"(t) {
+        const account = {id:"a",runtime:"claude",alias:"회사",places:["default","work"],blocked:{reason:"changed"}};
+        const work = {...profile("work",["a"]),blocked:{claude:{reason:"changed"}}};
+        await begin(t,{real:[{key:"k",runtime:"claude",account:"a",places:["default","work"],identified:true}],accounts:[account],logins:[],profiles:[profile("default",["a"]),work]},"docker");
+        await t.page.getByText("프로필 work에는 지금 다른 Claude 계정이 로그인되어 있습니다.").waitFor();
+        const macOnly = {id:"b",runtime:"claude",alias:"맥",places:["mac"],blocked:{reason:"changed"}};
+        await begin(t,{real:[{key:"m",runtime:"claude",account:"b",places:["mac"],identified:true}],accounts:[macOnly],logins:[],profiles:[]},"docker");
+        assert.doesNotMatch(await t.page.locator(".account-row").innerText(),/undefined/);
+    },
 };

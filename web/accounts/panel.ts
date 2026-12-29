@@ -276,9 +276,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function realRow(data: List, real: RealAccount, warning: number, alone: boolean) {
         const {runtime,places,usage:left} = real, account = data.accounts.find(a => a.id === real.account);
         const problem = account?.blocked && accountProblem(account.blocked);
-        const profile = (account?.places ?? places).find(source => source !== "mac"), helps = !!problem?.signIn;
+        const changedProfile = runtime === "claude" && account ? data.profiles.find(p => p.accounts.includes(account.id) && p.blocked?.[runtime]?.reason === "changed")?.name : undefined;
+        const profile = changedProfile ?? (account?.places ?? places).find(source => source !== "mac"), helps = !!problem?.signIn;
         // A profile has one Claude login. A sign-in there would end the one of the other account.
-        const taken = runtime === "claude" && account?.blocked?.reason === "changed";
+        const taken = runtime === "claude" && account?.blocked?.reason === "changed" && !!profile;
         const {email} = real, name = called(real,account);
         // Elsewhere it works, so only the profile that would refuse it is named.
         const refused = account && !problem ? data.profiles.filter(p => p.accounts.includes(account.id) && p.blocked?.[runtime]) : [];
