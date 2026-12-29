@@ -26,7 +26,8 @@ await task("G46","세 브랜치를 세 컨테이너에서 한꺼번에",async t 
     t.env.CCC_RUNTIME = engine;
     const project = t.folder("shop",{git:true,files:{"mise.toml":"[tools]\n","dev.mjs":dev,"branch.txt":"main\n",".gitignore":"address.log\nlong.log\n","menu.md":"# 메뉴\n"}}), at = branch => branch === "main" ? project : join(t.home,"shop--" + branch);
     const all = ["feature-a","feature-b","feature-c"], port = 21000 + process.pid % 20000;
-    const of = branch => containers(t.home).find(c => run("inspect","--format","{{range .Mounts}}{{.Source}}\n{{end}}",c.id).split("\n").includes(at(branch)));
+    // Where the engine allows it, CCC attaches the project folder after the start, and then the engine does not name it among the mounts.
+    const of = branch => containers(t.home).find(c => c.labels["ccc.project.path"] === at(branch));
     const log = (what, text) => console.log("--- " + what + "\n" + text.split("\n").filter(l => !/^mise (?:WARN|ERROR)/.test(l)).join("\n"));
     t.after(() => cleanUp(t.home));
     // Docker that nobody can reach: every command says what the real one says then. Which engine is chosen, it knows all the same.
@@ -163,11 +164,11 @@ await task("G46","세 브랜치를 세 컨테이너에서 한꺼번에",async t 
     });
     await t.also("the copy of the page goes on the page",async () => {
         const git = gitIn(page); await page.locator(".tree .project").filter({hasText:"shop"}).click(); await delay(1000); await t.picture(page,"09-git");
-        await git.panel.getByText("브랜치",{exact:true}).last().click(); await delay(1000); await t.picture(page,"10-branches"); await git.menu("shop--feature-c","제거"); await delay(2000); await t.picture(page,"11-remove"); assert.match(await git.sheet.innerText(),/컨테이너가 계속 실행 중입니다/);
+        await git.panel.getByText("브랜치",{exact:true}).last().click(); await delay(1000); await t.picture(page,"10-branches"); await git.menu("shop--feature-c","제거"); await git.sheet.getByText(/컨테이너가 계속 실행 중입니다/).first().waitFor({timeout:10000}); await t.picture(page,"11-remove");
         await git.press("실행 환경 열기").click(); await delay(1500); await t.picture(page,"12-environments");
         await page.locator("[data-key=stop]").click(); await delay(800); await t.picture(page,"13-stop"); await dialog.getByRole("button",{name:/중지/}).last().click();
         await until(() => /exited/.test(of("feature-c").state),"the container of c stops",30000); await delay(1500); await t.picture(page,"14-stopped");
-        await page.locator(".tree .project").filter({hasText:"shop"}).click(); await git.menu("shop--feature-c","제거"); await delay(1500); await t.picture(page,"15-remove-again"); assert.match(await git.sheet.innerText(),/address\.log[^]*멈춘 컨테이너도 함께 지웁니다[^]*ccc-shop--feature-c-/);
+        await page.locator(".tree .project").filter({hasText:"shop"}).click(); await git.menu("shop--feature-c","제거"); await git.sheet.getByText(/address\.log/).first().waitFor({timeout:10000}); await t.picture(page,"15-remove-again"); assert.match(await git.sheet.innerText(),/address\.log[^]*멈춘 컨테이너도 함께 지웁니다[^]*ccc-shop--feature-c-/);
         await git.sheet.getByRole("checkbox").click(); await git.press("제거").click(); await git.done(); await until(() => !existsSync(at("feature-c")),"the folder goes",10000); await delay(1500); await t.picture(page,"16-removed");
         assert.deepEqual(containers(t.home),[]); assert.equal(t.git(project,"log","-1","--format=%s","feature-c"),"일 feature-c");
     });

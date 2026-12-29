@@ -64,6 +64,26 @@ it("keeps an answer that is being written while the user searches the conversati
     panel.dispose();
 });
 
+it.each([true,false])("takes words for the main agent before its conversation is read, and asks first if the user has not agreed yet: %s", async known => {
+    const {app:own} = app(), root = inPage(document.createElement("div")), sent: string[] = [], confirm = vi.fn(async () => true);
+    let agreed = known, read!: () => void;
+    const reading = new Promise<void>(done => { read = done; }), request = own.request as (action: string, params: object) => Promise<object>;
+    const send = async (action: string) => { if (action === "assistantSay" && !agreed) throw new RequestError("not-agreed","The user has not agreed yet."); if (action === "assistantAgree") agreed = true; sent.push(action); };
+    const panel = mountAssistant(root as unknown as HTMLElement,{...own,confirm,request:async (action: string, params: object) => { await reading; return {...await request(action,params),...(action === "assistantRead" ? {agreed} : {})}; },
+        change:async ({run}: {run(s: typeof send): unknown}) => ({value:await run(send),told:false})} as unknown as App);
+    panel.setVisible(true);
+    const field = labelled(root,"메인 에이전트에게 부탁하기");
+    type(field,"배포해 줘");
+    labelled(root,"보내기").press();
+    await settle();
+    expect(sent).toEqual(known ? ["assistantSay"] : []);
+    read();
+    await vi.waitFor(() => { expect(sent.filter(s => s !== "assistantSeen")).toEqual(known ? ["assistantSay"] : ["assistantAgree","assistantSay"]); });
+    expect(confirm).toHaveBeenCalledTimes(known ? 0 : 1);
+    expect(field.value).toBe("");
+    panel.dispose();
+});
+
 it("says that a text is too long for the main agent instead of cutting it", async () => {
     const {root,sent,panel} = await assistant(), field = labelled(root,"메인 에이전트에게 부탁하기"), long = "가".repeat(8200);
     type(field,long);

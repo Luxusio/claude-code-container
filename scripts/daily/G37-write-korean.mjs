@@ -131,7 +131,9 @@ await task("G37","어디서나 한글로 쓰기",async t => {
         await box.getByRole("button",{name:"시작"}).click(); await own.getByRole("button",{name:"터미널 열기"}).click({timeout:10000}); await t.sees(page,"Yes, I trust"); await page.locator(".term-screen:not([hidden])").click(); await k.press("ArrowDown"); await t.sees(page,/[❯>] Yes, I trust/); await k.press("Enter"); await page.locator('[data-key="v:home"]').click();
         const asked = own.locator("[data-question]"); await asked.waitFor({timeout:20000}); await asked.getByRole("button",{name:"다르게"}).click(); const words = asked.locator("textarea");
         // Meanwhile another window has news for the same conversation.
-        const second = await user.open(server.url + "#v/home"), there = second.locator('[data-part="assistant"]').getByLabel("메인 에이전트에게 부탁하기"); await there.fill("오래 걸리는 일"); await there.press("Enter"); await delay(300); await second.close(); await page.bringToFront();
+        const second = await user.open(server.url + "#v/home"), there = second.locator('[data-part="assistant"]').getByLabel("메인 에이전트에게 부탁하기"); const before = t.said.claude.length; await there.fill("오래 걸리는 일"); await there.press("Enter");
+        // The window is closed once the message is on its way to Claude, however long that window took to open.
+        await until(() => t.said.claude.slice(before).some(s => s.text.includes("오래 걸리는 일")),"the message of the other window",10000); await second.close(); await page.bringToFront();
         await words.click(); await write("내일 값"); await own.getByText("답: 오래 걸리는 일").waitFor({timeout:15000}); await part("갑","Backspace"); await part("값"); await shot("home"); assert.equal(await words.inputValue(),"내일 값"); assert.ok(await words.evaluate(e => e === document.activeElement)); await commit("값");
         await asked.getByRole("button",{name:"답 보내기"}).click(); await own.getByText("내 결정: 내일 값").waitFor({timeout:10000}); await until(() => t.said.claude.some(s => s.text.includes("내일 값")),"the main agent reads it",15000);
     });

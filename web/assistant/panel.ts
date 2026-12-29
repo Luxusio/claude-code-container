@@ -1,6 +1,6 @@
 import "./panel.css";
 import { atEnd } from "../app/at-end";
-import type { App, Panel, Send } from "../app/contract";
+import { RequestError, type App, type Panel, type Send } from "../app/contract";
 import { arrange, setText } from "../app/dom";
 import { createTexts, joinTexts } from "../app/drafts";
 import { isSafe, keep, leave, onLeft, take } from "../app/written";
@@ -135,8 +135,9 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     }
     async function write() {
         const text = field.value.trim();
-        if (!text || !over.hidden || !reader.value()) return;
-        if (!reader.value()!.agreed && !await app.confirm({title:"메인 에이전트를 시작할까요?",action:"시작",
+        if (!text || !over.hidden) return;
+        // Before the conversation is read nobody knows whether they agreed. Then the words go as they are, and the server tells.
+        if (reader.value()?.agreed === false && !await app.confirm({title:"메인 에이전트를 시작할까요?",action:"시작",
             text:"이 컴퓨터에 로그인된 Claude Code가 답합니다. 부탁한 일을 하려고 세션을 스스로 열고 메시지를 보내며, 그만큼 Claude 사용량을 씁니다.\n"
                 + "파일을 직접 고치거나 명령을 실행하지는 않습니다. 그 일은 맡은 세션이 각 프로젝트의 설정대로 합니다."})) return;
         // What was typed meanwhile stays.
@@ -154,14 +155,23 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         draw(true);
         try {
             await app.change({about:"메인 에이전트에게 보낸 메시지",done:() => undefined,run:send => reader.during(async () => {
-                if (!reader.value()?.agreed) await send("assistantAgree");
+                if (reader.value()?.agreed === false) await send("assistantAgree");
                 await send("assistantSay",{id,text});
                 const own = sending.get(id);
                 if (own) own.arrived = true;
                 save();
             })});
         } catch (error) {
-            // It is said at the message itself.
+            if (error instanceof RequestError && error.code === "not-agreed") {
+                sending.delete(id);
+                field.value = joinTexts(text,field.value);
+                changed();
+                draw();
+                if (reader.value()) await write();
+                return;
+            }
+            // It is said at the message itself, once that can be shown.
+            if (!reader.value()) app.failed(error);
             const {text:why = "",next} = explain(error) ?? {};
             if (sending.has(id)) sending.set(id,{text,at:Date.now(),failed:"보내지 못했습니다. " + why,...(next ? {next} : {})});
             save();
