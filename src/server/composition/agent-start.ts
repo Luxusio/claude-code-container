@@ -9,7 +9,7 @@ import { runtimeFacts, type TalkRuntime } from "../../agent/domain/index.js";
 import type { Provider } from "../../agent/domain/session.js";
 import { accountEnvironment } from "../../credentials/domain/session-account.js";
 import { linkedCodexVariable, preparedContainerVariable } from "../../environment/domain/environment.js";
-import { askedVariable } from "../../terminal/domain/asked.js";
+import { askedVariable, errorsVariable } from "../../terminal/domain/asked.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
 import { terminalEnvironment } from "../../terminal/adapters/shell.js";
@@ -146,6 +146,7 @@ export function agentCommand(request: AgentCommand): Command {
     // A limit or a missing sign-in would otherwise look for minutes as if it worked. Nobody sees here that it tries again.
     const env = {...(provider === "claude" && prompt?.reads ? {CLAUDE_CODE_MAX_RETRIES:"3"} : {}),...terminalEnvironment(cwd)};
     const mode = task === undefined && prompt?.mode !== "job" ? "pty" as const : "pipe" as const;
+    const errors: Record<string,string> = provider === "antigravity" && mode === "pipe" ? {[errorsVariable]:"1"} : {};
     if (environment === "local") {
         // A host CLI uses the host login. Silently ignoring a profile would use the wrong account.
         if (profile !== "default") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker for a CCC profile.");
@@ -154,7 +155,7 @@ export function agentCommand(request: AgentCommand): Command {
         if (!program) throw new Error("The program was not looked for.");
         const [,...args] = nativeArguments(provider,url,task,prompt,folders,{plugins,skills,main,readable,conversation,hooks});
         const {file,args:before} = program, direct = {file,args:[...before,...args]};
-        return fitting({...(provider === "codex" && mode === "pty" ? linkedCodex(before[0] ?? file,args) : direct),cwd,mode,env:{...env,...hooks.env,...agentIdentity(key,url)}},false);
+        return fitting({...(provider === "codex" && mode === "pty" ? linkedCodex(before[0] ?? file,args) : direct),cwd,mode,env:{...env,...hooks.env,...agentIdentity(key,url),...errors}},false);
     }
     const command = containerAgent(entry,provider,port,key,profile,task,prompt,{plugins,skills,readable,conversation});
     const own = withProfile(env,profile);
@@ -163,7 +164,7 @@ export function agentCommand(request: AgentCommand): Command {
     const joined: Record<string,string> = container === undefined ? {} : {[preparedContainerVariable]:container};
     const linked: Record<string,string> = provider === "codex" && mode === "pty" ? {[linkedCodexVariable]:codexLink(profile)} : {};
     const asked: Record<string,string> = mode === "pipe" ? {[askedVariable]:"1"} : {};
-    return fitting({...command,cwd,mode,env:{...login,...command.env,...joined,...linked,...asked}},true);
+    return fitting({...command,cwd,mode,env:{...login,...command.env,...joined,...linked,...asked,...errors}},true);
 }
 
 interface AgentStartPorts {

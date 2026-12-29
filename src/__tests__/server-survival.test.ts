@@ -72,6 +72,8 @@ describe("a delegated job",() => {
             if (!waits) ends({state:"exited",exitCode});
             return vi.waitFor(() => { expect(finish).toHaveBeenCalledOnce(); return finish.mock.calls[0]; });
         };
+        expect(await end("antigravity","I0101 settings {a:1}\nSign in: https://accounts.google.com/o/oauth2/auth?x=1\n",0,true)).toEqual([false,expect.stringContaining("not signed in")]);
+        expect(await end("antigravity","I0101 settings {a:1}\n{\n  \"response\": \"네\"\n}\n",0)).toEqual([true,"네"]);
         expect(await end("antigravity","Opening browser to sign in: https://accounts.google.com/o/oauth2/auth?x=1\n",0,true)).toEqual([false,expect.stringContaining("not signed in")]);
         expect(await end("antigravity",JSON.stringify({response:"https://accounts.google.com/ 를 여세요."}),0)).toEqual([true,"https://accounts.google.com/ 를 여세요."]);
         expect(await end("antigravity","",139)).toEqual([false,expect.stringContaining("exit code 139")]);

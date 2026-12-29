@@ -6,7 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Registry } from "../application/registry.js";
 import { askTool, inputTool, maximumAnswer, notKnown, questionOf, reportTool, type Field, type FieldValue } from "../domain/assignment.js";
-import { maximumQuestion } from "../domain/message.js";
+import { maximumQuestion, maximumQuestionOnWindows } from "../domain/message.js";
 import { AgentError } from "../domain/session.js";
 import { fitsContext, senders } from "./native.js";
 
@@ -62,7 +62,7 @@ export async function agentTools(registry: Registry, caller: string, req: Incomi
             + "Each gets the same question and answers on its own. They can read this project and change nothing. Tell the user in one sentence whom you asked. "
             + "Then put the answers together for the user yourself: where they agree, where they differ and who says what, what only one of them saw, and what you recommend. Name each one that gave no answer, and why.",
         inputSchema: {agents: z.array(z.enum(["claude","codex","antigravity"])).min(1).max(3).refine(all => new Set(all).size === all.length,"Name each once.").describe("Those that the user named. If they named none, the two that you are not."),
-            question: z.string().min(1).max(maximumQuestion).describe("Everything they need, because they know nothing of this conversation: the requirements in the words of the user, what was decided, and what exactly to answer. Name long texts by their path in the project. Leave out your own view, which would lead them."),
+            question: z.string().min(1).max(process.platform === "win32" ? maximumQuestionOnWindows : maximumQuestion).describe("Everything they need, because they know nothing of this conversation: the requirements in the words of the user, what was decided, and what exactly to answer. Name long texts by their path in the project. Leave out your own view, which would lead them."),
             request_id: id.describe("A new UUID for each question. Repeat it only if the answer was lost.")},
     }, async ({agents, question, request_id}) => {
         const asked: {agent: string; id?: string; not_asked?: string}[] = [];

@@ -311,7 +311,12 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     /** Sessions whose next prompt CCC begins because answers of other AIs are there. */
     const forAnswers = new Set<string>();
     /** Such answers get a turn of their own, where they are all that is asked for. Beside other words of the user they would be passed over. */
-    const comesLater = (id: string) => said.read(id).listens && threads?.goesOn(id) === true && goneOn(id) < mostResumed && (wakings.get(id)?.times ?? 0) < 2;
+    const comesLater = (id: string) => said.read(id).listens && goesOn(id) && (wakings.get(id)?.times ?? 0) < 2;
+    /** Whether it may go on by itself. Threads that cannot be read must not keep a prompt from its messages. */
+    function goesOn(id: string) {
+        if (goneOn(id) >= mostResumed) return false;
+        try { return threads?.goesOn(id) === true; } catch (error) { continuity?.report?.(error); return false; }
+    }
     /** How often it went on so since the user wrote there. */
     function goneOn(id: string) {
         const ends = resumed.get(id);
@@ -402,7 +407,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                     (isMain ? main! : tasks)?.tools(server, caller);
                     if (!isMain) threads?.tools(server, caller);
                     if (isMain || registry.mayAutomate(caller)) automations?.tools(server, caller, isMain);
-                }, isMain, said.read(caller).listens && threads?.goesOn(caller) === true && goneOn(caller) < mostResumed);
+                }, isMain, said.read(caller).listens && goesOn(caller));
                 return save();
             }
             if (caller && req.url?.startsWith("/link/")) {

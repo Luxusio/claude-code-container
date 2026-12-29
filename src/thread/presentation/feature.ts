@@ -222,7 +222,7 @@ export const createThreadFeature: FeatureFactory = context => {
     return {
         actions:{
             /** The main session, all threads and the decisions of one project. */
-            threadRead:reading(z.strictObject({project}),({project}) => threads.read(project)),
+            threadRead:reading(z.strictObject({project}),async ({project}) => ({...await threads.read(project),...(usual(project).environment === "docker" ? {inContainer:true} : {})})),
             /** What the user writes in the main conversation. The first words open its session, so looking at a project costs nothing. */
             threadSay:action(z.strictObject({project,thread:thread.optional(),tool:z.enum(["claude","codex"]).default("claude"),text:words,requestId:z.uuid(),
                 /** A new main session runs on this computer, because the user chose that when its container was not ready. */ here:z.boolean().optional()}),({project,thread,tool,text,requestId,here}) => say(project,thread,tool,text,requestId,here)),

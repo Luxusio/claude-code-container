@@ -48,19 +48,23 @@ const stateOf = ({own,answer}: Room) => pending(own.values(),answer ?? {said:[],
 /** Something of the user is only here: it was never sent, or never arrived. */
 const isLeft = (r: Room) => isWritten(r) || stateOf(r).some(o => o.state === "failed");
 const waitMs = 15_000;
+/** The user decided so where they could have chosen another way as well. */
+const notSent = "보내지 않았습니다.";
 /** What tells a file from all others, in the path of any of its copies. */
 const keyOf = (path: string) => path.split(/[/\\]/).slice(-2).join("/");
 /** The server finds its copy by the end of a path. */
 const pathOf = (f: ShownFile) => "/shown/" + f.id + "/" + f.name;
 /** What of a room outlives the page. For what the server has taken, the server answers, unless a session was only just opened for it. */
 function roomOut({draft,files,own,since}: Room) {
-    const given = files.flatMap(({name,path}) => path ? [{name,path}] : []), said = [...own.values()].filter(o => !(o.sent || o.arrived) || o.opens).map(({next:_,arrived,left:_left,...o}) => ({...o,sent:o.sent || arrived === true}));
+    const given = files.flatMap(({name,path}) => path ? [{name,path}] : []), said = [...own.values()].filter(o => !(o.sent || o.arrived) || o.opens).map(({next:_,arrived,left:_left,goesOn:_goesOn,...o}) => ({...o,sent:o.sent || arrived === true}));
     return draft.trim() || given.length || said.length ? {draft,files:given,own:said,since} : undefined;
 }
+/** The user only loaded the page anew, and did not come back to it later. */
+const wasReloaded = () => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload";
 function roomIn(value: unknown): Room | undefined {
     const {draft = "",files = [],own = [],since} = (value ?? {}) as Partial<{since: number; draft: string; files: {name: string; path: string}[]; own: Own[]}>;
     return {since,draft,files:files.map(f => ({...f,id:f.path,stop:new AbortController()})),
-        own:new Map(own.map(o => [o.id,{...o,left:true,...(o.sent || o.failed !== undefined ? {} : {failed:"CCC가 닫혀 보내지 못했습니다."})}]))};
+        own:new Map(own.map(o => [o.id,{...o,left:true,...(o.sent || o.failed !== undefined ? {} : wasReloaded() ? {goesOn:true} : {failed:"보내는 중에 페이지가 닫혔습니다."})}]))};
 }
 type Moved = (from: string, to: string) => void;
 /** What the user wrote in each conversation, and what is known of it. One for all places of the page that show conversations: the same one can be the main one of its
@@ -143,7 +147,9 @@ export interface Opening {
     /** Which one a new session would use now. */
     tool?: string;
     /** `send`: of the change that this is a part of, which also tells the end. Answers with the session that got the words. */
-    say(id: string, text: string, send: Send, tool?: string): Promise<string>;
+    say(id: string, text: string, send: Send, tool?: string, here?: boolean): Promise<string>;
+    /** What to call the way without the container, where a new conversation would begin in one. What could not be sent can take it. */
+    here?: string;
 }
 
 /** The conversation of one session, as its CLI keeps it, and the place to go on with it. */
@@ -167,10 +173,12 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     let session: Session | undefined, opening: Opening | undefined, visible = false, takesWords = false, shut = false, asking: AbortController | undefined;
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"대화"}}), status = h("span",{class:"talk-status",attrs:{role:"status"}});
     const stop = button("멈추기",() => act("멈추기","talkStop",{}),{kind:"quiet"}), look = button("터미널에서 답하기",acts.terminal);
+    /** Other work may be changing files, so it is not ended in passing. */
+    const isQuestion = (s: Session) => s.agent?.reads === true;
     const others = () => session ? awaited(page().store.sessions(session.project),session.id) : [];
     /** The others answer all the same, and the conversation goes on with what they said. */
     const enough = button("그만 기다리기",async () => {
-        for (const {id,project} of others()) try { await app.change({about:"그만 기다리기",of:{project,session:id},done:() => undefined,run:send => send("delegateCancel",{project,session:id})}); }
+        for (const {id,project} of others().filter(isQuestion)) try { await app.change({about:"그만 기다리기",of:{project,session:id},done:() => undefined,run:send => send("delegateCancel",{project,session:id})}); }
             // It has ended by itself meanwhile.
             catch (error) { if (!(error instanceof RequestError && error.code === "not-owner")) app.failed(error); }
     },{kind:"quiet"});
@@ -321,8 +329,10 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         await sayNew(withFiles(text,paths),to);
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
-    async function say(id: string, text: string, {mine,of,open}: Target, tool = mine().own.get(id)?.tool ?? open?.tool) {
-        const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true,tool} : {})};
+    async function say(id: string, text: string, {mine,of,open}: Target, tool = mine().own.get(id)?.tool ?? open?.tool, here = mine().own.get(id)?.here) {
+        // What was said after it still waits, so it keeps its place before that.
+        const before = mine().own.get(id), keeps = before && [...mine().own.values()].some(o => o.id !== id && o.at >= before.at && !o.sent && !o.arrived);
+        const own: Own = {id,text,at:keeps ? before.at : Date.now(),sent:false,...(open ? {opens:true,tool,...(here ? {here} : {})} : {})};
         mine().own.set(id,own);
         rooms.save();
         draw(room() === mine());
@@ -331,7 +341,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         let failure: ReturnType<typeof explain>;
         try {
             const {value} = await app.change<unknown>({about:"세션에 보낸 말",of,shown:() => visible && !root.hidden && room() === mine(),done:() => undefined,async run(send) {
-                try { return await (open ? open.say(id,text,send,tool) : send("talkSay",{...of,requestId:id,text})); }
+                try { return await (open ? open.say(id,text,send,tool,here) : send("talkSay",{...of,requestId:id,text})); }
                 // Read here, because a failure that the page has told elsewhere has no words any more.
                 catch (error) { failure = explain(error); throw error; }
             }});
@@ -344,12 +354,12 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         } catch (error) {
             const {text:why = "",next} = failure ?? {};
             if (error instanceof RequestError && error.code === "is-command") own.isCommand = true;
-            Object.assign(own,{failed:error instanceof RequestError && error.code === "aborted" ? "보내지 않았습니다." : "보내지 못했습니다. " + why,next});
+            Object.assign(own,{failed:error instanceof RequestError && error.code === "aborted" ? notSent : "보내지 못했습니다. " + why,next});
             rooms.save();
         }
         draw();
     }
-    const sayNew = (text: string, to: Target, tool?: string) => say(crypto.randomUUID(),text,to,tool);
+    const sayNew = (text: string, to: Target, tool?: string, here?: true) => say(crypto.randomUUID(),text,to,tool,here);
     /** Whether nobody gets it any more. What the server never got needs nothing of it. */
     /** `ended`: the program that it was given to ended without it, so nobody can have it. */
     async function takeBack(own: ReturnType<typeof pending>[number], {mine,of}: Target, ended: boolean) {
@@ -369,9 +379,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     /** What did not arrive. With an id that the server may have, the same is asked for once more, and nothing has to be taken back.
      *  Otherwise it is a new message, and the old one goes first: if it cannot be taken back, nothing is said. */
-    async function repeat(own: ReturnType<typeof pending>[number], to: Target, ended: boolean) {
-        if (own.state === "failed") return say(own.id,own.text,to);
-        if (await takeBack(own,to,ended)) await sayNew(own.text,to,own.tool);
+    async function repeat(own: ReturnType<typeof pending>[number], to: Target, ended: boolean, here = own.here) {
+        if (own.state === "failed") return say(own.id,own.text,to,own.tool,here);
+        if (await takeBack(own,to,ended)) await sayNew(own.text,to,own.tool,here);
     }
     const bytesOf = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0));
     const urlOf = (path: string) => {
@@ -512,17 +522,22 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         shutTo(!canSay);
         // The first words go with the start of the program. Before it takes them it may ask something, like whether the user trusts the folder.
         const asks = runs && session?.activity?.state === "waiting", waits = asks && isPatient(!now.asks?.length), begins = runs && !now.asks?.length && (asks || session?.activity === undefined && Date.now() - (session?.createdAt ?? 0) < 300_000);
-        const open = pending(mine.own.values(),now), isOpen = new Set(open.map(o => o.id)), arrived = [...mine.own.values()].filter(o => o.left && !isOpen.has(o.id));
-        // It had arrived before the earlier page ended.
+        const open = pending(mine.own.values(),now), isOpen = new Set(open.map(o => o.id)), arrived = [...mine.own.values()].filter(o => (o.left || o.sent || o.arrived) && !isOpen.has(o.id));
+        // The conversation has it. Another one that takes this place later would not, and ask the user to send it again.
         for (const own of arrived) mine.own.delete(own.id);
         if (arrived.length) rooms.save();
         // Its program may end before it says a word, for example because it could not be installed. Then nothing more comes of what was said.
         const isDead = (own: (typeof open)[number]) => (own.state === "sending" || own.state === "unsure") && own.session !== undefined && own.session === session?.id && (session.state === "exited" || session.state === "lost");
-        for (const own of open) put("own:" + own.id,own.state + isDead(own) + isHeld(own) + canSay + begins + waits + opening?.held + (own.failed ?? ""),() => {
+        // The page was loaded anew while these were on their way. With the same ID nothing is said twice.
+        const goOn = canSay ? open.filter(o => o.goesOn && o.state === "sending") : [];
+        for (const {id} of goOn) delete mine.own.get(id)?.goesOn;
+        if (goOn.length) { for (const {id,text} of goOn) void say(id,text,target()); return; }
+        for (const own of open) put("own:" + own.id,own.state + isDead(own) + isHeld(own) + canSay + begins + waits + opening?.held + opening?.here + (own.failed ?? ""),() => {
             // Whoever sees it go and closes the page at once must not find it again.
             const drop = button("지우기",async () => { if (await takeBack(own,target(),isDead(own))) { await settled(); draw(); } },{kind:"quiet"});
             const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target(),isDead(own)),{kind:"quiet"});
-            const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : isDead(own) ? ["답하기 전에 프로그램이 끝났습니다" + (session!.exitCode ? " (종료 코드 " + session!.exitCode + ")" : "") + ". 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
+            const here = canSay && opening?.here !== undefined && !own.here && own.failed !== notSent && button(opening.here,() => repeat(own,target(),isDead(own),true),{kind:"quiet"});
+            const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,!own.isCommand && here,drop] : isDead(own) ? ["답하기 전에 프로그램이 끝났습니다" + (session!.exitCode ? " (종료 코드 " + session!.exitCode + ")" : "") + ". 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,here,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
                 : own.state === "refused" ? ["세션이 이 말을 받지 않았습니다. 직접 만든 훅이 막았다면 터미널에 까닭이 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop]
                 : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
                 : isHeld(own) ? ["아직 전달되지 않았습니다. 터미널에서 하는 일이 끝나거나 거기 열려 있는 목록이나 창을 닫으면 전달됩니다.",button("터미널 열기",acts.terminal,{kind:"quiet"})]
@@ -537,7 +552,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         for (const [i,element] of wanted.entries()) if (log.children[i] !== element) keepPut(log,element,log.children[i] ?? null);
         if (back !== undefined) { stuck = false; log.scrollTop = back; back = undefined; } else toLast();
         const jobs = runs && !waits && !now.busy ? others() : [];
-        enough.hidden = !jobs.length;
+        enough.hidden = !jobs.some(isQuestion);
         setText(status,jobs.length ? awaitedWords(jobs) : !runs ? !session || opening ? "" : sessionState(session).label : waits ? now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다. 로그인, 폴더 확인, 도구 설정일 수 있습니다" : (now.listens ? now.busy : session!.activity?.state === "working")
             && !open.some(isHeld) ? doingNow(now.entries?.at(-1)) : "");
         look.hidden = !waits || !runs || !!now.asks?.length;

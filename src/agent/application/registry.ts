@@ -806,6 +806,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 ...(s.environment ? {environment: s.environment} : {}),
                 ...(s.unlinked ? {unlinked: true} : {}),
                 ...(!caller && s.assigned ? {assigned: true} : {}),
+                ...(s.reads ? {reads: true as const} : {}),
                 ...(s.unconfirmed ? {unconfirmed: true} : {}),
                 ...(!caller && s.origin ? {origin: s.origin} : {}),
                 ...(!caller && s.forkOf ? {forkOf: s.forkOf} : {}),

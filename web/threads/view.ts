@@ -15,6 +15,7 @@ import { nameOf, sessionState, shortAgo, toolName } from "../sessions/parts/stat
 import { archiveTalk } from "../sessions/talk-archive";
 import { olderWords, onArchive, openTalk } from "../sessions/talks";
 import { lacksContainer } from "../sessions/place";
+import { workComputer } from "../app/within";
 import { openPrepared } from "../sessions/prepared";
 import { startSession, undecided } from "../sessions/start";
 import { complete, sessionMenu } from "../sessions/menu";
@@ -153,17 +154,28 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         });
     }
     /** The user goes on in a conversation. The answer names the session that shows it from now on. */
-    async function say(send: Send, of: string, params: {thread?: string; tool?: Tool}, requestId: string, text: string) {
-        const run = (here = false) => send<{session: string; project: string}>("threadSay",{project:of,...params,requestId,text,...(here ? {here} : {})});
+    function say(send: Send, of: string, params: {thread?: string; tool?: Tool}, requestId: string, text: string, here = false) {
+        const place = of + " " + (params.thread ?? ""), before = turns.get(place) ?? Promise.resolve();
+        // What was said later does not overtake what could not be sent. A command concerns only itself.
+        const own = before.catch((error: unknown) => { if ((error as {code?: string}).code !== "is-command") throw error; }).then(() => sayNow(send,of,params,requestId,text,here));
+        turns.set(place,own);
+        const end = () => { if (turns.get(place) === own) turns.delete(place); };
+        own.then(end,end);
+        return own;
+    }
+    /** By conversation: the last message that is on its way. */
+    const turns = new Map<string,Promise<unknown>>();
+    async function sayNow(send: Send, of: string, params: {thread?: string; tool?: Tool}, requestId: string, text: string, isHere: boolean) {
+        const run = (here = isHere) => send<{session: string; project: string}>("threadSay",{project:of,...params,requestId,text,...(here ? {here} : {})});
         const {session,project:opened} = await run().catch(async (error: unknown) => {
             if (!lacksContainer((error as {code?: string}).code)) throw error;
             // The folder of the thread may only be connected now.
-            if (params.thread !== undefined) await Promise.all([store.load(),threads.refresh()]);
+            if (params.thread !== undefined || !read) await Promise.all([store.load(),threads.refresh()]);
             const thread = params.thread === undefined ? undefined : read?.threads.find(t => t.id === params.thread), own = store.project(thread?.project ?? of);
             if (!own) throw error;
             // With another tool a new main conversation begins, wherever the one so far works.
             const goesOn = params.thread === undefined && read?.main?.tool === params.tool ? read?.main : undefined, refs = sessionOf(thread?.session ?? goesOn?.session)?.refs;
-            return run(await prepared(own,of,params.thread === undefined ? "main " + of : "thread " + params.thread,thread?.talk ?? goesOn?.talk ?? (refs ? {checkout:refs.cwdRef,profile:refs.profile} : {}),params.thread === undefined && !goesOn));
+            return run(await prepared(own,of,params.thread === undefined ? "main " + of : "thread " + params.thread,thread?.talk ?? goesOn?.talk ?? (refs ? {checkout:refs.cwdRef,profile:refs.profile} : {}),params.thread === undefined && (!goesOn || goesOn.fresh === true)));
         });
         if (!store.project(opened)) await store.load();
         await store.loadSessions(opened);
@@ -320,7 +332,8 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         lentMain.show(read?.main?.session);
         talk.show(sessionOf(read?.main?.session),true,focus,{key,held:held.has(key),project:of.id,placeholder:of.name + "에 말하기",tools:tool,
             empty:"할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 스레드 목록에서 그대로 이어갈 수 있습니다." : ""),
-            ...(read && !read.main ? {entries:[]} : known ? {entries:known.entries,more:known.more,shown:known.shown} : {}),tool:now,say:(id,text,send,by = now) => say(send,of.id,{tool:by as Tool},id,text)});
+            ...(read && !read.main ? {entries:[]} : known ? {entries:known.entries,more:known.more,shown:known.shown} : {}),tool:now,say:(id,text,send,by = now,here = false) => say(send,of.id,{tool:by as Tool},id,text,here),
+            ...(read?.inContainer && (!read.main || read.main.fresh || other) ? {here:workComputer() + "에서 실행"} : {})});
     }
     function drawThread(focus: boolean) {
         const listed = current(), of = project!, at = place(), known = at.seen && [at.seen.id,at.seen.session].includes(at.thread) ? at.seen : undefined;

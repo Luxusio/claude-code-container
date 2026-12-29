@@ -240,16 +240,16 @@ begun once more. An end that it has learned already, through `get_agent_result` 
 After 20 such turns it waits until the user writes there again, also the session of an automation, whose
 user then has the question about a task without a result. After those turns, and where the user has turned off that the main conversation goes on by itself, `ask_agents` tells it to wait for the answers in the same turn. The main conversation does not take a thread that waits for its jobs for one that stopped without a report.
 
-While others still work, the session counts as working, and its conversation names them with "그만 기다리기", which ends
-their work. Those that have answered are told all the same.
+While others still work, the session counts as working, and its conversation names them. "그만 기다리기" ends
+those that only answer a question, and no work that may be changing files. Those that have answered are told all the same.
 
 The questions go along with the conversation: a session that continues it, also after a power failure, takes them over and hears
 of every answer that was not read. Answers are kept in `~/.ccc/server/reports/` until the session is forgotten or removed.
 What was interrupted is told as that. One whose program is missing is named at once. Antigravity waits for ever for a sign-in
-where nobody can make it, so CCC ends such a run when it writes the address of the sign-in, and says so. Claude tries three times
+where nobody can make it, so CCC ends such a run when it writes the address of the sign-in, also among its errors, and says so. Claude tries three times
 instead of ten after an error of its service, unless the user has set `CLAUDE_CODE_MAX_RETRIES`.
 
-A question can have 30,000 characters. Of an answer with more than 32,768 the middle is left out.
+A question can have 30,000 characters, on Windows 20,000. Of an answer with more than 32,768 the middle is left out.
 
 `scripts/daily/B16-ask-several.mjs` does this with the real Claude Code and Codex, stand-in models and a stand-in `agy`, `B16-container-ask.mjs` from inside of a container.
 The first passes on Linux, on Windows and on an Intel Mac. On Windows the asked Codex reads in its

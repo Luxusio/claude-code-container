@@ -26,11 +26,11 @@ function post(path: string, data: object, key = host.admin) {
     },body: JSON.stringify(data)});
 }
 const woken = vi.fn((_session: string, waiting: {id: string; from: string}[]) => waiting.some(m => m.id.startsWith("ended:")));
-let goes = true;
+let goes: boolean | "damaged" = true;
 /** Again, in a project whose sessions CCC may wake. */
 async function awake() {
     host.shutdown();
-    host = coordinator((key, _provider, _text, finish) => { jobs.push({key,finish}); return cancel; }, 100, undefined, {threads:{tools() {},briefing:() => "",wakes:woken,goesOn:() => goes}});
+    host = coordinator((key, _provider, _text, finish) => { jobs.push({key,finish}); return cancel; }, 100, undefined, {threads:{tools() {},briefing:() => "",wakes:woken,goesOn:() => { if (goes === "damaged") throw new Error("The threads cannot be read."); return goes; }}});
     host.server.listen(0,"127.0.0.1"); await once(host.server,"listening");
     url = "http://127.0.0.1:" + (host.server.address() as {port:number}).port;
     const a = await open();
@@ -164,6 +164,14 @@ it("says at once who could not be asked, and takes a question of several pages",
     jobs[0].finish(false,"codex is not installed on this computer.");
     expect(await asked).toEqual([{agent:"codex",not_asked:"codex is not installed on this computer."},{agent:"claude",id:expect.any(String)}]);
     await vi.waitFor(() => { expect(host.registry.waiting(a.id)).toEqual([]); });
+});
+
+it("still hands the messages over with a prompt when the threads of the project cannot be read", async () => {
+    const {a} = await awake(); await nextFor(a.key,100); await ask(a.key,10); jobs[0].finish(true,"답"); await vi.waitFor(() => { expect(host.registry.waiting(a.id)).toHaveLength(1); });
+    goes = "damaged"; try {
+        const answer = await post("inbox",{confirm:true},a.key); expect([answer.status,await answer.text()]).toEqual([200,expect.stringContaining("ended:")]);
+        expect((await tool(a.key,"list_child_agents",{}))).toBeDefined();
+    } finally { goes = true; }
 });
 
 it("shows a session that only waits for other AIs as working, not as something to look at", async () => {

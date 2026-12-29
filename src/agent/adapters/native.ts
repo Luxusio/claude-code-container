@@ -146,7 +146,7 @@ export function nativeArguments(provider: Provider, url: string, task?: string, 
 
 /** What a job wrote as JSON, the last first: an object in each line, or a single one over several lines. */
 function* objectsIn(stdout: string) {
-    for (const text of [...stdout.split("\n").reverse(),stdout.slice(stdout.indexOf("{"),stdout.lastIndexOf("}") + 1)]) {
+    for (const text of [...stdout.split("\n").reverse(),...[stdout.indexOf("{"),stdout.search(/^\{/m)].map(at => stdout.slice(at,stdout.lastIndexOf("}") + 1))]) {
         let value: unknown;
         try { value = JSON.parse(text); } catch { continue; } // CLI setup chatter
         if (typeof value === "object" && value !== null) yield value as Record<string,any>;

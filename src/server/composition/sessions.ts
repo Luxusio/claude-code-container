@@ -216,7 +216,7 @@ export function createSessions(ports: SessionPorts) {
         const {id,key} = register(start,host,runtime);
         nameAgent(start,id,resumed);
         if (resumeOf) hold.take({opened:() => host.coordinator.said.carry(resumeOf,id)});
-        const before = !resumed || forkOf || request.copy ? [] : resumeOf ? [resumeOf] : sessionsOf(resumed.id,await terminals(project.id));
+        const before = !resumed || forkOf || request.copy ? [] : [...new Set([...resumeOf ? [resumeOf] : [],...resumed.id === undefined ? [] : sessionsOf(resumed.id,await terminals(project.id))])];
         hold.take({opened:() => { for (const from of before) host.coordinator.registry.carry(from,id); }});
         const command = await prepared.begin({session:id,key,port:host.port,resume:resumed?.id,resumeOf,signIn,copy:request.copy},hold);
         return openIn(start,id,command,labelOf(runtime),resumed?.about);

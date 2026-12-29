@@ -13,7 +13,7 @@ const silent = "It ended without an answer.";
 const crashed = (exitCode?: number) => "Its program ended with an error" + (exitCode === undefined ? "" : " (exit code " + exitCode + ")") + " before it had answered. Ask it again. If that happens again, the user should open it in a terminal and look what it says.";
 /** Antigravity then waits for ever, although nobody can sign in where there is no terminal. */
 const signIn = "It is not signed in, so it did not answer. The user has to sign in to it once: open a session or terminal in CCC, start it there and follow its sign-in.";
-const asksToSignIn = (output: string) => /https:\/\/accounts\.google\.com\//.test(output.split("{")[0]);
+const asksToSignIn = (output: string) => /https:\/\/accounts\.google\.com\//.test(output.split(/^\s*\{/m)[0]);
 class Uncertain extends Error {
     constructor() { super("CCC cannot tell whether this job was started. Check for changes before you run it again."); }
 }
@@ -147,7 +147,7 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
             after = part.cursor;
             text += part.data;
             if (asksToSignIn(text)) return true;
-            if (part.exited || text.includes("{")) return false;
+            if (part.exited || /^\s*\{/m.test(text)) return false;
             if (!part.data) await pause(500);
         } catch (error) {
             if (["closing","owner-absent"].includes(String(code(error)))) return false;

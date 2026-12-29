@@ -103,7 +103,7 @@ it("says that a text is too long for a session instead of cutting it", async () 
     type(field,long.slice(5));
     labelled(root,"보내기").press();
     await settle();
-    expect(say).toHaveBeenCalledWith(expect.any(String),long.slice(5),expect.any(Function),undefined);
+    expect(say).toHaveBeenCalledWith(expect.any(String),long.slice(5),expect.any(Function),undefined,undefined);
     talk.dispose();
 });
 
@@ -196,7 +196,7 @@ function pages(disk = new Map<string,Words>()) {
         talk.setVisible(true);
         const {continued} = await import("../../web/app/drafts.js");
         return {continued,field:() => labelled(inPage(talk.root),"세션에 할 말"),alone:(id = "s") => { talk.show({...s as object,id} as never,true); },beside:(id = "s") => { talk.show({...s as object,id} as never,true,false,thread); },
-            kept:() => vi.waitFor(() => { expect(written.isSafe()).toBe(true); })};
+            opens:(its: object) => { talk.show(undefined,true,false,its as never); return inPage(talk.root); },kept:() => vi.waitFor(() => { expect(written.isSafe()).toBe(true); })};
     };
 }
 it("shows it there after a reload too, whichever of the two is opened first", async () => {
@@ -213,6 +213,35 @@ it("shows it there after a reload too, whichever of the two is opened first", as
     await page.kept(); page = await load(); page.beside("next"); page.alone(); expect(page.field().value).toBe(""); page.beside("next"); expect(page.field().value).toBe("다음 세션에서");
     // Nothing is left of it once there are no words.
     type(page.field(),""); await page.kept(); expect(disk.size).toBe(0);
+});
+
+it.each(["reload","navigate"])("goes on with words that were on their way when the page ended, if the user only loaded it anew: %s", async how => {
+    vi.spyOn(performance,"getEntriesByType").mockReturnValue([{type:how}] as never);
+    try {
+        const words = (id: string, at: number) => ({id,text:id,at,sent:false,opens:true}), sent: string[] = [];
+        const page = await pages(new Map([["gone",{key:"gone",client:"tab",at:1,text:JSON.stringify(["talk new",JSON.stringify({draft:"",own:[words("둘째",2),words("첫째",1)]})])}]]))();
+        const root = page.opens(opened({key:"new",say:async (_id: string, text: string) => { sent.push(text); return "s"; }})); await settle(20);
+        expect(sent).toEqual(how === "reload" ? ["첫째","둘째"] : []); expect(root.textContent.includes("보내는 중에 페이지가 닫혔습니다")).toBe(how !== "reload");
+    } finally { vi.restoreAllMocks(); }
+});
+
+it("does not ask to send words again that the conversation before had answered", async () => {
+    const words = {id:"u",at:Date.now() + 1000,kind:"user",text:"안녕"}, read = (entries: object[]) => ({state:"1",entries,listens:true,busy:false,said:[],entered:[]});
+    const talk = createTalk({...app().app,request:(_: string, {wait,session}: {wait: number; session: string}) => wait ? new Promise(() => undefined) : Promise.resolve(read(session === "one" ? [words] : []))} as never,{terminal() {},changed() {}}), root = inPage(talk.root), its = opened({key:"main p",say:async () => "one"});
+    const show = async (id: string) => { talk.show({id,project:"p",state:"running",activity:{state:"ready",since:1},refs:{runtime:"claude"}} as never,true,false,its); await settle(20); };
+    talk.setVisible(true); talk.show(undefined,true,false,its); type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
+    await show("one"); expect(root.textContent).toContain("안녕"); await show("two"); expect(root.textContent).not.toContain("안녕"); talk.dispose();
+});
+
+it("ends only questions in passing, and no work that may be changing files", async () => {
+    const job = (more: object) => ({id:"j",parent:"s",project:"p",state:"running",refs:{runtime:"codex"},agent:{job:true,...more}}), read = {state:"1",entries:[],listens:true,busy:false,said:[],entered:[]};
+    const offered = async (more: object) => {
+        setPage({store:{on:() => () => undefined,sessions:() => [job(more)]}} as never);
+        const talk = createTalk({...app().app,request:(_: string, {wait}: {wait: number}) => wait ? new Promise(() => undefined) : Promise.resolve(read)} as never,{terminal() {},changed() {}}), root = inPage(talk.root);
+        talk.setVisible(true); talk.show({id:"s",project:"p",state:"running",activity:{state:"ready",since:1},refs:{runtime:"claude"}} as never,true); await settle();
+        const found = root.querySelectorAll("button").find(b => b.textContent.includes("그만 기다리기"))!; expect(root.textContent).toContain("Codex의 답을 기다리는 중"); talk.dispose(); return !found.hidden;
+    };
+    expect([await offered({}),await offered({reads:true})]).toEqual([false,true]);
 });
 
 it.each([false,true])("shows it on the page of a session that goes on under another id, also if that happens after a reload: %s", async late => {

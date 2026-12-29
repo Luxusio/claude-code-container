@@ -39,7 +39,7 @@ export const ownTool = (tool: string) => /^mcp__ccc_agent__(\w+)$/.exec(tool)?.[
 export const verbOf = (tool: string) => (ownTool(tool) === undefined ? verbs : ownVerbs).find(([names]) => names.test(ownTool(tool) ?? tool))?.[1] ?? tool.replace(/^mcp__/,"").replaceAll("__"," · ");
 /** What the agent does now. `last`: of the conversation. The number of a thread or task says nothing to the user. */
 export const doingNow = (last: TalkEntry | undefined) => last?.kind === "step" && last.state === "running" ? [verbOf(last.tool),/^[0-9a-f-]{36}$/.test(last.about) ? "" : last.about].filter(Boolean).join(" · ") : "생각하는 중";
-interface Given { id: string; parent?: string; state: string; createdAt?: number; refs: {runtime: string}; agent?: {job?: boolean} }
+interface Given { id: string; parent?: string; state: string; createdAt?: number; refs: {runtime: string}; agent?: {job?: boolean; reads?: true} }
 /** The jobs that a conversation has given away and that still run. */
 export const awaited = <S extends Given>(sessions: readonly S[], id: string) => sessions.filter(s => s.parent === id && s.agent?.job === true && s.state === "running");
 /** "Codex, Antigravity의 답을 기다리는 중 · 2분" */
@@ -64,6 +64,8 @@ export const failureOf = (why: Why, tool: string) => ({
 /** A message that the user wrote here. `lost`: neither the server nor the conversation knows it any more. */
 export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** Where the user can do something about the failure. */ next?: Next; /** A session was opened for it, so its CLI begins with it, unless the user says something else there first. */ opens?: true;
     /** The one that the user had chosen for it, where a new session gets it. */ tool?: string;
+    /** The page was loaded anew while it was on its way, so this page goes on with it. */ goesOn?: true;
+    /** The user chose this computer for it instead of the container. */ here?: true;
     /** The server has taken it. */ arrived?: true; /** The session that was opened for it, or goes on with it. */ session?: string;
     /** An earlier page left it behind, so nobody waits for an answer to it any more. */ left?: true }
 /** Where the work of a session was cut off that was opened again at that time: before the first entry that came after it. */

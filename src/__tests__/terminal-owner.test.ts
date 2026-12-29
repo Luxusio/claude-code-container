@@ -85,6 +85,15 @@ local("gives new files in a session the rights that the user gives them, and kee
     } finally { process.umask(before); }
 });
 
+local("shows the errors of a program only where they were asked for, and only until it says something itself", async () => {
+    const client = connect(), run = async (env: Record<string,string>) => {
+        const command = {...localShell(home),file:"/bin/sh",args:["-c",'echo "sign in: $CCC_SHOWS_FIRST_ERRORS." >&2; sleep 0.3; echo answer; sleep 0.3; echo late >&2; echo end'],mode:"pipe" as const};
+        const {id} = await start(client,"a",{command:{...command,env:{...command.env,...env}}});
+        return (await until(client,id,"end")).output;
+    };
+    expect(await run({})).toBe("answer\nend\n"); expect(await run({CCC_SHOWS_FIRST_ERRORS:"1"})).toBe("sign in: .\nanswer\nend\n");
+});
+
 local("gets the answer to a large request while the server is busy", async () => {
     const client = connect(), requestId = randomUUID();
     // Larger than what macOS keeps for a local socket, as with the environment of a usual shell.
