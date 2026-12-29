@@ -41,6 +41,8 @@ export function form({title,about,action,danger = false,wide = false,body,submit
             finally { sending(false); }
             close(true);
         }
+        /** In a low window the end of a long form, or the field that is wrong, can be out of sight. */
+        const seen = () => (problem.firstElementChild ?? accept.closest("dialog")?.querySelector("[aria-invalid=true]")?.closest(".ui-field"))?.scrollIntoView({block:"nearest"});
         opened?.(state => setButton(accept,state));
         return [h("form",{method:"dialog",async onsubmit(event: SubmitEvent) {
             event.preventDefault();
@@ -48,7 +50,7 @@ export function form({title,about,action,danger = false,wide = false,body,submit
             setButton(accept,{busy:true});
             problem.replaceChildren();
             try { await run(); }
-            catch (error) { const shown = failed(error); if (shown) problem.append(shown); }
+            catch (error) { const shown = failed(error); if (shown) problem.append(shown); seen(); }
             finally { setButton(accept,{busy:false}); }
         }},h("div",{class:"ui-stack"},...body),problem,h("div",{class:"ui-actions end"},cancel,accept))];
     },{wide,signal,back,draft:draftOf(about)}).then(value => value === true);
