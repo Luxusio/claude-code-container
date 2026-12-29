@@ -216,7 +216,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         const refused = problem.revision !== active && (follow || problem.revision !== undefined);
         const kept = follow ? "새 버전을 불러오지 못해 이전 버전을 계속 사용합니다" : "고른 버전을 불러오지 못해 지금 버전을 계속 사용합니다";
         const unread = problem.revision === undefined;
-        const title = state !== "running" ? (unread ? "새 버전을 불러오지 못했습니다" : "실행하지 못했습니다") : refused ? kept : unread ? "새 버전을 불러오지 못해 지금 버전을 계속 사용합니다" : "문제가 있었습니다";
+        const title = state !== "running" ? (unread ? "새 버전을 불러오지 못했습니다" : state === "disabled" ? "문제가 있었습니다" : "실행하지 못했습니다") : refused ? kept : unread ? "새 버전을 불러오지 못해 지금 버전을 계속 사용합니다" : "문제가 있었습니다";
         return h("div",{class:"plugin-problem"},notice({kind:"outside",title,text:problem.message + "\n" + timeText(problem.at)}),
             problem.output && details("실패한 버전의 출력",[h("pre",{class:"plugin-output"},problem.output)]));
     }

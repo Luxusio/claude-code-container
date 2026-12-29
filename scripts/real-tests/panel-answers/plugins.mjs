@@ -116,6 +116,9 @@ export const parts = {
         assert.equal(await title(),"새 버전을 불러오지 못해 지금 버전을 계속 사용합니다");
         await news(list([plugin({state:"failed",problem:{...problem,revision:"a"}})]));
         assert.equal(await title(),"실행하지 못했습니다");
+        // Something went wrong while it ran, and then the user turned it off.
+        await news(list([plugin({state:"disabled",problem:{...problem,revision:"a"}})]));
+        assert.equal(await title(),"문제가 있었습니다");
     },
     async "what is wrong in the files of a plugin is no entry of the user"(t) {
         const {card} = await begin(t,list([fresh()]));
