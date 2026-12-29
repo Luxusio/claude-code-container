@@ -98,6 +98,7 @@ export const parts = {
             assert.deepEqual((await t.calls("environmentStop")).map(c => c.params.container),Array(n).fill(running.id));
         }
         await asked.getByRole("button",{name:"취소"}).click();
+        await t.settle();
         await t.on("environmentState",{answer:state(null,{state:"none"})});
         await stop.click();
         await t.page.getByText("컨테이너 없음").waitFor();
