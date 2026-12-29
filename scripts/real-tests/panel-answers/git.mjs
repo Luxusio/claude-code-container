@@ -815,4 +815,142 @@ export const parts = {
             assert.equal(await line.getAttribute("class"),null);
         }
     },
+    async "the details of the marked commit are read as soon as they can be"(t) {
+        const {now} = await begin(t), commit = {author:"나",at:1,refs:[],through:[],into:[],lane:0,out:[],parents:[]};
+        const rows = [["a","첫째"],["b","둘째"]].map(([letter,subject]) => ({...commit,sha:letter.repeat(40),subject}));
+        await t.on("gitGraph",{answer:{graph:"h",total:2,capped:false,from:0,rows}});
+        const details = {answer:"=>({sha:asked.commit,subject:asked.commit[0]==='a'?'첫째':'둘째',author:'나',email:'n@x',at:1,committer:'나',committedAt:1,body:'',parents:[],files:[],truncated:false})"};
+        await t.on("gitCommitDetail",details);
+        await now({one:status("one",{refs:"r2"})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        const line = text => t.page.locator(".git-graph [role=option]",{hasText:text}), shown = text => t.page.locator(".git-detail",{hasText:text});
+        await line("첫째").click();
+        await shown("첫째").waitFor();
+        for (const action of ["gitCommitDetail","gitStatus"]) await t.on(action,{failure:{code:"unconfirmed",kind:"unsure"}});
+        await line("둘째").click();
+        await t.settle();
+        // The state fails as well, and its next success takes the only notice away.
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+        assert.equal(await line("둘째").getAttribute("aria-selected"),"true");
+        await t.on("gitCommitDetail",details);
+        await now({});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await shown("둘째").waitFor({timeout:8000});
+    },
+    async "the graph gives the room of lines back that are gone"(t) {
+        const {now} = await begin(t), one = {sha:"a".repeat(40),subject:"일",author:"나",at:1,refs:[],into:[],out:[],parents:[],lane:0}, room = () => t.page.locator(".git-graph .lanes").first().evaluate(e => e.offsetWidth);
+        const widths = [];
+        for (const through of [[1,2,3,4],[]]) {
+            await t.on("gitGraph",{answer:{graph:"h" + through.length,total:1,capped:false,from:0,rows:[{...one,through}]}});
+            await now({one:status("one",{refs:"r" + through.length + "x"})});
+            await t.tell("git.changed",{project,data:{repository:"one"}});
+            await t.page.waitForFunction(id => globalThis.t.calls.some(c => c.action === "gitGraph" && c.params.graph === id),"h" + through.length,{timeout:8000});
+            await t.settle();
+            widths.push(await room());
+        }
+        assert.ok(widths[1] < widths[0],widths.join(" "));
+    },
+    async "Pull says that the remote branch is gone, before and after it has fetched"(t) {
+        const branch = {name:"main",ref:"refs/heads/main",sha:"1".repeat(40),current:true}, up = {upstream:"origin/main"};
+        const {now} = await begin(t,{one:status("one",up)}), pull = t.page.getByRole("button",{name:"Pull",exact:true});
+        await t.on("gitReferences",{answer:{branches:[branch],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}});
+        const state = async more => {
+            await now({one:status("one",{...up,...more,refs:"r" + Math.random()})});
+            await t.tell("git.changed",{project,data:{repository:"one"}});
+            await t.settle();
+        };
+        await state({});
+        assert.equal(await pull.getAttribute("aria-disabled"),"true");
+        await state({ahead:0,behind:0});
+        await pull.click();
+        const run = await t.open("gitRun");
+        await now({one:status("one",up)});
+        await t.answer(run.number,{state:"done"});
+        await t.page.getByText(/원격에 origin\/main 브랜치가 없습니다/).waitFor();
+        assert.equal(await t.page.locator("dialog[open]").count(),0);
+    },
+    async "a new file of a stash is read from the commit that has it"(t) {
+        const {now} = await begin(t), sha = "a".repeat(40), base = "b".repeat(40), kept = "c".repeat(40);
+        await t.on("gitGraph",{answer:{graph:"h",total:1,capped:false,from:0,rows:[{sha,subject:"On main: 둘",author:"나",at:1,refs:[],through:[],into:[],out:[],parents:[base],lane:0}]}});
+        await t.on("gitCommitDetail",{answer:{sha,subject:"On main: 둘",author:"나",email:"n@x",at:1,committer:"나",committedAt:1,body:"",parents:[base,"d".repeat(40),kept],files:[{path:"old.txt",code:"M"},{path:"new.txt",code:"A",kept}],truncated:false}});
+        await t.on("gitCommitDiff",{answer:lines});
+        await now({one:status("one",{refs:"r2"})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.locator(".git-graph [role=option]",{hasText:"둘"}).click();
+        for (const [name,from,to] of [["old.txt",base,sha],["new.txt",undefined,kept]]) {
+            await t.page.locator(".git-chosen [role=option]",{hasText:name}).click();
+            await t.settle();
+            const {params} = (await t.calls("gitCommitDiff")).at(-1);
+            assert.deepEqual([params.from,params.to],[from,to]);
+        }
+    },
+    async "a dialog says nothing about a remote that was not asked, keeps the keys, and ends its question when it closes"(t) {
+        await begin(t);
+        const branch = {name:"main",ref:"refs/heads/main",sha:"1".repeat(40),current:true};
+        const {now} = {now:async one => { await t.on("gitStatus",{answer:one}); await t.tell("git.changed",{project,data:{repository:"one"}}); await t.settle(); }};
+        await t.on("gitReferences",{answer:{branches:[branch],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}});
+        await now(status("one",{refs:"r2"}));
+        await t.on("gitPreview",{answer:{ids:{},warnings:[],facts:{branch:"main",target:"origin/main"},blocked:{code:"untrusted",message:"먼저 허용하세요."},untrusted:{id:"t",commands:["훅 pre-receive"]}}});
+        await t.on("gitTrust",{answer:{}});
+        await t.on("gitCancel",{answer:{stopped:true}});
+        await t.page.getByRole("button",{name:"Push",exact:true}).click();
+        const sheet = t.page.locator("dialog[open]").first();
+        await sheet.getByRole("button",{name:"내용 보기…"}).waitFor();
+        assert.equal(await sheet.getByText("원격의 현재 커밋").count(),0);
+        await t.on("gitPreview",{held:true});
+        await t.page.evaluate(() => { globalThis.t.agrees = true; });
+        await sheet.getByRole("button",{name:"내용 보기…"}).click();
+        const asked = await t.open("gitPreview");
+        assert.equal(await sheet.evaluate(e => e.contains(document.activeElement)),true);
+        await sheet.getByRole("button",{name:"닫기"}).click();
+        await t.page.waitForFunction(id => globalThis.t.calls.some(c => c.action === "gitCancel" && c.params.requestId === id),asked.params.requestId,{timeout:8000});
+    },
+    async "the keys go on in a list when a dialog or a view takes the pressed button away"(t) {
+        const {now} = await begin(t,{one:status("one",{operation:{kind:"rebase",branch:"main",step:1,steps:2}})});
+        const reached = name => t.page.waitForFunction(wanted => document.activeElement?.getAttribute("aria-label") === wanted,name,{timeout:8000});
+        await t.on("gitPreview",{answer:{ids:{},warnings:[],facts:{}}});
+        await t.page.getByRole("button",{name:"중단",exact:true}).click();
+        await t.page.locator("dialog[open]").getByRole("button",{name:"중단",exact:true}).click();
+        const run = await t.open("gitRun");
+        // The new state is known before the dialog closes.
+        await now({one:status("one")});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+        await t.answer(run.number,done);
+        await reached("변경된 파일");
+        await t.on("gitReflog",{answer:{entries:[{sha:"a".repeat(40),name:"HEAD@{0}",action:"commit",at:1,subject:"일",lost:false}]}});
+        await t.on("gitCommitDetail",{failure:{}});
+        await t.page.getByRole("tab",{name:"복구"}).click();
+        await t.page.getByRole("button",{name:"내용 보기"}).focus();
+        await t.page.keyboard.press("Enter");
+        await reached("커밋 그래프");
+    },
+    async "all signs of the bar are in one line in a narrow window"(t) {
+        const {now} = await begin(t);
+        await t.scope({project,checkout:"one",session:"s"});
+        await t.page.setViewportSize({width:380,height:800});
+        await now({one:status("one",{upstream:"origin/main",ahead:4,behind:0})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.getByText("↑4 ↓0").waitFor();
+        const tops = await t.page.locator(".git-acts>.git-tool:visible").evaluateAll(all => all.map(e => Math.round(e.getBoundingClientRect().top)));
+        const wide = await t.page.locator(".git-acts").evaluate(e => [e.clientWidth,...[...e.children].map(c => c.textContent + ":" + Math.round(c.getBoundingClientRect().width))].join(" "));
+        assert.equal(new Set(tops).size,1,wide);
+        assert.equal(await t.page.locator(".git-acts").evaluate(e => e.scrollWidth <= e.clientWidth),true,wide);
+    },
+    async "what is said about a commit without a branch goes when another one is chosen"(t) {
+        const {now} = await begin(t), one = {sha:"b".repeat(40),subject:"일",author:"나",at:1,refs:[],through:[],into:[],out:[],parents:[],lane:0};
+        await t.on("gitGraph",{answer:{graph:"h",total:1,capped:false,from:0,rows:[one]}});
+        await now({one:status("one",{refs:"r2"})});
+        await t.on("gitReflog",{answer:{entries:[{sha:"a".repeat(40),name:"HEAD@{0}",action:"commit",at:1,subject:"일",lost:true}]}});
+        await t.on("gitCommitDetail",{answer:"=>({sha:asked.commit,subject:'일',author:'나',email:'n@x',at:1,committer:'나',committedAt:1,body:'',parents:[],files:[],truncated:false})"});
+        const told = t.page.locator(".git-notice",{hasText:"어느 브랜치에도 없"});
+        for (let twice = 0; twice < 2; twice++) {
+            await t.page.getByRole("tab",{name:"복구"}).click();
+            await t.page.getByRole("button",{name:"내용 보기"}).click();
+            await told.waitFor();
+            await t.page.locator(".git-graph [role=option]",{hasText:"일"}).last().click();
+            await told.waitFor({state:"hidden",timeout:8000});
+        }
+    },
 };

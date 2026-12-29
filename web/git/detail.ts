@@ -14,6 +14,8 @@ interface Chosen extends Pick { commit?: CommitDetail; from?: string; to: string
 /** The chosen commit, or two commits that are compared: what is known about them and the files that differ. */
 export class Detail {
     private shown: Chosen | undefined;
+    /** The commit that is marked could not be read. */
+    private missed: (() => unknown) | undefined;
     private readonly head = h("div",{class:"git-head git-line"});
     private readonly box = h("div",{class:"git-detail"});
     private readonly fileBody = h("div",{tabIndex:0,attrs:{role:"listbox","aria-label":"커밋에서 바뀐 파일"},onkeydown:event => this.key(event)});
@@ -47,9 +49,12 @@ export class Detail {
         void this.git.history.graph.find();
         return choice;
     }
-    private read(wanted: Pick, choice: Choice) {
+    /** Reads what could not be read before, while it is still the one that is marked. */
+    async again() { await this.missed?.(); }
+    private async read(wanted: Pick, choice: Choice, repeat = false) {
         const {git} = this;
-        return git.attempt("commit",async current => {
+        this.missed = undefined;
+        const read = await git.attempt("commit",async current => {
             const next = wanted.other ? await this.between(wanted.sha,wanted.other) : await this.one(wanted);
             if (!current()) return;
             this.shown = next;
@@ -57,7 +62,8 @@ export class Detail {
             // Beside the changes the lines of a file stay in view.
             if (git.main.dataset.tab === "graph" || git.compare.showsCommit()) git.compare.close();
             this.draw();
-        },{choice});
+        },{choice,repeat,again:() => this.read(wanted,choice)});
+        if (!read) this.missed = () => { if (choice()) return this.read(wanted,choice,true); };
     }
     private async between(from: string, to: string): Promise<Chosen> {
         return {sha:from,other:to,from,to,...await this.git.folder.read<{files: FileChange[]; truncated: boolean}>("gitCompare",{from,to})};
@@ -128,7 +134,7 @@ export class Detail {
         if (!d || !file) return;
         // Reading a file of this commit is turning to this commit.
         this.leave();
-        this.git.compare.openFile({kind:"commit",from:d.from,to:d.to,file});
+        this.git.compare.openFile({kind:"commit",...(file.kept ? {to:file.kept} : {from:d.from,to:d.to}),file});
         this.files.go(i);
         this.git.history.graph.reveal();
     }

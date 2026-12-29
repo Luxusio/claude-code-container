@@ -1,4 +1,5 @@
 import type { FileChange, RequestKind } from "../../src/git/domain/model";
+import { withParticle } from "../app/particle";
 
 export { operations } from "../../src/git/domain/words";
 export const layers = [["conflict","충돌"],["staged","스테이징됨"],["unstaged","스테이징 안 됨"],["untracked","새 파일"]] as const;
@@ -11,6 +12,13 @@ export const pathText = ({from,path}: Pick<FileChange,"from" | "path">) => (from
 export function split(path: string) {
     const cut = path.lastIndexOf("/") + 1;
     return {folder:path.slice(0,cut),name:path.slice(cut)};
+}
+/** `word` with "(으)로". Behind ㄹ there is no 으 either, and 일, 칠, 팔 end in it. */
+export function toward(word: string) {
+    const code = word.charCodeAt(word.length - 1) - 0xac00;
+    if (/[178]$/.test(word) || code >= 0 && code <= 11171 && code % 28 === 8) return word + "로";
+    const fitted = withParticle(word,"으로","로");
+    return fitted.endsWith(")") ? word + "(으)로" : fitted;
 }
 /** What a request does, for a user who looks at something else when it ends. */
 export const requests: Record<RequestKind,string> = {stage:"스테이징",unstage:"스테이징 해제","stage-lines":"스테이징","unstage-lines":"스테이징 해제",

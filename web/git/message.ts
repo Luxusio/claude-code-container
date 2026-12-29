@@ -14,6 +14,8 @@ interface More {
     about?: string;
     /** There is nothing else in the panel and no other way on. It cannot be closed, and comes back after what else is said here. */
     stays?: boolean;
+    /** What it was said for. The message goes together with it. */
+    choice?: Choice;
 }
 /** For a failure of something that only reads. */
 export interface Reading {
@@ -61,7 +63,7 @@ export class Message {
         this.root.hidden = false;
         this.held(() => this.root.replaceChildren(notice(content,{...actions,...(stays ? {} : {close:() => this.clear()})}),...(output ? [output] : [])));
     }
-    say(text: string, {kind = "info",output,next,about = "",stays = false}: More = {}) {
+    say(text: string, {kind = "info",output,next,about = "",stays = false,choice = () => true}: More = {}) {
         if (about) {
             // Drawn again after every reading, it would push away what else is said here, and come back after the user closed it.
             if (this.said.get(about) === text) return;
@@ -70,7 +72,7 @@ export class Message {
         const show = () => {
             this.show({kind,text},{next},output ? h("pre",{class:"git-output",tabIndex:0},output) : undefined,stays);
             this.about = about;
-            this.choice = () => true;
+            this.choice = choice;
         };
         if (stays) this.standing = {about,show};
         show();

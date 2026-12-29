@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { withParticle } from "../../web/app/particle.js";
+import { toward } from "../../web/git/words.js";
 import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
 
 beforeEach(() => { standInPage(); });
@@ -9,6 +10,9 @@ it("takes the particle that fits the last sound, also of a number", () => {
     expect(["서버","파일","1.0","1.2","2.0.1","1.5","v1-beta",""].map(word => withParticle(word,"을","를"))).toEqual(
         ["서버를","파일을","1.0을","1.2를","2.0.1을","1.5를","v1-beta을(를)","을(를)"]);
     expect(withParticle("파일","이","가","‘파일’")).toBe("‘파일’이");
+});
+it("takes 로 behind a vowel and ㄹ, and 으로 behind the others", () => {
+    expect(["버그","파일","수정","v1","v3","main"].map(toward)).toEqual(["버그로","파일로","수정으로","v1로","v3으로","main(으)로"]);
 });
 it("says which version of a plugin goes on", async () => {
     const {review} = await import("../../web/plugins/review.js");

@@ -3,6 +3,7 @@ import type { Branch, Followed, RepositorySummary, Request, Status, Worktree } f
 import { placeOfNext, steps } from "../app/errors";
 import { checkbox, field, h, input, select, type MenuItem } from "../ui";
 import type { Git } from "./git";
+import { toward } from "./words";
 import type { SheetOptions } from "./sheet";
 
 type MergeMode = "ff" | "no-ff" | "ff-only";
@@ -11,7 +12,7 @@ const mergeWays = [{value:"ff",label:"가능하면 빨리 감기"},{value:"no-ff
 
 /** The remote branch was chosen for the branch of that time and belongs to no other. Tells why it cannot be used any more. */
 export const otherBranch = ({branch}: Record<string,string>, {branch:old}: Status, undone: string, press: string) => branch === undefined || branch === old ? undefined
-    : `그 사이 현재 브랜치가 ${old}에서 ${branch || "브랜치 없는 상태"}(으)로 바뀌어 ${undone} 않았습니다. 이 창을 닫고 ${press} 다시 누르세요.`;
+    : `그 사이 현재 브랜치가 ${old}에서 ${toward(branch || "브랜치 없는 상태")} 바뀌어 ${undone} 않았습니다. 이 창을 닫고 ${press} 다시 누르세요.`;
 
 /** What can be done with branches and working copies. Everything is shown before it runs. */
 export class BranchActions {

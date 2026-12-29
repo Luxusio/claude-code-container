@@ -1,5 +1,6 @@
 import type { Outcome, References, Request, Status } from "../../src/git/domain/model";
 import type { Git } from "./git";
+import { toward } from "./words";
 
 /** What takes one action back. */
 interface Step {
@@ -22,7 +23,7 @@ export function backOf(request: Request, before: Status, {head,branch,upstream}:
             if (request.switch) return back && head ? {...back,at:{head,branch:request.name}} : undefined;
             return {label:"새 브랜치 " + request.name + " 삭제",request:{kind:"branch-delete",branch:local + request.name}};
         case "branch-delete": return head && branch ? {label:"삭제한 브랜치 " + branch + " 되살리기",request:{kind:"branch-create",name:branch,from:head,...(upstream ? {restore:upstream} : {})}} : undefined;
-        case "branch-rename": return {label:"브랜치 이름을 " + request.branch.slice(local.length) + "(으)로 되돌리기",
+        case "branch-rename": return {label:"브랜치 이름을 " + toward(request.branch.slice(local.length)) + " 되돌리기",
             request:{kind:"branch-rename",branch:local + request.name,name:request.branch.slice(local.length)}};
         case "stash": return head ? {label:"Stash에 넣은 변경 다시 꺼내기",request:{kind:"stash-apply",stash:head,drop:true}} : undefined;
         default: return undefined;

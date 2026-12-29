@@ -115,8 +115,10 @@ class GitPanel implements Panel, Git {
             status:(before,own) => this.follow(before,own),
             references:() => {
                 this.branches.draw();
-                this.history.drawStashes();
-                this.drawBar();
+                this.held(() => {
+                    this.history.drawStashes();
+                    this.drawBar();
+                });
             },
             same:() => {
                 this.compare.conflicts.keep(this.folder.status!.changes);
@@ -199,6 +201,10 @@ class GitPanel implements Panel, Git {
         if (!own) return work();
         this.holding = true;
         try { work(); } finally { this.holding = false; }
+        this.goOn(at);
+    }
+    /** The keys go on in the list that is in view if what had them is gone. */
+    private goOn(at: HTMLElement) {
         const now = document.activeElement;
         if (at.checkVisibility() || now !== at && now !== document.body) return;
         const {changes,history,branches} = this, lists = [changes.body,history.graph.body,branches.body];
@@ -303,7 +309,7 @@ class GitPanel implements Panel, Git {
         let told = false;
         if (options.quick && folder.busy) return this.message.say("다른 변경을 처리하는 중입니다. 끝난 뒤 다시 누르세요.");
         // Not what is said while it runs, for example that another click has to wait.
-        const settled = this.message.present();
+        const settled = this.message.present(), pressed = document.activeElement;
         const host: SheetHost = {
             about:project + " " + checkout,
             // Not bound to what the panel reads: the dialog stays open while the panel is hidden.
@@ -337,6 +343,10 @@ class GitPanel implements Panel, Git {
         const all = {...options,done:(outcome: Outcome) => {
             if (!told) this.report(outcome,settled,options.says?.(outcome));
             options.done?.(outcome);
+        },ended:() => {
+            // What was pressed can be gone by now, and the dialog had no one to give the focus back to.
+            if (pressed instanceof HTMLElement && pressed !== document.body) this.goOn(pressed);
+            return options.ended?.();
         }};
         if (options.quick) {
             const here = this.choices.now("folder"), known = (preview: Preview) => !!folder.status && isAgreed(folder.status.common,preview);
@@ -440,6 +450,7 @@ class GitPanel implements Panel, Git {
             this.commit.recall().catch(() => undefined),
             !resumed.has("branches") && (moved || folder.missed) && folder.loadReferences(!moved),
             !resumed.has("lines") && this.compare.again(),
+            !resumed.has("commit") && this.detail.again(),
             history.look(moved,resumed),
         ]);
     }

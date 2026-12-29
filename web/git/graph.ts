@@ -251,6 +251,8 @@ export class GraphView {
             this.loading.delete(p);
             if (graph !== this.graph) return this.outdated();
             const {unplaced} = this;
+            // The former history may have had more lanes.
+            if (!this.pages.size) this.lanes = 1;
             this.pages.set(p,rows);
             rows.forEach((row,i) => this.lines.set(row.sha,p * page + i + 1));
             for (const row of rows) this.lanes = Math.max(this.lanes,row.lane + 1,...row.through.map(l => l + 1),...row.out.map(l => l + 1));
