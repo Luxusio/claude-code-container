@@ -195,3 +195,12 @@ it.skipIf(windows).each(ways)("deletes folders in folders, names the whole path 
         expect(process.cwd()).toBe(before);
     } finally { as(native); }
 });
+/** A list of the kernel states no size. It is asked for whenever the conversations are listed. */
+it.runIf(process.platform === "linux")("reads a file that states no size in pieces, not byte by byte", async () => {
+    const calls = () => Number(/^syscr: (\d+)/m.exec(readFileSync("/proc/self/io","utf8"))![1]);
+    for (const read of [readFile,readFileNow]) {
+        const before = calls(), {length} = await read("/proc/self/status",100_000);
+        expect(length).toBeGreaterThan(500);
+        expect(calls() - before).toBeLessThan(length / 2);
+    }
+});
