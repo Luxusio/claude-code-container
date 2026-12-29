@@ -63,7 +63,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const made = madeBy(steps,read?.threads ?? []);
         return made.length ? {key:JSON.stringify(made.map(m => [m.title,m.thread?.id,m.thread && wordOf(m.thread)])),elements:() => made.map(({thread,title,how}) => threadCard(title,how,thread))} : undefined;
     },source(session) {
-        const thread = read?.threads.find(t => t.session === session || t.id === session), of = project;
+        const thread = read?.threads.find(t => t.session === session || t.id === session || t.began === session), of = project;
         return thread && of && talksHere(thread) ? {title:thread.title || toolName(thread.tool),say:(id,text) => app.change({about:"보낸 말",of:{project:of.id},shown:() => project?.id === of.id,done:() => undefined,run:send => say(send,of.id,{thread:thread.id},id,text)})} : undefined;
     }});
     const askedNote = h("p",{class:"ui-quiet thread-other",hidden:true},"Antigravity는 여기서 한 번에 한 가지만 답하고, 허락이 필요한 일은 하지 않습니다. 그런 일은 터미널에서 이어가세요.");
@@ -106,12 +106,15 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     });
     const life = reading.panel({});
     /** What is known of a conversation that no session shows. It is read again when it has gone on, wherever that was. */
+    /** Whose words are those of its last change. */
+    const isFresh = new Set<string>();
     function past(of: string, thread: string, version: string) {
         const wanted = thread + " " + version;
         if (readAt.get(thread) === wanted) return kept.get(thread);
         readAt.set(thread,wanted);
+        isFresh.delete(thread);
         const latest = () => readAt.get(thread) === wanted;
-        void app.request<Kept>("threadTalk",{project:of,thread}).then(answer => { if (!latest()) return; kept.set(thread,answer); if (project?.id === of) draw(); },
+        void app.request<Kept>("threadTalk",{project:of,thread}).then(answer => { if (!latest()) return; kept.set(thread,answer); isFresh.add(thread); if (project?.id === of) draw(); },
             error => { if (!latest()) return; readAt.delete(thread); app.failed(error); });
         return kept.get(thread);
     }
@@ -357,7 +360,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const said = own || isGone ? kept.get(thread.id) : past(of.id,thread.id,thread.state + thread.at);
         beside.show(own,true,focus,{key:"thread " + thread.id,held:held.has("thread " + thread.id),project:thread.project ?? of.id,placeholder:(thread.title || "이 스레드") + "에 말하기",empty:said?.readable === false ? "이 대화의 기록을 읽지 못했습니다. 말을 보내면 그 도구에서 이어서 열립니다." : copied.has(thread.session ?? "") ? "앞의 대화를 이어받은 사본입니다. 말을 하면 여기서 이어집니다." : "아직 나눈 대화가 없습니다",
             ...(isGone ? {cannot:"이 스레드는 닫혔거나 보관되었습니다. 쓰던 글이 필요하면 복사해 두세요."} : closing ? {cannot:"닫은 스레드입니다. 곧 프로그램이 끝나면 여기서 이어갈 수 있고, 지금 이어가려면 되살리세요.",ways:[{label:"되살리기",run:() => reopenSession(app,closing,true)}]} : !talksHere(thread) ? {cannot:"터미널에서 열려 있는 대화입니다.",ways:[{label:"터미널로 보기",run:() => { openThere(thread); }}]} : isAsked(thread) && thread.runs ? {cannot:"답을 기다리는 중입니다."} : isElsewhere(thread) ? {cannot:thread.tool === "codex" ? "Codex가 이 대화를 아직 열어 두고 있습니다. 터미널에서 닫은 뒤에도 한동안 그럴 수 있습니다. 사본으로는 바로 이어갈 수 있습니다." : "다른 프로그램에서 열려 있는 대화입니다. 그 프로그램에서 닫으면 여기서 이어갈 수 있습니다.",ways:waysOn(thread)} : {}),
-            ...(said ? {entries:said.entries,more:said.more,shown:said.shown} : isGone ? {entries:[]} : {}),say:(id,text,send) => say(send,of.id,{thread:thread.id},id,text)});
+            ...(said ? {entries:said.entries,more:said.more,shown:said.shown,stale:!own && !isGone && !isFresh.has(thread.id)} : isGone ? {entries:[]} : {}),say:(id,text,send) => say(send,of.id,{thread:thread.id},id,text)});
     }
     function draw(intoThread = false) {
         if (!project || !visible) return;

@@ -111,7 +111,7 @@ export const createThreadFeature: FeatureFactory = context => {
     async function again(project: string, {session,talk}: {session?: ListedSession; talk?: PastTalk}, requestId: string, more: Partial<Pick<StartSession,"title" | "prompt">> = {}) {
         const {project:own} = placeOf(project,{session,talk}), at = talk ? {checkout:talk.checkout,environment:talk.environment,profile:talk.profile,conversation:talk.id}
             : {checkout:session!.refs.cwdRef,environment:session!.refs.environment as "local" | "docker",profile:session!.refs.profile,folder:session!.refs.folder,checkouts:session!.refs.checkouts?.filter(c => c !== session!.refs.cwdRef),resumeOf:session!.id};
-        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",...size,requestId,linked:true,...more}));
+        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",...size,requestId,linked:true,...(talk?.name === undefined ? {} : {title:talk.name}),...more}));
         return id;
     }
     /** One turn of Antigravity in its conversation. */

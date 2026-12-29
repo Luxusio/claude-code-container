@@ -44,6 +44,8 @@ export interface Thread {
     state: ThreadState;
     /** The session that shows it now, or showed it last. */
     session?: string;
+    /** The session in which the main conversation began it, also after CCC has forgotten that one. */
+    began?: string;
     runs: boolean;
     /** What runs is one question that ends with its answer. No terminal shows it. */
     asked?: true;

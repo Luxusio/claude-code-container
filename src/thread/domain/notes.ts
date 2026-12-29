@@ -25,6 +25,10 @@ export interface Note {
     key: string;
     /** The main session started it. */
     byMain?: true;
+    /** Its name in CCC. Its sessions are forgotten after a while, and its tool knows only the first words. */
+    title?: string;
+    /** The session in which it began. The main session knows it by that one, for as long as it likes. */
+    began?: string;
     /** The request that started it. */
     request?: string;
     work?: Work;
@@ -50,12 +54,20 @@ export function note(state: Notes, keys: readonly string[]): Note {
     known.key = keys[0];
     return known;
 }
-export function give(state: Notes, keys: readonly string[], work: Work, {byMain,request}: Pick<Note,"byMain" | "request"> = {}) {
+export function give(state: Notes, keys: readonly string[], work: Work, {byMain,request,began}: Pick<Note,"byMain" | "request" | "began"> = {}) {
     const own = note(state,keys);
     own.work = work;
     delete own.done;
     if (byMain) own.byMain = byMain;
+    if (began !== undefined) own.began = began;
     if (request !== undefined) own.request = request;
+}
+/** What only its session tells, for the time after CCC has forgotten that one. */
+export function keep(state: Notes, keys: readonly string[], {title,done}: {title: string; done?: Note["done"]}) {
+    const own = noteOf(state,keys);
+    if (!own) return;
+    own.title = title;
+    if (done) own.done = done;
 }
 /** It never got there: what was before counts again. */
 export function takeBack(state: Notes, keys: readonly string[], order: string, earlier: Pick<Note,"work" | "done">) {

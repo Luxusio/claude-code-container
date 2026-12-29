@@ -86,6 +86,16 @@ it("does not keep a main conversation that ended before anything was said", asyn
     expect((await shown(t)).map(([id]) => id).sort()).toEqual(["asks","talk"]);
 });
 
+it("knows the name of a thread and that its work is done after its session has left the list", async () => {
+    const t = withMain(); talks.set("main","m"); await t.start(project,"main",{title:"조회",task:"고쳐 줘",tool:"claude",requestId:"r1"}); talks.set("new1","t1");
+    sessions.find(s => s.id === "new1")!.title = "조회"; now += 40_000; done("new1"); expect((await t.read(project)).threads).toMatchObject([{id:"t1",title:"조회",state:"done"}]);
+    // CCC keeps only the last sessions of a project.
+    sessions = sessions.filter(s => s.id !== "new1"); work.delete("new1"); past = [talk("t1",{title:"고쳐 줘 (From the main conversation",at:now - 1000})];
+    expect((await t.read(project)).threads).toMatchObject([{id:"t1",title:"조회",state:"done",runs:false}]);
+    // The main conversation knows it by the session in which it began.
+    await t.message(project,"main","new1","더","r2"); expect(resumed.mock.calls[0][0]).toMatchObject({talk:{name:"조회"}});
+});
+
 it("goes on with the main conversation after its session has left the list", async () => {
     const t = withMain(); talks.set("main","talk"); past = [talk("talk"),talk("other")];
     await t.read(project);
@@ -113,6 +123,21 @@ it("ends the idle threads of the main conversation when another one needs their 
     expect(told).not.toHaveBeenCalled(); // its end is no news
     await t.message(project,"main","t2","더","r9");
     expect(resumed).toHaveBeenCalledTimes(1);
+});
+
+it("makes room at once with a thread whose work is reported, because the news of it brings the next work", async () => {
+    const t = withMain(); talks.set("main","m");
+    for (const title of ["a","b"]) await t.start(project,"main",{title,task:title,tool:"claude",requestId:title});
+    talks.set("new1","t1"); talks.set("new2","t2"); now += 5000;
+    for (const id of ["new1","new2"]) sessions.find(s => s.id === id)!.activity = {state:"ready",since:now};
+    done("new2"); await news(t); expect(told).toHaveBeenCalledOnce();
+    // The other one rests as well, but nobody knows whether it goes on.
+    expect(await t.makeRoom(project,project)).toBe(true); expect(rested).toEqual(["new2"]); expect(await t.makeRoom(project,project)).toBe(false);
+});
+
+it("tells the main conversation what to do when no further session can run", async () => {
+    const t = withMain(); begun.mockImplementationOnce(() => { throw Object.assign(new Error("Stop an open terminal first."),{code:"limit"}); });
+    await expect(t.start(project,"main",{title:"a",task:"a",tool:"claude",requestId:"a"})).rejects.toMatchObject({code:"limit",message:expect.stringContaining("Wait until CCC reports")});
 });
 
 it("tells the main conversation once what became of the work it gave away", async () => {
