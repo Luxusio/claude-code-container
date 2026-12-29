@@ -25,7 +25,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const head = h("div",{class:"file-bar"}), problem = h("div",{class:"file-problem",attrs:{"aria-live":"polite"}}), tree = h("div",{class:"file-list"});
     const name = h("strong",{class:"ui-clip"}), copies = select([],{label:"작업 사본",onchange(checkout) { scope = {...scope,checkout}; draw(); }});
     const reload = iconButton("refresh","파일 목록 새로고침",() => refresh(true));
-    const pressed = pressing(tree,() => undefined);
+    let missed = false;
+    const pressed = pressing(tree,() => {
+        if (!missed || pressed()) return;
+        missed = false;
+        if (visible && loaded) void refresh();
+    });
     head.append(name,copies,reload);
     root.append(h("div",{class:"files"},head,problem,tree));
 
@@ -61,6 +66,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (before?.failed === code) return;
             // What was read stays while the server is away. A folder that was closed to CCC has nothing to show.
             if (before && !before.failed && code !== "file-unreadable") throw error;
+            if (before && pressed()) { missed = true; return; }
             const text = explain(error);
             if (!text) return;
             shown.set(target,{state:"",rows:new Map(),failed:code});
@@ -78,7 +84,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (signal.aborted || target.hidden) return;
         const state = JSON.stringify([entries,truncated]), before = shown.get(target);
         // Under the mouse nothing moves. The next look shows it.
-        if (before && (before.state === state || pressed())) return;
+        if (before && before.state === state) return;
+        if (before && pressed()) { missed = true; return; }
         const rows = new Map(entries.map(e => {
             const key = e.kind + "/" + e.name;
             return [key,before?.rows.get(key) ?? entry(folder ? folder + "/" + e.name : e.name,e)];
@@ -105,6 +112,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     function clear(...content: Child[]) {
         const focused = tree.contains(document.activeElement);
+        missed = false;
         shown.delete(tree);
         tree.replaceChildren(...content.filter(c => !!c) as (Node | string)[]);
         if (focused) restFocus(tree);

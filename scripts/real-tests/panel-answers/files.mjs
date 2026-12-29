@@ -244,4 +244,23 @@ export const parts = {
         await said.waitFor();
         assert.doesNotMatch(await said.innerText(),/저장할 수/);
     },
+    async "a deferred file list refresh or error applies after the press ends without a second refresh"(t) {
+        await begin(t);
+        const again = async () => { await t.page.getByRole("button",{name:"파일 목록 새로고침"}).evaluate(b => { b.click(); }); await t.settle(); };
+        await row(t,"b.txt").hover();
+        await t.page.mouse.down();
+        await t.on("fileList",{answer:list(["a.txt","a1.txt","a2.txt","b.txt"])});
+        await again();
+        assert.equal(await t.page.locator(".file-list [data-path]").count(),3,"held during press");
+        await t.page.mouse.up();
+        await t.page.waitForFunction(() => document.querySelectorAll(".file-list [data-path]").length === 4,{timeout:500});
+        // An unreadable-folder error while pressing does not replace the tree under the pointer.
+        await row(t,"a.txt").hover();
+        await t.page.mouse.down();
+        await t.on("fileList",{failure:{code:"file-unreadable",kind:"outside",text:"읽을 수 없습니다."}});
+        await again();
+        assert.equal(await t.page.locator(".file-list .ui-notice").count(),0,"error waits for press end");
+        await t.page.mouse.up();
+        await t.page.locator(".file-list .ui-notice").waitFor({timeout:1500});
+    },
 };
