@@ -29,6 +29,8 @@ export interface Session {
     restored?: string;
     /** Ended, and CCC can continue its conversation in a new session. */
     resumable?: boolean;
+    /** Ended, and this later session has taken up its conversation. */
+    goesOnIn?: string;
     createdAt?: number;
     parent?: string;
     /** Who asked for it. Missing for sessions of an earlier version. */

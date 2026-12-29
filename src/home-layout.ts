@@ -166,6 +166,9 @@ export function runDir(): string {
     return layoutPaths.runDir();
 }
 
+/** Everything about failures that the user got to see in one or two sentences. */
+export const failureLog = (): string => join(runDir(), "failures.log");
+
 export function locksDir(): string {
     return layoutPaths.locksDir();
 }

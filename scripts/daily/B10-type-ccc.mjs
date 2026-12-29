@@ -16,6 +16,8 @@ await task("B10","터미널에서 ccc",async t => {
     if (engine.status !== 0 || !engine.stdout.startsWith("linux")) return t.skip("ccc in a container","no Docker with Linux containers on this computer");
     // Only Docker of a Linux computer shares its network with the container.
     const guest = process.platform === "linux" && !engine.stdout.includes("Desktop") ? "127.0.0.1" : "host.docker.internal";
+    // `ccc codex` begins with the picture that the clipboard of this computer holds. Another task can have copied one.
+    delete t.env.DISPLAY; delete t.env.WAYLAND_DISPLAY;
     const name = "day" + Math.random().toString(36).slice(2,8), project = t.folder(name,{git:true,files:{"package.json":`{"name":"${name}"}\n`}});
     const container = () => docker("ps","-a","--no-trunc","--filter","name=ccc-" + name,"--format","{{.ID}} {{.State}}").split(" ");
     t.after(() => { const [id] = container(); if (id) run("rm","-f",id); });

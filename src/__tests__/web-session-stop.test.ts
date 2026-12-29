@@ -4,10 +4,10 @@ import type { Session } from "../../web/app/store.js";
 
 const terminal = vi.hoisted(() => ({stop:vi.fn(async () => undefined),forget:vi.fn()}));
 const shown = vi.hoisted(() => vi.fn(() => () => undefined));
-const listed = vi.hoisted(() => ({now:[] as Session[],one:undefined as Session | undefined}));
+const listed = vi.hoisted(() => ({now:[] as Session[],one:undefined as Session | undefined,of:undefined as {name: string; loose?: true} | undefined}));
 vi.mock("../../web/terminal/pool",() => ({terminalFor:() => ({stop:terminal.stop}),forget:terminal.forget}));
 vi.mock("../../web/ui",() => ({notice:(shown: {text: string}) => shown,toast:shown}));
-vi.mock("../../web/app/page",() => ({page:() => ({terminal:{},store:{loadSessions:async () => undefined,session:() => listed.one,sessions:() => listed.now}})}));
+vi.mock("../../web/app/page",() => ({page:() => ({terminal:{},store:{loadSessions:async () => undefined,session:() => listed.one,sessions:() => listed.now,project:() => listed.of}})}));
 import { closeSession, reopenSession, stopLabel, stopSession } from "../../web/sessions/stop.js";
 
 const session = (state: string, runtime = "codex") => ({id:"s",title:"작업",project:"p",state,mode:"pty",refs:{runtime}}) as unknown as Session;
@@ -16,7 +16,7 @@ let app: Record<"confirm" | "request" | "failed" | "change",ReturnType<typeof vi
 beforeEach(() => {
     vi.clearAllMocks();
     listed.now = [];
-    listed.one = undefined;
+    listed.one = listed.of = undefined;
     const request = vi.fn(async () => ({}));
     app = {confirm:vi.fn(async () => true),request,failed:vi.fn(),change:vi.fn(async ({run}: Run) => ({value:await run(request),told:false}))};
 });
@@ -100,6 +100,16 @@ it("closes the extra shells of a session with it and says so", async () => {
     expect(await closing(withShell())).toBe(true);
     expect(app.confirm).not.toHaveBeenCalled();
     expect(app.request).toHaveBeenCalledExactlyOnceWith("sessionClose",{project:"p",id:"root",along:["extra"]});
+    expect(shown.mock.calls.at(-1)).toMatchObject([{text:"‘작업’ 세션을 터미널 1개와 함께 닫았습니다."},{}]);
+});
+
+it("names the project of a closed session, because every main conversation has the same name", async () => {
+    listed.of = {name:"가게"};
+    await closing(withShell());
+    expect(shown.mock.calls.at(-1)).toMatchObject([{text:"가게 프로젝트의 ‘작업’ 세션을 터미널 1개와 함께 닫았습니다."},{}]);
+    // The name of a session's own folder says nothing to the user.
+    listed.of = {name:"s-1",loose:true};
+    await closing(withShell());
     expect(shown.mock.calls.at(-1)).toMatchObject([{text:"‘작업’ 세션을 터미널 1개와 함께 닫았습니다."},{}]);
 });
 

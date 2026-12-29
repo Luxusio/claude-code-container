@@ -95,8 +95,7 @@ cp.spawnSync = function(command, args, options) {
     fs.appendFileSync(process.env.CCC_FIXTURE_LOG, JSON.stringify(args) + '\\n');
     let status = 0, stdout = '';
     if (args[0] === '--version') stdout = 'Docker version 27.1.1\\n';
-    if (args[0] === 'info' && args[2] === '{{.OperatingSystem}}') stdout = 'Linux\\n';
-    if (args[0] === 'info' && args[2] === '{{json .SecurityOptions}}') stdout = '[]\\n';
+    if (args[0] === 'info' && args[2] === '{{json .}}') stdout = JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Linux', SecurityOptions: [] });
     if (args[0] === 'ps') {
         const expected = ['ps', '-aq', '--no-trunc', '-f', 'id=' + ${JSON.stringify(idA)}];
         if (JSON.stringify(args) !== JSON.stringify(expected)) throw new Error('fixture refused non-exact container enumeration');
@@ -388,8 +387,7 @@ args = args.slice(index);
 if ((args[0] === 'stop' || args[0] === 'ps') && host !== 'unix:///fixture/engine-a.sock') process.exit(96);
 appendFileSync(process.env.CCC_TEST_RUNTIME_LOG, JSON.stringify(args) + '\\n');
 if (args[0] === '--version') console.log('Docker version 27.1.1');
-if (args[0] === 'info' && args[2] === '{{.OperatingSystem}}') console.log('Linux');
-if (args[0] === 'info' && args[2] === '{{json .SecurityOptions}}') console.log('[]');
+if (args[0] === 'info' && args[2] === '{{json .}}') console.log(JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Linux', SecurityOptions: [] }));
 if (args[0] === 'ps') {
     const requested = args[4]?.slice(3);
     if (![${JSON.stringify(idA)}, ${JSON.stringify(idB)}].includes(requested)
@@ -802,8 +800,7 @@ export async function load(url, context, nextLoad) {
         // only each captured full ID; name discovery and inspect remain forbidden.
         const metadata = new Set([
             JSON.stringify(["--version"]),
-            JSON.stringify(["info", "--format", "{{.OperatingSystem}}"]),
-            JSON.stringify(["info", "--format", "{{json .SecurityOptions}}"]),
+            JSON.stringify(["info", "--format", "{{json .}}"]),
         ]);
         expect(calls().filter((args) => !metadata.has(JSON.stringify(args)))).toEqual([
             ["ps", "-aq", "--no-trunc", "-f", `id=${idA}`], ["stop", idA],

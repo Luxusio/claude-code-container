@@ -99,7 +99,7 @@ it("follows a session that was replaced while its page opened, without a word ab
     const session = {id:"fresh",project:"p",source:"ccc",title:"s",state:"running",mode:"pty",refs:{runtime:"claude"}} as Session, failed = vi.fn();
     const refusal = new RequestError("not-found","",undefined,{kind:"state",action:"talkRead",original:""});
     const open = (listed: () => Session | undefined, loadSessions = vi.fn(async () => { read++; })) => {
-        setPage({store:{project:() => undefined,session:listed,sessions:() => [],visits:() => 0,view:() => ({project:"p",session:"fresh"}),on:() => () => undefined,listed:() => "read",loadSessions},terminal:{},connection:{reachable:() => new Promise(() => undefined)}} as never);
+        setPage({store:{project:() => undefined,session:listed,sessions:() => [],visits:() => 0,view:() => ({project:"p",session:"fresh"}),on:() => () => undefined,listed:() => "read",loadSessions},terminal:{},connection:{reachable:() => new Promise(() => undefined),onChange:() => () => undefined}} as never);
         const panel = mount(new StandInElement("div") as unknown as HTMLElement,{failed,request:async () => { throw refusal; },onEvents:() => () => undefined} as unknown as App,{project:"p",session:"fresh"});
         panel.setVisible(true);
         return loadSessions;

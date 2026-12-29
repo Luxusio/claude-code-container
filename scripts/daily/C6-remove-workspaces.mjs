@@ -25,7 +25,7 @@ await task("C6","무언가 남은 작업 공간 지우기",async t => {
     const docker = spawnSync("docker",["info"],{env:t.env,windowsHide:true,timeout:30000}), answers = docker.status === 0, absent = docker.error?.code === "ENOENT";
     t.note("Docker " + (answers ? "runs" : absent ? "is not on this computer" : "is there but does not run"));
     // A workspace is made also if Docker doesn't answer. So nothing here waits for the image, which other tasks are about.
-    const own = t.terminal(project,answers ? {env:{DOCKER_HOST:"tcp://127.0.0.1:1"}} : {});
+    const own = t.terminal(project,answers ? {env:{DOCKER_HOST:"tcp://127.0.0.1:1",CCC_RUNTIME:"docker"}} : {});
 
     /** Runs ccc. What it says must be for people. */
     const ccc = async (terminal, words) => {

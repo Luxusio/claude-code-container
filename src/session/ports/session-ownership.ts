@@ -42,6 +42,7 @@ export interface SessionOwnershipHandle {
     updateContainerInHeldLifecycleLock(containerId: string | null, cleanupEnabled?: boolean): Promise<boolean>;
     prepareContainerUpdateInHeldLifecycleLock(containerId: string | null, cleanupEnabled?: boolean): () => Promise<boolean>;
     beginStartupInHeldLifecycleLock(): void;
+    withdrawStartupInHeldLifecycleLock(): void;
     recordOwnStartInHeldLifecycleLock(containerId: string): void;
     release(): Promise<void>;
     assertOwnership(): void;
@@ -60,6 +61,8 @@ export interface SessionOwnershipPublicationPorts {
     stageUpdate(sequence: number, containerId: string | null, cleanupEnabled: boolean): SessionOwnershipPublication;
     acknowledgeUpdate(publication: SessionOwnershipPublication): boolean;
     beginStartup(): void;
+    /** The engine answered that nothing runs, so there is nothing to clean up. Otherwise the intent stays, also for later sessions. */
+    withdrawStartup(): void;
     recordOwnStart(containerId: string): void;
 }
 

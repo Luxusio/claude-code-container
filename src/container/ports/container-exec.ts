@@ -21,7 +21,6 @@ export interface ContainerExecMount {
     hostPath: string;
     containerPath: string;
     identity: { realpath: string; dev: string; ino: string };
-    presence: "core" | "additive";
 }
 export interface ContainerExecReadinessPorts {
     running(id: string, target: "id"): boolean;
@@ -66,7 +65,6 @@ export type ContainerExecReport =
     | { kind: "replacement-blocked"; evidence: ContainerExecReplacementReason }
     | { kind: "broker-failed" | "restore-failed"; cause: unknown }
     | { kind: "ownership-unconfirmed" | "restarted" }
-    | { kind: "cleanup-failed"; cause: unknown }
     | { kind: "mcp-forwarded"; names: string[] }
     | { kind: "environment-skipped" | "environment-multiline"; keys: string[] }
     | { kind: "clipboard-unavailable"; cause: unknown }
@@ -119,8 +117,12 @@ export interface ContainerStartOptions {
     bindGuard?: RuntimeBindGuard;
     /** Publishes intent immediately before this start first changes retained state or containers. */
     onBeforeMutation?(): void;
+    /** After such an intent: the engine answered that no container runs, so nobody has to look after one. */
+    onNothingStarted?(): void;
 }
 export interface ContainerLifecyclePorts {
+    /** Throws for a folder that a container could not read. */
+    assertReadable(folders: readonly string[]): void;
     worktreeMounts(path: string, required: boolean, mountPath: string): ContainerExecMount[];
     containerName(path: string, profile?: string): string;
     containerStatus(name: string): ContainerExecStatus;
@@ -133,13 +135,15 @@ export interface ContainerLifecyclePorts {
     startCommand(path: string, profile?: string): string;
     /** Answers the port of the device broker for this session, unless it is the one that every container knows. */
     prepareDeviceBroker(path: string, profile?: string): Promise<number | undefined>;
-    prepareContainer(restriction?: { existingContainerId: string } | { joinedContainerId?: string }): { start: (path: string, ensureDirectories: () => void, options: ContainerStartOptions) => string; initialize(id: string): void };
+    /** `existing`: a container that is there. It keeps its own image, so none is pulled or built for it. */
+    prepareContainer(existing?: string): { start: (path: string, ensureDirectories: () => void, options: ContainerStartOptions) => string; initialize(id: string): void };
     stateLock<T>(operation: (guard: RuntimeBindGuard) => Promise<T> | T): Promise<T>;
     lifecycleLock<T>(prefix: string, operation: () => Promise<T> | T): Promise<T>;
     setupLock<T>(prefix: string, operation: () => Promise<T> | T): Promise<T>;
 }
 export interface ContainerPublicationPorts {
     beginSessionStartupInHeldLifecycleLock(): void;
+    withdrawSessionStartupInHeldLifecycleLock(): void;
     recordSessionOwnStartInHeldLifecycleLock(id: string): void;
     publishSessionReadyInHeldLifecycleLock(id: string, handoff: { startedByInvocation: boolean }): void;
     setCleanupEnabled(enabled: boolean): void;

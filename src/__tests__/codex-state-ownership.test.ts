@@ -3,12 +3,12 @@ import { tmpdir } from "os";
 import { join } from "path";
 import type { RuntimeBindGuard } from "../runtime/ports/runtime-bind-authority.js";
 
-const mocks = vi.hoisted(() => ({ spawn: vi.fn(), lstat: vi.fn(), realpath: vi.fn(),
+const mocks = vi.hoisted(() => ({ runDir: "/dev/null/run", spawn: vi.fn(), lstat: vi.fn(), realpath: vi.fn(),
     guard: Object.freeze({root: "/home/test/.ccc"}), acquire: vi.fn(), record: vi.fn(), begin: vi.fn(), settle: vi.fn(),
 }));
 vi.mock("child_process", () => ({ spawnSync: mocks.spawn }));
 vi.mock("fs", async original => ({...await original<typeof import("fs")>(), lstatSync: mocks.lstat, realpathSync: mocks.realpath}));
-vi.mock("../home-layout.js", () => ({cccHome: () => "/home/test/.ccc"}));
+vi.mock("../home-layout.js", () => ({cccHome: () => "/home/test/.ccc", runDir: () => mocks.runDir}));
 vi.mock("../runtime/adapters/runtime-bind-authority.js", () => ({
     withRuntimeBindGuard: (root: string, operation: (guard: unknown) => unknown, options: unknown) => {
         mocks.acquire(root, options);
@@ -80,6 +80,25 @@ describe.skipIf(process.platform !== "linux")("proven retained Codex state migra
         expect(calls[2]).toContain(currentImage);
         expect(calls[2].slice(-7)).toEqual(["/state", "1001", "1001", "1000", "1000", "2096", "85186"]);
         expect(calls[2].slice(2, 6)).toEqual(["--network", "none", "--user", "root"]);
+    });
+    it("asks an image only once whose account is in it, and again when its note is of no use", () => {
+        mocks.runDir = mkdtempSync(join(tmpdir(), "ccc-image-accounts-")); fixtures.push(mocks.runDir);
+        const note = join(mocks.runDir, "image-accounts.json");
+        const asked = () => {
+            mocks.spawn.mockClear();
+            prepareCodexStateOwnership(previous, currentImage, identity);
+            const calls = mocks.spawn.mock.calls.map(call => call[1] as string[]);
+            expect(calls.at(-1)!.slice(-7, -2)).toEqual(["/state", "1001", "1001", "1000", "1000"]);
+            return calls.some(args => args.includes(previousImage));
+        };
+        try {
+            expect([asked(), asked()]).toEqual([true, false]);
+            expect(JSON.parse(readFileSync(note, "utf8"))).toEqual({ [previousImage]: "1001:1001" });
+            for (const damaged of ["{", "[]", "null", JSON.stringify({ [previousImage]: "root" }), JSON.stringify({ [currentImage]: "1:1" })]) {
+                writeFileSync(note, damaged);
+                expect([damaged, asked(), asked()]).toEqual([damaged, true, false]);
+            }
+        } finally { mocks.runDir = "/dev/null/run"; }
     });
     it("publishes captured authority and pending effect before the public helper creates its protected bind", () => {
         const ticket = Object.freeze({owned: "codex helper"});

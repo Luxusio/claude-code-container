@@ -174,3 +174,59 @@ it("says in the graph that there are more changes than the list has", async () =
     expect(await line(true)).toBe("작업 중인 변경 1500+개1000+500+");
     expect(await line(false)).toBe("작업 중인 변경 1500개1000500");
 });
+
+it("leaves the lines as they are while the user holds one, so that the click reaches it", () => {
+    vi.useFakeTimers();
+    const page = new EventTarget();
+    vi.stubGlobal("window",page);
+    const {list} = open(5), press = () => { const line = list.row(2)!; (inPage(list.host).children[0] as unknown as EventTarget).dispatchEvent(new Event("pointerdown")); return line; };
+    const release = () => { page.dispatchEvent(new Event("pointerup")); };
+    const drawn = vi.fn(() => { if (!list.late(drawn)) list.reset(7); });
+    let line = press();
+    drawn();
+    list.draw();
+    expect([list.row(2) === line,list.count]).toEqual([true,5]);
+    release();
+    // The click comes now. What it draws itself does not replace what waits.
+    expect(list.row(2)).toBe(line);
+    list.reset();
+    vi.runAllTimers();
+    expect([list.row(2) === line,list.count]).toEqual([false,7]);
+    expect(drawn).toHaveBeenCalledTimes(2);
+    // Other contents do not wait, because the click would be meant for something else.
+    line = press();
+    list.home();
+    list.reset(3);
+    expect(list.row(2)).not.toBe(line);
+    release();
+    vi.runAllTimers();
+    vi.useRealTimers();
+});
+
+it("does not wait for the end of a press that a menu took, and waits for the click of a finger", () => {
+    vi.useFakeTimers();
+    const page = new EventTarget(), {list} = (vi.stubGlobal("window",page), open(5)), lines = inPage(list.host).children[0] as unknown as EventTarget;
+    const says = (at: EventTarget, name: string, more = {}) => at.dispatchEvent(Object.assign(new Event(name),more));
+    says(lines,"pointerdown",{button:2});
+    list.reset(6);
+    says(lines,"pointerdown",{button:0});
+    says(page,"contextmenu");
+    list.reset(7);
+    const line = list.row(2);
+    says(lines,"pointerdown",{button:0});
+    says(page,"pointerup",{pointerType:"touch"});
+    list.reset(8);
+    vi.advanceTimersByTime(100);
+    expect(list.row(2)).toBe(line);
+    says(page,"click");
+    vi.advanceTimersByTime(0);
+    expect(list.row(2)).not.toBe(line);
+    // A finger that moved away makes no click.
+    const next = list.row(2);
+    says(lines,"pointerdown",{button:0});
+    says(page,"pointerup",{pointerType:"touch"});
+    list.reset(9);
+    vi.runAllTimers();
+    expect(list.row(2)).not.toBe(next);
+    vi.useRealTimers();
+});

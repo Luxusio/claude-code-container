@@ -7,8 +7,8 @@ import { delimiter, join, resolve } from "node:path";
 import { alive, delay, task, until, windows } from "./kit.mjs";
 
 const root = resolve(import.meta.dirname,"../.."), manifest = join(root,"package.json"), was = readFileSync(manifest,"utf8"), {version} = JSON.parse(was), next = "99.0.1";
-if (!windows || !process.env.GITHUB_ACTIONS) console.log("A9 runs only on a Windows machine of GitHub.");
-else await task("A9","ccc 명령을 새 버전으로 바꾸고 지우기 (Windows)",async t => {
+await task("A9","ccc 명령을 새 버전으로 바꾸고 지우기 (Windows)",async t => {
+    if (!windows || !process.env.GITHUB_ACTIONS) return void t.skip("all","runs only on a Windows machine of GitHub");
     const folder = join(t.env.LOCALAPPDATA,"Programs","ccc"), releases = () => existsSync(join(folder,"releases")) ? readdirSync(join(folder,"releases")).sort() : [];
     const install = (...args) => execFileSync(process.execPath,["scripts/install.js",...args],{cwd:root,env:{...process.env,LOCALAPPDATA:t.env.LOCALAPPDATA},encoding:"utf8",windowsHide:true,timeout:10 * 60_000,maxBuffer:64 * 1024 * 1024});
     const path = Object.keys(t.env).find(n => n.toUpperCase() === "PATH");

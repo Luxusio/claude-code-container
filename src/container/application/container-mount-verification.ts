@@ -2,7 +2,6 @@ import {
     validateObservedMountSet,
     verifyMountSet,
     type MountEvidence,
-    type MountPresencePolicy,
     type MountVerification,
     type ObservedMountContract,
     type RequiredMountContract,
@@ -21,7 +20,6 @@ export function createContainerMountVerification(
     function evidenceFor(
         required: RequiredMountContract,
         observed: ObservedMountContract | undefined,
-        policy: MountPresencePolicy,
         finalAttempt: boolean,
     ): MountEvidence {
         if (!observed || required.sourceKind === "none") return {};
@@ -57,12 +55,7 @@ export function createContainerMountVerification(
         if (source.generalPathMatch === "unavailable") return { sourcePathUnavailable: true };
         const sourcePathMatches = source.generalPathMatch === "match";
         if (source.kind === "daemon" && !sourcePathMatches) {
-            return {
-                sourcePathMatches,
-                liveProof: policy === "strict"
-                    ? { kind: "mismatch", reason: `bind source changed for ${path}` }
-                    : ports.proveDaemon(),
-            };
+            return { sourcePathMatches, liveProof: { kind: "mismatch", reason: `bind source changed for ${path}` } };
         }
         return {
             sourcePathMatches,
@@ -74,26 +67,23 @@ export function createContainerMountVerification(
 
     function verifyOnce(
         observed: ObservedMountContract[],
-        policy: MountPresencePolicy,
         allowUnexpected: boolean,
         finalAttempt: boolean,
     ): MountVerification {
         ports.resetAttempt();
         const shape = validateObservedMountSet(requiredMounts, observed, allowUnexpected);
-        if (shape.kind === "mismatch") {
-            return policy === "safe-defer" ? { ...shape, kind: "retryable" } : shape;
-        }
+        if (shape.kind === "mismatch") return shape;
         const byPath = new Map(observed.map(mount => [mount.containerPath, mount]));
+        ports.prepareFilesystems(requiredMounts.filter(({ containerPath, sourceKind }) => sourceKind === "filesystem" && byPath.has(containerPath)).map(mount => mount.containerPath));
         const evidence = new Map<string, MountEvidence>();
         for (const required of requiredMounts) {
             evidence.set(required.containerPath, evidenceFor(
                 required,
                 byPath.get(required.containerPath),
-                policy,
                 finalAttempt,
             ));
         }
-        return verifyMountSet(requiredMounts, observed, evidence, { policy, allowUnexpected });
+        return verifyMountSet(requiredMounts, observed, evidence, { allowUnexpected });
     }
 
     function withVerificationRetry(operation: (finalAttempt: boolean) => MountVerification): MountVerification {
@@ -105,8 +95,8 @@ export function createContainerMountVerification(
     }
 
     return {
-        verifyExisting: (observed, policy, allowUnexpected = false) => withVerificationRetry(
-            finalAttempt => verifyOnce(observed, policy, allowUnexpected, finalAttempt),
+        verifyExisting: (observed) => withVerificationRetry(
+            finalAttempt => verifyOnce(observed, true, finalAttempt),
         ),
         preflightStopped(observed): StoppedMountPreflight {
             const shape = validateObservedMountSet(requiredMounts, observed);
@@ -119,13 +109,11 @@ export function createContainerMountVerification(
                     kind: "mismatch", reason: `${reason} for ${path}`,
                 });
                 if (!mount) {
-                    if (required.presence === "optional") continue;
+                    if (required.optional) continue;
                     return { kind: "mismatch", reason: `missing mount ${path}` };
                 }
                 if (required.type !== undefined && mount.type !== required.type) return mismatch("mount type changed");
                 if (required.readonly !== undefined && mount.writable !== !required.readonly) return mismatch("mount access changed");
-                // Nothing of this login is there, and the container does not start without the source of the earlier one.
-                if (required.sourceKind === "none" && required.perLogin) return mismatch("bind source changed");
                 if (required.sourceKind === "none") continue;
                 if (required.sourceKind === "volume") {
                     const source = ports.observeSource(path);
@@ -165,7 +153,7 @@ export function createContainerMountVerification(
             if (observed.projectMountIdentity !== expectedProjectIdentity) {
                 return { kind: "mismatch", reason: "created container project mount identity label changed" };
             }
-            const verification = verifyOnce(observed.mounts, "strict", false, finalAttempt);
+            const verification = verifyOnce(observed.mounts, false, finalAttempt);
             if (verification.kind !== "verified") return verification;
             return ports.requiresFinalDaemonProof() ? ports.proveDaemon() : verification;
         }),

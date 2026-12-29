@@ -218,7 +218,11 @@ export async function task(id, title, run, options = {}) {
                 // The file is gone before the program is, and what still belongs to it would end with its window.
                 const {identity,pid:known} = json(join(more?.env?.HOME ?? home,".ccc/server/state/server.json")) ?? {}, pid = identity?.pid ?? known, from = Date.now(); terminal.interrupt(); await until(() => !alive(pid),"the server ends");
                 // The program around the server ends a moment later. Until the shell is back, closing the window would end the sessions with it.
-                await terminal.run("echo back"); console.log("     the server ended in " + (Date.now() - from) / 1000 + " s");
+                // Windows can throw away what is typed in that moment.
+                // It asks that after Ctrl+C in a command that is a .cmd file, as CCC's own installer makes one.
+                if (windows) { await delay(500); if (/\(Y\/N\)\?\s*$/.test(terminal.screen())) { t.note("Ctrl+C: Windows asks whether to end the batch job"); terminal.enter("Y"); } }
+                for (let left = 10; ; left--) try { await terminal.run("echo back",10000); break; } catch (error) { if (!left) throw error; }
+                console.log("     the server ended in " + (Date.now() - from) / 1000 + " s");
                 if (/^\s+(?:at )?\S+ \S+\.js:\d+|Background work/m.test(faults(terminal.screen()))) t.problems.push("The end of the server prints faults:\n" + hide(terminal.screen())); terminal.close(); }};
         },
         server: () => json(join(home,".ccc/server/state/server.json")),
@@ -293,7 +297,7 @@ export async function task(id, title, run, options = {}) {
             for (const terminal of [...terminals]) terminal.close(); await until(() => !ownedBy(home,prefix,...own).length,"everything ended");
         },
         /** What runs of CCC and of its sessions. The terminals of the task itself are the user's. */
-        running() { const windowsOfUser = new Set([...terminals].map(terminal => terminal.pid)); return ownedBy(home,prefix,...own).filter(({pid}) => !windowsOfUser.has(pid)); },
+        running() { const mine = new Set([...terminals].map(terminal => terminal.pid)); return ownedBy(home,prefix,...own).filter(({pid}) => !mine.has(pid)); },
         /** Those of the AI tools too, which are not named after this home. */
         programs:() => running(home,tools),
         /** Removes what the task made outside its home, once the terminals and pages of a failure were shown. */

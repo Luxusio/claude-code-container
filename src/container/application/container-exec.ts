@@ -58,6 +58,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
         ports.ensureRuntime();
 
         const fullPath = ports.resolveProject(projectPath);
+        ports.assertReadable([fullPath]);
 
         // Ensure directories exist before syncing credentials
         const prepareDirectories = () => ports.ensureDirectories(profile);
@@ -118,6 +119,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                 worktreeWorkspace,
                 `/project/${projectId}`,
             );
+            ports.assertReadable(worktreeMounts.map(mount => mount.hostPath));
             if (ports.debugEnabled() && worktreeMounts.length > 0) ports.report({ kind: "mounts-debug", mounts: worktreeMounts });
 
             // Single docker inspect to get container status (replaces 3-4 separate docker commands)
@@ -125,10 +127,6 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             ports.report({ kind: "progress", phase: "checking" });
             const containerStatus = ports.containerStatus(targetContainer);
             const sessionContainerPrefix = profile ? `${projectId}--p--${profile}` : projectId;
-            // Image and numeric-user upgrades are reconciled together by startProjectContainer.
-            // It retains the previous immutable image/mount evidence until Codex state
-            // migration completes, under the startup and existing session guards.
-
             // Start or get container (with extra mounts for worktree workspaces)
             if (!containerStatus.running) ports.report({ kind: "progress", phase: "starting" });
             ports.report({ kind: "progress", phase: "broker" });
@@ -206,6 +204,11 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                                 ports.beginSessionStartupInHeldLifecycleLock();
                                 startupIntentPublished = true;
                             },
+                            onNothingStarted: () => {
+                                if (!startupIntentPublished || invocationStartedContainers.size > 0) return;
+                                ports.withdrawSessionStartupInHeldLifecycleLock();
+                                startupIntentPublished = false;
+                            },
                         });
                         if (!readyContainerId) {
                             throw ports.handoffFailure();
@@ -224,7 +227,8 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             // commands or configuring the container.
             ports.report({ kind: "progress", phase: "setup" });
             const prepare = () => ports.setupLock(sessionContainerPrefix, async () => {
-                startup = ports.prepareContainer();
+                // An update keeps the containers. Only one that has to be made needs the newest image.
+                startup = ports.prepareContainer(approvedReplacement ? undefined : containerStatus.containerId ?? undefined);
                 let readyContainerName = await startContainer();
                 await ports.confirmOwnership();
                 ports.configLock(() => ports.restoreConfig(readyContainerName, profile), profile);
@@ -406,11 +410,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
         } finally {
             if (ownershipAcquired) {
                 try { ports.cleanupSession(); }
-                catch (error) {
-                    failures.push(error);
-                    try { ports.report({ kind: "cleanup-failed", cause: error }); }
-                    catch { /* Diagnostics cannot erase cleanup or command failures. */ }
-                }
+                catch (error) { failures.push(error); }
             }
         }
         if (failures.length === 1) throw failures[0];

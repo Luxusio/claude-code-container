@@ -1,3 +1,4 @@
+import type { ContainerFitness } from "../domain/container-fitness.js";
 import type { ContainerReplacement } from "../domain/container-replacement.js";
 
 export interface ExistingContainerIdentity {
@@ -13,18 +14,12 @@ export interface ExistingContainerListing {
 export interface ContainerExistingLifecycleRequest {
     containerName: string;
     debug?: boolean;
-    managedProjectPath?: string;
     initiallyRunningContainerId?: string;
-    /** Runs the replacement only while no other session owns the container, and answers whether it ran. */
-    replacementGuard: (recreate: () => void) => boolean;
+    /** Runs the change only while no other session owns the container, and answers whether it ran. */
+    replacementGuard: (change: () => void) => boolean;
     /** Called right before the first change of a replacement. Throws unless the user agreed to it. */
     assertReplacementApproved: (replacement: ContainerReplacement) => void;
     onRecreate?: () => void;
-}
-
-export interface ContainerReplacementRequest extends ContainerExistingLifecycleRequest {
-    reason: string;
-    expectedContainerId?: string;
 }
 
 export type ContainerExistingLifecycleResult =
@@ -33,30 +28,26 @@ export type ContainerExistingLifecycleResult =
 
 export interface ContainerExistingLifecyclePorts {
     listContainer(name: string): ExistingContainerListing;
-    identity(target: string): ExistingContainerIdentity | null;
-    managedIdentity(id: string, projectPath: string): ExistingContainerIdentity | null;
-    assertProjectSources(): undefined;
-    assertDeviceSources(): undefined;
-    assertFilesystemSources(): undefined;
-    // Preflight may use static evidence only for the exact inspected stopped ID.
-    // A match never authorizes setup; verifyBeforeSetup is mandatory before helpers.
-    inspectContract(id: string, reportReason: (reason: string) => void): boolean | null;
-    verifyBeforeSetup(id: string): undefined;
-    safeToDefer(id: string, reportReason: (reason: string) => void): boolean | null;
-    isRunning(name: string): boolean;
-    canExec(id: string): boolean;
-    deviceSourcesMatch(): boolean;
-    syncMcp(id: string): undefined;
-    fixSsh(id: string): undefined;
-    syncGit(id: string): undefined;
-    start(id: string): undefined;
+    identity(id: string): ExistingContainerIdentity | null;
+    /** Only if it is proved, also by the folder that it has, that CCC made it for this project. */
+    managedIdentity(id: string): ExistingContainerIdentity | null;
+    /** Throws if a folder of the project or of CCC is no longer the one that this start began with. */
+    assertSources(): undefined;
+    fitness(id: string): ContainerFitness;
+    /** Copies what CCC keeps up to date in every container. */
+    synchronize(id: string): undefined;
+    /** Answers what the engine said if it refused. Throws if nobody knows whether the container runs now. */
+    start(id: string): string | undefined;
+    /** Throws unless the engine can start a container now, from the image that a new one would have. */
+    assertNewOneCanStart(): undefined;
     stop(id: string): undefined;
     remove(id: string): undefined;
-    reportContractMismatch(name: string): undefined;
-    reportContractMatch(name: string): undefined;
-    reportRestart(name: string): undefined;
-    reportRecreation(reason: string): undefined;
-    reportDeferred(reason: string): undefined;
-    throwUnsafeDefer(reason: string): never;
+    report(event: { kind: "matches" | "starting"; name: string } | { kind: "recreating" | "restarting"; reason: string }): undefined;
+    /** The running container can neither be used nor changed now. */
+    refuseRunning(reason: string): never;
+    /** The stopped container cannot be used, and another session keeps it from being changed. */
+    refuseStopped(reason: string): never;
+    /** Nobody knows enough about this container to use or change it. */
+    leave(id: string, reason: string): never;
     finish(id: string): undefined;
 }
