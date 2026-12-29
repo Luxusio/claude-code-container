@@ -9,6 +9,7 @@ import { homedir, tmpdir } from "os";
 import { isAbsolute, join, posix, resolve, win32 } from "path";
 import { windowsProgramFolders } from "@ccc/device-lab/program-search.js";
 import { ContainerEngineUnavailableError, type RuntimeName } from "../domain/container-runtime.js";
+import { withPresentLogin, withoutProxyLogins } from "../domain/proxy-login.js";
 import { callEngine } from "./held-call.js";
 import { lostContextAdvice, unreadContextAdvice } from "../domain/engine-advice.js";
 import {
@@ -117,6 +118,12 @@ export function validateNativeRuntimeInvocation(value: unknown): NativeRuntimeIn
     return result;
 }
 
+/** The form for a file. Whoever runs it later gets the login of a proxy from the environment of that time. */
+export function storedNativeRuntimeInvocation(value: NativeRuntimeInvocation): NativeRuntimeInvocation {
+    const invocation = validateNativeRuntimeInvocation(value), selectors = withoutProxyLogins(invocation.selectors);
+    return selectors === invocation.selectors ? invocation : validateNativeRuntimeInvocation({ ...invocation, selectors });
+}
+
 function environmentValue(env: NodeJS.ProcessEnv, key: string, platform: NodeJS.Platform): string | undefined {
     if (platform !== "win32") return env[key];
     const actual = Object.keys(env).sort().find(candidate => candidate.toLowerCase() === key.toLowerCase());
@@ -145,7 +152,7 @@ function overlayEnvironment(invocation: NativeRuntimeInvocation, base: NodeJS.Pr
         if (process.platform === "win32" && emitted.has(key.toLowerCase())) continue;
         emitted.add(key.toLowerCase());
         const value = invocation.selectors[key];
-        if (value !== null) env[key] = value;
+        if (value !== null) env[key] = withPresentLogin(key, value, name => environmentValue(base, name, process.platform));
     }
     // Resolved flags supply native authority; selectors naming mutable aliases must not compete with them.
     for (const key of ["DOCKER_CONTEXT", "DOCKER_HOST", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "CONTAINER_HOST", "CONTAINER_CONNECTION", "CONTAINER_SSHKEY"]) delete env[key];

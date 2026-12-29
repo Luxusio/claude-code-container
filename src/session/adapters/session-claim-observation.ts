@@ -9,7 +9,7 @@ import { sessionLockOwner } from "../domain/session-lock.js";
 import type { BeginSessionClaimObservation, NativeSessionFileReceipt, SessionClaimObservationSnapshot,
     SessionClaimObservationStore } from "../ports/session-claim-observation.js";
 import type { SessionOwnershipReceipt } from "../ports/session-ownership.js";
-import { validateNativeRuntimeInvocation } from "../../runtime/adapters/container-runtime-invocation.js";
+import { storedNativeRuntimeInvocation, validateNativeRuntimeInvocation } from "../../runtime/adapters/container-runtime-invocation.js";
 import { captureNativeSessionFile, nativeSessionOwnershipMatches } from "./session-ownership.js";
 
 const OBSERVATION_LIMIT = 16384;
@@ -141,7 +141,7 @@ export function createNativeSessionClaimObservationStore(): SessionClaimObservat
             || sessionLockOwner(Buffer.from(receipt.bytes, "base64").toString("utf8"))?.ownershipKind !== "monitored") return changed();
         const sidecars = paths(receipt);
         if (!missing(sidecars.observation) || !missing(sidecars.runtime)) return changed();
-        const runtimeInvocation = validateNativeRuntimeInvocation(options.runtimeInvocation);
+        const runtimeInvocation = storedNativeRuntimeInvocation(options.runtimeInvocation);
         const runtimeReceipt = exclusiveWrite(sidecars.runtime, serialized(runtimeInvocation, RUNTIME_LIMIT), RUNTIME_LIMIT);
         try {
             const observation = decodeSessionClaimObservation({
