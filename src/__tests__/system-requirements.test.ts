@@ -243,6 +243,7 @@ const writers: Record<string,string[]> = {
     "assistant/adapters/store.ts":["assistant/conversation.jsonl"],
     "agent/adapters/claude-link.ts":["claude-link/"],
     "agent/adapters/said-file.ts":["said/<project>.json"],
+    "agent/adapters/status-line.ts":["claude-link/"],
     "talk/adapters/attachments.ts":["attachments/<project>/"],
     "talk/adapters/shown.ts":["shown/<project>.json"],
     "thread/adapters/store.ts":["threads/<project>.json"],

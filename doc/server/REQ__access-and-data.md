@@ -74,7 +74,7 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `borrow/windows/<id>/` | Folders that a new Windows shares with CCC, removed with it | No. [Nothing of the user is on it](../borrow/REQ__clean-windows.md) |
 | `borrow/browsers/<id>/` | Folder of such a browser | Login. [It is what the user lends](../borrow/REQ__signed-in-browser.md), and goes when they delete the browser |
 | `borrow/notes.json` | Sessions that have a device or wait for one | No |
-| `claude-link/` | Copy of the extension that hands messages of CCC to Claude, and what Claude writes next to it. In `hooks/` the copies of `scripts/agent-hooks` that running sessions use | No |
+| `claude-link/` | Copy of the extension that hands messages of CCC to Claude, and what Claude writes next to it. In `hooks/` the copies of `scripts/agent-hooks` that running sessions use, and in `hooks/states/` what each running Antigravity last did, without any text | No |
 | `automation/rules.json` | Automation rules: triggers, steps with their prompts and code, earlier versions | Text that the user entered. [A rule starts by itself, also after a restart](../automation/GUIDE__automation-engine.md#rules) |
 | `automation/before.json` | IDs of events that were there before CCC began to watch for an automation, and whether they may start it | No |
 | `automation/sessions.json` | Sessions that were open, to notice their end | No |

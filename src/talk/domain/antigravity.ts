@@ -1,4 +1,4 @@
-import { wakingWords } from "../../agent/domain/message.js";
+import { wakingWords } from "../../agent/domain/index.js";
 import { cut, longest, record, word, unknown, type Told } from "./entry.js";
 
 /** One line of `transcript.jsonl` of Antigravity. Its documentation names the file but not its content, which was read from real files on 2026-12-27.

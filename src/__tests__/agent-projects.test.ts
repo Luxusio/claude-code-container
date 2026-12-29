@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { coordinator, type Coordinator, type SavedCoordinator } from "../agent/adapters/server.js";
 import { lifetime, maximumFromOne } from "../agent/domain/message.js";
-import { AgentError, working } from "../agent/domain/session.js";
+import { AgentError, receives, working } from "../agent/domain/session.js";
 import { createMessageFeature } from "../agent/presentation/feature.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { one, planned, walk, type World } from "./helpers/walk.js";
@@ -68,8 +68,11 @@ it("gives a link no more than messages", async () => {
     expect(() => shop.host.registry.result(a,b)).toThrow(code("unknown-session"));
     expect(() => shop.host.registry.cancel(a,b)).toThrow(code("unknown-session"));
     expect(shop.host.registry.list(a).map(s => s.id)).toEqual([a]);
+    // Words reach Antigravity in its terminal too.
     const agy = shop.host.open("antigravity").id;
-    expect(() => shop.host.registry.link(agy,b,true)).toThrow(code("no-channel"));
+    shop.host.registry.link(agy,b,true);
+    expect(shop.host.registry.connected(agy,b)).toBe(true);
+    expect([receives({provider:"antigravity",job:true}),receives({provider:"codex",job:true})]).toEqual([false,true]);
     expect(() => shop.host.registry.link(a,randomUUID(),true)).toThrow(code("unknown-session"));
 });
 
@@ -178,10 +181,10 @@ it("offers the page the sessions of other projects, and never the main agent", a
         sessions:{list:async (id: string) => ({sessions:all.find(p => p.project === id)!.host.registry.list().map(s => ({id:s.id,refs:{runtime:s.provider}}))})}} as unknown as FeatureContext;
     const {messageList,messageLink} = createMessageFeature(context).actions as unknown as Record<string,{run(input: object): Promise<{elsewhere: object[]}>}>;
     const elsewhere = async () => (await messageList.run({project:shop.project,session:a})).elsewhere;
-    expect(await elsewhere()).toEqual([{project:api.project,id:b,receives:true,linked:false}]);
+    expect(await elsewhere()).toEqual([{project:api.project,id:b,receives:true,linked:false},{project:api.project,id:agy,receives:true,linked:false}]);
     await messageLink.run({project:shop.project,session:a,other:b,enabled:true});
-    expect(await elsewhere()).toEqual([{project:api.project,id:b,receives:true,linked:true}]);
-    for (const other of [main,agy]) await expect(messageLink.run({project:shop.project,session:a,other,enabled:true})).rejects.toThrow(code("no-channel"));
+    expect(await elsewhere()).toEqual([{project:api.project,id:b,receives:true,linked:true},{project:api.project,id:agy,receives:true,linked:false}]);
+    await expect(messageLink.run({project:shop.project,session:a,other:main,enabled:true})).rejects.toThrow(code("no-channel"));
     all[1].away = true;
     context.agents = () => [{project:shop.project,registry:shop.host.registry}];
     const alone = createMessageFeature(context).actions as unknown as typeof context & {messageList: {run(input: object): Promise<{elsewhere: object[]}>}};
