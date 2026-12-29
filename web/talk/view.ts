@@ -406,7 +406,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             if (!own.again) continue;
             // The server takes nothing twice under one number.
             const next = crypto.randomUUID();
-            mine.own.set(next,{id:next,text:own.text,at:own.at,sent:false,failed:"다시 보내지 못했습니다."});
+            mine.own.set(next,{id:next,text:own.text,at:own.at,sent:false,...(own.tool === undefined ? {} : {tool:own.tool}),...(own.here ? {here:own.here} : {}),failed:"다시 보내지 못했습니다."});
         }
     }
     /** Whether nobody gets it any more. What the server never got needs nothing of it.

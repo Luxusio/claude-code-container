@@ -1,4 +1,4 @@
-// G42: talks that the user had in plain terminals go on as threads, in two windows of the same browser on the same project, also over a new start of the server.
+// G72: talks that the user had in plain terminals go on as threads, in two windows of the same browser on the same project, also over a new start of the server.
 // Every message is there once and in the same order in both windows and in what the model got, and unsent words stay in the window in which they were typed.
 import { strict as assert } from "node:assert";
 import { writeFileSync } from "node:fs";
@@ -26,7 +26,7 @@ const codex = ({request}) => { keep(request.input.filter(i => i.role === "user")
 
 // Time enough to write three messages in two windows while a thread works.
 process.env.STAND_IN_LONG = "20000";
-await task("G42","지난 대화와 창 두 개",async t => {
+await task("G72","지난 대화와 창 두 개",async t => {
     const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n"}}), first = "결제 오류를 찾아 줘";
     t.settleClaude(project); t.settleCodex(project);
     const picture = join(t.home,"오류 화면.png"), pasted = Array.from({length:30},(_,i) => `기록 ${i + 1}: 결제 실패`).join("\n");
