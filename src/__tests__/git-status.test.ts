@@ -14,7 +14,7 @@ vi.mock("../git/adapters/repository.js",async original => {
 });
 vi.mock("../git/adapters/run.js",async original => {
     const real = await original<typeof asking>();
-    return {...real,read:vi.fn(real.read),write:vi.fn(real.write)};
+    return {...real,read:vi.fn(real.read)};
 });
 let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>;
 beforeEach(() => { box = gitSandbox(); f = box.feature(); });
@@ -58,18 +58,6 @@ it("stages everything that it lists in one request", async () => {
     expect([changes.length,truncated]).toEqual([1200,false]);
     await f.stage(changes);
     expect(box.git("diff","--cached","--name-only").split("\n")).toHaveLength(1200);
-});
-
-it("has Git wait for the disk once for all files that it stores, unless the user has chosen a way", async () => {
-    save("a","1\n"); box.put("a","2\n"); box.put("b","1\n");
-    const waits = () => vi.mocked(asking.write).mock.calls.at(-1)![2]?.config;
-    await f.stage(await f.rows("a"));
-    expect(waits()).toEqual(["core.fsyncMethod=batch"]);
-    await f.go({kind:"stash",message:"",untracked:true});
-    expect(waits()).toEqual(["core.fsyncMethod=batch"]);
-    box.git("config","core.fsyncMethod","writeout-only"); box.put("a","3\n");
-    await f.stage(await f.rows("a"));
-    expect([waits(),box.git("diff","--cached","--name-only")]).toEqual([[],"a"]);
 });
 
 it("answers after a change with what is there after it, also while an earlier look still goes on", async () => {

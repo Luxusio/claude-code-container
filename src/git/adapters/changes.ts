@@ -13,13 +13,9 @@ import {
     commitOf, identify, indexHash, noteSettled, published, series, snapshot, type Snapshot, upcoming, staged as stagedFiles, type Item, type Repository,
 } from "./repository.js";
 import { maybe, read, text, write } from "./run.js";
-import { lastValue } from "./settings.js";
 import { absent, brought, displaced, hidden, protect, written as files } from "./unsaved.js";
 
 const unstaged = "스테이징을 바꾸지 못했습니다.";
-/** Git on Windows and on a Mac waits for the disk after each file that it stores, 10 ms and more, and a thousand files take their time.
- *  With this it waits once for all of them, and they are as safe. Whoever has chosen a way of their own keeps that. */
-const together = ({settings}: Repository) => lastValue(settings,"core.fsyncmethod") === undefined ? ["core.fsyncMethod=batch"] : [];
 const bytes = (path: string) => Buffer.from(path,"utf8").toString("latin1");
 
 function tokens(files: string[], rows: (Item | undefined)[]) {
@@ -30,7 +26,7 @@ export async function stage({repo,now}: Context, {files}: Of<"stage" | "unstage"
     return plan(tokens(files,rows),{},async () => {
         // Exact paths, not patterns: a file that became a folder must not take the content of the folder along.
         const paths = rows.flatMap(row => row!.from ? [row!.from,row!.path] : [row!.path]);
-        await must(repo,["update-index","--add","--remove","-z","--stdin"],"stage-failed",unstaged,{input:paths.join("\0") + "\0",config:together(repo)});
+        await must(repo,["update-index","--add","--remove","-z","--stdin"],"stage-failed",unstaged,{input:paths.join("\0") + "\0"});
         return {state:"done"};
     });
 }
@@ -204,7 +200,7 @@ async function prepareIndex(repo: Context["repo"], now: Snapshot, from: {entries
         await copyFile(join(repo.gitDir,"index"),copy);
         if (await indexHash(repo,{GIT_INDEX_FILE:copy}) !== now.index) throw new ServerError("changed","방금 스테이징이 바뀌었습니다. 다시 확인하세요.");
         if (from.entries) await must(repo,["update-index","-z","--index-info"],"stash-failed",unstaged,{input:from.entries});
-        if (from.added) await must(repo,["update-index","--add","-z","--stdin"],"stash-failed",unstaged,{input:from.added,config:together(repo)});
+        if (from.added) await must(repo,["update-index","--add","-z","--stdin"],"stash-failed",unstaged,{input:from.added});
         const mine = await indexHash(repo);
         return {done,back:() => installIndex(repo,copy,mine)};
     } catch (error) { await done(); throw error; }
@@ -237,7 +233,7 @@ export async function stash({repo,now}: Context, {message,untracked,files:chosen
     const run = async (undo?: () => Promise<unknown>): Promise<Outcome> => {
         const before = await maybe(repo,["rev-parse","--verify","--quiet","refs/stash"]);
         const written = await write(repo,["stash","push","--message",message || "CCC",...(untracked || (picked && loose.size) ? ["--include-untracked"] : []),
-            ...(picked ? ["--pathspec-from-file=-","--pathspec-file-nul"] : [])],{config:together(repo),...(picked ? {input:literal([...paths])} : {})});
+            ...(picked ? ["--pathspec-from-file=-","--pathspec-file-nul"] : [])],picked ? {input:literal([...paths])} : {});
         const head = await maybe(repo,["rev-parse","--verify","--quiet","refs/stash"]);
         // A file that only the index had left is as it was before by now, so there was nothing to keep.
         if (entries && written.code === 0 && head === before && !(await snapshot(repo)).all.some(row => paths.has(row.path)))
