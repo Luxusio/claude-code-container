@@ -60,7 +60,12 @@ export function takeInput(surface: HTMLElement, field: HTMLTextAreaElement, {sen
     function written() {
         const text = field.value;
         field.value = "";
-        for (let from = 0; from < text.length; from += 4000) send({type:"text",text:text.slice(from,from + 4000)});
+        for (let from = 0, to: number; from < text.length; from = to) {
+            to = from + 4000;
+            // An emoji is two of these units, and half of one is no letter.
+            if (to < text.length && /[\uD800-\uDBFF]/.test(text[to - 1])) to--;
+            send({type:"text",text:text.slice(from,to)});
+        }
     }
     field.addEventListener("compositionend",() => queueMicrotask(written));
     field.addEventListener("input",event => { if (!(event as InputEvent).isComposing) written(); });

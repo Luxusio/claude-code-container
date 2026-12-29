@@ -67,6 +67,8 @@ export interface Git {
     candidates(common: string, name: string): Promise<Base[]>;
     /** Local branches with this name, or that follow origin/<name>. `path` is the folder that uses the branch. */
     followers(common: string, name: string): Promise<(Base & {path?: string})[]>;
+    /** A local branch that leaves no room for this name: Git keeps `a` and `a/b` as a file and a folder, so only one of them can exist. */
+    obstacle(common: string, name: string): Promise<string | undefined>;
     ancestor(common: string, older: string, newer: string): Promise<boolean>;
     /** `away`: on another computer, so nothing may open it unasked. */
     worktrees(common: string): Promise<{path: string; branch?: string; away?: true}[]>;

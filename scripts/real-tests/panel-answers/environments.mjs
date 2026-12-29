@@ -45,4 +45,62 @@ export const parts = {
         assert.equal(await asked.count(),0);
         assert.deepEqual(await t.said(),[]);
     },
+    async "the button of a container that is held down or was pressed is not lost when something else is read"(t) {
+        await begin(t);
+        const folder = path => ({path}), show = async (folders,container) => { await t.on("environmentState",{answer:{...state(null,container),folders}});
+            await t.tell("environment.changed",{project:"p"}); await t.page.waitForTimeout(400); await t.settle(); };
+        const at = () => t.page.evaluate(() => document.activeElement.dataset.key ?? document.activeElement.tagName), close = n => t.page.getByRole("button",{name:"거두기",exact:true}).nth(n);
+        await show([folder("/a"),folder("/b")]);
+        await close(1).focus();
+        await show([folder("/a"),folder("/b"),folder("/c")]);
+        assert.equal(await at(),"folder-/b");
+        await show([folder("/a"),folder("/c")]);
+        assert.equal(await at(),"status");
+        await close(1).hover();
+        await t.page.mouse.down();
+        await show([folder("/a"),folder("/c"),folder("/d")]);
+        await t.on("environmentFolderClose",{answer:{}});
+        await t.page.mouse.up();
+        await t.settle();
+        assert.deepEqual((await t.calls("environmentFolderClose")).map(c => c.params.path),["/c"]);
+        assert.equal(await close(2).count(),1);
+    },
+    async "a folder that was disconnected elsewhere gives way to the first one of the project"(t) {
+        const folders = [{id:"c",path:"/p",state:"ready"},{id:"d",path:"/copy",state:"ready"}];
+        const connected = some => t.on("projectList",{answer:{projects:[{id:"p",name:"가게",checkouts:some}]}});
+        await connected(folders);
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:state(null)});
+        await t.panel("environments",{project:"p",checkout:"d"});
+        await t.settle();
+        assert.equal((await t.calls("environmentState")).at(-1).params.checkout,"d");
+        await connected(folders.slice(0,1));
+        await t.tell("project.changed",{project:"p"});
+        await t.page.waitForTimeout(400);
+        await t.settle();
+        assert.equal((await t.calls("environmentState")).at(-1).params.checkout,undefined);
+    },
+    async "nobody is asked to end a container that is gone, and an open question never asks for nothing"(t) {
+        await begin(t);
+        const running = {state:"running",id:"c".repeat(64),kept:true}, gone = {container:{state:"none"},sessions:[]}, asked = t.page.locator("dialog[open]");
+        const stop = t.page.locator('[data-key="stop"]');
+        await t.on("environmentState",{answer:state(null,running)});
+        await t.tell("environment.changed",{project:"p"});
+        await stop.waitFor();
+        await t.on("environmentReview",{answer:{container:running,sessions:[]}});
+        await stop.click();
+        await t.on("environmentReview",{answer:gone});
+        await t.on("environmentStop",{failure:{code:"changed",kind:"state"}});
+        for (let n = 1; n < 3; n++) {
+            await asked.getByRole("button",{name:"중지"}).click();
+            await t.settle();
+            assert.deepEqual((await t.calls("environmentStop")).map(c => c.params.container),Array(n).fill(running.id));
+        }
+        await asked.getByRole("button",{name:"취소"}).click();
+        await t.on("environmentState",{answer:state(null,{state:"none"})});
+        await stop.click();
+        await t.page.getByText("컨테이너 없음").waitFor();
+        assert.equal(await asked.count(),0);
+    },
 };

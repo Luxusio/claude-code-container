@@ -8,7 +8,8 @@ import { RequestError, type App, type Panel, type PanelModule, type Scope, type 
 import { explain } from "../app/errors";
 import { folderName } from "../app/dom";
 import { createReading, type Reader } from "../app/reading";
-import { button, details, dot, field, form, h, iconButton, notice, section, select, setButton, setOptions, toggle, type Option, type Tone } from "../ui";
+import { button, details, dot, field, form, h, iconButton, notice, restFocus, section, select, setButton, setOptions, toggle, type Option, type Tone } from "../ui";
+import { pressing } from "../ui/organisms/late";
 import { containerActions, containerStates, containerStatus, type ContainerWork } from "./parts/container";
 import { confirmEnd, named, type Consent, type Container, type Ending, type Review } from "./end";
 import { repairable, repairLabel, repairs } from "./repair";
@@ -180,6 +181,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             update(picker,[profiles,choice,open],() => setProfiles(picker,profiles,choice?.profile ?? (own ? "" : all),open));
         }};
     }
+    /** When the control in use goes, the status says what happens next. Without it the heading above everything is left. */
+    function steady(drawing: () => void) {
+        const isInside = view.contains(document.activeElement);
+        drawing();
+        const at = document.activeElement;
+        if (isInside && (!at || !view.contains(at) || at.closest("[hidden]"))) restFocus(box.hidden ? view.querySelector("h3")! : status.text);
+    }
     const only = (list: List, profile = "default") => list.profiles.length < 2 && list.profiles.includes(profile);
     const preparing = createIntent(), renew = new Map<HTMLElement,string>();
     /** Fills an element only if what it shows changed. An open list would close otherwise. */
@@ -187,7 +195,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const next = JSON.stringify(about);
         if (renew.get(element) === next) return;
         renew.set(element,next);
+        const held = element.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined, key = held?.dataset.key;
         fill();
+        if (key !== undefined && !held!.isConnected) element.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus({preventScroll:true});
     }
 
     const running = () => {
@@ -201,8 +211,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const failed = (states.failure() ?? lists.failure()) !== undefined;
         status.show({text:nobody ? "프로젝트 없음" : failed ? "확인하지 못했습니다." : "확인하는 중입니다."});
     }
-    function draw() {
-        const state = states.value(), held = document.activeElement, now = state?.container, folders = chosen()?.checkouts ?? [];
+    /** A button that is held down would never get its click if it were drawn anew meanwhile. */
+    let due = false;
+    const isHeld = pressing(view,() => {
+        if (!due) return;
+        due = false;
+        draw();
+        drawLeft(remaining.value() ?? []);
+    });
+    function draw() { if (isHeld()) due = true; else steady(drawAll); }
+    function drawAll() {
+        const state = states.value(), now = state?.container, folders = chosen()?.checkouts ?? [];
         pickers.hidden = !projects.length;
         update(pickProject,[projects.map(p => [p.id,p.name]),project],() => setOptions(pickProject,projects.map(p => ({value:p.id,label:p.name})),project));
         folderField.hidden = folders.length < 2;
@@ -244,8 +263,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         setButton(prepare,{label:now?.state === "stopped" ? "시작" : "준비"});
         apart.hidden = stop.hidden && replace.hidden;
         actions.hidden = [prepare,keep,apart].every(b => b.hidden);
-        // The button that was pressed is gone. The status tells what happens next.
-        if (held instanceof HTMLElement && actions.contains(held) && held.closest("[hidden]")) status.text.focus({preventScroll:true});
         choices.all.draw();
         choices.own.draw();
     }
@@ -297,12 +314,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             h("p",{},"원본 저장소와 작업 사본이 섞인 상위 폴더는 준비할 수 없습니다."))])] : tools;
     }
     function drawLeft(left: Left[]) {
-        update(remains,left,() => {
-            const held = remains.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
+        if (isHeld()) { due = true; return; }
+        steady(() => update(remains,left,() => {
             remains.replaceChildren(...left.length ? [section("목록에 없는 폴더의 컨테이너",[h("div",{class:"env-body"},...left.map(leftRow))],
             {hint:"폴더의 연결을 해제했거나, 폴더가 이동 또는 삭제됐거나, 프로젝트를 보관했지만 컨테이너는 계속 실행 중이거나 실행 중일 수 있습니다."})] : []);
-            if (held) (remains.querySelector<HTMLElement>(`[data-key="${CSS.escape(held)}"]`) ?? status.text).focus({preventScroll:true});
-        });
+        }));
     }
     function leftRow(item: Left) {
         const stopping = item.operation?.state === "running";
@@ -341,6 +357,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 }
                 projects = now.projects;
                 offered = now.list;
+                // Disconnected meanwhile. With one folder left there would be no list to choose another one from.
+                if (checkout && !chosen()?.checkouts.some(c => c.id === checkout)) {
+                    if (asked) question.end();
+                    checkout = undefined;
+                }
             }
             draw();
         }});
@@ -381,6 +402,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             return;
         }
         if (signal.aborted) return;
+        // Removed or out of reach meanwhile. There is nothing to agree to, and the panel says how it is now.
+        if (!shown.container.id) return load();
         const folders = chosen()?.checkouts ?? [], folder = folders.find(c => c.id === at.checkout) ?? folders[0];
         const place = [chosen()?.name,folders.length > 1 && folder?.path].filter(Boolean).join(" · ");
         const send = (consent: Consent) => app.change({about:named(place,at.profile) + " 컨테이너",

@@ -34,6 +34,19 @@ it("eight processes that ask first make one clone and one shared copy", async ()
     expect(readdirSync(at(".ccc/repositories",readdirSync(at(".ccc/repositories"))[0])).filter(n => n.startsWith("."))).toEqual([]);
 });
 
+it("names the branch that leaves no room for a new name, and tells a second window that a copy is gone", async () => {
+    const folder = repository("work"), {projects,repositories} = client(), project = projects.open(folder).project.id, [{id:own}] = repositories.list(project);
+    git(folder,"branch","feature/a");
+    const fork = (branch: string) => repositories.prepare({requestId:id(),project,repositories:[{repository:own,mode:"fork",branch}]});
+    for (const [branch,obstacle] of [["main/x","main"],["feature","feature/a"]])
+        expect(await refusal(fork(branch))).toMatchObject({code:"branch-invalid",details:{obstacle}});
+    await fork("mainly");
+    const {copy} = (await repositories.overview(project)).folders.find(f => f.copy)!;
+    const seen = await repositories.inspect(project,copy!), agreed = {project,copy:copy!,head:seen.head,contents:seen.contents};
+    await repositories.clean({requestId:id(),...agreed});
+    expect((await refusal(repositories.clean({requestId:id(),...agreed}))).code).toBe("unknown-copy");
+});
+
 it("mixes a dirty user folder with a managed repository and forks only the listed one", async () => {
     const {url} = served("two"), folder = repository("work");
     writeFileSync(join(folder,"a.txt"),"staged\n");git(folder,"add","a.txt");
@@ -105,9 +118,9 @@ describe("refusals", () => {
         // The folder and the file of the branch would each get a name that the system does not take.
         if (process.platform === "linux") for (const name of ["가".repeat(100),"가".repeat(84)])
             expect(await ask(fork(undefined,name))).toMatchObject({code:"branch-invalid",details:{long:true}});
-        // The second repository fails after the first worktree exists: a branch name Git cannot store beside `taken`.
-        git(second,"branch","part");
-        expect((await ask(fork(undefined,"part/one"),fork(undefined,"part/one",b.id))).code).toBe("git-failed");
+        // The second repository fails after the first worktree exists: another Git still holds the lock of the branch.
+        writeFileSync(join(second,".git/refs/heads/late.lock"),"");
+        expect((await ask(fork(undefined,"late"),fork(undefined,"late",b.id))).code).toBe("git-failed");
         expect(state()).toEqual(before);
         expect((await repositories.overview(project)).others).toEqual([]);
         // A clear name works, and an existing free branch is continued.
@@ -136,9 +149,10 @@ it("says of a repository without a commit that it has none", async () => {
 
 it("tells every window when a copy that could not be made is not being made any more", async () => {
     const folder = repository("work"), {projects,repositories,events} = client(), project = projects.open(folder).project.id;
-    git(folder,"branch","part");
+    // Only making it shows that another Git still holds the lock of the branch.
+    writeFileSync(join(folder,".git/refs/heads/late.lock"),"");
     const before = events.since(0).events.length;
-    await refusal(repositories.prepare({requestId:id(),project,repositories:[{repository:repositories.list(project)[0].id,mode:"fork",branch:"part/one"}]}));
+    expect((await refusal(repositories.prepare({requestId:id(),project,repositories:[{repository:repositories.list(project)[0].id,mode:"fork",branch:"late"}]}))).code).toBe("git-failed");
     expect(events.since(0).events.slice(before).map(e => e.type)).toContain("repository.changed");
 });
 
@@ -206,7 +220,7 @@ it("removes only its own clean copies whose work exists elsewhere and that nobod
     expect((await look()).objections.map(o => o.code)).toEqual(["not-ours"]);
     rmSync(copy.path,{recursive:true});renameSync(at("aside"),copy.path);
 
-    expect((await refusal(repositories.clean({requestId:id(),project,copy:id()}))).code).toBe("not-ours");
+    expect((await refusal(repositories.clean({requestId:id(),project,copy:id()}))).code).toBe("unknown-copy");
     const requestId = id(), {head} = await look();
     expect(await repositories.clean({requestId,project,copy:mine.copy!,head})).toEqual({removed:copy.path,branch:"deleted"});
     expect(await repositories.clean({requestId,project,copy:mine.copy!,head})).toEqual({removed:copy.path,branch:"deleted"});

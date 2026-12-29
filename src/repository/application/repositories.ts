@@ -123,6 +123,8 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             start = base.sha;
         }
         if (local) await refuseUsedBranch(common,branch);
+        const obstacle = local ? undefined : await git.obstacle(common,branch);
+        if (obstacle) throw new RepositoryError("branch-invalid","Git cannot have the branch " + branch + " beside " + obstacle + ". Choose another branch name.",{branch,obstacle});
         const path = folders.place(common,branch);
         // Git writes a new branch into a file with this name first.
         if (places.isTooLong(path) || (!local && places.isTooLong(common + "/refs/heads/" + branch + ".lock"))) throw tooLong();
@@ -455,7 +457,9 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
     function ownCopy(project: string, id: string) {
         observe(project);
         const copy = copyOf(id);
-        if (!copy || copy.project !== project) throw new RepositoryError("not-ours","CCC removes only working copies it made.");
+        // Another window was faster.
+        if (!copy) throw new RepositoryError("unknown-copy","This working copy was removed.");
+        if (copy.project !== project) throw new RepositoryError("not-ours","CCC removes only working copies it made.");
         return copy;
     }
     /** From the first moment on, also while it waits for the lock, so that nobody takes the copy off the list meanwhile. */

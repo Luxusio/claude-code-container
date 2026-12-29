@@ -447,6 +447,7 @@ it("starts none of its programs for any single use of Git by repositories, integ
                 expect(at(box.root)("config","--get-regexp","^remote\\.origin\\.(push)?url$")).toBe("remote.origin.url " + server);
             },
             candidates:() => nativeGit.candidates(common,"side"),
+            obstacle:async () => expect(await nativeGit.obstacle(common,"main/x")).toBe("main"),
             ancestor:() => nativeGit.ancestor(common,main,"main"),
             worktrees:() => nativeGit.worktrees(common),
             branch:() => nativeGit.branch(common,"main"),

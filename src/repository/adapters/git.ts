@@ -461,6 +461,10 @@ export const nativeGit: Git = {
             return ref === "refs/heads/" + name || upstream === "refs/remotes/origin/" + name ? [{ref,sha,...(folder ? {path:named(common,folder) ?? folder} : {})}] : [];
         });
     },
+    async obstacle(common, name) {
+        const all = (await inside(common,["for-each-ref","--format=%(refname)","refs/heads"])).split("\n").map(ref => ref.replace(/^refs\/heads\//,"")).filter(Boolean);
+        return all.find(other => name.startsWith(other + "/") || other.startsWith(name + "/"));
+    },
     async branch(common, name) {
         const ref = `refs/heads/${name}` as const, found = await query(common,["for-each-ref","--format=%(refname) %(objectname)",ref]);
         // The pattern also finds the branches below this name.

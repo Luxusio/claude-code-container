@@ -14,11 +14,9 @@ function traces({files,lock,left}: {files?: string[]; lock?: string; left?: stri
 const withTraces = (texts: Record<string,string>) => Object.fromEntries(Object.entries(texts).map(([code,text]) =>
     [code,(details: Record<string,unknown>) => text + traces(details)]));
 // The message of the server holds the name of the other project.
-const folders = {"folder-taken":"이미 다른 프로젝트에 연결된 폴더입니다. 그 프로젝트에서 쓰거나 다른 폴더를 고르세요.",
+const folders = register("checkout",{"folder-taken":"이미 다른 프로젝트에 연결된 폴더입니다. 그 프로젝트에서 쓰거나 다른 폴더를 고르세요.",
     "folder-missing":"폴더를 찾을 수 없습니다. 경로를 확인하세요.",
-    "folder-invalid":"폴더의 전체 경로를 입력하세요. 파일은 연결할 수 없습니다."};
-register("checkout",{...folders,"in-use":"이 폴더에서 실행 중인 세션을 먼저 종료하세요.",
-    "last-folder":"프로젝트의 마지막 폴더라 연결을 해제할 수 없습니다. 다른 폴더를 먼저 연결하거나, 더 쓰지 않으면 프로젝트를 보관하세요."});
+    "folder-invalid":"폴더의 전체 경로를 입력하세요. 파일은 연결할 수 없습니다."});
 register("repository",{...folders,...withTraces({
     "base-missing":"기준 브랜치나 커밋을 찾을 수 없습니다. 이름을 확인하세요.",
     "base-ambiguous":"같은 이름의 기준이 서로 다른 커밋을 가리킵니다. 하나를 고르세요.",
@@ -62,7 +60,7 @@ register("repository",{...folders,...withTraces({
     "unknown-provider":"이 저장소 서비스는 지금 사용할 수 없습니다. 설정에서 연결을 확인하세요.",
     unconfirmed:"끝났는지 확인하지 못했습니다. 목록에서 현재 상태를 확인하세요.",
 }),
-    "branch-invalid":details => (details.long ? "브랜치 이름이 너무 깁니다. 더 짧은 이름을 쓰세요." : "브랜치 이름으로 쓸 수 없습니다. 글자, 숫자, /, -를 사용하세요.") + traces(details),
+    "branch-invalid":details => (details.obstacle ? "‘" + details.obstacle + "’ 브랜치가 있어 이 이름을 함께 쓸 수 없습니다. 다른 이름을 쓰세요." : details.long ? "브랜치 이름이 너무 깁니다. 더 짧은 이름을 쓰세요." : "브랜치 이름으로 쓸 수 없습니다. 글자, 숫자, /, -를 사용하세요.") + traces(details),
     // `to`: where a link in the Git folder leads. The Git panel can allow it. Anything else there has to go.
     "not-permitted":{next:{label:"변경 열기",panel:"git"},text:({path,to}) => !path ? "이 저장소에서 Git이 안전하게 쓸 수 없는 항목을 찾았습니다. 바꾼 것은 없습니다. 저장소의 .git 폴더를 확인하세요."
         : to ? "이 저장소의 .git 안에 있는 링크 때문에 Git이 저장소 밖의 파일을 바꾸게 됩니다. 바꾼 것은 없습니다. 변경 화면에서 아무 작업이나 실행해 링크를 확인하고 허용하거나, 링크를 지운 뒤 다시 시도하세요.\n링크: " + path + " → " + to

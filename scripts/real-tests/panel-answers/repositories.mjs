@@ -94,7 +94,7 @@ export const parts = {
         await t.on("repositoryProviders",{answer:{providers:[]}});
         await t.panel("repositories",{project:"p"});
         const said = async code => {
-            await t.on("checkoutDisconnect",{failure:{code,kind:"state"}});
+            await t.on("checkoutDisconnect",{failure:{code,kind:"state",text:"What the server says in English."}});
             await t.page.getByRole("button",{name:"연결 해제"}).first().click();
             return t.page.locator(".repos-status .ui-notice > p").innerText();
         };
@@ -123,5 +123,70 @@ export const parts = {
         await row(1).getByText(/원본 저장소 폴더에서 git worktree repair/).waitFor();
         await row(2).getByText(/이 폴더에서 git worktree repair/).waitFor();
         assert.equal(await git(1).count() + await git(2).count(),0);
+    },
+    async "the keyboard goes back to the same button of a list that was drawn anew, and never on to another action"(t) {
+        const folder = changes => ({checkout:"c",path:"/w/shop",state:"ready",sessions:0,repository:"r",branch:"main",changes});
+        const list = (changes,kind = "folder") => t.on("repositoryList",{answer:{folders:[folder(changes)],repositories:kind ? [{id:"r",kind,name:"shop"}] : [],others:[]}});
+        const at = () => t.page.evaluate(() => { const e = document.activeElement; return e.matches("button,input") ? e.textContent || "input" : e.className || e.tagName; });
+        const again = async (...now) => { await list(...now); await t.tell("repository.changed",{project:"p"}); await t.page.waitForTimeout(300); await t.settle(); };
+        const copy = t.page.getByRole("button",{name:"작업 사본 만들기"}), cancel = t.page.getByRole("button",{name:"취소"});
+        await list(0);
+        await t.on("repositoryProviders",{answer:{providers:[]}});
+        await t.panel("repositories",{project:"p"});
+        await copy.press("Enter");
+        await again(1);
+        await cancel.press("Enter");
+        assert.equal(await at(),"작업 사본 만들기");
+        await copy.press("Enter");
+        await again(2,"");
+        await cancel.press("Enter");
+        assert.equal(await at(),"repos-list");
+        // A second Enter on a base that was offered must not make the copy.
+        await again(0);
+        await copy.press("Enter");
+        const candidates = [{ref:"refs/heads/main",sha:"1".repeat(40)},{ref:"refs/remotes/origin/main",sha:"2".repeat(40)}];
+        await t.on("repositoryFork",{failure:{code:"base-ambiguous",kind:"input",details:{candidates}}});
+        await t.page.getByRole("button",{name:"만들기",exact:true}).click();
+        await t.page.getByRole("button",{name:/11111111/}).press("Enter");
+        assert.equal(await at(),"H3");
+        // The button of a notice goes with it.
+        await cancel.press("Enter");
+        await t.on("repositoryClean",{answer:{}});
+        await t.on("checkoutConnect",{failure:{code:"busy",kind:"state"}});
+        await t.on("repositoryList",{answer:{folders:[{...folder(0),repository:undefined,inside:"/w"}],repositories:[],others:[]}});
+        await t.tell("repository.changed",{project:"p"});
+        await t.page.getByRole("button",{name:"저장소 폴더 연결"}).click();
+        await t.page.locator(".repos-status").getByRole("button",{name:"닫기"}).press("Enter");
+        assert.equal(await at(),"repos-list");
+    },
+    async "a button of the list that is held down while the list changes gets its click"(t) {
+        const show = changes => t.on("repositoryList",{answer:{folders:[{checkout:"c",path:"/w/shop",state:"ready",sessions:0,repository:"r",branch:"main",changes}],repositories:[{id:"r",kind:"folder",name:"shop"}],others:[]}});
+        await show(0);
+        await t.on("repositoryProviders",{answer:{providers:[]}});
+        await t.panel("repositories",{project:"p"});
+        await t.settle();
+        await t.page.getByRole("button",{name:"Git 열기"}).hover();
+        await t.page.mouse.down();
+        await show(3);
+        await t.tell("repository.changed",{project:"p"});
+        await t.page.waitForTimeout(400);
+        await t.settle();
+        await t.page.mouse.up();
+        assert.deepEqual(await t.opened(),[["git",{project:"p",checkout:"c"}]]);
+        await t.page.getByText("변경 3").waitFor();
+    },
+    async "who comes back to a project in which something still runs reads what that is"(t) {
+        await begin(t);
+        await t.page.getByRole("button",{name:"추가",exact:true}).click();
+        const said = t.page.locator(".repos-status > p");
+        const asked = await t.open("repositoryAdd");
+        await t.scope({project:"q"});
+        await t.settle();
+        assert.equal(await said.textContent(),"");
+        await t.scope({project:"p"});
+        await t.settle();
+        assert.match(await said.textContent(),/복제하는 중입니다/);
+        await t.answer(asked.number,{name:"a"});
+        await t.page.getByText("a 저장소를 추가했습니다.").waitFor();
     },
 };

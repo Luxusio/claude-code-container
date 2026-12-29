@@ -3,8 +3,9 @@ import { createIntent } from "../app/change";
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { createTexts } from "../app/drafts";
 import { page } from "../app/page";
+import { scopeOf } from "../app/where";
 import { createReading } from "../app/reading";
-import { button, empty, h, iconButton, input, loading, select, setButton, setOptions, textarea, setTip } from "../ui";
+import { button, empty, h, iconButton, input, loading, restFocus, select, setButton, setOptions, textarea, setTip } from "../ui";
 import { unsendable } from "../ui/atoms/input";
 import { addIcons } from "../ui/atoms/icon";
 import { takeInput } from "./input";
@@ -44,10 +45,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const only = h("strong",{class:"live-name ui-clip"}), computer = sizeButton("computer","컴퓨터"), phone = sizeButton("phone","휴대폰");
     const size = h("span",{class:"live-sizes",hidden:true,attrs:{role:"group","aria-label":"화면 크기"}},computer,phone);
     const point = iconButton("aim","화면에서 고칠 곳 고르기",() => turn(!pointing));
-    const again = button("다시 열기",() => { over = ""; look(); },{kind:"main"}), why = h("p"), ended = h("div",{class:"live-ended",hidden:true},why,again);
+    const again = button("다시 열기",() => { over = ""; look(); restFocus(ground); },{kind:"main"}), why = h("p"), ended = h("div",{class:"live-ended",hidden:true},why,again);
     const question = h("div",{class:"live-question",hidden:true,attrs:{role:"alertdialog","aria-label":"앱의 질문"}});
     const chip = h("span",{class:"live-chip",hidden:true}), chipText = h("span",{class:"ui-clip"});
-    chip.append(chipText,iconButton("close","고른 곳 지우기",() => pick(undefined)));
+    chip.append(chipText,iconButton("close","고른 곳 지우기",() => { pick(undefined); restFocus(write); }));
     const words = textarea({rows:1,label:"고칠 점 말하기",oninput(value) { drafts.set(scope.session ?? "",value); drawWrite(); }}), send = iconButton("up","보내기",() => say());
     send.classList.add("live-send");
     const write = h("div",{class:"live-write",hidden:true},h("div",{},point,chip,words,send));
@@ -71,12 +72,19 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         only.hidden = known.length !== 1;
         only.textContent = known.length === 1 ? nameOf(known[0]) : "";
         setTip(only,only.textContent);
+        const wasInside = body.contains(document.activeElement);
         nothing.hidden = !!chosen || !value && !!scope.session;
         body.hidden = !chosen;
         if (!scope.session) nothing.replaceChildren(empty("세션을 선택하세요."));
-        else if (value && !chosen) nothing.replaceChildren(value.reason === "older" ? empty(none.older,{action:{label:"실행 환경 열기",run:() => app.open("environments",{project:scope.project})}})
+        else if (value && !chosen) nothing.replaceChildren(value.reason === "older" ? empty(none.older,{action:{label:"실행 환경 열기",run:toContainer}})
             : empty(value.reason ? none[value.reason] : "AI가 브라우저나 리눅스 앱을 켜면 여기에서 같은 화면을 보고 직접 누를 수 있습니다.",!awaited(value) ? {} : {title:"켜져 있는 앱이 없습니다"}));
+        if (wasInside && !chosen) restFocus(nothing);
         look();
+    }
+    /** The container of this session, which need not be the one of new sessions. */
+    function toContainer() {
+        const own = session();
+        app.open("environments",own ? scopeOf(own) : {project:scope.project});
     }
     /** Shows what is chosen, or nothing while nobody looks. */
     function look() {
@@ -112,6 +120,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         view = undefined;
         shown = "";
         over = text;
+        // Nothing can be pointed at any more, and the button for that is blocked.
+        pointing = false;
         ask(null);
         void reading.refresh();
         drawState();
