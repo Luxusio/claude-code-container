@@ -5,7 +5,8 @@ import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { runtimes } from "../app/labels";
 import { createReading } from "../app/reading";
 import { unreadLine } from "../app/unread";
-import { button, dot, empty, h, iconButton, input, row, select, setButton, setOptions, toggle, type Child } from "../ui";
+import { button, dot, empty, h, iconButton, input, restFocus, row, select, setButton, setOptions, toggle, type Child } from "../ui";
+import { pressing } from "../ui/organisms/late";
 import { drawGraph, stateOf } from "./draw";
 import "../app/icons";
 import "./icons";
@@ -47,6 +48,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     root.replaceChildren(h("div",{class:"graph"},
         h("div",{class:"graph-bar"},project,search,h("div",{attrs:{role:"group","aria-label":"표시할 관계"}},...filters),ended,count,zooms),problem,missing.root,
         h("div",{class:"graph-body"},canvas,side)));
+    /** News that came while the user held something here. Drawn anew, it would never get the click. */
+    let due = false;
+    const body = canvas.parentElement!, pressed = pressing(body,() => { if (due) draw(); });
 
     function size({svg,drawing}: ReturnType<typeof drawGraph>) {
         // As a style: the page gives every svg the size of an icon, and that wins over attributes.
@@ -80,6 +84,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         return empty("실행 중인 세션이 없습니다.",{action:{label:"끝난 세션 표시",run() { ended.querySelector("input")!.click(); }}});
     }
     function draw() {
+        due = false;
         if (!relationsOf.value()) return;
         const focused = document.activeElement?.closest?.(".node")?.getAttribute("data-id");
         const {scrollLeft,scrollTop} = canvas;
@@ -92,7 +97,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (aboutOwn() && all === 1 && drawing.nodes.length)
             canvas.append(h("p",{class:"graph-alone"},"아직 이어진 세션이 없습니다. 이 세션이 다른 세션을 만들거나 메시지를 주고받으면 여기에 나타납니다."));
         choose(find(selected) ? selected : "");
-        if (focused) find(focused)?.focus({preventScroll:true});
+        const again = focused && find(focused);
+        if (again) again.focus({preventScroll:true}); else if (focused) restFocus(canvas);
         canvas.scrollTo(scrollLeft,scrollTop);
     }
     function choose(id: string) {
@@ -152,7 +158,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const wordsOf = (e: Element) => e.getAttribute("aria-label") ?? e.textContent, at = document.activeElement, pressed = at && side.contains(at) ? wordsOf(at) : undefined;
         side.replaceChildren(...content.filter((c): c is Node => c instanceof Node));
         // The keys stay on the same button when something about the session has changed.
-        if (pressed !== undefined) [...side.querySelectorAll("button")].find(e => wordsOf(e) === pressed)?.focus({preventScroll:true});
+        if (pressed === undefined) return;
+        const same = [...side.querySelectorAll("button")].find(e => wordsOf(e) === pressed);
+        if (same) same.focus({preventScroll:true}); else restFocus(side.querySelector("h2") ?? canvas);
     }
     canvas.onclick = event => choose((event.target as Element).closest<SVGGElement>(".node")?.dataset.id ?? "");
     canvas.ondblclick = event => {
@@ -205,7 +213,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (changed || now.from !== project.value) offer(now.from);
             chosen = now.from;
             graph = now.graph;
-            draw();
+            if (pressed()) due = true; else draw();
         }});
     function offer(value: string) {
         setOptions(project,[...(own ? [{value:only(own),label:"이 세션"}] : []),everyProject,...[...projects ?? []].map(([value,label]) => ({value,label}))],value);
