@@ -97,6 +97,8 @@ export const parts = {
         await begin(t,list,"docker");
         await t.on("accountPreview",{answer:{stamp:"1",effects:[{fact:"same-login",values:["회사"]}]}});
         await t.page.getByText("고급",{exact:true}).click();
+        // As with the styles of the page: a closed dialog fades out, and its button keeps the focus until the next picture.
+        await t.page.evaluate(() => { Element.prototype.getAnimations = () => [{finished:new Promise(done => setTimeout(done,200))}]; });
         await t.page.getByRole("button",{name:"회사 메뉴",exact:true}).click();
         await t.page.getByRole("menuitem",{name:"연결 해제"}).click();
         await t.page.getByText("이미 연결한 회사와 같은 로그인입니다. 하나로 합치고 이름은 회사 그대로 둡니다.").waitFor();
