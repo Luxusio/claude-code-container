@@ -5,9 +5,9 @@ type Handler = ($: unknown, e: Record<string,unknown>, next: (e: unknown) => unk
 // Claude Code compiles it, with types that only it has.
 const path = "../../scripts/claude-link/hooks/register.ts";
 async function claude() {
-    const {register} = await import(path) as {register(on: (name: string, matcher: Handler | {tool: string}, run?: Handler) => void): void};
+    const {register} = await import(path) as {register(on: (name: string, run: Handler) => void): void};
     const handlers = new Map<string,Handler>(), sent: {path: string; data: Record<string,unknown>}[] = [], orders: object[] = [], abort = vi.fn(() => Promise.resolve());
-    const notes: string[] = [], rows: {toolUses: object[]}[] = [], tools = [{name:"ToolSearch",description:"",mcp:false},{name:"Skill",description:"",mcp:false}], commands: {name: string; description: string; source: string}[] = [{name:"help",description:"Help",source:"builtin"}];
+    const notes: string[] = [], rows: {toolUses: object[]; toolResults?: object[]}[] = [], tools = [{name:"ToolSearch",description:"",mcp:false},{name:"Skill",description:"",mcp:false}], commands: {name: string; description: string; source: string}[] = [{name:"help",description:"Help",source:"builtin"}];
     let tick = () => Promise.resolve(), away = false, status = 200, entered: (value: object) => void = () => undefined, broken: (error: Error) => void = () => undefined;
     const called = vi.fn((_input: object) => Promise.resolve({}));
     const $ = {tool:{list:() => Promise.resolve(tools),call:called},command:{list:() => Promise.resolve(commands)},session:{messages:() => Promise.resolve(rows),
@@ -20,8 +20,8 @@ async function claude() {
             sent.push({path,data:JSON.parse(body) as Record<string,unknown>});
             return Promise.resolve({status,text:JSON.stringify(path === "next" ? orders.shift() ?? {op:"none"} : {})});
         }}};
-    register((name,matcher,run) => { if (typeof matcher === "function") handlers.set(name,matcher); else handlers.set(name + " " + matcher.tool,run!); });
-    const event = (name: string, e = {}, next: () => unknown = () => undefined) => handlers.get(name)!($,e,next);
+    register((name,run) => { handlers.set(name,run); });
+    const event = (name: string, e = {}) => handlers.get(name)!($,e,() => undefined);
     await event("session.start");
     return {called,notes,rows,tools,commands,sent,abort,event,tick:() => tick(),order:(o: object) => { orders.push(o); },enter:() => { entered({}); },drop:() => { entered({drop:"busy"}); },fail:() => { broken(new Error("x")); },away(is: boolean) { away = is; },answers(with_: number) { status = with_; }};
 }
@@ -60,14 +60,13 @@ it("is busy until the turn of a waiting prompt is over, although another turn en
     await c.event("turn.complete",{turnId:"next",answer:"",reason:"answer"}); expect(await busy()).toBe(false);
 });
 
-it("ends the command that Claude lets go on when CCC stops its turn, and no other one", async () => {
-    const c = await claude(), leaves = {result:{backgroundTaskId:"b1",backgroundedByTurnAbort:true}};
-    await c.event("turn.start",{turnId:"t1"});
+it("ends the command that Claude lets go on when CCC stops its turn, once, and no other one", async () => {
+    const c = await claude(), left = (id: string) => ({toolUses:[],toolResults:[{result:{backgroundTaskId:id,backgroundedByTurnAbort:true}}]});
+    const run = async (turnId: string, isStopped: boolean, reason = "aborted") => { await c.event("turn.start",{turnId}); if (isStopped) { c.order({op:"stop"}); await c.tick(); } await c.event("turn.complete",{turnId,answer:"",reason}); };
+    c.rows.push({toolUses:[],toolResults:[{result:"text"},{result:{backgroundTaskId:"own"}}]}); await run("t1",true); expect(c.called).not.toHaveBeenCalled();
     // Another plugin ended the turn.
-    await c.event("tool.call Bash",{},() => leaves);
-    await c.event("tool.call Bash",{},async () => { c.order({op:"stop"}); await c.tick(); return {result:{backgroundTaskId:"b0"}}; });
-    expect(c.called).not.toHaveBeenCalled();
-    expect(await c.event("tool.call Bash",{},() => leaves)).toBe(leaves);
+    c.rows.push(left("b1")); await run("t2",false); expect(c.called).not.toHaveBeenCalled();
+    await run("t3",true); await run("t4",true);
     expect(c.called.mock.calls).toEqual([[{tool:"TaskStop",task_id:"b1"}]]);
 });
 

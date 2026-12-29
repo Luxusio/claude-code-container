@@ -29,10 +29,14 @@ async function tellTools($: EngineInterface) {
   for (const { name } of [...loaded, ...skills]) told.add(name)
 }
 
-/** Claude Code lets a command go on in the background when a plugin ends its turn. The user has stopped it as well. */
-async function endCommand($: EngineInterface, result: unknown) {
-  const { backgroundTaskId, backgroundedByTurnAbort } = (result ?? {}) as { backgroundTaskId?: string; backgroundedByTurnAbort?: boolean }
-  if (backgroundedByTurnAbort && backgroundTaskId) await $.tool.call({ tool: 'TaskStop', task_id: backgroundTaskId }).catch(() => undefined)
+/** Claude Code lets a command go on in the background when a plugin ends its turn. The user has stopped it as well. `ended`: those that were ended before. */
+async function endCommands($: EngineInterface, ended: Set<string>) {
+  for (const { toolResults = [] } of await $.session.messages()) for (const { result } of toolResults) {
+    const { backgroundTaskId: id, backgroundedByTurnAbort: isLeft } = (result ?? {}) as { backgroundTaskId?: string; backgroundedByTurnAbort?: boolean }
+    if (!isLeft || !id || ended.has(id)) continue
+    ended.add(id)
+    await $.tool.call({ tool: 'TaskStop', task_id: id }).catch(() => undefined)
+  }
 }
 
 /** Asks the CCC server of this computer for the next message, and reports how each turn ends. It decides nothing itself.
@@ -46,6 +50,7 @@ export const register: Register = (on) => {
   let isStopped = false
   /** The turns that the user stopped here. */
   const stopped: string[] = []
+  const ended = new Set<string>()
   /** How the last turns ended, as far as CCC does not know it yet. The turn tells CCC a report that it had already. */
   const ends: { turn: string; answer: string; reason: string; at: number }[] = []
   let telling: Promise<boolean> | undefined
@@ -76,18 +81,6 @@ export const register: Register = (on) => {
     stopped.splice(0, stopped.length - 20)
     return turnId
   }
-  const isStoppedHere = (turnId: string | undefined) => turnId !== undefined && stopped.includes(turnId)
-
-  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    const own = e.agentId === undefined ? turn : undefined, answer = await next(e)
-    if (isStoppedHere(own)) await endCommand($, answer.result)
-    return answer
-  })
-  on('tool.call', { tool: 'PowerShell' }, async ($, e, next) => {
-    const own = e.agentId === undefined ? turn : undefined, answer = await next(e)
-    if (isStoppedHere(own)) await endCommand($, answer.result)
-    return answer
-  })
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
@@ -162,6 +155,7 @@ export const register: Register = (on) => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
       turn = undefined
+      if (stopped.includes(e.turnId)) await endCommands($, ended).catch(() => undefined)
       const url = await $.env.get('CCC_AGENT_URL')
       const key = await $.env.get('CCC_AGENT_KEY')
       if (url && key) {
