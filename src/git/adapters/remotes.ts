@@ -7,7 +7,7 @@ import { text as fileText } from "./files.js";
 import { commits } from "./history.js";
 import { blocked, branchName, follow, plan, refused, type Context, type Of, type Plan } from "./plan.js";
 import { objection, receiverAt, receiving } from "./receivers.js";
-import { commitOf, digest, isAncestor, meantFor, remoteNames, type Repository } from "./repository.js";
+import { commitOf, digest, followedBy, isAncestor, meantFor, remoteNames, type Repository, type Snapshot } from "./repository.js";
 import { finish, maybe, read, redact, text, write, writeWithout } from "./run.js";
 
 async function known(repo: Repository, remote: string) {
@@ -53,15 +53,25 @@ export async function destination(repo: Repository, branch: string): Promise<{re
 
 const silence = 120000, sendingSilence = 15 * 60000;
 /** Git lists there what the last fetch has found. A branch that is gone keeps its local copy, so that one tells nothing. */
-const hasFetched = (repo: Repository, branch: string) => fileText(join(repo.gitDir,"FETCH_HEAD"),32 * 1024 * 1024).includes(`\tbranch '${branch}' of `);
-export async function fetch({repo,signal}: Context, {remote,branch}: Of<"fetch">): Promise<Plan> {
+function hasFetched(repo: Repository, branch: string) {
+    const list = fileText(join(repo.gitDir,"FETCH_HEAD"),32 * 1024 * 1024);
+    // What is no branch there has its whole name, such as refs/meta/config.
+    return [`\tbranch '${branch}' of `,`\t'${branch}' of `].some(entry => list.includes(entry));
+}
+/** What the remote itself calls the branch that is `branch` here. The settings of a remote can give its branches other names. */
+function nameThere(repo: Repository, {branch: own,upstream}: Snapshot, remote: string, branch: string) {
+    const followed = upstream === remote + "/" + branch ? followedBy(repo,own) : undefined;
+    return followed?.remote === remote ? followed.merge.replace(/^refs\/heads\//,"") : branch;
+}
+export async function fetch({repo,now,signal}: Context, {remote,branch}: Of<"fetch">): Promise<Plan> {
     await known(repo,remote);
     return plan({},{target:remote},async () => {
         const written = await write(repo,["fetch","--progress","--no-recurse-submodules","--",remote],{idle:silence,signal});
         if (written.cancelled) throw new ServerError("cancelled","가져오기를 취소했습니다.");
         if (written.code !== 0) throw unreached("fetch-failed","가져오지 못했습니다. 네트워크와 접근 권한을 확인하세요.",written);
-        if (branch !== undefined && !hasFetched(repo,branch))
-            throw new ServerError("missing",`원격 ${remote}에 ${branch} 브랜치가 없어 받을 것이 없습니다. 이 컴퓨터의 커밋은 그대로 있습니다. 다시 올리려면 Push를 누르고, 이미 합쳐서 지운 브랜치라면 다른 브랜치로 전환하세요.`);
+        const there = branch === undefined ? undefined : nameThere(repo,now,remote,branch);
+        if (there !== undefined && !hasFetched(repo,there))
+            throw new ServerError("missing",`원격 ${remote}에 ${there} 브랜치가 없어 받을 것이 없습니다. 이 컴퓨터의 커밋은 그대로 있습니다. 다시 올리려면 Push를 누르고, 이미 합쳐서 지운 브랜치라면 다른 브랜치로 전환하세요.`);
         return {state:"done"};
     });
 }

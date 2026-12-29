@@ -45,6 +45,8 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     const serial = createQueue(), copies = nativeWorkingCopies(context,outside);
     /** Looks that go on now, by folder. Several questions share one. */
     const looks = new Map<string,{common: string; task: Promise<Snapshot>}>();
+    /** Those among them that began before a change made here. What they find is over. */
+    const outdated = new WeakSet<Promise<Snapshot>>();
     /** Last state that this server saw, to notice changes by other programs. */
     const stamps = new Map<string,{common: string; stamp: string; status: Status}>();
 
@@ -138,6 +140,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     }
     async function changed(project: string, checkout: string, repo: Repository, data: Record<string,string | boolean>) {
         // A look that began before the change may show the time before it.
+        for (const {common,task} of looks.values()) if (common === repo.common) outdated.add(task);
         for (const map of [stamps,looks]) for (const [id,{common}] of map) if (common === repo.common) map.delete(id);
         events.publish({type:"git.changed",project,data:{checkout,repository:repo.common,...data}});
     }
@@ -149,8 +152,10 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         return known === status.stamp ? {unchanged:true} : status;
     }
     async function lookAnew(place: Place): Promise<Status> {
-        const {id,repo} = await locate(place), now = await look(repo), last = stamps.get(id);
+        const {id,repo} = await locate(place), task = look(repo), now = await task, last = stamps.get(id);
         const kept = keptResult(repo.gitDir), status = {...publicStatus(now),...(kept ? {stamp:digest(now.stamp,kept.id),kept} : {})};
+        // Only for who asked. Nobody else is told of it, because newer looks may have ended before.
+        if (outdated.has(task)) return status;
         stamps.set(id,{common:repo.common,stamp:now.stamp,status});
         if (last && last.stamp !== now.stamp) events.publish({type:"git.changed",project:place.project,data:{checkout:id,repository:repo.common,outside:true}});
         return status;

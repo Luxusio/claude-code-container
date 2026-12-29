@@ -24,6 +24,7 @@ import { Review } from "./review";
 import { Remotes } from "./remotes";
 import { openSheet, runDirectly, type Said, type SheetHost, type SheetOptions } from "./sheet";
 import { Stashes } from "./stash";
+import { askedBy } from "./facts";
 import { agreedTo, isAgreed } from "./agreed";
 import { Undo } from "./undo";
 import { joined, operations, short } from "./words";
@@ -161,7 +162,7 @@ export class GitPanel implements Panel, Git {
             if (!gap && !events.some(e => e.project === undefined || e.project === this.folder.scope.project)) return;
             const common = this.folder.status?.common;
             const touching = events.filter(e => e.type === "git.changed" && e.data?.repository === common);
-            this.folder.news(gap || events.some(e => e.type !== "git.changed"),gap || touching.length > 0,!gap && touching.every(e => e.data?.outside));
+            this.folder.news(gap || events.some(e => e.type !== "git.changed"),gap || touching.length > 0,gap ? "look" : askedBy(touching,this.folder.checkout));
         });
         this.draw();
     }

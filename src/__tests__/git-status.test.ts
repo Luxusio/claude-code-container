@@ -69,6 +69,21 @@ it("answers after a change with what is there after it, also while an earlier lo
     expect((await early).changes.map(row => row.layer)).toEqual(["unstaged"]);
 });
 
+it("does not hand on what a look has found that began before a change made here and ended after it", async () => {
+    save("a","1\n"); box.put("a","2\n");
+    const rows = await f.rows("a"), real = await vi.importActual<typeof looking>("../git/adapters/repository.js");
+    let goOn = () => {};
+    const held = new Promise<void>(done => { goOn = done; setTimeout(done,20000).unref(); }), before = vi.mocked(looking.snapshot).mock.calls.length;
+    vi.mocked(looking.snapshot).mockImplementationOnce(async repo => { const now = await real.snapshot(repo); await held; return now; });
+    const early = f.status();
+    await vi.waitFor(() => expect(vi.mocked(looking.snapshot).mock.calls.length).toBeGreaterThan(before));
+    await f.stage(rows);
+    const now = await f.status(), told = box.seen.length;
+    goOn(); await early;
+    expect(await f.api("gitStatus",{heard:true})).toEqual(now);
+    expect(box.seen.length).toBe(told);
+});
+
 it("answers whoever heard of a change with what the look has found that told of it, so that looks do not cause each other", async () => {
     save("a","1\n");
     const {stamp} = await f.status(), looks = () => vi.mocked(looking.snapshot).mock.calls.length, told = () => box.seen.filter(e => e.type === "git.changed" && e.data?.outside).length;
