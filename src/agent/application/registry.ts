@@ -1,5 +1,5 @@
 import type { AgentHost, Finish, Gate, TerminalRequest, WorkPlace } from "../ports/host.js";
-import { afterAbsence, askedAfter, askedWithout, follow, stillAsked, type Activity, type ActivityEvent, type Asked, type ToolUse } from "../domain/activity.js";
+import { afterAbsence, askedAfter, askedByHelpers, askedWithout, follow, stillAsked, type Activity, type ActivityEvent, type Asked, type ToolUse } from "../domain/activity.js";
 import { assigned as assignment, called, maximumAnswer, mostWrong, notKnown, overdue, questions, reminder, restoredWithin, type Field, type FieldValue, type Report } from "../domain/assignment.js";
 import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, mainAgent, operator, reporter, type Delivered } from "../domain/message.js";
 import {
@@ -415,7 +415,11 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             } else if (before === "waiting" && (event === "PostToolUse" || event === "PostToolUseFailure")) {
                 const left = stillAsked(asked.get(s.id) ?? {since:s.activity!.since,tools:[]},tool,host.now());
                 if (left) { asked.set(s.id,left); state = "waiting"; } else asked.delete(s.id);
-            } else asked.delete(s.id);
+            } else {
+                // The user stopped everything with an interrupt.
+                const left = event === "Interrupt" ? undefined : askedByHelpers(asked.get(s.id));
+                if (left) { asked.set(s.id,left); state = "waiting"; } else asked.delete(s.id);
+            }
             if (state && state !== before) s.activity = {state,since:host.now()};
             if (event === "StopFailure" && unreported(s)) question(s,"failed");
             tell(s);

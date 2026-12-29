@@ -37,6 +37,8 @@ export const register: Register = (on) => {
   /** A prompt was handed to Claude, and its turn has not begun. `isStopped`: the user stopped it before that. */
   let isEntering = false
   let isStopped = false
+  /** The turns that the user stopped here. */
+  const stopped: string[] = []
   /** How the last turns ended, as far as CCC does not know it yet. The turn tells CCC a report that it had already. */
   const ends: { turn: string; answer: string; reason: string; at: number }[] = []
   let telling: Promise<boolean> | undefined
@@ -64,6 +66,20 @@ export const register: Register = (on) => {
     try { return await own } finally { telling = undefined }
   }
 
+  function abort($: EngineInterface, turnId: string) {
+    stopped.push(turnId)
+    stopped.splice(0, stopped.length - 20)
+    void $.turn.abort({ turnId }).catch(() => undefined)
+  }
+
+  // Claude Code lets a command go on in the background when a plugin ends its turn. The user has stopped it as well.
+  for (const tool of ['Bash', 'PowerShell'] as const) on('tool.call', { tool }, async ($, e, next) => {
+    const own = e.agentId === undefined ? turn : undefined, answer = await next(e)
+    const { backgroundTaskId: task_id, backgroundedByTurnAbort: isAborted } = (answer.result ?? {}) as { backgroundTaskId?: string; backgroundedByTurnAbort?: boolean }
+    if (isAborted && task_id && own !== undefined && stopped.includes(own)) await $.tool.call({ tool: 'TaskStop', task_id }).catch(() => undefined)
+    return answer
+  })
+
   on('session.start', async ($, e, next) => {
     const result = await next(e)
     const url = await $.env.get('CCC_AGENT_URL')
@@ -83,7 +99,7 @@ export const register: Register = (on) => {
         if (turn === undefined) {
           if (isEntering) isStopped = true
           else isBusy = false
-        } else void $.turn.abort({ turnId: turn }).catch(() => undefined)
+        } else abort($, turn)
       }
       if (order.op !== 'prompt') return
       const { ids, text, asUser } = order
@@ -124,7 +140,7 @@ export const register: Register = (on) => {
     isEntering = false
     if (isStopped) {
       isStopped = false
-      void $.turn.abort({ turnId: e.turnId }).catch(() => undefined)
+      abort($, e.turnId)
     }
     return next(e)
   })

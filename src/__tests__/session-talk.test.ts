@@ -201,6 +201,9 @@ describe("what the user says to a session", () => {
         const at = "2026-01-01T00:00:00Z", result = {type:"tool_result",tool_use_id:"t",is_error:true};
         expect(claudeLine({type:"user",uuid:"a",timestamp:at,permissionDecision:{decision:"reject"},message:{content:[result]}})).toMatchObject([{ends:"t",refused:true}]);
         expect(claudeLine({type:"user",uuid:"a",timestamp:at,message:{content:[result]}})[0]).not.toHaveProperty("refused");
+        // Claude Code says it in this way when the person presses No. What it stopped while it ran had been allowed.
+        expect(claudeLine({type:"user",uuid:"a",timestamp:at,toolDenialKind:"user-rejected",toolDenialBeforeRun:true,toolDenialByPerson:true,message:{content:[result]}})).toMatchObject([{ends:"t",refused:true}]);
+        expect(claudeLine({type:"user",uuid:"a",timestamp:at,toolDenialKind:"user-rejected",toolCallEnded:"stopped_during_run",toolDenialByPerson:true,message:{content:[result]}})[0]).not.toHaveProperty("refused");
         const known = talk();
         known.take({kind:"step",id:"t",at:1,tool:"Bash",about:"",state:"running"});
         known.take({ends:"t",failed:true,refused:true});
