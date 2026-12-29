@@ -1,5 +1,5 @@
 import { markdown } from "../assistant/markdown";
-import { bare, button, checkbox, h, iconButton, input, tabs, type Child } from "../ui";
+import { bare, button, checkbox, details, h, iconButton, input, tabs, type Child } from "../ui";
 import { icon, toolIcon } from "../ui/atoms/icon";
 import { lineOf, nameOf, type Merged, type Part, type Picks, type Question } from "./model";
 import "./view.css";
@@ -15,7 +15,7 @@ const isStuck = (p: Part) => p.state === "needs" || p.state === "failed";
 /** The question where it was asked: in the conversation. */
 export function questionCard(question: Question, onopen: () => void) {
     const {title,parts,merged} = question;
-    return bare({class:"several-card",data:{question:question.id},onclick:onopen},h("span",{class:"several-icons"},...parts.map(p => { const mark = toolIcon(p.tool); if (p.state === "working") mark.classList.add("several-wait"); return mark; })),
+    return bare({class:"several-card",data:{question:question.id},onclick:onopen},h("span",{class:"several-icons"},...parts.map(p => toolIcon(p.tool))),
         h("b",{class:"clip"},title),h("small",{class:!merged && parts.some(isStuck) ? "thread-waits" : ""},lineOf(question),icon("next")),!!merged && h("p",{},merged.advice));
 }
 export interface Acts {
@@ -56,14 +56,16 @@ function result(merged: Merged, acts: Acts) {
         only.length > 0 && part("한 AI만 언급한 점",h("ul",{},...only.map(({text,by},i) => { const box = checkbox(text,{checked:picks.only.has(i),onchange(on) { if (on) picks.only.add(i); else picks.only.delete(i); onpick(); }}); return h("li",{},box,marks([by])); }))),
         same.length > 0 && part("모두 같은 의견",h("ul",{class:"several-same"},...same.map(text => h("li",{},text)))));
 }
+/** Out of the way until the user opens it. */
+function fold(name: string, title: string, content: Child) { const made = details(title,[content]); made.classList.add(name); return made; }
 /** The whole question: what they agree on and where not, or their answers beside each other. */
 export function questionView(question: Question, view: View, acts: Acts) {
     const {merged,merging,parts} = question, choice = tabs("보기",[{id:"result",label:"한눈에 비교"},{id:"answers",label:"답변 나란히 보기"}],{selected:view,onselect:id => { acts.onview(id as View); }});
     const says = question.unread ? "답을 비교해 정리하지 못했습니다." : merging ? "답을 비교하고 있습니다." : parts.some(isStuck) ? "답하지 못한 AI가 있어 비교를 기다립니다." : parts.length < 2 ? "비교할 답이 하나뿐입니다." : "모두 답하면 여기에 비교해 정리합니다.";
     const waits = h("div",{class:"several-waits"},h("p",{class:"ui-quiet",attrs:{role:"status"}},says),question.unread ? button("다시 정리하기",acts.onagain) : (parts.some(isStuck) || parts.length < 2) && button("답변 보기",() => { acts.onview("answers"); }));
     return h("section",{class:"several",data:{question:question.id}},h("header",{},iconButton("back","메인 대화로",acts.onback),h("h2",{class:"clip"},question.title),choice.root),
-        h("div",{class:"several-body",data:{view}},view === "answers" && question.earlier?.length ? h("p",{class:"several-asked"},question.asked) : h("details",{class:"several-text"},h("summary",{},"내 질문"),h("p",{},question.text)),
+        h("div",{class:"several-body",data:{view}},view === "answers" && question.earlier?.length ? h("p",{class:"several-asked"},question.asked) : fold("several-text","내 질문",h("p",{},question.text)),
             view === "answers" ? h("div",{class:"several-made"},h("div",{class:"several-columns"},...parts.map(p => column(p,acts))),
-                ...[...question.earlier ?? []].reverse().map(({text,parts}) => h("details",{class:"several-before"},h("summary",{},"앞 질문: " + text),h("div",{class:"several-columns"},...parts.map(p => column(p)))))) : merged ? result(merged,acts) : waits),
+                ...[...question.earlier ?? []].reverse().map(({text,parts}) => fold("several-before","앞 질문: " + text,h("div",{class:"several-columns"},...parts.map(p => column(p)))))) : merged ? result(merged,acts) : waits),
         h("footer",{},acts.write,...(merged && view === "result" ? [iconButton("copy","정리한 내용 복사",acts.oncopy),button("메인 대화로 보내기",acts.onsend,{kind:"main"})] : [])));
 }

@@ -20,6 +20,7 @@ beforeEach(() => {
     const request = (action: string) => {
         // The page of a project reads this by itself.
         if (action === "threadRead") return Promise.resolve({turns:0,stopped:false,most:3,threads:[],decisions:[]});
+        if (action === "severalRead") return Promise.resolve({questions:[]});
         sent.push(action);
         return new Promise((done,failed) => { answer = {done,failed}; });
     };

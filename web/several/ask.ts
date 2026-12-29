@@ -1,7 +1,8 @@
 import type { Place, Question as Kept } from "../../src/several/domain/index.js";
+import { kindOf } from "../../src/failure/domain/index.js";
 import { askable, roundOf } from "../../src/several/domain/index.js";
 import { RequestError, type App, type Send } from "../app/contract";
-import { explain, register } from "../app/errors";
+import { explain } from "../app/errors";
 import { createTexts } from "../app/drafts";
 import { nextButton } from "../app/failure";
 import { createReading } from "../app/reading";
@@ -10,12 +11,9 @@ import { startSession } from "../sessions/start";
 import { button, h, iconButton, textarea } from "../ui";
 import { advised, asWords, nameOf, shownOf, type Part, type Picks, type Question } from "./model";
 import { questionCard, questionView, type View } from "./parts";
+import "./words";
 
-register("several",{
-    "not-found":"이 물음은 이미 지워졌습니다. 메인 대화에서 다시 물으세요.",
-    busy:"아직 앞 물음에 답하는 중입니다. 모두 답한 뒤에 물으세요.",
-    unsupported:{text:"이 실행 환경에서는 여러 AI에게 함께 물을 수 없습니다. 실행 환경을 이 컴퓨터나 Docker로 바꾸세요.",next:{label:"실행 환경 열기",panel:"environments"}},
-});
+const refused = (code: string, text: string) => new RequestError(code,text,undefined,{kind:kindOf(code) ?? "defect",action:"several",original:text});
 interface Acts {
     project(): string | undefined;
     /** The list has changed, or the view opened or closed. */ changed(): void;
@@ -34,8 +32,7 @@ export function createSeveralAsk(app: App, acts: Acts) {
     const life = reading.panel({});
     const why = ({code,text}: {code: string; text: string}, tool: string) => {
         if (code === "no-answer") return nameOf(tool) + "가 답하지 못했습니다." + (text ? " " + nameOf(tool) + "가 알린 까닭: " + text : " 로그인이 풀렸거나 사용량을 다 썼을 수 있습니다.");
-        if (code === "run-lost") return "CCC가 답을 받기 전에 프로그램이 끊겼습니다.";
-        return explain(new RequestError(code,text))?.text ?? text;
+        return explain(refused(code,text))?.text ?? text;
     };
     const shown = (q: Kept) => shownOf(q,why);
     const change = async <T>(about: string, action: string, params: object): Promise<T | undefined> => {
@@ -57,7 +54,7 @@ export function createSeveralAsk(app: App, acts: Acts) {
         const without = roundOf(q).parts.filter(p => !p.left).length > 1 && leave;
         if (state === "working") return [without];
         return [button("다시 묻기",() => change("다시 묻기","severalAgain",of),{data:{action:"again"}}),failure?.code === "no-answer" && button("터미널에서 열기",() => inTerminal(q,part),{kind:"quiet"}),
-            failure && nextButton(app,explain(new RequestError(failure.code,failure.text))?.next,{project:acts.project()!}),without];
+            failure && nextButton(app,explain(refused(failure.code,failure.text))?.next,{project:acts.project()!}),without];
     }
     const field = textarea({rows:1,label:"함께 더 묻기",oninput() { if (open) if (field.value.trim()) drafts.set(open,field.value); else drafts.forget(open); }}), submit = iconButton("up","보내기",() => more());
     submit.classList.add("talk-send");
