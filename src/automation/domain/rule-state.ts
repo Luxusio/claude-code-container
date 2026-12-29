@@ -15,6 +15,8 @@ export type RuleEvent =
     | {type: "stopped"; why: string}
     /** Its project was archived or is back. That is no change of the rule itself. */
     | {type: "rested"; on: boolean}
+    /** The clock was set back behind the time at which it began to count. */
+    | {type: "recounted"}
     /** An agent begins to change it for these words. What it does follows as `applied` or `switched`. `made`: it made the rule just now. */
     | {type: "agent"; session: string; words: string; name?: string; draft?: Definition; made?: boolean}
     /** Back to what it was before the agent. */
@@ -43,6 +45,8 @@ export function nextRule(before: Rule, event: RuleEvent, at: number): Rule {
             if (event.on) return {...rule,resting:true};
             delete rule.resting;
             return rule.enabled ? {...rule,since:at,on:at} : rule;
+        // Its times are still to come, so it would hear nothing until the clock is as late again.
+        case "recounted": return {...rule,since:at,...(rule.on === undefined ? {} : {on:at})};
         case "saved":
             // A version runs in the project it was activated for.
             if (rule.project !== event.project) turned(rule,false,at);
