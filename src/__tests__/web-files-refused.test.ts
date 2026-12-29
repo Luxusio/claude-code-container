@@ -13,7 +13,7 @@ const settle = () => new Promise(done => setTimeout(done,20));
 
 it("says in the editor which file it cannot show and offers its folder, until another file opens", async () => {
     const at = {project:"p",checkout:"c"}, asked: string[] = [];
-    setPage({store:{scope:() => at,project:() => undefined},connection:{reachable:async () => true}} as never);
+    setPage({store:{scope:() => at,project:() => undefined,on:() => () => undefined},connection:{reachable:async () => true}} as never);
     const request = async (action: string, {path}: {path?: string}) => {
         asked.push(action);
         if (path?.endsWith(".xlsx")) throw new RequestError("file-binary","Binary files cannot be edited.");
