@@ -63,13 +63,13 @@ await task("B17","어떤 AI든 스레드로",async t => {
             assert.equal(model.seen.filter(s => s.includes("answered")).length >= 1,true,"the main conversation hears that it answered");
         });
         await t.step("the user goes on in that thread",async () => {
-            await words.getByRole("button",{name:/장바구니 보기/}).last().click(); await page.waitForTimeout(1000); await say(beside,"안녕 스레드"); await page.getByText("agy의 답: 안녕 스레드").waitFor(); await t.picture(page,"main-2-thread");
+            await words.getByRole("button",{name:/장바구니 보기/}).last().click(); await page.waitForTimeout(1000); await say(beside,"안녕 스레드"); await page.getByText("agy의 답: 안녕 스레드",{exact:true}).waitFor(); await t.picture(page,"main-2-thread");
         });
     }
     await t.step("after a restart of the server the conversations go on in the same programs",async () => {
         const before = started().length; await server.stop(); server = await t.serve(project); const again = await open(server.url); await again.getByText("가게 shop").first().click(); await again.locator(".thread-main-button").filter({hasText:"안녕 하나"}).last().click();
         const last = again.getByPlaceholder("안녕 하나에 말하기"); await last.click(); await again.keyboard.insertText("안녕 여섯"); await again.keyboard.press("Enter");
-        await again.getByText("agy의 답: 안녕 여섯").waitFor(); assert.equal(started().length,before); await t.picture(again,"after-restart");
+        await again.getByText("agy의 답: 안녕 여섯",{exact:true}).waitFor(); assert.equal(started().length,before); await t.picture(again,"after-restart");
     });
     await server.stop(); leaveNone(t.home);
 });
