@@ -24,7 +24,7 @@ import { forgetResult, keptResult } from "../adapters/settings.js";
 import { worktrees } from "../adapters/worktrees.js";
 import { differences } from "../application/guard.js";
 import { createQueue } from "../application/queue.js";
-import type { Point, RepositorySummary, Request, Worktree } from "../domain/model.js";
+import type { Point, RepositorySummary, Request, Status, Worktree } from "../domain/model.js";
 import { schemas } from "./schemas.js";
 
 const notAllowed = "이 저장소의 설정이나 훅에 허용하지 않은 명령이 있습니다. 먼저 내용을 확인하고 허용하세요.";
@@ -45,8 +45,10 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     const serial = createQueue(), copies = nativeWorkingCopies(context,outside);
     /** Looks that go on now, by folder. Several questions share one. */
     const looks = new Map<string,{common: string; task: Promise<Snapshot>}>();
+    /** Those among them that began before a change made here. What they find is over. */
+    const outdated = new WeakSet<Promise<Snapshot>>();
     /** Last state that this server saw, to notice changes by other programs. */
-    const stamps = new Map<string,{common: string; stamp: string}>();
+    const stamps = new Map<string,{common: string; stamp: string; status: Status}>();
 
     /** Questions to a remote that the user can still stop. */
     const stops = new Map<string,AbortController>();
@@ -138,17 +140,25 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     }
     async function changed(project: string, checkout: string, repo: Repository, data: Record<string,string | boolean>) {
         // A look that began before the change may show the time before it.
+        for (const {common,task} of looks.values()) if (common === repo.common) outdated.add(task);
         for (const map of [stamps,looks]) for (const [id,{common}] of map) if (common === repo.common) map.delete(id);
         events.publish({type:"git.changed",project,data:{checkout,repository:repo.common,...data}});
     }
 
-    async function gitStatus({project,checkout,known}: In<"gitStatus">) {
-        const {id,repo} = await locate({project,checkout}), now = await look(repo);
-        const last = stamps.get(id);
-        stamps.set(id,{common:repo.common,stamp:now.stamp});
-        if (last && last.stamp !== now.stamp) events.publish({type:"git.changed",project,data:{checkout:id,repository:repo.common,outside:true}});
-        const kept = keptResult(repo.gitDir), stamp = kept ? digest(now.stamp,kept.id) : now.stamp;
-        return known === stamp ? {unchanged:true} : {...publicStatus(now),stamp,...(kept ? {kept} : {})};
+    /** `heard`: somebody else's look found a change and told of it. What it found is the answer: if everybody who hears of it looked anew
+     *  while a program changes one file after the other, each of these looks would find and tell something new again. */
+    async function gitStatus({project,checkout,known,heard}: In<"gitStatus">) {
+        const told = heard ? stamps.get(projects.resolve(project,checkout).checkout.id)?.status : undefined, status = told ?? await lookAnew({project,checkout});
+        return known === status.stamp ? {unchanged:true} : status;
+    }
+    async function lookAnew(place: Place): Promise<Status> {
+        const {id,repo} = await locate(place), task = look(repo), now = await task, last = stamps.get(id);
+        const kept = keptResult(repo.gitDir), status = {...publicStatus(now),...(kept ? {stamp:digest(now.stamp,kept.id),kept} : {})};
+        // Only for who asked. Nobody else is told of it, because newer looks may have ended before.
+        if (outdated.has(task)) return status;
+        stamps.set(id,{common:repo.common,stamp:now.stamp,status});
+        if (last && last.stamp !== now.stamp) events.publish({type:"git.changed",project:place.project,data:{checkout:id,repository:repo.common,outside:true}});
+        return status;
     }
     async function gitRepositories({project}: In<"gitRepositories">): Promise<{repositories: RepositorySummary[]}> {
         const found = projects.list(true).find(p => p.id === project), used = await active(project).then(({map}) => map,() => new Map<string,unknown[]>());

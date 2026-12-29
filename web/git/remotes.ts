@@ -82,16 +82,17 @@ export class Remotes {
             });
         } finally { end(); }
     }
-    private async fetch(remote = this.target.remote) {
+    /** `branch`: it has to be there. */
+    private async fetch(remote = this.target.remote, branch?: string) {
         if (!remote) return false;
         const end = this.git.message.progress(remote + "에서 가져오는 중…");
-        try { return await this.git.run({kind:"fetch",remote},{},`${remote}의 브랜치를 새로 읽었습니다.`); }
+        try { return await this.git.run({kind:"fetch",remote,...(branch === undefined ? {} : {branch})},{},`${remote}의 브랜치를 새로 읽었습니다.`); }
         finally { end(); }
     }
     /** Pull is what it does: first fetch, then a merge or rebase that is looked at before it runs. */
-    private async pull(way?: string, seen = this.git.folder.status!, {remote} = this.target) {
+    private async pull(way?: string, seen = this.git.folder.status!, {remote,branch} = this.target) {
         const {folder,branchActions,message} = this.git, upstream = seen.upstream!, here = this.git.choices.now("folder");
-        if (!await this.fetch(remote) || !here()) return;
+        if (!await this.fetch(remote,branch) || !here()) return;
         const now = await folder.now().catch(error => { this.git.failed(error); return undefined; });
         if (!now || !here()) return;
         // The remote branch belongs to the branch that was shown, and to no other.

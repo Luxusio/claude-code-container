@@ -511,7 +511,7 @@ it("outer CLI cleanup settles its started container when environment preparation
     // Startup restores access before MCP setup; application and CLI cleanup restore it again.
     expect(f.events.filter(event => event === "restore")).toHaveLength(3);
     expect(f.devices).toHaveBeenCalledOnce();
-    expect(f.spawn).toHaveBeenCalledWith("docker", ["stop", f.finalId], {stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", windowsHide: true});
+    expect(f.spawn).toHaveBeenCalledWith("docker", ["stop", f.finalId], { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", windowsHide: true });
     expect(getCurrentSession().lockFile).toBeNull();
 });
 

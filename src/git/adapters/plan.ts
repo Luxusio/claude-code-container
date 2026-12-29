@@ -66,8 +66,10 @@ export async function aftermath(repo: Repository, before: Snapshot, otherwise = 
 }
 
 /** Git refused and changed nothing that matters. Its own words go to the user only, never into a saved record. */
-export const refused = (code: string, message: string, {output,timedOut}: Pick<Written,"output" | "timedOut">) =>
-    new ServerError(code,timedOut ? "시간이 너무 오래 걸려 중단했습니다. " + message : message,{output});
+export const refused = (code: string, message: string, {output,timedOut,lock}: Pick<Written,"output" | "timedOut" | "lock">) =>
+    new ServerError(code,(timedOut ? "시간이 너무 오래 걸려 중단했습니다. " : "") + message
+        // Only the user knows whether that Git still runs.
+        + (lock ? " 다른 Git이 이 저장소에서 작업하는 중이면 끝난 뒤 다시 시도하세요. 실행 중인 Git이 없다면 도중에 꺼진 Git이 남긴 잠금 파일이니 지우고 다시 시도하세요: " + lock : ""),{output});
 export async function must(repo: Trusted, args: Args<"change" | "note">, code: string, message: string, options?: WriteOptions) {
     const written = await write(repo,args,options);
     if (written.code !== 0) throw refused(code,message,written);
@@ -83,16 +85,17 @@ export async function follow(repo: Trusted, branch: string, remote: string, ref:
 }
 export const withNote = (outcome: Outcome, note?: string): Outcome => note ? {...outcome,note:[note,outcome.note].filter(Boolean).join(" ")} : outcome;
 export const headOf = async (repo: Repository) => await maybe(repo,["rev-parse","--verify","--quiet","HEAD"]) ?? "";
-export const unmerged = async (repo: Repository) => (await text(repo,["ls-files","-u","-z"],{limit:16 * 1024 * 1024})) !== "";
-/** Merges in memory. New objects go to a folder that is deleted afterwards. Undefined if Git cannot tell. */
-export async function merged<T>(repo: Repository, args: string[], use: (tree: string, conflicts: string[], env: NodeJS.ProcessEnv) => Promise<T>): Promise<T | undefined> {
+export const stagesOf = (repo: Repository) => text(repo,["ls-files","-u","-z"],{limit:16 * 1024 * 1024});
+export const unmerged = async (repo: Repository) => await stagesOf(repo) !== "";
+/** Merges in memory. New objects go to a folder that is deleted afterwards. `stages`: the conflicts as `ls-files -u -z` lists them. Undefined if Git cannot tell. */
+export async function merged<T>(repo: Repository, args: string[], use: (tree: string, conflicts: string[], env: NodeJS.ProcessEnv, stages: string) => Promise<T>): Promise<T | undefined> {
     const folder = temporaryPlace("merge");
     try {
         const env = {GIT_OBJECT_DIRECTORY:folder,GIT_ALTERNATE_OBJECT_DIRECTORIES:join(repo.commonDir,"objects")};
-        const {code,out} = await read(repo,["merge-tree","--write-tree","--name-only","--no-messages","-z",...args],{codes:[0,1,128,129],limit:64 * 1024 * 1024,timeout:15000,env});
+        const {code,out} = await read(repo,["merge-tree","--write-tree","--no-messages","-z",...args],{codes:[0,1,128,129],limit:64 * 1024 * 1024,timeout:15000,env});
         if (code !== 0 && code !== 1) return undefined;
-        const [tree,...conflicts] = out.toString("utf8").split("\0").filter(Boolean);
-        return await use(tree,conflicts,env);
+        const [tree,...entries] = out.toString("utf8").split("\0").filter(Boolean);
+        return await use(tree,[...new Set(entries.map(entry => entry.slice(entry.indexOf("\t") + 1)))],env,entries.map(entry => entry + "\0").join(""));
     } catch { return undefined; }
     finally { await rm(folder,{recursive:true,force:true}); }
 }
@@ -106,7 +109,8 @@ export async function contained(repo: Repository, {kind,other}: Operation, head:
  *  only thing left to do was a commit. `was`: how everything looked, to tell which files a refused change has touched. */
 export async function settle(repo: Repository, written: Written, before?: string, was?: Snapshot): Promise<Outcome> {
     const [active,open,head] = await Promise.all([operation(repo,""),unmerged(repo),headOf(repo)]);
-    if (open) return {state:"conflict",head};
+    // If Git refused and nothing is in progress, another Git has left the conflicts.
+    if (open && (active || written.code === 0)) return {state:"conflict",head};
     // An older series may still be open after another operation has ended.
     if (active && !(active.waiting && written.code === 0)) {
         // An empty revert leaves no commit in progress, just like a commit that Git could not begin.

@@ -164,9 +164,18 @@ export function createEngine(ports: EnginePorts) {
             owedAt = ports.now() + noticeAgain;
         }
     }
-    const unclear = (id: string, path: string, {text:about,session}: {text: string; session?: string} = {text:""}) => suspend(id,path,{reason:"unconfirmed",key:"unconfirmed",...(session ? {session} : {}),
-        question:"이 단계가 실행됐는지 확인할 수 없습니다. 실제 상태를 확인한 뒤 선택하세요: " + path + (about && ". " + about),
-        choices:[{id:"recheck",label:"다시 확인"},{id:"done",label:"실행됨. 다음으로"},{id:"retry",label:"실행 안 됨. 다시 실행"},{id:"stop",label:"실행 끝내기"}]});
+    /** What the user knows a step by. Its ID says nothing to them. */
+    function nameOf(id: string, path: string) {
+        const run = runs.read(id)!;
+        return stepOf(run,path)?.title || ports.operation(run.activities[path].operation,run.revisions)?.title || path;
+    }
+    const missing = (operation: string) => "단계를 제공하는 플러그인을 찾을 수 없습니다. 플러그인이 켜져 있는지 확인하세요: " + operation;
+    function unclear(id: string, path: string, about?: {text: string; session?: string}) {
+        const {activities,revisions} = runs.read(id)!, {operation} = activities[path], {text,session} = about ?? {text:ports.operation(operation,revisions) ? "" : missing(operation)};
+        suspend(id,path,{reason:"unconfirmed",key:"unconfirmed",...(session ? {session} : {}),
+            question:"이 단계가 실행됐는지 확인할 수 없습니다. 실제 상태를 확인한 뒤 선택하세요: " + nameOf(id,path) + (text && ". " + text),
+            choices:[{id:"recheck",label:"다시 확인"},{id:"done",label:"실행됨. 다음으로"},{id:"retry",label:"실행 안 됨. 다시 실행"},{id:"stop",label:"실행 끝내기"}]});
+    }
     function fail(id: string, path: string, error: unknown, operation: string) {
         const {code,message,details} = described(error), limited = runs.read(id)?.activities[path]?.limited;
         const run = change(id,r => [{type:"failed",path,code,message,...(details === undefined ? {} : {details}),operation,requestId:r.activities[path]?.requestId ?? ports.uuid(id + "|" + path + "|1")}]);
@@ -216,10 +225,7 @@ export function createEngine(ports: EnginePorts) {
             return settle(id,path,control(a.operation,a.input,{startedAt:a.startedAt,now:ports.now(),answer:a.answer,passed:holds(step?.when ?? [],lookup(run))}) as StepOutcome,"executed");
         }
         const operation = ports.operation(a.operation,run.revisions);
-        if (!operation) {
-            const missing = "단계를 제공하던 플러그인을 찾을 수 없습니다: " + a.operation;
-            return how === "recover" ? unclear(id,path) : fail(id,path,new AutomationError("step-missing",missing),a.operation);
-        }
+        if (!operation) return how === "recover" ? unclear(id,path) : fail(id,path,new AutomationError("step-missing",missing(a.operation)),a.operation);
         /** What the step says about an outcome that nobody can tell. */
         let about: {text: string; session?: string} | undefined;
         /** What really happened under a request ID. Undefined: nobody can tell. */

@@ -70,14 +70,14 @@ function fixture(options: {running?: boolean; replace?: boolean} = {}) {
         configLock<T>(operation: () => T): T { return operation(); },
         containerSetup: vi.fn(() => ({state: options.running ? "complete" as const : "begun" as const, begin: vi.fn(), finish: vi.fn(), postpone: vi.fn()})),
         restoreConfig: vi.fn(() => { events.push("restore"); }), ensureUv: vi.fn(), buildMcpConfig: vi.fn(async () => []), setupProxy: vi.fn(),
-        containerRunning: id => id !== "setup-id", installTools: vi.fn(), ensureClaude: vi.fn(), prepareCodexConfig: vi.fn(), assertCodexState: vi.fn(), ensureCodexHarness: vi.fn(),
+        containerRunning: id => id !== "setup-id", containerAnswers: () => true, installTools: vi.fn(), ensureClaude: vi.fn(), prepareCodexConfig: vi.fn(), assertCodexState: vi.fn(), ensureCodexHarness: vi.fn(),
         syncClipboard: vi.fn(), ensureSocketAccess: vi.fn(), isRestartRequired: () => false,
         attachClipboardImage: vi.fn(async (_path, args) => { events.push("attach"); return {args}; }),
         installProjectTools: vi.fn(() => true), startClipboardBridge: vi.fn(() => { events.push("bridge"); }),
         observeCommandEnvironment: vi.fn(() => ({forwarded, skippedKeys: [], containerMarker: ["container", "docker"] as const, hostLangPresent: true, hostTimezone: "Host/Zone", observedTimezone: "Observed/Zone"})),
         prepareCommand: vi.fn<ContainerExecPorts<symbol>["prepareCommand"]>(() => { events.push("prepare"); return handle; }),
         prepareCodexCommand: vi.fn<ContainerExecPorts<symbol>["prepareCodexCommand"]>(() => ({ok: true})),
-        launchCommand: vi.fn(async () => { events.push("launch"); return 0; }),
+        hasProgram: vi.fn(() => true), launchCommand: vi.fn(async () => { events.push("launch"); return 0; }),
         disposeCommand: vi.fn(() => { events.push("dispose"); }),
         reportConversationFiles: vi.fn(), setupFailure: cause => new Error("Container setup failed", {cause}),
         setupToolFailure: cause => new Error("Failed to install tools", {cause}),
@@ -196,6 +196,38 @@ describe("setup of a container that runs already", () => {
         await f.exec("/repo", ["codex"]);
         expect(setup.begin.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(f.ports.ensureUv).mock.invocationCallOrder[0]);
         expect(setup.finish).toHaveBeenCalledOnce();
+    });
+
+    it("records nothing when Ctrl+C ended an installation that looks like a success", async () => {
+        const f = fixture(), setup = {state: "begun" as const, begin: vi.fn(), finish: vi.fn(), postpone: vi.fn()}, ended = new Error("the signal ended this session");
+        f.ports.containerSetup = () => setup;
+        vi.mocked(f.ports.installProjectTools).mockImplementation(() => {
+            vi.mocked(f.ports.confirmOwnership).mockRejectedValue(ended);
+            return true;
+        });
+        expect((await settled(f.exec("/repo", ["codex"]))).ok).toBe(false);
+        expect(f.ports.installProjectTools).toHaveBeenCalledOnce();
+        expect(setup.finish).not.toHaveBeenCalled();
+    });
+
+    it.each([[137, false, 1], [137, true, 0], [1, false, 0]] as const)("says that the container is gone: exit code %s, answers %s", async (status, answers, said) => {
+        const f = fixture({running: true});
+        f.ports.containerAnswers = id => { f.events.push("asked"); return id === "final-id" && answers; };
+        vi.mocked(f.ports.launchCommand).mockImplementation(async () => { f.events.length = 0; return status; });
+        await expect(f.exec("/repo", ["codex"])).resolves.toBe(status);
+        expect(vi.mocked(f.ports.report).mock.calls.filter(([report]) => report.kind === "container-lost")).toHaveLength(said);
+        // The end of the last session stops the container itself.
+        expect(f.events).toEqual([...(status === 137 ? ["asked"] : []), "restore", "dispose", "cleanup"]);
+    });
+
+    it("ends quietly when the container was removed while the session was about to stop it", async () => {
+        const f = fixture({running: true});
+        f.ports.containerAnswers = () => false;
+        vi.mocked(f.ports.launchCommand).mockResolvedValue(137);
+        vi.mocked(f.ports.cleanupSession).mockImplementationOnce(() => { throw new Error("Container shutdown failed"); });
+        await expect(f.exec("/repo", ["codex"])).resolves.toBe(137);
+        expect(f.ports.cleanupSession).toHaveBeenCalledTimes(2);
+        expect(f.ports.report).toHaveBeenLastCalledWith({kind: "container-lost"});
     });
 
     it("does not count an interrupted installation as done", async () => {
@@ -1172,6 +1204,16 @@ describe("container exec semantic workflow", () => {
         expect(vi.mocked(f.ports.prepareCommand).mock.calls[0][0]).toMatchObject({environment: [...f.entries, ["CCC_CLIPBOARD_URL", "http://clipboard"], ["CCC_CLIPBOARD_TOKEN", "token"], ["LANG", "session-lang"], ["TZ", "Session/Zone"]], command: {kind: "command", arguments: ["codex", "--image", "/tmp/image with spaces.png"]}});
         expect(f.events.indexOf("attach")).toBeLessThan(f.events.indexOf("prepare")); expect(f.events.indexOf("bridge")).toBeLessThan(f.events.indexOf("prepare"));
         expect(f.ports.report).toHaveBeenCalledWith({kind: "environment-skipped", keys: ["LARGE_A", "LARGE_B"]});
+    });
+    it.each([[127, false, true], [127, true, false], [1, false, false]])("says of a word that is no program what else to type: exit code %i, program there %s", async (code, there, told) => {
+        const f = fixture();
+        vi.mocked(f.ports.launchCommand).mockResolvedValue(code);
+        // The container stops with the session, so it is asked before.
+        vi.mocked(f.ports.hasProgram).mockImplementation(() => { expect(f.events).not.toContain("cleanup"); return there; });
+        await expect(f.exec("/repo", ["stauts", "now"], {shell: "ccc @a shell"})).resolves.toBe(code);
+        const report = {kind: "program-missing", name: "stauts", shell: "ccc @a shell"};
+        if (told) expect(f.ports.report).toHaveBeenCalledWith(report); else expect(f.ports.report).not.toHaveBeenCalledWith(report);
+        if (code === 127) expect(f.ports.hasProgram).toHaveBeenCalledExactlyOnceWith("final-id", "/project/repo-id", "stauts");
     });
     it("preserves original Claude argument intent and requests its Node environment", async () => {
         const f = fixture(), args = ["literal with spaces", "$(never executed)"];

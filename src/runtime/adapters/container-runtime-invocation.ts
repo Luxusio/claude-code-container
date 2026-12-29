@@ -9,6 +9,7 @@ import { homedir, tmpdir } from "os";
 import { isAbsolute, join, posix, resolve, win32 } from "path";
 import { windowsProgramFolders } from "@ccc/device-lab/program-search.js";
 import { ContainerEngineUnavailableError, type RuntimeName } from "../domain/container-runtime.js";
+import { callEngine } from "./held-call.js";
 import { lostContextAdvice, unreadContextAdvice } from "../domain/engine-advice.js";
 import {
     NATIVE_RUNTIME_SELECTOR_KEYS,
@@ -225,7 +226,7 @@ export function bindNativeRuntimeInvocation(value: NativeRuntimeInvocation): Bou
         spawnSync: ((args: readonly string[], options: SpawnSyncOptions = {}) => {
             const compiled = compileNativeRuntimeInvocation(invocation, args, options.env ?? process.env);
             const cleanup = materializeConnection(compiled);
-            try { return spawnSync(compiled.executable, compiled.args, { windowsHide: true, ...options, env: compiled.env, shell: false }); }
+            try { return callEngine(invocation.runtime, compiled.executable, compiled.args, { windowsHide: true, ...options, env: compiled.env, shell: false }); }
             finally { cleanup(); }
         }) as BoundNativeSpawnSync,
         spawn: (args: readonly string[], options: SpawnOptions = {}) => {

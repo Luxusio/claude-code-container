@@ -603,6 +603,7 @@ describe("reusable clean operation", () => {
     it.each([
         { options: { dryRun: true }, answer: "yes", expected: { kind: "dry-run" } },
         { options: {}, answer: "n", expected: { kind: "aborted" } },
+        { options: {}, answer: undefined, expected: { kind: "unanswered" } },
     ])("returns $expected.kind without mutation or lifecycle claims", async ({ options, answer, expected }) => {
         const { runtime, ports } = fixture();
         vi.mocked(ports.confirm).mockResolvedValue(answer);

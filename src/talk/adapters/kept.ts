@@ -26,9 +26,9 @@ async function follow(path: string, part: number, meaning: (line: unknown, numbe
         let value: unknown;
         try { value = JSON.parse(line); } catch { return; }
         // What the agent did in between would only push the words out.
-        for (const told of meaning(value,number,path)) if ("kind" in told) {
+        for (const told of meaning(value,number,path)) if ("unsaid" in told) known.take(told); else if ("kind" in told) {
             end(told);
-            if (told.kind === "user" || told.kind === "wrapped" || told.kind === "answer") known.take({...told,id:part + ":" + told.id});
+            if (told.kind === "user" || told.kind === "wrapped" || told.kind === "answer" || told.kind === "failed") known.take({...told,id:part + ":" + told.id});
         }
     }
     for await (const piece of pieces(handle,from,size,packed)) {

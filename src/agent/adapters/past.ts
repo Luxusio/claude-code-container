@@ -64,10 +64,13 @@ async function claudeTitle(place: Place, {path,size}: File) {
 }
 
 const meta = z.object({type:z.literal("session_meta"),payload:z.object({id:z.uuid(),cwd:z.string(),originator:z.string().optional(),
-    source:z.unknown(),parent_thread_id:z.string().nullish()})});
+    // Codex noted this only from the autumn of 2025 on, and still opens what it kept before.
+    source:z.unknown().optional(),parent_thread_id:z.string().nullish()})});
 /** Work with many agents leaves thousands of files. What they are stands right at the beginning, long before the instructions.
  *  Inside of a text the quotes of this name would be escaped. */
 const ofAgent = (text: string) => /[{,]"parent_thread_id":"/.test(text.split("\n",1)[0]);
+/** The last line begins as a prompt of the user. */
+const isCutPrompt = (text: string) => text.slice(text.lastIndexOf("\n") + 1).slice(0,512).includes('"role":"user"');
 async function codexHead(place: Place, path: string): Promise<Head> {
     if (ofAgent(await beginning(place,path,4096))) return {settled:true};
     let text = await beginning(place,path,chunk);
@@ -76,8 +79,11 @@ async function codexHead(place: Place, path: string): Promise<Head> {
     if (!first) return {settled:end >= 0};
     // Agents inside of Codex, and `codex exec`, have files of their own.
     if (first.parent_thread_id || typeof first.source === "object" && first.source !== null || first.source === "exec" || first.originator === "codex_exec") return {settled:true};
-    const length = Buffer.byteLength(text) + 4 * chunk, more = await beginning(place,path,length), rest = end < 0 ? "" : more.slice(end);
-    const prompts = lines(rest).map(l => object.safeParse(l.payload).data).filter(p => p?.type === "message" && p.role === "user").map(p => p!.content);
+    let length = Buffer.byteLength(text) + 4 * chunk, more = await beginning(place,path,length);
+    const promptsOf = () => lines(end < 0 ? "" : more.slice(end)).map(l => object.safeParse(l.payload).data).filter(p => p?.type === "message" && p.role === "user").map(p => p!.content);
+    // As with Claude: a picture stands in the line of its prompt, so more is read while that line is cut.
+    while (firstName(promptsOf()) === undefined && isCutPrompt(more) && Buffer.byteLength(more) >= length && length < longestPrompt) more = await beginning(place,path,length *= 4);
+    const prompts = promptsOf();
     // Codex begins a file as soon as its window opens. Until somebody writes there it holds no conversation.
     if (!prompts.length && Buffer.byteLength(more) < length) return {settled:false};
     const title = firstName(prompts);

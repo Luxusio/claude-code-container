@@ -42,7 +42,8 @@ local("ends what the user has closed also if the end is asked for twice",async (
     const program = fileURLToPath(new URL("../system/composition/server-process.ts",import.meta.url)), state = join(home,".ccc/server/state/server.json");
     const server = spawn(process.execPath,["--import",import.meta.resolve("tsx"),program,"serve"],{cwd:home,env:{...process.env,...trialHome(home),CCC_PROFILE:""},stdio:"ignore"});
     try {
-        await vi.waitFor(() => { expect(existsSync(state)).toBe(true); },{timeout:30000,interval:200});
+        // It must know how to end from the moment it can be found.
+        await vi.waitFor(() => { expect(existsSync(state)).toBe(true); },{timeout:30000,interval:2});
         server.kill("SIGHUP");
         await new Promise(done => setTimeout(done,20));
         server.kill("SIGHUP");

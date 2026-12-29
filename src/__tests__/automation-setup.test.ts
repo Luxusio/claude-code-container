@@ -223,7 +223,10 @@ it("stops a rule that suddenly starts far more often, and goes on when the user 
 it("knows what is usual", () => {
     const hour = 3600000, burst = (at: number, n: number) => Array.from({length:n},(_,i) => at + i);
     expect(tooOften(burst(0,29),100,0)).toBeUndefined();
+    // They began while the clock was ahead.
+    expect(tooOften(burst(9 * hour,30),100,0)).toBeUndefined();
     expect(tooOften(burst(0,30),100,0)).toEqual({count:30,usual:0});
+    expect(tooOften([...burst(9 * hour,28),...burst(0,30)],100,0)).toEqual({count:30,usual:0});
     expect(tooOften([...burst(0,20),...burst(5 * hour,59)],5 * hour + 100,0)).toBeUndefined();
     expect(tooOften([...burst(0,20),...burst(5 * hour,60)],5 * hour + 100,0)).toEqual({count:60,usual:20});
 });

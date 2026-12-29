@@ -104,6 +104,10 @@ export function createClean(ports: CleanPorts): (options: CleanOptions) => Promi
         // Confirm unless --yes
         if (!options.yes) {
             const answer = await ports.confirm();
+            if (answer === undefined) {
+                ports.capturePublication()({ kind: "unanswered" });
+                return { kind: "unanswered" };
+            }
             if (answer !== "y" && answer !== "yes") {
                 ports.capturePublication()({ kind: "aborted" });
                 return { kind: "aborted" };

@@ -47,6 +47,23 @@ it("says when it leaves out earlier conversations", async () => {
     expect(words()).not.toContain("200"); press(list.loose(""),"o:loose"); expect(words()).toContain("최근 대화 200개까지만");
 });
 
+it("tells who searches that earlier conversations are left out, also if nothing is found", async () => {
+    answer = {folders:[folder("/w/shop",talk("x","하나"))],unplaced:0,incomplete:false};
+    const {list} = await shown();
+    expect(list.older()).toBe(false);
+    answer = {folders:[{...folder("/w/shop",talk("x","하나")),older:true}],unplaced:0,incomplete:false};
+    await list.read();
+    expect(list.older()).toBe(true);
+});
+
+it("offers conversations of before to the field that finds everything, without the archived ones", async () => {
+    answer = {folders:[folder("/w/shop",talk("x","하나"),talk("y","둘",{archived:true})),{...folder("/scratch",talk("z","셋")),loose:true}],unplaced:0,incomplete:false};
+    const {list} = await shown(), all = list.commands([connected("p","가게",{checkouts:[{id:"c",path:"/w/shop",state:"ready"}]})] as never);
+    expect(all.map(c => [c.label,c.hint.split(" · ")[0],c.logo])).toEqual([["하나","가게","codex"],["셋","최근","codex"]]);
+    all[0].run();
+    await vi.waitFor(() => { expect(sent.at(-1)).toEqual(["sessionStart",expect.objectContaining({conversation:"x"})]); });
+});
+
 it("shows a folder with conversations as a project, and its conversations only to who searches", async () => {
     answer = {folders:[folder("C:\\w\\shop",...numbered(5)),folder("C:\\w\\one",talk("x","하나"))],unplaced:0,incomplete:false};
     const {keys,projects} = await shown();

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, openAsBlob, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -132,6 +132,86 @@ it("asks for the server once more before it refuses what the user just sent", as
     expect(await outcome(connection.request("x"))).toBe("offline");
     await serve(first.address);
     expect(await outcome(connection.request("x"))).toBe("ok");
+});
+
+it("says that nobody answers when the line stands still without breaking, and keeps what was sent on its way", async () => {
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout","performance"]});
+    try {
+        const {connection,changes} = await visit(await serve()), through = globalThis.fetch;
+        let flow!: () => void, isStill = true;
+        const flows = new Promise<void>(done => { flow = () => { isStill = false; done(); }; });
+        const probes = () => sent.filter(url => url === "/probe").length;
+        vi.stubGlobal("fetch",async (url: string, init: RequestInit) => {
+            if (!isStill) return through(url,init);
+            sent.push(url);
+            // The limit of a probe counts in real time, which stands still here.
+            if (url === "/probe") throw new TypeError("no answer");
+            await flows;
+            return through(url,init);
+        });
+        const said = connection.request("talkSay" as never,{project:"p"} as never), known = probes();
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(connection.online()).toBe(true);
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(probes()).toBeGreaterThan(known);
+        expect(changes.at(-1)?.online).toBe(false);
+        flow();
+        expect(await said).toEqual({ok:true});
+    } finally { vi.useRealTimers(); }
+});
+
+it("does not take its own six slow requests, which leave a browser no connection for the question, for a server that is away", async () => {
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout","performance"]});
+    try {
+        const {connection,changes} = await visit(await serve()), through = globalThis.fetch, news = changes.length;
+        let answer!: () => void, probes = 0, waits = true;
+        const answers = new Promise<void>(done => { answer = () => { waits = false; done(); }; });
+        vi.stubGlobal("fetch",async (url: string, init: RequestInit) => {
+            if (url === "/probe" && waits) {
+                probes++;
+                await new Promise(done => setTimeout(done,4000));
+                throw new DOMException("too late","TimeoutError");
+            }
+            await answers;
+            return through(url,init);
+        });
+        const slow = Array.from({length:6},() => connection.request("x"));
+        await vi.advanceTimersByTimeAsync(8500);
+        expect(probes).toBeGreaterThan(0);
+        expect([connection.online(),changes.length]).toEqual([true,news]);
+        // A part of the page that is loaded meanwhile waits like them.
+        const found = connection.reachable();
+        answer();
+        await vi.advanceTimersByTimeAsync(4000);
+        await found;
+        expect(await Promise.all(slow)).toHaveLength(6);
+        expect(changes.length).toBe(news);
+    } finally { vi.useRealTimers(); }
+});
+
+it("takes no request that is meant to wait for a line that stands still", async () => {
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout","performance"]});
+    try {
+        let answer!: () => void;
+        const waits = new Promise<void>(done => { answer = done; });
+        const {connection,changes} = await visit(await serve(undefined,async () => { await waits; return {status:200,body:{ok:true}}; }));
+        const known = sent.length, news = changes.length, asked = connection.request("eventList" as never,{after:0,wait:25000} as never);
+        await vi.advanceTimersByTimeAsync(25000);
+        expect(sent.slice(known).filter(url => url === "/probe")).toEqual([]);
+        answer();
+        expect(await asked).toEqual({ok:true});
+        expect(changes.length).toBe(news);
+    } finally { vi.useRealTimers(); }
+});
+
+it("says that a file cannot be read, and does not take that for a server that is away", async () => {
+    const {connection,changes} = await visit(await serve()), path = join(home,"gone.txt"), before = sent.length;
+    writeFileSync(path,"gone soon");
+    const file = await openAsBlob(path), known = changes.length;
+    rmSync(path);
+    const refusals = await Promise.all([connection.file("p","gone.txt",file),connection.image("p","s",file)].map(task => task.then(() => undefined,error => [error.code,explain(error)?.text])));
+    expect(refusals).toEqual([["attachment-unreadable",expect.stringContaining("폴더라면")],["image-unreadable",expect.stringContaining("다시 넣으세요")]]);
+    expect([connection.online(),changes.length,sent.length]).toEqual([true,known,before]);
 });
 
 it("says when a limit ends, if the server knows it", async () => {

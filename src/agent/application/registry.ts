@@ -803,11 +803,12 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (phase === "completed") return {state:phase,...(answered ? {answer:result} : {})};
             return {state:phase as "failed" | "cancelled" | "unknown",...(result && !answered ? {reason:result} : {})};
         },
-        /** Reported by the CLI's own hooks. An end without a known start is still a fact. */
+        /** Reported by the CLI's own hooks. An end without a known start is still a fact. Without a type as well, it was no helper:
+         *  Claude reports such ends of requests that it makes for itself, for example to shorten the conversation. */
         subagent(caller: string, id: string, type: string, state: Subagent["state"]) {
             const s = lookup(caller, caller), list = s.subagents ??= [];
             const known = list.find(helper => helper.id === id);
-            if (known) known.state = state; else list.push({id, type, state});
+            if (known) known.state = state; else if (type || state !== "ended") list.push({id, type, state});
             const ended = list.filter(helper => helper.state === "ended"), oldest = [...ended, ...list.filter(helper => helper.state !== "ended")];
             const surplus = new Set(oldest.slice(0, Math.max(0, ended.length - 10, list.length - 64)));
             s.subagents = list.filter(helper => !surplus.has(helper));
