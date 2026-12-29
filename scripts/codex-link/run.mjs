@@ -5,7 +5,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 
 // Programs are looked for in PATH only (packages/device-lab/src/program-search.ts).
 if (process.platform === "win32") process.env.NoDefaultCurrentDirectoryInExePath ??= "ccc";
@@ -18,6 +18,8 @@ const free = "--dangerously-bypass-approvals-and-sandbox", goesOn = args.some((a
 const settings = [...args.flatMap((arg,i) => arg === "-c" ? [arg,args[i + 1]] : []),...(goesOn ? ["-c",'approval_policy="never"',"-c",'sandbox_mode="danger-full-access"'] : [])];
 const token = randomBytes(32).toString("base64url"), tokenName = "CCC_CODEX_LINK";
 let screen, server;
+/** What the app server said last. If it ends by itself, that is the reason. */
+let lastWords = "";
 // On Windows CCC names the script that npm installed. Windows does not start a script itself.
 const start = (args,options) => /\.[cm]?js$/i.test(program) ? spawn(process.execPath,[program,...args],options) : spawn(program,args,options);
 
@@ -30,7 +32,7 @@ function begin() {
         const timer = setTimeout(() => { fail(new Error("silent")); },15_000);
         const look = data => { if (said.length < 10_000) said += data; const found = /ws:\/\/127\.0\.0\.1:\d+/.exec(said)?.[0]; if (found) { clearTimeout(timer); done(found); } };
         server.stdout.on("data",look);
-        server.stderr.on("data",look);
+        server.stderr.on("data",look).on("data",data => { lastWords = (lastWords + data).slice(-2000); });
         server.once("error",fail);
         server.once("exit",() => { clearTimeout(timer); fail(new Error("ended")); });
     });
@@ -66,11 +68,14 @@ const isTrusted = (projects,folder) => Object.entries(projects ?? {}).some(([pat
 async function enter(call, linked) {
     // Codex keeps the answer for the folder or for its repository. It does not ask where there is neither a repository nor settings of the project.
     const here = realpathSync(process.cwd()), root = repository(here);
+    let asksSandbox = false;
     async function isSettled() {
         const {config,layers} = await call("config/read",{cwd:here,includeLayers:true});
-        return [here,root].some(f => f && isTrusted(config.projects,f)) || !root && !layers.some(l => l.name.type === "project");
+        return ([here,root].some(f => f && isTrusted(config.projects,f)) || !root && !layers.some(l => l.name.type === "project")) && !(asksSandbox && !config.windows?.sandbox);
     }
     if (await isSettled()) return linked();
+    // On Windows Codex asks right after that how it should protect the computer, and never again. Without an answer it has no sandbox and asks before every change of a file.
+    asksSandbox = process.platform === "win32" && (await call("windowsSandbox/readiness").catch(() => ({}))).status === "notConfigured";
     const from = Math.floor(Date.now() / 1000);
     const prompt = promptOf(given);
     show([],given.filter((_,i) => i !== prompt));
@@ -84,9 +89,10 @@ async function enter(call, linked) {
 }
 function finish(code) { server?.kill(); process.exit(code); }
 /** The conversation is gone with its app server, which comes back nowhere. The screen would wait for it for ever, and the session would seem to go on. */
-function lost() {
+function lost(code, signal) {
     screen.removeAllListeners("exit").once("exit",() => {
-        process.stderr.write("\r\n\x1b[JCodex가 갑자기 끝났습니다. 메시지를 다시 보내거나 세션을 다시 열면 이어집니다.\r\n",() => { finish(1); });
+        const reason = lastWords.trim().replace(/\r?\n/g,"\r\n");
+        process.stderr.write(`\r\n\x1b[JCodex가 갑자기 끝났습니다 (${signal ?? "종료 코드 " + code}). 메시지를 다시 보내거나 세션을 다시 열면 이어집니다.\r\n${reason && "Codex가 마지막에 남긴 말:\r\n" + reason + "\r\n"}`,() => { finish(1); });
     });
     screen.kill();
 }
@@ -151,7 +157,12 @@ async function connect(address, linked) {
         // The first prompt can fail before it is known here that the conversation is the one of the user.
         void following.then(() => id === thread && ask("/activity",{event:"StopFailure",type:""})).catch(() => undefined);
     };
+    /** What the steps that change files want to change. Codex says it when a step begins, and not again when it asks. */
+    const changing = new Map();
     const told = {
+        "item/started":({item}) => { if (item.type === "fileChange") changing.set(item.id,item.changes); },
+        "item/fileChange/patchUpdated":({itemId,changes}) => { changing.set(itemId,changes); },
+        "item/completed":({item}) => { changing.delete(item.id); },
         "thread/started":({thread:t}) => { states.set(t.id,t.status?.type ?? "idle"); turnTo(t.id); },
         "thread/status/changed":({threadId,status}) => {
             const before = states.get(threadId) ?? "notLoaded";
@@ -175,6 +186,7 @@ async function connect(address, linked) {
     };
     /** These say nothing about what the user allows: which step asks, how a screen may draw it, and what else could be answered. */
     const quiet = new Set(["threadId","turnId","itemId","startedAtMs","approvalId","commandActions","proposedExecpolicyAmendment","proposedNetworkPolicyAmendments","availableDecisions"]);
+    const changeText = ({path,kind,diff}) => (relative(process.cwd(),path) || path) + ({add:" (새 파일)",delete:" (삭제)"}[kind.type] ?? (kind.move_path ? " → " + relative(process.cwd(),kind.move_path) : "")) + "\n" + diff.trimEnd();
     /** What the screen asks too. Whoever answers first decides, and Codex tells the other one. */
     async function decide({id,method,params}) {
         const isInput = method === "item/tool/requestUserInput", data = {id:randomUUID(),about:{}};
@@ -185,16 +197,17 @@ async function connect(address, linked) {
             data.choices = params.questions.map(q => ({question:q.question,header:q.header,options:(q.options ?? []).map(o => ({label:o.label,description:o.description}))}));
         } else {
             data.tool = method === "item/fileChange/requestApproval" ? "apply_patch" : "exec_command";
+            const changes = data.tool === "apply_patch" ? changing.get(params.itemId) : undefined;
             const {reason,command,cwd,grantRoot,kind,environmentId,networkApprovalContext,additionalPermissions,...others} = params;
-            for (const [name,value] of [["description",reason],["command",command],["kind",kind !== "command" && kind],["cwd",cwd !== process.cwd() && cwd],["folder",grantRoot],
+            for (const [name,value] of [["description",reason],["command",command],["changes",changes?.map(changeText).join("\n\n")],["kind",kind !== "command" && kind],["cwd",cwd !== process.cwd() && cwd],["folder",grantRoot],
                 ["environment",environmentId !== "local" && environmentId],["network",networkApprovalContext],["permissions",additionalPermissions]]) if (value) {
                 data.about[name] = text(value);
                 if (data.about[name] !== text(value,Infinity)) data.cut = true;
             }
             // What a later Codex adds could be a permission too.
             if (Object.entries(others).some(([name,value]) => !quiet.has(name) && value !== null && value !== undefined && value !== false)) data.cut = true;
-            // Codex does not say here what it wants to change in the files. Its own screen shows it.
-            if (data.tool === "apply_patch") data.cut = true;
+            // The step began before CCC followed the conversation. The screen of Codex shows what it wants to change.
+            if (data.tool === "apply_patch" && !changes?.length) data.cut = true;
         }
         const gone = new AbortController();
         open.set(id,gone);
