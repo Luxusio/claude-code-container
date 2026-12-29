@@ -218,7 +218,9 @@ export async function stashList(repo: Repository): Promise<Stash[]> {
  */
 export async function lostCommits(repo: Repository): Promise<{entries: LostCommit[]; truncated: boolean}> {
     const {out,truncated} = await read(repo,["fsck","--no-reflogs","--connectivity-only","--no-progress"],{limit:16 * 1024 * 1024,timeout:110000,codes:Array.from({length:32},(_,i) => i)});
-    const shas = [...out.toString("utf8").matchAll(/^dangling commit ([0-9a-f]{40,64})$/gm)].map(match => match[1]);
+    // Only the newest stash has a name of its own. The others stand in its list of moves.
+    const kept = new Set((await stashList(repo)).map(entry => entry.sha));
+    const shas = [...out.toString("utf8").matchAll(/^dangling commit ([0-9a-f]{40,64})$/gm)].map(match => match[1]).filter(sha => !kept.has(sha));
     if (!shas.length) return {entries:[],truncated};
     const raw = await text(repo,["log","--no-walk=sorted","--no-show-signature","--stdin","--format=" + infoFormat + "%P%x00"],{input:shas.join("\n") + "\n",limit:16 * 1024 * 1024});
     return {entries:records(raw,5).slice(0,200).map(([sha,subject,author,at,parents]) => ({sha,subject:subject.slice(0,1000),author:author.slice(0,200),at:Number(at),stash:parents.includes(" ") && /^(WIP on|On) /.test(subject)})),
