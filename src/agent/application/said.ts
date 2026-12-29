@@ -3,9 +3,9 @@ import { AgentError } from "../domain/session.js";
 
 export type { Reach };
 export interface Said { id: string; text: string; at: number; reach: Reach }
-interface Listener { heard: number; busy: boolean; stop: boolean; said: Said[]; before: Map<string,string>; entered: string[] }
+interface Listener { heard: number; busy: boolean; stop: boolean; said: Said[]; before: Map<string,string>; entered: string[]; /** The user took these back, perhaps in another window than the one that knows them. */ taken: string[]; /** When turns ended because the user stopped them. */ stops: number[] }
 /** By session. `done`: what its CLI has, so that the same request is not said twice after a restart. */
-export type SavedSaid = Record<string,{said: Said[]; done: string[]}>;
+export type SavedSaid = Record<string,{said: Said[]; done: string[]; stops?: number[]}>;
 export interface SaidStore { read(): SavedSaid; keep(sessions: SavedSaid): void; /** Runs it in a few seconds. */ later?(run: () => void): void }
 /** How long a CLI may be silent although it asks again and again. */
 const silence = 45_000, longest = 50;
@@ -15,14 +15,14 @@ const silence = 45_000, longest = 50;
 export function createSaid(now: () => number, wake: (session: string) => void, store?: SaidStore, isOpen: (session: string) => boolean = () => true,
     /** What a CLI gets for these words. It throws if they are nothing that can be said to it. */ wordsFor: (session: string, text: string) => string = (_session,text) => text) {
     const sessions = new Map<string,Listener>();
-    const of = (id: string) => { const found = sessions.get(id) ?? {heard:0,busy:false,stop:false,said:[],before:new Map<string,string>(),entered:[]}; sessions.set(id,found); return found; };
+    const of = (id: string) => { const found = sessions.get(id) ?? {heard:0,busy:false,stop:false,said:[],before:new Map<string,string>(),entered:[],taken:[],stops:[]}; sessions.set(id,found); return found; };
     const listens = (one: Listener | undefined) => !!one && now() - one.heard < silence;
     /** What is left of these texts if their CLI is gone. */
     const left = (said: Said[]) => said.map((s): Said => ({...s,reach:s.reach === "waiting" || s.reach === "kept" ? "kept" : s.reach === "refused" ? "refused" : "unsure"}));
     // A CLI that listened before the restart asks again in a moment.
-    for (const [id,{said,done}] of Object.entries(store?.read() ?? {})) sessions.set(id,{heard:isOpen(id) ? now() : -Infinity,busy:false,stop:false,said:isOpen(id) ? said : left(said),before:new Map(said.map(s => [s.id,s.text])),entered:done});
+    for (const [id,{said,done,stops = []}] of Object.entries(store?.read() ?? {})) sessions.set(id,{heard:isOpen(id) ? now() : -Infinity,busy:false,stop:false,said:isOpen(id) ? said : left(said),before:new Map(said.map(s => [s.id,s.text])),entered:done,taken:[],stops});
     /** Before anything is answered, so that nothing the user sent is known only to this process. */
-    const keep = () => { store?.keep(Object.fromEntries([...sessions].map(([id,one]) => [id,{said:one.said,done:one.entered}]))); };
+    const keep = () => { store?.keep(Object.fromEntries([...sessions].map(([id,one]) => [id,{said:one.said,done:one.entered,...(one.stops.length ? {stops:one.stops} : {})}]))); };
     /** For what no request waits for. The change counts already, and a file that another program holds is written a moment later. */
     let waits = false;
     const keepSoon = () => {
@@ -55,8 +55,9 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
         unsay(session: string, id: string) {
             const one = of(session), at = one.said.findIndex(s => s.id === id && s.reach !== "handed" && s.reach !== "entered");
             if (at < 0) return false;
-            one.said.splice(at,1);
+            const [gone] = one.said.splice(at,1);
             keep();
+            one.taken = [...one.taken,gone.id].slice(-longest);
             return true;
         },
         /** Ends the turn that runs now. */
@@ -69,7 +70,7 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
         /** `listens`: what is said here reaches the CLI. `entered`: what its conversation has now. */
         read(session: string) {
             const one = sessions.get(session);
-            return {listens:listens(one),busy:one?.busy ?? false,said:one?.said.map(s => ({...s})) ?? [],entered:[...one?.entered ?? []]};
+            return {listens:listens(one),busy:one?.busy ?? false,said:one?.said.map(s => ({...s})) ?? [],entered:[...one?.entered ?? []],taken:[...one?.taken ?? []],stops:[...one?.stops ?? []]};
         },
         /** The CLI asks. An idle one has nothing of what it took and never entered. */
         asked(session: string, busy: boolean) {
@@ -88,6 +89,8 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
             return {op:"prompt" as const,ids:[next.id],text:next.text,asUser:true};
         },
         entered(session: string, ids: string[]) { const one = of(session); for (const s of one.said) if (ids.includes(s.id)) s.reach = "entered"; one.entered = [...one.entered,...ids].slice(-longest); keep(); },
+        /** A turn ended because the user stopped it. The conversation of its CLI does not always say so. */
+        stopped(session: string) { const one = of(session); one.stops = [...one.stops,now()].slice(-longest); keepSoon(); },
         /** Its conversation has messages of which the CLI never said that it entered them, for example because the server was away then. */
         settle(session: string, has: (text: string, at: number) => boolean) {
             const one = sessions.get(session), there = one?.said.filter(s => !isApart(s.reach) && has(s.text,s.at)).map(s => s.id) ?? [];
@@ -106,7 +109,7 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
         end(session: string) {
             const one = sessions.get(session);
             if (!one) return;
-            if (one.said.length) Object.assign(one,{heard:-Infinity,busy:false,stop:false,said:left(one.said)});
+            if (one.said.length || one.stops.length) Object.assign(one,{heard:-Infinity,busy:false,stop:false,said:left(one.said)});
             else sessions.delete(session);
             keepSoon();
         },
@@ -118,6 +121,8 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
             one.said = [...left(old.said),...one.said];
             one.before = new Map([...old.before,...one.before]);
             one.entered = [...old.entered,...one.entered].slice(-longest);
+            one.taken = [...old.taken,...one.taken].slice(-longest);
+            one.stops = [...old.stops,...one.stops].slice(-longest);
             sessions.delete(from);
             keep();
         },

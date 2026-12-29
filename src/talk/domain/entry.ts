@@ -7,12 +7,12 @@ export type TalkEntry = {id: string; at: number} & (
     | {kind: "wrapped"; raw: string; proof?: Proof; files?: number}
     | {kind: "answer"; text: string}
     /** Something the agent did. `about`: the file, command or question it was about. */
-    | {kind: "step"; tool: string; about: string; state: "running" | "done" | "failed"}
+    | {kind: "step"; tool: string; about: string; state: "running" | "done" | "failed" | /** It was not allowed. */ "refused"}
     /** `summary`: the CLI shortened its own memory. `stopped`: the user ended the turn. `left`: steps before this place are left out. */
     | {kind: "note"; what: "summary" | "stopped" | "left"});
 
 /** What one line of a file says. `ends`: the result of a step that began before. `gone`: other steps say what it did. */
-export type Told = TalkEntry | {ends: string; failed: boolean; gone?: true} | typeof unknown;
+export type Told = TalkEntry | {ends: string; failed: boolean; refused?: boolean; gone?: true} | typeof unknown;
 /** A part of the conversation that this version of CCC does not understand. The user is told, and the terminal shows it. */
 export const unknown = {unknown:true} as const;
 /** Where a tool keeps a conversation, and what CCC can read of it. */
@@ -35,6 +35,16 @@ export function isUnanswered(entries: readonly TalkEntry[]) {
 }
 /** Whether an answer is still to come if this is the last entry. Undefined: this entry says nothing about it. */
 export const owesAnswer = (e: TalkEntry) => e.kind === "answer" || e.kind === "note" && e.what === "stopped" ? false : e.kind === "step" || saidIn(e) !== undefined ? true : undefined;
+/** The conversation with the stops that its CLI did not write down. `stops`: when, by the clock of the same computer. */
+export function withStops(entries: readonly TalkEntry[], stops: readonly number[]) {
+    const out = [...entries], isStop = (e: TalkEntry | undefined) => e?.kind === "note" && e.what === "stopped";
+    for (const at of stops) {
+        const next = out.findIndex(e => e.at > at), to = next < 0 ? out.length : next;
+        // Nothing before it is known, or it stands there already.
+        if (to > 0 && !isStop(out[to - 1]) && !isStop(out[to])) out.splice(to,0,{id:"stop:" + at,at,kind:"note",what:"stopped"});
+    }
+    return out;
+}
 /** Finds messages of the user by their text. Each entry stands for one message. `at`: when it was sent, by the clock of the same computer. */
 export function finder(entries: readonly TalkEntry[]) {
     const there = entries.flatMap(e => { const text = saidIn(e); return text === undefined ? [] : [{at:e.at,text}]; });
@@ -56,7 +66,7 @@ export function talk(kept = 400) {
             if ("ends" in told) {
                 if (told.gone) return void steps.delete(told.ends);
                 const step = steps.get(told.ends);
-                if (step?.entry.kind === "step") step.entry = {...step.entry,state:told.failed ? "failed" : "done"};
+                if (step?.entry.kind === "step") step.entry = {...step.entry,state:told.refused ? "refused" : told.failed ? "failed" : "done"};
                 return;
             }
             const same = told.kind === "step" ? steps : words;

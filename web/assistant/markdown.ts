@@ -1,12 +1,12 @@
 import { h, type Child } from "../ui/element";
 
 /** The text of an agent as elements. Only what agents really use: everything else stays the text that it is, never HTML. */
-export function markdown(text: string): HTMLElement[] {
+export function markdown(text: string, within = 0): HTMLElement[] {
     const lines = text.replace(/\r\n?/g,"\n").split("\n"), out: HTMLElement[] = [];
     const bullet = /^\s*(?:[-*+]|(\d{1,9})[.)])\s+(.*)$/, heading = /^#{1,6}\s+(.*)$/, cells = /^\s*\|(.*)\|\s*$/, rule = /^[\s|:]*-[\s|:-]*$/;
     // With backticks behind it, it is code within its line and opens nothing.
-    const fence = /^\s*(`{3,}(?!.*`)|~{3,})/;
-    const isPlain = (line: string) => line.trim() && !bullet.test(line) && !heading.test(line) && !fence.test(line) && !cells.test(line) && !/^\s*>/.test(line);
+    const fence = /^\s*(`{3,}(?!.*`)|~{3,})/, divider = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
+    const isPlain = (line: string) => line.trim() && !bullet.test(line) && !heading.test(line) && !fence.test(line) && !cells.test(line) && !/^\s*>/.test(line) && !divider.test(line);
     const depth = (line: string) => /^\s*/.exec(line)![0].replace(/\t/g,"    ").length;
     let i = 0;
     /** The list that begins in this line. Points that are further in are a list of the point above them, and a list of the other kind is another one.
@@ -30,9 +30,12 @@ export function markdown(text: string): HTMLElement[] {
         const line = lines[i], open = fence.exec(line)?.[1], title = heading.exec(line)?.[1], first = bullet.exec(line);
         if (open) {
             const end = lines.findIndex((l,at) => at > i && l.trim().length >= open.length && !l.trim().replaceAll(open[0],"")), to = end < 0 ? lines.length : end;
-            out.push(h("pre",{},lines.slice(i + 1,to).join("\n")));
+            // Below a point of a list it stands as far in as its fence, which is no part of the code.
+            const inset = new RegExp(`^[^\\S\\n]{0,${/^\s*/.exec(line)![0].length}}`);
+            out.push(h("pre",{},lines.slice(i + 1,to).map(l => l.replace(inset,"")).join("\n")));
             i = to + 1;
         }
+        else if (divider.test(line)) { out.push(h("hr")); i++; }
         else if (title !== undefined) { out.push(h("p",{},h("strong",{},...inline(title)))); i++; }
         else if (first) {
             out.push(listAt(depth(line),!!first[1]));
@@ -46,7 +49,8 @@ export function markdown(text: string): HTMLElement[] {
         else if (/^\s*>/.test(line)) {
             const quoted: string[] = [];
             for (; i < lines.length && /^\s*>/.test(lines[i]); i++) quoted.push(lines[i].replace(/^\s*>\s?/,""));
-            out.push(h("blockquote",{},...inline(quoted.join("\n"))));
+            // Nobody quotes deeper, and each level is a call of its own.
+            out.push(h("blockquote",{},...(within < 8 ? markdown(quoted.join("\n"),within + 1) : inline(quoted.join("\n")))));
         }
         else if (line.trim()) {
             const own = [line];

@@ -46,7 +46,7 @@ export const talk = (id, title, tool) => task(id,title,async t => {
         its = page.url();
         const isSaid = r => r.postData()?.includes('"talkSay"');
         await page.route("**/api",route => isSaid(route.request()) ? route.abort() : route.fallback());
-        await say("못 가는 말"); await log.getByText(/보내지 못했습니다|보내는 중/).first().waitFor(); await field.fill("쓰다 만 말");
+        await say("못 가는 말"); await log.getByText(/전달됐는지 확인하지 못했습니다|보내지 못했습니다|보내는 중/).first().waitFor(); await field.fill("쓰다 만 말");
         await page.locator(".tree .project",{hasText:"가게 shop"}).click(); await page.locator(".thread-list [data-thread]").first().click();
         const beside = page.locator(".threads .session-talk:visible").filter({hasText:"못 가는 말"}); await beside.waitFor(); await t.picture(page,"8-beside");
         assert.equal(await beside.getByLabel("세션에 할 말").inputValue(),"쓰다 만 말");

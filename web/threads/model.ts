@@ -55,7 +55,7 @@ export interface Made { thread?: ShownThread; title: string; how: "started" | "s
 /** The threads that steps of the main conversation started or wrote to. */
 export function madeBy(steps: readonly (TalkEntry & {kind: "step"})[], threads: readonly ShownThread[]): Made[] {
     return steps.flatMap(({tool,about,state,at}): Made[] => {
-        if (state === "failed" || !about) return [];
+        if (state === "failed" || state === "refused" || !about) return [];
         if (ownTool(tool) === "thread_start") {
             // Its answer has the ID, but the conversation only keeps what was asked. Of several with one name the one that began next is meant.
             const same = threads.filter(t => t.byMain && t.title === about);

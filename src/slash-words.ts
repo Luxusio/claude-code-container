@@ -6,5 +6,7 @@ export const isCommand = (text: string) => command.test(text);
 export const asWords = (text: string) => slash.test(text) && !isCommand(text) ? "Message: " + text.trimStart() : text;
 /** For a place where nobody can give commands, so whatever stands there is meant as words. */
 export const onlyWords = (text: string) => slash.test(text) ? "Message: " + text.trimStart() : text;
+/** What was said, without the words that CCC put before it. */
+export const withoutWords = (text: string) => text.replace(/^Message: (?=\/)/,"");
 /** What the user hears when a command was not sent. */
 export const commandWords = "Claude의 명령은 터미널에서만 실행됩니다. 터미널에 입력하세요. 명령이 아니라면 앞에 다른 말을 붙여 보내세요.";

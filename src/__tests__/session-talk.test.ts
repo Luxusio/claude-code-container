@@ -12,7 +12,7 @@ import { createSaid, type SavedSaid } from "../agent/application/said.js";
 import { transcript } from "../talk/adapters/transcript.js";
 import { claudeLine } from "../talk/domain/claude.js";
 import { codexLine } from "../talk/domain/codex.js";
-import { talk } from "../talk/domain/entry.js";
+import { finder, isUnanswered, talk, withStops } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
 import { filesIn, plainName, spoken, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
@@ -164,6 +164,35 @@ describe("what the user says to a session", () => {
         expect(said.asked("s",false)).toBeUndefined();
         expect(said.read("s").said).toMatchObject([{id:"1",reach:"unsure"}]);
     });
+    it("tells what was taken back, and keeps when the user stopped, also for the session that goes on", () => {
+        const {said} = made();
+        said.asked("s",true);
+        said.say("s","1","a");
+        said.unsay("s","1");
+        said.stopped("s");
+        said.end("s");
+        said.carry("s","t");
+        expect(said.read("t")).toMatchObject({said:[],taken:["1"],stops:[1_000_000]});
+    });
+    it("shows a stop once, whether its CLI wrote it down or not", () => {
+        const user = {kind:"user",id:"u",at:10,text:"a"} as const, later = {kind:"user",id:"v",at:30,text:"b"} as const, own = {kind:"note",id:"n",at:21,what:"stopped"} as const;
+        expect(withStops([user,later],[20])).toMatchObject([user,{kind:"note",what:"stopped",at:20},later]);
+        expect(isUnanswered(withStops([user],[20]))).toBe(false);
+        expect(withStops([user,own,later],[20])).toEqual([user,own,later]);
+        expect(withStops([user],[5])).toEqual([user]);
+    });
+    it("finds a message before which CCC put a word", () => {
+        expect(finder([{kind:"user",id:"u",at:10,text:"Message: /home/a 봐"}])("/home/a 봐",5)).toBe(true);
+    });
+    it("tells what the user did not allow from what failed", () => {
+        const at = "2026-01-01T00:00:00Z", result = {type:"tool_result",tool_use_id:"t",is_error:true};
+        expect(claudeLine({type:"user",uuid:"a",timestamp:at,permissionDecision:{decision:"reject"},message:{content:[result]}})).toMatchObject([{ends:"t",refused:true}]);
+        expect(claudeLine({type:"user",uuid:"a",timestamp:at,message:{content:[result]}})[0]).not.toHaveProperty("refused");
+        const known = talk();
+        known.take({kind:"step",id:"t",at:1,tool:"Bash",about:"",state:"running"});
+        known.take({ends:"t",failed:true,refused:true});
+        expect(known.read().entries).toMatchObject([{state:"refused"}]);
+    });
     it("can stop only a turn that runs", () => {
         const {said} = made();
         said.asked("s",false); said.stop("s");
@@ -227,6 +256,7 @@ it("names a tool of CCC only if it is one", () => {
     expect(["mcp__ccc_agent__thread_start","mcp__other__thread_start","mcp__notes__file_show","Read"].map(verbOf)).toEqual(["스레드에 맡기기","other · thread_start","notes · file_show","파일 읽기"]);
     const step = (tool: string) => ({id:tool,kind:"step" as const,at:1,tool,about:"일",state:"done" as const});
     expect(madeBy([step("mcp__other__thread_start"),step("mcp__ccc_agent__thread_start")],[])).toHaveLength(1);
+    expect(madeBy([{...step("mcp__ccc_agent__thread_start"),state:"refused"}],[])).toEqual([]);
 });
 it("reads the waiting messages that an earlier version stored", () => {
     const home = temporaryHome(), id = randomUUID(), folder = join(home,".ccc/server/said"), said = [{id:"1",text:"일",at:1,reach:"waiting"}], report = vi.fn();
