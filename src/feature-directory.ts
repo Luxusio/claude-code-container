@@ -1,6 +1,7 @@
 import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { cccHome } from "./home-layout.js";
+import { refusedFile } from "./private-json.js";
 import { ServerError } from "./server/adapters/errors.js";
 
 export const persistentDirectory = () => join(cccHome(),"server");
@@ -12,7 +13,7 @@ export function featureDirectory(name: string) {
         mkdirSync(path,{recursive:true,mode:0o700});
         const stat = lstatSync(path);
         if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid()))
-            throw new ServerError("state-unreadable","Expected a private directory: " + path,{file:path});
+            throw new ServerError("state-unreadable","Expected a private directory: " + path,refusedFile(path));
         if (process.platform !== "win32") chmodSync(path,0o700);
     }
     return directory;

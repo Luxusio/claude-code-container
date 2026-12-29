@@ -28,9 +28,9 @@ it("removes a workspace whose sessions all ended for certain, without -f",() => 
     claim("p--work--reused",process.pid,"linux:1");
     expect(remove()).toBe("removed");
     claim("live",process.pid,processStartToken(process.pid));
-    expect(remove).toThrow("Workspace has 1 session ownership claim(s)");
+    expect(remove).toThrow("A session of this workspace is still open in another terminal or on the CCC page");
 });
 it("still counts a record that it cannot read",() => {
     writeFileSync(join(locks,"demo-aabbccddeeff--damaged.lock"),"?");
-    expect(remove).toThrow("Workspace has 1 session ownership claim(s)");
+    expect(remove).toThrow("A session of this workspace is still open in another terminal or on the CCC page");
 });

@@ -4,6 +4,7 @@ import { processStartToken, sessionLockLiveness } from "./session-lock-liveness.
 import { createSessionOwnershipGuardian, isRecordedGuardian, SessionOwnerGoneError } from "./session/application/session-ownership.js";
 import { assertNativeSessionOwnership, rollbackCapturedNativeSessionOwnership, validateNativeSessionOwnership } from "./session/composition/session-ownership-native.js";
 import { decodeNativeSessionRuntimeInvocation } from "./session/adapters/session-ownership.js";
+import { storedNativeRuntimeInvocation } from "./runtime/adapters/container-runtime-invocation.js";
 import { createNativeSessionClaimObservationStore } from "./session/adapters/session-claim-observation.js";
 import { sessionClaimPrefix } from "./session/domain/session-claims.js";
 import { getProjectId } from "@ccc/device-lab/project-identity.js";
@@ -83,7 +84,7 @@ const guardian = createSessionOwnershipGuardian({
             ...binding, prefix: sessionClaimPrefix(getProjectId(binding.projectPath), binding.profile),
         });
         if (!snapshot || !isRecordedGuardian(snapshot.observation.guardian, process.pid, processStartToken)
-            || JSON.stringify(snapshot.runtimeInvocation) !== JSON.stringify(runtimeInvocation)) {
+            || JSON.stringify(snapshot.runtimeInvocation) !== JSON.stringify(storedNativeRuntimeInvocation(runtimeInvocation))) {
             throw new Error("Session guardian registration could not be verified.");
         }
         if (process.ppid !== ownerPid) {

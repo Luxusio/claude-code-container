@@ -1,4 +1,7 @@
-import { lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { cccHome, runDir } from "./home-layout.js";
+import { pasteableArgument } from "./typed-command.js";
 
 /** `unsafe`: not a regular file that only this user can read, or larger than `limit`. `damaged`: not JSON. */
 export type PrivateJson = {kind: "missing" | "unsafe" | "damaged"} | {kind: "value"; value: unknown};
@@ -23,6 +26,19 @@ export function remembered<T>(path: () => string, read: () => T): () => T {
         known = mark === undefined ? undefined : {mark,value};
         return value;
     };
+}
+
+/** The name of a file that CCC refuses, for its error. After a home folder was copied by hand it has other rights or another owner, but all of
+ *  its content: then with the `command` that makes everything private again, so that nobody has to move it away. */
+export function refusedFile(path: string): {file: string; command?: string} {
+    if (process.platform === "win32") return {file:path};
+    try {
+        const stat = lstatSync(path), places = [join(cccHome(),"server"),join(runDir(),"agents")].filter(place => existsSync(place)).map(place => pasteableArgument(place)).join(" ");
+        if (!places || stat.isSymbolicLink()) return {file:path};
+        const own = "chmod -R go-rwx " + places;
+        if (stat.uid !== process.getuid!()) return {file:path,command:`sudo chown -R "$(id -un)" ${places} && ${own}`};
+        return (stat.mode & 0o077) !== 0 ? {file:path,command:own} : {file:path};
+    } catch { return {file:path}; }
 }
 
 /** The one checked read of a private state file. The caller decides what each outcome means for it, and checks the shape of the value. */

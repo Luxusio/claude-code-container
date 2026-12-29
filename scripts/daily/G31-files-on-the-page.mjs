@@ -1,8 +1,9 @@
 // G31: files on the page. Open what Claude wrote and what lies there, edit it while Claude changes it, and give files and a folder to Claude.
 import { strict as assert } from "node:assert";
-import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { held } from "./held.mjs";
+import { dropFiles } from "./hands.mjs";
 import { delay, task, until, windows } from "./kit.mjs";
 
 const written = "# 행사 계획\n\n- 장소: 강당\n- 날짜: 7월 2일";
@@ -10,14 +11,6 @@ const written = "# 행사 계획\n\n- 장소: 강당\n- 날짜: 7월 2일";
 const answers = ({text, results, use}) => text.includes("이름이 이상한") ? undefined : results.length ? "`" + (windows ? join(folder,"src/계산 표.js") : "src/계산 표.js") + ":12`를 고쳤습니다. 자세한 것은 [계획.md](docs/계획.md)와 docs/계획.md:3 에 있습니다."
     : text.includes("계획을 써 줘") ? [use("Write",{file_path:join(folder,"docs/계획.md"),content:written})] : undefined;
 let folder = "";
-/** Another program of Windows has the file open, as Excel or a scanner does. `share`: what others may do meanwhile. Gives the way to close it. */
-async function held(path, share) {
-    const program = spawn("powershell.exe",["-NoProfile","-Command","$ErrorActionPreference = 'Stop'; $f = New-Object IO.FileStream($env:HELD_FILE,[IO.FileMode]::Open,[IO.FileAccess]::$env:HELD_ACCESS,[IO.FileShare]::$env:HELD_SHARE); 'it is held'; [void][Console]::In.ReadLine(); $f.Dispose()"],{env:{...process.env,HELD_FILE:path,HELD_SHARE:share,HELD_ACCESS:share === "None" ? "ReadWrite" : "Read"},windowsHide:true});
-    let said = "", wrong = ""; program.stdout.on("data",d => { said += d; }); program.stderr.on("data",d => { wrong += d; });
-    const ended = new Promise(done => program.on("exit",done));
-    await until(() => said.includes("it is held") || program.exitCode !== null,"the other program has the file",20000); assert.equal(program.exitCode,null,wrong);
-    return async () => { program.stdin.end("\n"); await ended; };
-}
 
 await task("G31","화면에서 파일 다루기",async t => {
     const name = "가게 shop", project = folder = t.folder(name,{git:true,files:{"읽어보기.md":"# 가게\n"}}), other = t.folder("다른 일",{files:{"남의 메모.txt":"다른 일\n"}}), given = join(t.home,"내 파일");
@@ -63,11 +56,7 @@ await task("G31","화면에서 파일 다루기",async t => {
     const field = page.locator(".term").getByLabel("세션에 할 말"), tray = page.locator(".talk-files").filter({visible:true}), chips = tray.locator(".talk-file"), texted = () => t.said.claude.map(s => s.text);
     /** Back from the editor to the conversation. */
     const talk = async () => { await page.evaluate(hash => { location.hash = hash; },session); await page.locator('[data-tab="session"]').click(); await field.waitFor(); };
-    const drop = async (target, ...files) => {
-        const box = await target.boundingBox(), cdp = await page.context().newCDPSession(page), at = {x:box.x + box.width / 2,y:box.y + box.height / 2,data:{items:[],files,dragOperationsMask:1}};
-        for (const type of ["dragEnter","dragOver","drop"]) await cdp.send("Input.dispatchDragEvent",{type,...at});
-        await cdp.detach();
-    };
+    const drop = (target, ...files) => dropFiles(page,target,...files);
 
     await t.step("a session with Claude is ready",async () => { await t.session(page,name,"claude"); await field.waitFor(); });
     const session = page.url().split("#")[1];

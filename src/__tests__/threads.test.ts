@@ -8,6 +8,7 @@ import { createThreads, type ListedSession, type PastTalk } from "../thread/appl
 import { automaticTurns, limits, pageOf, quietMs, type Reach } from "../thread/domain/index.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import type { TalkEntry } from "../talk/domain/entry.js";
+import { AgentError } from "../agent/domain/session.js";
 import { howToReport } from "../board/domain/index.js";
 import { createThreadFeature } from "../thread/presentation/feature.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
@@ -84,6 +85,13 @@ it("keeps the main conversation out of the threads, also after its session was o
 it("does not keep a main conversation that ended before anything was said", async () => {
     const t = withMain(), title = "메인 대화 · Claude"; session("empty",{title,state:"exited"}); session("asks",{title}); session("spoken",{title,state:"exited"}); talks.set("spoken","talk");
     expect((await shown(t)).map(([id]) => id).sort()).toEqual(["asks","talk"]);
+});
+
+it("does not show a session of a terminal beside its conversation, or one that never had any, after no server heard of them", async () => {
+    const t = start(); past = [talk("talk")]; session("spoken",{state:"exited",exitCode:0}); session("refused",{state:"exited",exitCode:1}); session("open");
+    session("heard",{state:"exited",exitCode:1,agent:{phase:"open"}}); session("wrote",{state:"exited"}); byUser.set("wrote",now); session("cut",{state:"lost"});
+    session("agy",{state:"exited",refs:{runtime:"antigravity"}});
+    expect((await shown(t)).map(([id]) => id).sort()).toEqual(["agy","cut","heard","open","talk","wrote"]);
 });
 
 it("goes on with the main conversation after its session has left the list", async () => {
@@ -561,16 +569,16 @@ it("tells the end of a thread once that made room while the news was on its way"
 });
 
 /** The whole feature with a stand-in for the sessions. `begins`: what was started, for which request. */
-function feature(shared: {sessions: ListedSession[]; begins: string[]}) {
+function feature(shared: {sessions: ListedSession[]; begins: string[]}, said?: unknown) {
     const context = {projects:{list:() => [{id:project,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}],shown:() => context.projects.list()},report,
-        services:{tasks:{work:async (of: string, ids: string[]) => ids.map(id => ({session:id,project:of,runs:shared.sessions.find(s => s.id === id)?.state === "running",asks:false,tasks:[]}))},environments:{standard:() => ({environment:"local",profile:"default"})},delegation:{registry:() => ports().registry(project),asks:() => undefined,said:() => undefined}},events:{publish() {},subscribe:() => () => undefined},
+        services:{tasks:{work:async (of: string, ids: string[]) => ids.map(id => ({session:id,project:of,runs:shared.sessions.find(s => s.id === id)?.state === "running",asks:false,tasks:[]}))},environments:{standard:() => ({environment:"local",profile:"default"})},accounts:{conversationsOf:(ids: string[]) => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : []))},delegation:{registry:() => ports().registry(project),asks:() => undefined,said:() => said}},events:{publish() {},subscribe:() => () => undefined},
         sessions:{list:async () => ({sessions:shared.sessions}),pastFolders:async () => ({incomplete:false,folders:[]}),start:async ({requestId}: {requestId: string}) => {
             const known = shared.sessions.find(s => (s as {requestId?: string}).requestId === requestId);
             if (known) throw new Error("Another session has this request.");
             const id = "s" + shared.begins.push(requestId); shared.sessions.push({...session(id),requestId} as never); return {id};
         }}} as unknown as FeatureContext;
     const made = createThreadFeature(context);
-    return {made,say:async (requestId: string, text = "안녕") => await made.actions!.threadSay.run({project,tool:"claude",text,requestId} as never) as {session: string}};
+    return {made,say:async (requestId: string, text = "안녕", thread?: string) => await made.actions!.threadSay.run({project,tool:"claude",text,requestId,thread} as never) as {session: string}};
 }
 it("finds the session that a repeated request opened for a server that ended before it could answer", async () => {
     const shared = {sessions:[] as ListedSession[],begins:[] as string[]}, first = await feature(shared).say("r1");
@@ -590,6 +598,15 @@ it("knows whether words are in the conversation of a session that ended", async 
     const t = start(), one = session("a",{state:"exited"}); expect(await t.took(one,"고쳐 줘")).toBe(false);
     talks.set("a","one"); expect(await t.took(one,"고쳐 줘")).toBe(true); // nobody can read it
     read.mockResolvedValue({entries:[said("user","고쳐 줘",now)],more:false,unanswered:true}); expect(await t.took(one,"고쳐 줘")).toBe(true); expect(await t.took(one,"다른 말")).toBe(false);
+});
+
+it.each([["whose terminal is only being opened waits for its CLI",false],["that stopped to listen says so at once",true]] as const)("a session %s", async (_,known) => {
+    const shared = {sessions:[] as ListedSession[],begins:[] as string[]}, taken = vi.fn(); let asks = 0;
+    shared.sessions.push(session("opens",{source:"external",createdAt:undefined})); talks.set("opens","talk");
+    // It asks for its words a moment later.
+    const said = {read:() => ({listens:!known && ++asks > 2,known}),say:(...given: string[]) => { if (known) throw new AgentError("no-channel",""); taken(...given); }}, sent = feature(shared,said).say("r1","새로 시작","talk");
+    if (known) await expect(sent).rejects.toMatchObject({code:"no-channel"});
+    else { expect(await sent).toEqual({session:"opens",project}); expect(asks).toBeGreaterThan(2); expect(taken).toHaveBeenCalledWith("opens","r1","새로 시작"); }
 });
 
 it("opens nothing for a command, which only a terminal runs", async () => {

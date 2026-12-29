@@ -211,6 +211,8 @@ export interface WriteOptions { input?: string | Buffer; env?: NodeJS.ProcessEnv
     removes?: string;
     /** Hears the number of the process, which can outlive this server. */
     started?(pid: number): void;
+    /** Hears about every two seconds what Git and its hooks have printed since. */
+    heard?(words: string): void;
     /** Also gives back what Git itself printed. Hooks and everything they start only reach the other stream. */
     answer?: true }
 export interface Written { code: number | null; output: string; timedOut: boolean; cancelled: boolean;
@@ -227,7 +229,14 @@ function sink() {
     const path = join(tmpdir(),"ccc-git-" + randomUUID()), file = openSync(path,"wx+",0o600);
     if (own) rmSync(path);
     const size = () => fstatSync(file).size;
+    let known = 0;
     return {file,size,
+        /** What was added since the last question. */
+        news() {
+            const buffer = Buffer.alloc(Math.min(size() - known,outputLimit)), read = readSync(file,buffer,0,buffer.length,known);
+            known += read;
+            return buffer.toString("latin1",0,read);
+        },
         read(start: number) {
             const buffer = Buffer.alloc(Math.min(size() - start,outputLimit));
             readSync(file,buffer,0,buffer.length,start);
@@ -273,6 +282,10 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
         const finished = afterTime(timeout,end), watch = setInterval(() => {
             const now = output.size() + (answer?.size() ?? 0);
             if (now !== size) { size = now; last = performance.now(); }
+            for (const sink of options.heard ? [answer,output] : []) {
+                const words = sink?.news();
+                if (words) options.heard?.(words);
+            }
             if (size > diskLimit || performance.now() - last > idle) end();
         },Math.min(2000,idle));
         if (signal?.aborted) cancel(); else signal?.addEventListener("abort",cancel,{once:true});

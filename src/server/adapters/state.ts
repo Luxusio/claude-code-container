@@ -9,7 +9,7 @@ import { parseCoordinator, type SavedCoordinator } from "../../agent/adapters/se
 import { endLife, showLife, showsLife } from "../../terminal/adapters/state.js";
 import { cccHome, runDir } from "../../home-layout.js";
 import { askLocal } from "../../local-request.js";
-import { readPrivateJson } from "../../private-json.js";
+import { readPrivateJson, refusedFile } from "../../private-json.js";
 import { ServerError } from "./errors.js";
 import { keepEarlier } from "./json-store.js";
 
@@ -29,7 +29,7 @@ export type ServerDescriptor = z.infer<typeof descriptor>;
 
 const stored = (path: string) => readPrivateJson(path,4 * 1024 * 1024);
 const unsafe = (path: string) => new ServerError("state-unreadable",
-    "This file of the server must be a regular file that only you can read: " + path,{file:path});
+    "This file of the server must be a regular file that only you can read: " + path,refusedFile(path));
 
 async function control(target: Pick<ServerDescriptor,"port" | "key">, action: string, params: object, patience = 15000) {
     const response = await askLocal(target.port,"/control",target.key,{action,...params},AbortSignal.timeout(patience));
@@ -113,7 +113,7 @@ export function readCoordinator(project: string): SavedCoordinator | undefined {
     const head = found.kind === "value" ? linksHead.safeParse(found.value).data : undefined;
     if (head && head.version > linksVersion) throw new ServerError("state-newer","A newer CCC wrote the agent links of this project. Install it again to use agents here.");
     if (head && found.kind === "value") try { return parseCoordinator(found.value); } catch { /* damaged */ }
-    throw new ServerError("state-unreadable","The agent links of this project are damaged: " + file,{file});
+    throw new ServerError("state-unreadable","The agent links of this project are damaged: " + file,refusedFile(file));
 }
 /** Keeps an unreadable file under another name. Returns the port that running agents know, if it can still be read. */
 export function setCoordinatorAside(project: string): number | undefined {

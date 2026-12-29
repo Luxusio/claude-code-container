@@ -5,7 +5,7 @@ export interface FolderIdentity { device: string; inode: string; born: string }
 export interface KnownFolder { path: string; identity: FolderIdentity }
 export interface Checkout extends KnownFolder {
     id: string;
-    /** Where this same folder was connected before it moved. What knows a folder only by its path may still run for one of them. */
+    /** Where this folder was connected before it moved, also to another disk or computer. What knows a folder only by its path may still run for one of them. */
     earlier?: string[];
 }
 /** A folder that is about to be deleted or taken from its project, by all that names it: the connections of it and of the folders
@@ -78,12 +78,12 @@ export function movedTo(folder: KnownFolder, places: readonly string[], observe:
     }
 }
 
-/** The connection leads to this folder now. Mutates the project and its checkout. */
-function lead(project: Project, checkout: Checkout, folder: Folder) {
+/** The connection leads to this folder now. `isMoved`: the user says that it is the one that is gone, although it was copied. Mutates the project and its checkout. */
+function lead(project: Project, checkout: Checkout, folder: Folder, isMoved = false) {
     const isSame = checkout.path === folder.path
         ? checkoutState(checkout,() => folder.identity) === "ready"
         : sameFolder(checkout.identity,folder.identity);
-    const earlier = isSame ? new Set([...checkout.earlier ?? [],checkout.path]) : new Set<string>();
+    const earlier = isSame || isMoved ? new Set([...checkout.earlier ?? [],checkout.path]) : new Set<string>();
     earlier.delete(folder.path);
     if (earlier.size) checkout.earlier = [...earlier];
     else delete checkout.earlier;
@@ -136,7 +136,7 @@ export function relink(registry: Registry, projectId: string, checkoutId: string
     const known = recognise(registry,folder,observe);
     if (known && known.project !== project) throw taken(known.project);
     if (known && known.checkout !== checkout) throw new ProjectError("folder-connected","This folder is already connected to this project.");
-    lead(project,checkout,folder);
+    lead(project,checkout,folder,checkoutState(checkout,observe) === "missing");
     return checkout;
 }
 export function disconnect(registry: Registry, projectId: string, checkoutId: string) {

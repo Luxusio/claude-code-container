@@ -189,7 +189,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     async function prepare<R extends Repository>(place: Place, repo: R, id: string) {
         return {repo,now:await snapshot(repo),around:around(place.project,id)};
     }
-    async function planned(place: Place, repo: Repository, id: string, request: Request, signal?: AbortSignal): Promise<Plan> {
+    async function planned(place: Place, repo: Repository, id: string, request: Request, signal?: AbortSignal, direct?: boolean): Promise<Plan> {
         // A plan may run filters and merge drivers, so the question whether they are allowed comes first.
         const stop = (code: string, message: string): Plan => ({preview:{ids:{},facts:{},warnings:[],blocked:{code,message}}});
         // No hook runs in a push that nobody looks at.
@@ -201,12 +201,12 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         if (strays.length) return stop("not-permitted",strayText(strays.find(({to}) => to === undefined)!));
         const now = await prepare(place,repo,id);
         if (now.now.running) return stop("running","Git이 이 폴더에서 아직 작업 중입니다. 끝난 뒤 다시 확인하세요.");
-        const plan = await inKorean(() => planFor({...now,signal},request)), {run} = plan;
-        return run ? {preview:plan.preview,run:() => changing(() => inKorean(run))} : plan;
+        const plan = await inKorean(() => planFor({...now,signal,direct},request)), {run} = plan;
+        return run ? {preview:plan.preview,run:() => changing(() => inKorean(run),(done,total) => events.publish({type:"git.progress",project:place.project,data:{checkout:id,kind:request.kind,done,total}}))} : plan;
     }
     async function gitPreview(input: In<"gitPreview">) {
         const {id,repo} = await locate(input);
-        return stoppable(input.requestId,async signal => (await planned(input,repo,id,input.request,signal)).preview);
+        return stoppable(input.requestId,async signal => (await planned(input,repo,id,input.request,signal,input.direct)).preview);
     }
     async function gitRun(input: In<"gitRun">) {
         const {project,requestId,request,seen} = input, {id,repo} = await asked(input,locate);

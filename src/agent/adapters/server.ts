@@ -342,11 +342,13 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             if (!busy && !signal.aborted && mayWake(id)) return {op: "prompt", ids: [], text: wakingWords, asUser: false};
             if (signal.aborted) return {op: "none"};
             let woken = () => { /* set below */ };
+            const release = said.holds(id);
             await new Promise<void>(done => {
                 woken = done;
                 links.set(id, done);
                 signal.addEventListener("abort", () => done(), {once: true});
             });
+            release();
             // The CLI may have asked again already, and that question must stay awake.
             if (links.get(id) === woken) links.delete(id);
             // It asks again when its turn is over.

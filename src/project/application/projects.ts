@@ -22,7 +22,7 @@ export function createProjects(store: ProjectStore, folders: ProjectFolders, clo
     /** Looks at the folder only for who asks for its state, and once. Most callers take one project out of the list, and there can be hundreds. */
     function shownCheckout(checkout: Checkout) {
         let state: CheckoutState | undefined;
-        return {id:checkout.id,path:checkout.path,get state() { return state ??= lastState(checkout); }};
+        return {id:checkout.id,path:checkout.path,...(checkout.earlier ? {earlier:checkout.earlier} : {}),get state() { return state ??= lastState(checkout); }};
     }
     const describe = (project: Project) => ({...project,checkouts:project.checkouts.map(shownCheckout)});
     /** The user opens or connects it. */

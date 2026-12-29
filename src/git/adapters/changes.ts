@@ -8,12 +8,12 @@ import { parsePatch, selectLines } from "../domain/patch.js";
 import { canSplit, patchId, rawDiff } from "./diff.js";
 import { digest } from "./files.js";
 import { compare, stashList } from "./history.js";
-import { aftermath, blocked, headOf, listed, literal, must, names, plan, refused, rowsOf, unfinished, unmerged, type Context, type Of, type Plan } from "./plan.js";
+import { aftermath, blocked, headOf, late, listed, literal, must, names, plan, refused, rowsOf, unfinished, unmerged, type Context, type Of, type Plan } from "./plan.js";
 import {
     commitOf, identify, indexHash, noteSettled, published, series, snapshot, type Snapshot, upcoming, staged as stagedFiles, type Item, type Repository,
 } from "./repository.js";
-import { maybe, read, text, write } from "./run.js";
-import { absent, brought, displaced, hidden, protect, written as files } from "./unsaved.js";
+import { counting, maybe, read, text, write } from "./run.js";
+import { absent, brought, displaced, hidden, protect, shut, written as files } from "./unsaved.js";
 
 const unstaged = "스테이징을 바꾸지 못했습니다.";
 const bytes = (path: string) => Buffer.from(path,"utf8").toString("latin1");
@@ -26,7 +26,12 @@ export async function stage({repo,now}: Context, {files}: Of<"stage" | "unstage"
     return plan(tokens(files,rows),{},async () => {
         // Exact paths, not patterns: a file that became a folder must not take the content of the folder along.
         const paths = rows.flatMap(row => row!.from ? [row!.from,row!.path] : [row!.path]);
-        await must(repo,["update-index","--add","--remove","-z","--stdin"],"stage-failed",unstaged,{input:paths.join("\0") + "\0"});
+        const written = await write(repo,["update-index","--add","--remove","--verbose","-z","--stdin"],{input:paths.join("\0") + "\0",...counting(paths.length)});
+        if (written.code !== 0) {
+            const reason = await shut(repo,paths);
+            // The files that went well are not what the user has to read.
+            throw reason ? late(reason) : refused("stage-failed",unstaged,{...written,output:written.output.replace(/^(add|remove) '.*'\n?/gm,"")});
+        }
         return {state:"done"};
     });
 }
@@ -219,6 +224,8 @@ export async function stash({repo,now}: Context, {message,untracked,files:chosen
     // Between two commits of a series nothing is being applied, and Git keeps its list. A local edit may be all that is in the way.
     const active = now.operation?.waiting ? undefined : unfinished(now);
     const stored = new Set([...back.map(target => target.path),...rows.filter(row => row.layer === "untracked").map(row => row.path)]);
+    // Git takes these files out of the folder. It would stash one that another program has open, and then fail to remove it.
+    const going = rows.map(row => ({path:row.path,link:!!row.submodule,rule:"gone" as const}));
     const ids = {...(picked ? tokens(chosen!,picked) : {head:now.head,index:now.index}),...tokens(rows.map(r => r.id),rows)};
     // Git takes the entry of a submodule along, but leaves its folder as it is.
     const inner = [...new Set(rows.flatMap(row => row.submodule ? [row.path] : []))];
@@ -250,10 +257,10 @@ export async function stash({repo,now}: Context, {message,untracked,files:chosen
         const prepared = await prepareIndex(repo,now,{entries,added});
         try { return await run(prepared.back); } finally { await prepared.done(); }
     },{warnings:[...(inner.length ? ["서브모듈은 stash에 넣어도 되돌아가지 않습니다. 그 폴더에서 직접 되돌리세요: " + names(inner)] : []),...(both.length ? ["스테이징한 부분과 작업 중인 부분이 함께 들어갑니다: " + names(both)] : []),...(nameless && !picked ? [`이름을 표시할 수 없는 변경 ${nameless}개도 함께 들어갑니다.`] : [])],
-        ...(now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : active ?? (others.length ? blocked("others-staged","선택하지 않은 스테이징 파일도 stash에 들어갑니다. 먼저 커밋하거나 스테이징을 해제하세요: " + names(others)) : !now.head ? blocked("no-commit","첫 커밋을 만든 뒤 stash를 사용할 수 있습니다.")
+        ...(now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : active ?? (others.length ? blocked("others-staged","선택하지 않은 스테이징 파일도 stash에 들어갑니다. 먼저 커밋하거나 스테이징을 해제하세요: " + names(others)) : !now.head ? blocked("no-commit","아직 저장한 적이 없어 돌아갈 상태가 없습니다. 먼저 변경을 모두 저장(커밋)하세요. 그 뒤에 바뀐 것부터 되돌리거나 stash에 넣을 수 있습니다.")
         : clash.length ? blocked("overlap","삭제한 폴더나 파일의 자리에 같은 이름을 새로 스테이징해서, 고른 파일만 stash에 넣을 수 없습니다. 파일을 고르지 않고 모두 stash에 넣거나 먼저 커밋하세요: " + names(clash))
         : !rows.length ? blocked("nothing","stash에 넣을 변경이 없습니다.")
-        : quiet.length ? blocked("hidden","Git에 숨긴 수정(assume-unchanged)은 stash에 들어가지 않고 사라집니다. 넣을 파일만 선택해서 stash하세요: " + names(quiet)) : await protect(repo,back,path => stored.has(path))
+        : quiet.length ? blocked("hidden","Git에 숨긴 수정(assume-unchanged)은 stash에 들어가지 않고 사라집니다. 넣을 파일만 선택해서 stash하세요: " + names(quiet)) : await protect(repo,[...back,...going],path => stored.has(path))
             ?? (rows.every(row => row.submodule) ? blocked("submodule","서브모듈의 변경은 여기서 되돌리거나 stash에 넣을 수 없습니다. 서브모듈 폴더에서 원하는 커밋으로 전환하세요: " + names(inner)) : {})))});
 }
 /** The shape that `git stash` gives its commits. A stash that is in no list any more can still be applied. */

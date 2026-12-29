@@ -20,3 +20,8 @@ export function openingQuestion(runtime: string, screen: string): Opening | unde
 }
 /** The list that Codex opens when the user wants to see the hooks first. */
 export const listsHooks = (screen: string) => plain(screen).includes("Lifecycle hooks from config");
+/** Whether this key answers the question about the hooks with a look at them first. Undefined: it does not answer it. */
+export function wantsHooks(key: string, screen: string): boolean | undefined {
+    if (key === "Enter") return /› ?1\. Review hooks/.test(plain(screen));
+    return key === "1" ? true : ["2","3","Escape"].includes(key) ? false : undefined;
+}

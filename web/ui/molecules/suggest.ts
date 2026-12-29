@@ -1,3 +1,4 @@
+import { isComposed } from "../composing";
 import { h, newId } from "../element";
 import { beside, whenMoved } from "./float";
 import "./menu.css";
@@ -52,7 +53,7 @@ export function suggest(field: HTMLInputElement, offered: () => Suggestion[], {a
     field.addEventListener("input",event => { if (event.isTrusted) open(true); });
     field.addEventListener("blur",close);
     field.addEventListener("keydown",event => {
-        if (event.isComposing) return;
+        if (isComposed(event)) return;
         const {length} = shown;
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             if (!isOpen()) open(false);

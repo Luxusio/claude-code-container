@@ -7,6 +7,7 @@ import { createReading } from "../app/reading";
 import { button, empty, h, iconButton, input, loading, select, setButton, setOptions, textarea, setTip } from "../ui";
 import { unsendable } from "../ui/atoms/input";
 import { addIcons } from "../ui/atoms/icon";
+import { isComposed } from "../ui/composing";
 import { takeInput } from "./input";
 import { openView, type Question, type Spot } from "./view";
 
@@ -28,7 +29,8 @@ const endings: Record<string,string> = {taken:"다른 창에서 이 화면을 �
 const nameOf = (s: Screen) => s.title || s.address || (s.kind === "x11" ? "리눅스 화면" : "이름 없는 화면");
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
-    let scope = first, visible = false, chosen = "", view: View | undefined, shown = "", over = "";
+    /** `given`: where the user is. The page of a project shows the screens of its main conversation. */
+    let given = first, scope = first, visible = false, chosen = "", view: View | undefined, shown = "", over = "";
     let pointing = false, canInspect = false, spot: {at: Place; found: Spot | null} | undefined, sending = false;
     const reading = createReading(app), {store} = page();
     /** What to change in the app, by session. */
@@ -55,6 +57,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     ground.append(ended);
     root.replaceChildren(problem,nothing,body);
 
+    const main = reading.reader<string,{session?: string}>({
+        place:problem,
+        of:() => given.session ? undefined : given.project,
+        read:async (project,signal) => ({session:(await app.request<{main?: {session?: string}}>("threadRead",{project},signal)).main?.session}),
+        events:["thread.changed","session.started","session.ended"],
+        about:e => !e.project || e.project === given.project,
+        draw(value) { if (!given.session) move({...given,session:value?.session}); },
+    });
     const list = reading.reader<{project: string; session: string},List>({of:() => scope.project && scope.session ? {project:scope.project,session:scope.session} : undefined,
         place:problem,events:["session.*"],every:(): number => awaited(list.value()) ? looks.waiting : looks.shown,read:(of,signal) => app.request<List>("liveList",of,signal),draw});
     const awaited = (value?: List) => !!value && !value.screens.length && (!value.reason || value.reason === "shared");
@@ -70,9 +80,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         only.hidden = known.length !== 1;
         only.textContent = known.length === 1 ? nameOf(known[0]) : "";
         setTip(only,only.textContent);
-        nothing.hidden = !!chosen || !value && !!scope.session;
+        nothing.hidden = !!chosen || !value && !!scope.session || !scope.session && !!given.project && !main.value();
         body.hidden = !chosen;
-        if (!scope.session) nothing.replaceChildren(empty("세션을 선택하세요."));
+        if (!scope.session) nothing.replaceChildren(empty(given.project ? "아직 열린 대화가 없습니다. AI가 브라우저나 리눅스 앱을 켜면 여기에 그 화면이 나옵니다." : "세션을 선택하세요."));
         else if (value && !chosen) nothing.replaceChildren(value.reason === "older" ? empty(none.older,{action:{label:"실행 환경 열기",run:() => app.open("environments",{project:scope.project})}})
             : empty(value.reason ? none[value.reason] : "AI가 브라우저나 리눅스 앱을 켜면 여기에서 같은 화면을 보고 직접 누를 수 있습니다.",!awaited(value) ? {} : {title:"켜져 있는 앱이 없습니다"}));
         look();
@@ -202,20 +212,26 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         finally { sending = false; drawWrite(); }
     }
     words.addEventListener("keydown",event => {
-        if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+        if (event.key !== "Enter" || event.shiftKey || isComposed(event)) return;
         event.preventDefault();
         send.click();
     });
+    function move(next: Scope) {
+        if (next.session === scope.session && next.project === scope.project) return draw(list.value());
+        scope = next;
+        chosen = over = "";
+        pointing = false;
+        words.value = drafts.known(next.session ?? "") ?? "";
+        look();
+        reading.moved();
+        draw(list.value());
+    }
     const panel = reading.panel({});
     return {...panel,dirty:() => drafts.written(),
         setScope(next) {
-            if (next.session === scope.session && next.project === scope.project) return;
-            scope = next;
-            chosen = over = "";
-            pointing = false;
-            words.value = drafts.known(next.session ?? "") ?? "";
-            look();
-            reading.moved();
+            if (next.session === given.session && next.project === given.project) return;
+            given = next;
+            move(next);
         },
         setVisible(next) { visible = next; panel.setVisible(next); look(); },
         dispose() { visible = false; drafts.end(); look(); panel.dispose(); root.replaceChildren(); }};

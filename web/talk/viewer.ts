@@ -8,6 +8,7 @@ import { box as sheet, openBox } from "../ui/organisms/dialog";
 import { loading } from "../ui/molecules/empty";
 import "./viewer.css";
 import { bare } from "../ui/atoms/bare";
+import { isComposed } from "../ui/composing";
 
 export interface Picture { key: string; name: string; url: string; /** What was said about it before. */ pins: readonly Pin[]; /** What the user is writing. It stays when they close it. */ draft: Pin[] }
 /** Whom comments go to. Missing: nobody can take them now. */
@@ -81,7 +82,7 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
             const number = pins.length + i + 1;
             const field = textarea({rows:2,max:shownLimits.words,value:p.text,label:number + "번 코멘트",placeholder:"무엇을 고칠까요?",oninput() { p.text = field.value; keep(); ready(); }});
             field.addEventListener("keydown",event => {
-                if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+                if (event.key !== "Enter" || event.shiftKey || isComposed(event)) return;
                 event.preventDefault();
                 void submit();
             });

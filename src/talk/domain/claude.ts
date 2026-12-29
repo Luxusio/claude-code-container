@@ -20,7 +20,9 @@ function messageOf(id: string, at: number, texts: string[], given: number, line:
 
 /** One line of a conversation file of Claude Code. A line that is no part of the conversation says nothing.
  *  The format is not promised: what is not understood in a message is counted, never guessed. Other kinds of lines are notes of Claude for itself. */
-const reasons: Record<string,Why> = {rate_limit:"limit",authentication_failed:"login"};
+const reasons: Record<string,Why> = {rate_limit:"limit",authentication_failed:"login",model_not_found:"model"};
+/** Claude writes down whether it goes on by itself after a limit. Whoever is told to say the same again then has the work done twice. */
+const waits: [RegExp,Why][] = [[/^Usage limit reached(?: again)? · set to continue automatically/,"resumes"],[/^Automatic continue (?:cancelled|stopped|was turned off|did not run)\b/,"limit"]];
 const quiet = new Set(["thinking","redacted_thinking","fallback"]), files = new Set(["image","document"]);
 export function claudeLine(value: unknown): Told[] {
     const line = record(value), message = record(line.message), id = word(line.uuid), at = Date.parse(word(line.timestamp));
@@ -36,6 +38,8 @@ export function claudeLine(value: unknown): Told[] {
     }
     // The part of CCC inside of Claude Code writes this row when the user stops a turn on the page. Claude writes one itself only for Esc.
     if (line.type === "system" && record(line.pluginRow).name === "ccc-link.stopped") return [{id,at,kind:"note",what:"stopped"}];
+    const goesOn = line.type === "system" && line.subtype === "informational" ? waits.find(([words]) => words.test(word(line.content)))?.[1] : undefined;
+    if (goesOn) return [{id,at,kind:"failed",why:goesOn}];
     if (line.type === "system") return line.subtype === "compact_boundary" ? [{id,at,kind:"note",what:"summary"}] : [];
     const parts = typeof message.content === "string" ? [{type:"text",text:message.content}] : list(message.content);
     // Claude Code fills the place of an answer that never came with this, for itself. Its other words of that kind say what failed.

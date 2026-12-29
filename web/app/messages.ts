@@ -117,7 +117,9 @@ Object.assign(common,{
     closing:"서버가 종료되는 중입니다. 다시 연결된 뒤 시도하세요.",
     undelivered:"터미널 프로세스에 연결하지 못했습니다. 실행되지 않았으니 다시 시도하세요.",
     unsupported:"선택한 도구, 실행 위치, 프로필, 폴더 조합은 지원하지 않습니다. 다른 조합을 고르세요. 이 컴퓨터에서 직접 실행하면 컴퓨터의 로그인을 사용하고, CCC 프로필은 Docker에서만 쓸 수 있습니다.",
-    "state-unreadable":({file}: Record<string,unknown>) => "CCC가 저장한 상태를 읽을 수 없습니다. 파일은 바꾸지 않았습니다. 파일을 지우지 말고 다른 폴더로 옮긴 뒤 CCC를 다시 시작하세요. 그러면 비어 있는 상태로 시작합니다."
+    "state-unreadable":({file,command}: Record<string,unknown>) => typeof command === "string"
+        ? "CCC가 저장한 기록은 그대로 있지만, 홈 폴더를 복사하거나 복원하면서 권한이 바뀌어 읽지 않았습니다. 파일을 옮기거나 지우지 마세요. 터미널에서 아래 명령을 실행한 뒤 CCC를 다시 시작하세요.\n" + command
+        : "CCC가 저장한 상태를 읽을 수 없습니다. 파일은 바꾸지 않았습니다. 파일을 지우지 말고 다른 폴더로 옮긴 뒤 CCC를 다시 시작하세요. 그러면 비어 있는 상태로 시작합니다."
         + (typeof file === "string" ? "\n파일: " + file : ""),
     "not-responding":"실행 중인 CCC 서버가 응답하지 않습니다. 잠시 뒤 다시 시도하고, 계속되면 CCC를 다시 시작하세요.",
     changed:"그 사이 내용이 바뀌었습니다. 현재 상태를 확인한 뒤 다시 시도하세요.",

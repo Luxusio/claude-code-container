@@ -7,6 +7,7 @@ import { drawLabels } from "./labels";
 import { Points } from "./points";
 import { Recovery } from "./recovery";
 import { short } from "./words";
+import { isComposed } from "../ui/composing";
 
 /** The server looks for no more. */
 const found = 100;
@@ -55,7 +56,7 @@ export class History {
         });
         this.points = new Points(git);
         this.recovery = new Recovery(git);
-        this.search.addEventListener("keydown",event => { if (event.key === "Enter" && !event.isComposing) void this.find(); });
+        this.search.addEventListener("keydown",event => { if (event.key === "Enter" && !isComposed(event)) void this.find(); });
         this.modes.root.classList.add("git-modes");
         this.root = h("section",{class:"git-history",ariaLabel:"기록"},h("div",{class:"git-head git-line"},this.modes.root,this.scopeButton,this.search),
             h("div",{class:"git-body"},this.waiting,this.graph.body,this.recovery.root,this.points.root));

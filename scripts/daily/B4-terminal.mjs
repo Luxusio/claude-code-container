@@ -1,6 +1,7 @@
 // B4: a session as a terminal: a long output, Korean that is composed letter by letter, arrows, Ctrl+C and another size of the window.
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
+import { compose as write } from "./hands.mjs";
 import { delay, task, until, windows } from "./kit.mjs";
 
 await task("B4","터미널에서 쓰기",async t => {
@@ -12,15 +13,11 @@ await task("B4","터미널에서 쓰기",async t => {
         "wait.js":"process.on('SIGINT',() => { console.log('STOPPED'); process.exit(); }); setInterval(() => {},1000); console.log('WAITING');"}});
     t.settleClaude(project);
     const server = await t.serve(project), {open} = await t.browser(), page = await open(server.url);
-    const screen = page.locator('[data-panel="session"] .term-screen:not([hidden])'), keys = await page.context().newCDPSession(page);
+    const screen = page.locator('[data-panel="session"] .term-screen:not([hidden])');
     const enter = async text => { await page.keyboard.type(text); await page.keyboard.press("Enter"); };
     const rows = async () => (await t.screen(page)).split("\n").filter(Boolean);
     /** As a Korean keyboard does it: every letter changes the syllable, and the next one ends it. */
-    const compose = async syllables => { for (const parts of syllables) {
-        if (parts.length === 1 && !/[가-힣ㄱ-ㅎ]/.test(parts[0])) { await page.keyboard.type(parts[0]); continue; }
-        for (const text of parts) { await keys.send("Input.imeSetComposition",{text,selectionStart:text.length,selectionEnd:text.length}); await delay(40); }
-        await keys.send("Input.insertText",{text:parts.at(-1)}); await delay(30);
-    } };
+    const compose = syllables => write(page,syllables);
     await t.step("a shell",async () => { await t.session(page,"가게 shop","shell"); await until(async () => /[$#%>]\s*$/.test((await rows()).at(-1) ?? ""),"a prompt",15000); await screen.click(); await t.picture(page,"shell"); });
     await t.also("a long output comes to its end, and the page still answers",async () => {
         const began = Date.now(); await enter("node long.js"); await t.sees(page,"끝났습니다",undefined,30000); t.note("30,000 lines: " + (Date.now() - began) + " ms");

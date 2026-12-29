@@ -1,7 +1,7 @@
 // G38: CCC in the network of a company: a proxy that is the only way out and wants a login, one that refuses, a certificate of the company, names that
 // lead nowhere, a network that goes and comes back. The page, sessions and hooks on this computer never use the proxy, and its password is shown nowhere.
 import { strict as assert } from "node:assert";
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { gitlab, jira } from "../real-tests/integration-standins.mjs";
@@ -29,6 +29,8 @@ await task("G38","회사 네트워크",async t => {
     const company = (login = right, more = {}) => ({HTTP_PROXY:address(login),HTTPS_PROXY:address(login),NO_PROXY:".intra.test",NODE_EXTRA_CA_CERTS:ca.root,GIT_SSL_CAINFO:ca.root,CCC_AUTOMATION:"1",...more});
     const {NODE_EXTRA_CA_CERTS:_node,GIT_SSL_CAINFO:_git,...uncertified} = company(), seen = [];
 
+    // Git keeps the login of a proxy that let it through, on a Mac in the keychain. The new home of this task has none, and Git by itself waits for ever then.
+    if (process.platform === "darwin") appendFileSync(join(t.home,".gitconfig"),"[credential]\n\thelper =\n");
     /** Nothing that stays on this computer was asked of the proxy. */
     const keptLocal = () => assert.deepEqual(way.seen.filter(url => /^(http:\/\/)?(127\.|localhost|\[?::1|host\.docker)/.test(url)),[]);
     const files = folder => readdirSync(folder,{withFileTypes:true}).flatMap(entry => entry.isDirectory() ? files(join(folder,entry.name)) : entry.isFile() ? [join(folder,entry.name)] : []);

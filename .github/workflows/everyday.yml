@@ -1,11 +1,8 @@
 name: Everyday use
 
 # What people do every day, with the real Claude Code, Codex, terminals and a real browser. Only the models are stand-ins: scripts/daily.
-# It takes hours of machines, so it runs at night and not for every push. GitHub runs a schedule only from the file on the default branch,
-# so that one tries the branch on which CCC is developed. A push to nightly/everyday tries the state that was pushed.
+# It takes hours of machines, so it runs only when somebody wants it, such as before an install: a push to nightly/everyday tries that state.
 on:
-  schedule:
-    - cron: "0 17 * * *" # 02:00 in Korea
   workflow_dispatch:
   push:
     branches: [nightly/everyday]
@@ -36,11 +33,14 @@ jobs:
           - G20 G21 G22 G23 G24
           - G26 G27 G28 G29
           - G30 G31 G32 G33 G34
-          - G37 G38 G39
+          - G37 G38 G39 G43
+          - G40 G41 G42 G44 G45
+          - G51 G52
         include:
           - {os: windows-latest, ids: A3 A9 G35}
           - {os: macos-15-intel, ids: G36}
-          - {os: ubuntu-latest, ids: D1 D2 D3 D7 B10 G25, engine: docker}
+          - {os: ubuntu-latest, ids: D1 D2 D3 D7 B10 G25 G46, engine: docker}
+          - {os: ubuntu-latest, ids: G48 G49 G50, engine: docker}
           - {os: ubuntu-latest, ids: D1 D2 D3 B10 B13 G25, engine: podman}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
@@ -52,8 +52,6 @@ jobs:
       DAILY_ENGINE: ${{ matrix.engine || 'none' }}
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.event_name == 'schedule' && 'claude/project-thread-qr82k3' || github.ref }}
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -61,11 +59,11 @@ jobs:
       - run: npm ci
       - if: runner.os == 'macOS'
         run: chmod +x node_modules/node-pty/prebuilds/darwin-*/spawn-helper
-      - name: Real Claude Code, Codex and Chromium
+      - name: Real Claude Code, Codex and browsers
         run: |
           mkdir -p "$RUNNER_TEMP/tools" && cp scripts/daily/tools/package.json "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
           npm install && node node_modules/@anthropic-ai/claude-code/install.cjs
-          npx playwright-core install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+          npx playwright-core install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium ${{ contains(matrix.ids,'G43') && 'firefox webkit' || '' }}
           node -e 'console.log("DAILY_TOOLS=" + process.cwd())' >> "$GITHUB_ENV"
       - name: These machines have a Docker for Windows containers only, which nobody with CCC has
         if: runner.os == 'Windows'

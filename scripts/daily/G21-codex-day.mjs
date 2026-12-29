@@ -83,7 +83,9 @@ await task("G21","Codex와 보내는 하루",async t => {
         await log.getByText("답: 오래 걸리는 일",{exact:true}).waitFor({timeout:12000}); assert.equal(await log.locator(".talk-bubble").getByText("오래 걸리는 일",{exact:true}).count(),1); await over();
     });
     const failure = async (words, tells, ms) => {
-        await say(words); const before = Date.now(); await over(ms); await delay(700); await shot("failure"); console.log("     no answer after " + (Date.now() - before) / 1000 + " s");
+        await say(words); const before = Date.now();
+        // Codex has the words a moment before the page shows that it works, so nothing to see does not mean the end yet.
+        await mark.waitFor({timeout:ms}); await over(ms); await delay(700); await shot("failure"); console.log("     no answer after " + (Date.now() - before) / 1000 + " s");
         const works = await activity(); console.log("     the session is: " + works); assert.match(await mark.innerText({timeout:1000}),tells); assert.match(await mark.innerText(),/다시/); assert.match(String(works),/^(ready|idle)$/,"nobody works any more");
     };
     await t.also("the connection to the model is away for a moment",async () => { t.models.codex.away(true); const before = await answers(); await type("잠깐 끊긴 말"); await delay(2500); t.models.codex.away(false); await until(async () => await answers() > before,"the answer",15000); await over(); });

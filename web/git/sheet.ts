@@ -4,6 +4,7 @@ import { explain } from "../app/errors";
 import { button, checkbox, details, dialog, draftOf, field, h, input, leaveDialog, loading, marked, notice, setButton } from "../ui";
 import { factsOf, fileText, newsOf, tinted, type Seen } from "./facts";
 import { isCancelled, maybeDone } from "./folder";
+import { isComposed } from "../ui/composing";
 
 export interface Said { text: string; next?: {label: string; run(): unknown} }
 export interface SheetOptions {
@@ -40,7 +41,8 @@ export interface SheetOptions {
 export interface SheetHost {
     /** The folder. */
     about: string;
-    preview(request: Request, signal?: AbortSignal): Promise<Preview>;
+    /** `direct`: `run` follows at once if nothing is in the way. */
+    preview(request: Request, signal?: AbortSignal, direct?: boolean): Promise<Preview>;
     run(request: Request, seen: Record<string,string>): Promise<Outcome>;
     /** Shows what this request would start or change on this computer, and allows it if the user wants that. */
     allow(request: Request, wanted: NonNullable<Preview["untrusted"]>): Promise<unknown>;
@@ -71,7 +73,7 @@ export async function runDirectly(host: SheetHost, options: SheetOptions, known:
     const {shown} = options, request = options.request();
     if (!request) return {shown};
     // The dialog looks again and tells why it could not be read.
-    const preview = await host.preview(request,options.signal).catch(() => undefined);
+    const preview = await host.preview(request,options.signal,true).catch(() => undefined);
     if (options.signal?.aborted) return undefined;
     if (!preview || !plain(preview) || !known(preview) || options.over?.(preview) || (shown && newsOf(shown,preview))) return {shown};
     try {
@@ -144,7 +146,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             }
         }
         const root = h("div",{class:"git-author",onkeydown(event: KeyboardEvent) {
-            if (event.key !== "Enter" || event.isComposing || event.target === save) return;
+            if (event.key !== "Enter" || isComposed(event) || event.target === save) return;
             event.preventDefault();
             void keep();
         }},h("p",{},"Git은 변경을 저장할 때마다 누가 했는지 이름과 이메일을 함께 적습니다. 이 컴퓨터에서 한 번만 입력하면 됩니다."),

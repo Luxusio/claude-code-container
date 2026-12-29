@@ -755,6 +755,17 @@ describe("obligation transfer retains a responsible successor", () => {
         expect(f.removals).toEqual([]);
         expect(f.cleanups).toEqual([]);
     });
+    it("takes a session with another login at the same proxy for one of the same engine", () => {
+        const f = fixture([old, other], { [old]: monitored(7), [other]: monitored(8) });
+        const through = (login: string): NativeRuntimeInvocation => {
+            const native = invocation("tcp://captured-engine:2376");
+            return { ...native, selectors: { ...native.selectors, HTTPS_PROXY: `http://${login}proxy:8080` } };
+        };
+        const source = f.attach(old, {}, through("")), peer = f.attach(other, {}, through("ann:secret@"));
+        for (const snapshot of [source, peer]) { f.alive(snapshot.receipt.ownerPid, "owner-start"); f.alive(snapshot.observation.guardian.pid, "guardian-start"); }
+        const veto = f.inGuard(() => f.app.peerVetoesInHeldLifecycleLock("project", source.receipt.path, fullId, through("bob:changed@")));
+        expect(veto).toMatchObject({ responsibilityTransferred: true });
+    });
     it("matching endpoint and ID cannot transfer responsibility across different captured executables", () => {
         const f = fixture([old, other], { [old]: monitored(7), [other]: monitored(8) });
         const source = f.attach(old);

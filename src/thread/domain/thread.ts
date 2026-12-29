@@ -1,7 +1,7 @@
 import { wakingWords } from "../../agent/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
 import { orderIn } from "../../board/domain/index.js";
-import { filesIn, nameOf, owesAnswer, saidIn, type KeptTalk, type TalkEntry, type Why } from "../../talk/domain/index.js";
+import { filesIn, nameOf, owesAnswer, saidIn, whyNow, type KeptTalk, type TalkEntry, type Why } from "../../talk/domain/index.js";
 import type { Note } from "./notes.js";
 
 /** Turns of the main session that begin without the user. Every prompt of the user there fills them up again. */
@@ -98,10 +98,10 @@ export function pageOf(entries: readonly TalkEntry[], before: number) {
 
 const quoted = (text: string) => JSON.stringify(text);
 /** For the main session: its AI gave no answer. */
-export const failures: Record<Why,string> = {limit:"the usage limit of its account is reached",login:"its account is signed out",connection:"the connection to its AI broke",other:"its AI reported an error"};
+export const failures: Record<Why,string> = {limit:"the usage limit of its account is reached",resumes:"the usage limit of its account is reached. It goes on by itself when the limit resets, so do not give its work away again",model:"the model that was chosen for it is not available",login:"its account is signed out",connection:"the connection to its AI broke",other:"its AI reported an error"};
 const states: Record<ThreadState,string> = {waiting:"waits for the user",working:"works now",resting:"can go on",done:"finished"};
 export const inWords = (t: Thread, time: (at: number) => string) => ({id:t.id,title:t.title,tool:t.tool,state:states[t.state],last_active:time(t.at),
-    ...(t.byMain ? {started_by:"you"} : {}),...(t.text ? {about:t.text} : {}),...(t.cut ? {interrupted:"its program ended in the middle of the work"} : {}),...(t.words?.failed ? {failed:"no answer to what was asked last, because " + failures[t.words.failed]} : {}),...(t.steps ? {steps:t.steps.done + "/" + t.steps.all} : {}),
+    ...(t.byMain ? {started_by:"you"} : {}),...(t.text ? {about:t.text} : {}),...(t.cut ? {interrupted:"its program ended in the middle of the work"} : {}),...(t.words?.failed ? {failed:"no answer to what was asked last, because " + failures[whyNow(t.words.failed,t.runs)]} : {}),...(t.steps ? {steps:t.steps.done + "/" + t.steps.all} : {}),
     ...(t.app ? {only_in_its_app:true} : {}),...(t.unopenable ? {cannot_go_on:true} : {}),...(t.open ? {open_in_another_program:true} : {}),...(t.closed ? {closed_by_user:true} : {}),
     ...(t.words?.said ? {user_said_last:t.words.said} : {}),...(t.words?.answer ? {last_answer:t.words.answer} : {})});
 

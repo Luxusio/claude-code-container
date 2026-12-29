@@ -139,7 +139,7 @@ describe("private native guardian evidence store", () => {
     beforeEach(() => { root = realpathSync(mkdtempSync(join(tmpdir(), "ccc-claim-observation-"))); chmodSync(root, 0o700); });
     afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 
-    function fixture(options: { longRuntime?: boolean } = {}) {
+    function fixture(options: { longRuntime?: boolean; proxy?: string } = {}) {
         const projectPath = join(root, "project");
         mkdirSync(projectPath);
         const prefix = sessionClaimPrefix(getProjectId(projectPath), "work");
@@ -152,7 +152,7 @@ describe("private native guardian evidence store", () => {
             transport: { kind: "docker", host: "unix:///fixture/engine-a.sock", configDirectory: join(root, "config"),
                 tls: { enabled: false, verify: false, caFile: null, certFile: null, keyFile: null } },
             selectors: Object.fromEntries(NATIVE_RUNTIME_SELECTOR_KEYS.map(key => [key,
-                options.longRuntime && key === "PATH" ? "p".repeat(5000) : null])) as NativeRuntimeSelectors,
+                options.longRuntime && key === "PATH" ? "p".repeat(5000) : key === "HTTP_PROXY" ? options.proxy ?? null : null])) as NativeRuntimeSelectors,
         });
         const store = createNativeSessionClaimObservationStore();
         const begin = () => store.begin({ receipt, binding, runtimeInvocation,
@@ -203,6 +203,16 @@ describe("private native guardian evidence store", () => {
             claims.retireUnfinishedClaim(`project--${name}.lock`);
         }
         expect(readdirSync(root).sort()).toEqual(["project--whole.lock", "project--young.lock"]);
+    });
+
+    it("keeps the proxy of a session and of what it left without the login", () => {
+        const f = fixture({ proxy: "http://ann:secret@proxy.invalid:3128" }), snapshot = f.begin();
+        expect(readFileSync(snapshot.runtimeReceipt.path, "utf8")).toContain("http://proxy.invalid:3128");
+        expect(f.store.read(f.receipt, f.binding)?.runtimeInvocation).toEqual(snapshot.runtimeInvocation);
+        const { leftDuties } = createSessionClaimsStore({ directory: () => root, platform: () => process.platform });
+        leftDuties.write("project", [{ containerId: fullId, runtimeInvocation: f.runtimeInvocation, projectPath: "/project" }]);
+        expect(leftDuties.read("project")).toEqual([{ containerId: fullId, runtimeInvocation: snapshot.runtimeInvocation, projectPath: "/project" }]);
+        for (const name of readdirSync(root).filter(name => name !== "project")) expect(readFileSync(join(root, name), "utf8")).not.toContain("secret");
     });
 
     it("remembers what ended sessions left until it is done, and reads what is whole of a damaged list", () => {

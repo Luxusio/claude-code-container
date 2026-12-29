@@ -3,6 +3,7 @@ import { strict as assert } from "node:assert";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
+import { dropFiles } from "./hands.mjs";
 import { delay, task, until } from "./kit.mjs";
 
 /** A plain picture. Its size tells the model which one it got. */
@@ -45,11 +46,7 @@ await task("B6","그림과 파일 붙여넣기",async t => {
     /** A picture lies in the clipboard, as after a screenshot. */
     const capture = path => page.evaluate(data => navigator.clipboard.write([new ClipboardItem({"image/png":new Blob([Uint8Array.from(atob(data),c => c.charCodeAt(0))],{type:"image/png"})})]),readFileSync(path).toString("base64"));
     /** Files from the file manager are let go over a place of the page. This is the browser's own drop, with what it does by itself. */
-    const drop = async (target, ...files) => {
-        const box = await target.boundingBox(), cdp = await page.context().newCDPSession(page), at = {x:box.x + box.width / 2,y:box.y + box.height / 2,data:{items:[],files,dragOperationsMask:1}};
-        for (const type of ["dragEnter","dragOver","drop"]) await cdp.send("Input.dispatchDragEvent",{type,...at});
-        await cdp.detach();
-    };
+    const drop = (target, ...files) => dropFiles(page,target,...files);
     const choose = async (...files) => { const asked = page.waitForEvent("filechooser"); await page.getByRole("button",{name:"파일 첨부"}).click(); await (await asked).setFiles(files); };
     const arrived = count => until(async () => await chips.count() === count && !await page.locator(".talk-files").getByText("전달하는 중").count(),count + " files are there");
     const visible = image => image.evaluate(e => e.complete && e.naturalWidth > 0 && e.getBoundingClientRect().width >= 24);
