@@ -68,6 +68,8 @@ export function restoredSessions() {
         /** Its attempt was not made. The next server makes it. */
         untried(session: string) { store.update(list => { if (list[session] && !list[session].by) delete list[session]; }); },
         by(session: string, next: string) { store.update(list => { if (list[session]) list[session].by = next; }); },
+        /** The user goes on in another session, because this one ended before it had a conversation. */
+        replaced(project: string, session: string, by: string, at: number) { store.update(list => { list[session] = {project,at,by}; }); },
         /** Drops what no list shows any more. */
         prune(project: string, listed: Set<string>, now: number) {
             const old = ([id,r]: [string,{project: string; at: number; by?: string}]) => r.project === project && now - r.at > settled && !listed.has(id) && !(r.by && listed.has(r.by));

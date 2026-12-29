@@ -107,14 +107,14 @@ export const createThreadFeature: FeatureFactory = context => {
         for (;;) try { return await start(); }
         catch (error) { if ((error as {code?: unknown}).code !== "limit" || !await threads.makeRoom(project,place)) throw error; }
     }
-    /** Goes on in an earlier conversation, in a new session. One that ended before it had a conversation begins in the same place, and takes the name with it. */
-    async function again(project: string, {session,talk}: {session?: ListedSession; talk?: PastTalk}, requestId: string, more: Partial<Pick<StartSession,"title" | "prompt">> = {}) {
-        const isUnsaid = session !== undefined && isOver(session) && services.accounts?.conversationsOf?.([session.id]).has(session.id) === false;
+    /** Goes on in an earlier conversation, in a new session. `anew`: it had none yet, so a new session takes its place and its name. */
+    async function again(project: string, {session,talk}: {session?: ListedSession; talk?: PastTalk}, requestId: string, more: Partial<Pick<StartSession,"title" | "prompt">> = {}, anew = false) {
         const {project:own} = placeOf(project,{session,talk}), at = talk ? {checkout:talk.checkout,environment:talk.environment,profile:talk.profile,conversation:talk.id}
-            : {checkout:session!.refs.cwdRef,environment:session!.refs.environment as "local" | "docker",profile:session!.refs.profile,folder:session!.refs.folder,checkouts:session!.refs.checkouts?.filter(c => c !== session!.refs.cwdRef)};
-        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",...size,requestId,linked:true,...(talk ? {} : isUnsaid ? {title:nameOf(session)} : {resumeOf:session!.id}),...more}));
-        // Nothing is left to go on with there.
-        if (isUnsaid) await sessions.remove({project:own,id:session.id}).catch(report);
+            : {checkout:session!.refs.cwdRef,environment:session!.refs.environment as "local" | "docker",profile:session!.refs.profile,folder:session!.refs.folder,checkouts:session!.refs.checkouts?.filter(c => c !== session!.refs.cwdRef)},
+            before = talk ? {} : !anew ? {resumeOf:session!.id} : {insteadOf:session!.id,...(nameOf(session!) === session!.label ? {} : {title:nameOf(session!)})};
+        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",...size,requestId,linked:true,...before,...more}));
+        // It leads to the new one from now on.
+        if (anew) await sessions.remove({project:own,id:session!.id}).catch(report);
         return id;
     }
     /** One turn of Antigravity in its conversation. */
@@ -157,7 +157,9 @@ export const createThreadFeature: FeatureFactory = context => {
         // Two programs would write to it, and the new one would take no words.
         if (found.open && !found.runs) throw new ServerError("conversation-open","이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요.");
         if (found.runs) { await enter(at.project,found.session!,text,requestId); return {session:found.session!,project:at.project}; }
-        const session = await again(project,found.from,requestId,given(text));
+        const isUnsaid = await threads.isUnsaid(project,found);
+        if (isUnsaid && found.byMain) throw new ServerError("ended","이 스레드는 맡은 일을 받기 전에 끝났습니다. 메인 대화에 그 일을 다시 맡겨 달라고 하세요.");
+        const session = await again(project,found.from,requestId,given(text),isUnsaid);
         if (!fitsCommand(text)) await enter(at.project,session,text,requestId);
         return {session,project:at.project};
     }

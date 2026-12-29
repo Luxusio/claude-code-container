@@ -582,11 +582,22 @@ function feature(shared: {sessions: ListedSession[]; begins: string[]}, said?: u
     const made = createThreadFeature(context);
     return {made,starts,removed,say:async (requestId: string, text = "안녕", thread?: string) => await made.actions!.threadSay.run({project,tool:"claude",text,requestId,thread} as never) as {session: string}};
 }
-it("begins a thread anew that ended before it had a conversation, and goes on in one that had", async () => {
-    const shared = {sessions:[session("empty",{state:"lost",title:"가격표 · Claude 1",label:"Claude 1"}),session("said",{state:"lost"})],begins:[] as string[]}, {starts,removed,made} = feature(shared); talks.set("said","one");
-    const say = (thread: string, requestId: string) => made.actions!.threadSay.run({project,thread,tool:"claude",text:"해 줘",requestId} as never);
-    await say("empty","r1"); expect(starts[0]).toMatchObject({title:"가격표",prompt:{text:"해 줘"}}); expect(starts[0]).not.toHaveProperty("resumeOf"); expect(removed).toEqual(["empty"]);
-    await say("one","r2"); expect(starts[1]).toMatchObject({resumeOf:"said"}); expect(removed).toEqual(["empty"]);
+it("begins a thread of the user anew that ended before it had a conversation, and goes on in one that had", async () => {
+    const shared = {sessions:[session("empty",{state:"lost",title:"가격표 · Claude 1",label:"Claude 1"}),session("said",{state:"lost"}),session("plain",{state:"lost",title:"Claude 3",label:"Claude 3"})],begins:[] as string[]}, {starts,removed,say} = feature(shared); talks.set("said","one");
+    await say("r1","해 줘","empty"); expect(starts[0]).toMatchObject({title:"가격표",insteadOf:"empty",prompt:{text:"해 줘"}}); expect(starts[0]).not.toHaveProperty("resumeOf"); expect(removed).toEqual(["empty"]);
+    await say("r2","해 줘","one"); expect(starts[1]).toMatchObject({resumeOf:"said"}); expect(starts[1]).not.toHaveProperty("insteadOf"); expect(removed).toEqual(["empty"]);
+    await say("r3","해 줘","plain"); expect(starts[2]).toMatchObject({insteadOf:"plain"}); expect(starts[2]).not.toHaveProperty("title");
+});
+it("loses neither a first task nor a conversation that nobody reported", async () => {
+    // The task of the main conversation went with the program, so that one has to give it again.
+    const t = withMain(); talks.set("main","m"); const {thread} = await t.start(project,"main",{title:"일",task:"긴 일",tool:"claude",requestId:"q"}); sessions.find(s => s.id === thread)!.state = "lost";
+    await expect(t.message(project,"main",thread,"계속해","m1")).rejects.toThrow(/start a new thread with the whole task/); expect(resumed).not.toHaveBeenCalled();
+    const {say,starts} = feature({sessions,begins:[]}); await expect(say("r1","계속해",thread)).rejects.toMatchObject({code:"ended",message:expect.stringContaining("메인 대화에")}); expect(starts).toEqual([]);
+    // Its CLI wrote one, but CCC never heard of it.
+    session("silent",{state:"lost",refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c1"}});
+    const unsaid = async () => t.isUnsaid(project,await t.thread(project,"silent"));
+    past = [talk("before",{at:now - 2 * day}),talk("elsewhere",{at:now,checkout:"c2"}),talk("m",{at:now})]; expect(await unsaid()).toBe(true);
+    past.push(talk("unheard",{at:now})); expect(await unsaid()).toBe(false);
 });
 
 it("finds the session that a repeated request opened for a server that ended before it could answer", async () => {

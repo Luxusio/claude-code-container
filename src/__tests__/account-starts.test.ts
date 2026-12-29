@@ -138,6 +138,16 @@ it("tells which lost sessions had the conversation that goes on, so that these d
     expect(continued.mock.calls.at(-1)![0].map((s: {id: string}) => s.id)).toEqual([first.id,second.id]);
 });
 
+it("leads whoever knows a session that ended without a conversation to the one that takes its place", async () => {
+    await connect();
+    const first = await start({title:"가격표"});
+    await sessions.pin(project,first.id,true);
+    end(first.id);
+    const second = await start({insteadOf:first.id,title:"가격표"});
+    open.splice(open.findIndex(s => s.id === first.id),1);
+    expect((await sessions.list(project)).sessions).toMatchObject([{id:second.id,restored:first.id,pinned:true,title:"가격표 · Codex 2"}]);
+});
+
 it("continues exactly the reported conversation, with the account it had, and refuses once that is gone", async () => {
     await connect();
     const first = await start(), talk = randomUUID();

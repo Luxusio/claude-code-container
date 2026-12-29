@@ -42,6 +42,8 @@ export interface StartSession {
     account?: string;
     /** Continues exactly the conversation of this ended session in a new one, with the account it had. */
     resumeOf?: string;
+    /** Takes the place of this ended session, which never had a conversation: whoever knows the earlier one is led to the new one. */
+    insteadOf?: string;
     /** Continues a conversation that a CLI kept here, by its ID. No session of CCC has to know it. */
     conversation?: string;
     /** Opens a copy of `conversation`, so it may be open elsewhere. */
@@ -215,7 +217,8 @@ export function createSessions(ports: SessionPorts) {
         if (resumed?.id && !request.copy) await ports.past?.wake(placeOfTalk(runtime,environment,profile),resumed.id);
         const {id,key} = register(start,host,runtime);
         nameAgent(start,id,resumed);
-        if (resumeOf) hold.take({opened:() => host.coordinator.said.carry(resumeOf,id)});
+        const before = resumeOf ?? request.insteadOf;
+        if (before) hold.take({opened:() => host.coordinator.said.carry(before,id)});
         const command = await prepared.begin({session:id,key,port:host.port,resume:resumed?.id,resumeOf,signIn,copy:request.copy},hold);
         return openIn(start,id,command,labelOf(runtime),resumed?.about);
     }
@@ -272,11 +275,19 @@ export function createSessions(ports: SessionPorts) {
         if (prompt && !resumed) names?.given(project.id,id,prompt.text);
         else if (!signIn && runtime !== "antigravity") names?.expect(project.id,id,forkOf ?? resumeOf,resumed?.about !== undefined);
     }
+    /** Like a session that was opened again after a restart. */
+    function takePlace(hold: Hold, project: string, earlier: string) {
+        hold.take({opened({id}) {
+            ports.restored?.replaced(project,earlier,id,Date.now());
+            if (names?.pinned(project).has(earlier)) names.pin(project,id,true);
+        }});
+    }
     async function open(request: StartSession) {
         const place = resolveFolders(projects,request.project,request), {project,others} = place;
         return Hold.during(async hold => {
             folders.reserve(hold,project.id,place);
-            hold.take({opened:session => ports.started?.(session,request.resumeOf)});
+            hold.take({opened:session => ports.started?.(session,request.resumeOf ?? request.insteadOf)});
+            if (request.insteadOf) takePlace(hold,project.id,request.insteadOf);
             refuseArchived(project);
             const profile = sessionProfile(request);
             await check(request,project.id,others.length);
