@@ -21,6 +21,10 @@ interface Item { data: string | Blob; typed: boolean; bytes?: boolean }
 /** A person pastes whole logs, as into any terminal. What waits for a server that is away has an end all the same. */
 const maxPending = 2 * 1024 * 1024, chunk = 4096, apart = 200;
 
+/** What the terminal of macOS sends for Option with an arrow, one word back or on. Its shells know no other form and would print the rest of it. */
+const words = new Map([["\x1b[1;3D","\x1bb"],["\x1b[1;3C","\x1bf"]]);
+export const byWord = (key: string) => words.get(key) ?? key;
+
 /** Keeps typed text, pasted text and pasted images of one terminal in the order of the user. */
 export function createInput(ports: InputPorts) {
     let items: Item[] = [];

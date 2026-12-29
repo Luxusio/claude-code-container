@@ -29,3 +29,20 @@ it("shows that it reads the issues again for as long as the service takes",async
     expect(options.getAttribute("aria-busy")).toBeNull();
     panel.dispose();
 });
+
+it("finds an issue whose title has the letters of a syllable apart, as text from a Mac often has",async () => {
+    const root = new StandInElement("section"), titles = ["가게 문".normalize("NFD"),"창고"];
+    const answers: Record<string,object> = {integrationState:{connections:[{id:"c",name:"Jira",token:true,tracks:true}],watches:[]},inboxList:{notices:[]},projectList:{projects:[]},boardProgress:{progress:[]},
+        boardIssues:{connection:"c",more:false,issues:titles.map((title,i) => ({key:"AB-" + i,title,status:"open",url:""}))}};
+    const app = {request:async (action: string) => answers[action],onEvents:() => () => undefined,open:vi.fn(),failed:vi.fn()} as unknown as App;
+    const panel = mountStage(root as unknown as HTMLElement,app,{settings:{connection:"c",query:"mine"}} as never,{projects:[],automations:[]} as never,{covers:vi.fn(),home:undefined});
+    panel.setVisible(true);
+    await panel.ready;
+    await rest();
+    const field = root.all.find(e => e.tag === "input")! as unknown as {value: string; oninput(event: object): void};
+    field.value = "가게";
+    vi.stubGlobal("HTMLElement",StandInElement);
+    field.oninput({target:field});
+    expect(titles.map(title => root.textContent.includes(title))).toEqual([true,false]);
+    panel.dispose();
+});

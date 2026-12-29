@@ -1,6 +1,7 @@
 import "./stage.css";
 import type { WidgetEntry } from "../../src/dashboard/domain/index.js";
 import type { App, Panel } from "../app/contract";
+import { holds } from "../app/search";
 import type { Catalog } from "../dashboard/widgets";
 import { kindNames, queryHelp } from "../integrations/model";
 import { mountNotices } from "../inbox/panel";
@@ -68,7 +69,7 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
         const waiting = issues.filter(i => i.progress?.state === "attention");
         around.counts?.(known ? issues.filter(i => !i.progress).length : undefined,Math.max(waiting.length,asked));
         if (!known) { needs.hidden = true; return; }
-        const query = words.value.trim().toLowerCase(), found = issues.filter(i => !query || (i.key + " " + i.title).toLowerCase().includes(query));
+        const query = words.value.trim(), found = issues.filter(i => holds(i.key + " " + i.title,query));
         const line = (i: Issue) => issueRow(i,{label,blocked,start:again => start(i,again),open:() => { if (i.progress) open(i.progress); }},true);
         const group = (state?: string) => found.filter(i => i.progress?.state === state), over = [...group("done"),...group("ended")];
         const waits = group("attention"), rest = waits.filter(i => !(i.progress!.session && answered.has(i.progress!.session.session)));

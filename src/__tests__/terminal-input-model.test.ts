@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { terminalSessions } from "../terminal/application/sessions.js";
 import type { TerminalHost } from "../terminal/ports/host.js";
-import { createInput, type Input } from "../../web/terminal/input.js";
+import { byWord, createInput, type Input } from "../../web/terminal/input.js";
 import { explore, type Bounds, type Rules } from "./models/terminal-input.js";
 
 const twoTabs: Bounds = {tabs:2,texts:1,faults:1,claims:1}, twoFaults: Bounds = {tabs:1,texts:3,faults:2,claims:0};
@@ -197,4 +197,8 @@ it("counts anew after a claim that came while a report was being refused", async
     input.claimed(2);
     refuse();
     await vi.waitFor(() => expect(sequences).toEqual([1]));
+});
+
+it("goes by words with Option and an arrow, as the terminal of macOS does, and leaves every other key alone", () => {
+    expect(["\x1b[1;3D","\x1b[1;3C","\x1b[1;5D","\x1b[D","\x1b[1;3A","a"].map(byWord)).toEqual(["\x1bb","\x1bf","\x1b[1;5D","\x1b[D","\x1b[1;3A","a"]);
 });

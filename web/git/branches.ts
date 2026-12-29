@@ -1,4 +1,5 @@
 import type { Branch, GraphRow, Stash, Tag, Worktree } from "../../src/git/domain/model";
+import { holds } from "../app/search";
 import { button, h, icon, iconButton, input, type MenuItem } from "../ui";
 import type { Git } from "./git";
 import { VirtualList, wantsMenu } from "./list";
@@ -66,7 +67,7 @@ export class Branches {
     }
     draw() {
         if (this.list.late(() => this.draw())) return;
-        const {refs} = this.git.folder, wanted = this.filter.value.trim().toLowerCase(), has = (text: string) => text.toLowerCase().includes(wanted);
+        const {refs} = this.git.folder, wanted = this.filter.value.trim(), has = (text: string) => holds(text,wanted);
         const group = (title: string, key: string, rows: Reference[]): Item[] => {
             // There is always a working copy, and its menu is the way to another one.
             if (!rows.length && key !== "tree") return [];
