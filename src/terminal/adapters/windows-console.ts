@@ -73,22 +73,29 @@ export function keepWindowsLibrary(directory: string) {
 }
 
 interface Agent {
-    _useConptyDll: boolean; _outSocket: Socket; _conoutSocketWorker: {dispose(): void};
+    _useConptyDll: boolean; _inSocket: Socket; _outSocket: Socket; _conoutSocketWorker: {dispose(): void};
+    kill(): void;
     _getConsoleProcessList(): Promise<number[]>;
     _$onProcessExit(code: number): void;
 }
 let ends = false;
-/** Two things that node-pty 1.1.0 for Windows does at the end of a terminal.
+/** Three things that node-pty 1.1.0 for Windows does at the end of a terminal.
  *  With the console of Windows it asks a further program which processes use that console. That program opens a visible console window, and if
  *  it does not answer, node-pty ends whatever has the number of the shell five seconds later. Closing the console already ends every
  *  process in it, and `hangUp` looks after the shell. So nobody asks.
  *  With the newer console it waits until the last program in it has ended, also when that is a server which the ended shell left behind,
- *  and it keeps the thread that read the output. */
+ *  and it keeps the thread that read the output.
+ *  And it kills the program in the same moment in which it closes that console. Claude Code could not end the servers it had started, which
+ *  are in no console that closes. A console whose input ends tells its programs that the window closes, and `hangUp` gives them their moment. */
 export function endLikeOtherTerminals() {
     if (ends) return;
-    const {prototype:agent} = (load("node-pty/lib/windowsPtyAgent.js") as {WindowsPtyAgent: {prototype: Agent}}).WindowsPtyAgent, exited = agent._$onProcessExit;
-    if (typeof agent._getConsoleProcessList !== "function" || typeof exited !== "function") throw new Error("This node-pty ends its terminals in another way.");
+    const {prototype:agent} = (load("node-pty/lib/windowsPtyAgent.js") as {WindowsPtyAgent: {prototype: Agent}}).WindowsPtyAgent, {kill,_$onProcessExit:exited} = agent;
+    if (typeof agent._getConsoleProcessList !== "function" || typeof exited !== "function" || typeof kill !== "function") throw new Error("This node-pty ends its terminals in another way.");
     agent._getConsoleProcessList = () => Promise.resolve([]);
+    agent.kill = function() {
+        if (this._useConptyDll) this._inSocket.destroy();
+        else kill.call(this);
+    };
     agent._$onProcessExit = function(code) {
         exited.call(this,code);
         if (!this._useConptyDll) return;

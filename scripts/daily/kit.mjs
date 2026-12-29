@@ -198,7 +198,9 @@ export async function task(id, title, run, options = {}) {
                     }
                 },
                 /** The user closes the window: the system tells the programs in it, and nobody kills them. */
-                hangUp() { terminals.delete(own); if (!ended) { if (windows) child.kill(); else child.destroy(); } },
+                hangUp() { terminals.delete(own); if (ended) return; if (!windows) return child.destroy();
+                    // node-pty would kill every program that uses this console.
+                    child._agent._getConsoleProcessList = () => Promise.resolve([]); child.kill(); },
                 resize(cols, rows) { child.resize(cols,rows); screen.resize(cols,rows); },
                 sees: (text, timeout) => until(() => { const s = own.screen(); return text instanceof RegExp ? text.exec(s) : s.includes(text); },"terminal shows " + text,timeout),
                 /** Runs a command and gives what it printed and its exit code. */

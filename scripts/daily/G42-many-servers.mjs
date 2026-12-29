@@ -1,7 +1,8 @@
 // G42: web development with several servers at once: a repository with three packages, each with a dev server and a watcher of tests. The person starts them in
 // terminals of CCC, Claude starts one in the background. Some crash, print without end, do not listen to Ctrl+C or have children. What CCC closes must be gone.
 import { strict as assert } from "node:assert";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { alive, delay, task, until, windows } from "./kit.mjs";
@@ -122,6 +123,18 @@ await task("G42","서버 여러 개로 웹 개발하기",async t => {
     await t.also("the closed session of Claude leaves no server behind, even one that does not listen",async () => {
         const mine = pids("web").filter(alive); console.log("     " + mine); await go(talk).catch(() => undefined); await close();
         await until(async () => !await answers(port.claude),"the port of Claude's server is free",45000); await until(() => !mine.some(alive),"and its compiler",3000);
+    });
+    if (windows) for (const how of ["deaf",""]) for (const who of ["bare","ccc"]) await t.also("MEASURE " + who + " " + how,async () => {
+        const p = await freePort(), folder = join(shop,"packages","m" + who + how), tree = () => execFileSync("powershell.exe",["-NoProfile","-Command","Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'node|claude|bash|cmd|powershell|conhost|OpenConsole|sleep|tail' } | ForEach-Object { \"$($_.ProcessId) < $($_.ParentProcessId) $($_.Name) $($_.CommandLine)\".Substring(0,[Math]::Min(170,\"$($_.ProcessId) < $($_.ParentProcessId) $($_.Name) $($_.CommandLine)\".Length)) }"],{encoding:"utf8"});
+        mkdirSync(folder); writeFileSync(join(folder,"dev.mjs"),dev); background = `cd packages/m${who + how} && node dev.mjs web ${p} ${how}`; let end;
+        if (who === "bare") {
+            const terminal = t.terminal(shop); terminal.enter("claude"); await terminal.sees(/Make auto mode your default|\? for shortcuts|❯/); await delay(1500); if (terminal.screen().includes("Make auto mode")) { terminal.type("\x1b"); await delay(1000); }
+            terminal.type("서버 켜 줘"); await delay(500); terminal.enter(); await terminal.sees("켰습니다"); end = () => terminal.hangUp();
+        } else { await t.session(page,"shop","claude"); const field = page.locator(".term").getByLabel("세션에 할 말"); await field.waitFor(); await field.click(); await page.keyboard.insertText("서버 켜 줘"); await page.keyboard.press("Enter"); await page.getByRole("log",{name:"대화"}).getByRole("link",{name:`http://localhost:${p}/`}).last().waitFor(); end = close; }
+        const mine = readFileSync(join(folder,"pids"),"utf8").split(" ").map(Number); mine.forEach(x => known.add(x)); console.log("     pids " + mine + "\n" + tree());
+        const from = Date.now(); let last = ""; await end(); console.log("     closed after " + (Date.now() - from));
+        while (Date.now() - from < 25000) { const now = mine.map(alive).join(); if (now !== last) console.log("     " + (Date.now() - from) + " ms: server, compiler " + (last = now)); await delay(100); }
+        console.log(tree());
     });
     await t.also("closed terminals leave nothing behind",async () => {
         for (const h of [at.api,at.admin,at.test,at.web]) { await go(h); await close(); }
