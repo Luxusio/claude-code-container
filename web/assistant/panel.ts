@@ -262,7 +262,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         const active = document.activeElement, had = log.contains(active) || active === stop && stop.hidden;
         arrange(log,wanted);
         // The button that was pressed is gone with its question.
-        if (had && !log.contains(document.activeElement)) log.focus({preventScroll:true});
+        if (had && (document.activeElement !== active || active === stop)) log.focus({preventScroll:true});
         if (found) log.scrollTop = 0;
         else if (stick) log.scrollTop = log.scrollHeight;
         else if (grew) log.scrollTop = log.scrollHeight - below;
