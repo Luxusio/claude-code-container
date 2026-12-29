@@ -1151,4 +1151,20 @@ export const parts = {
         const sentComposing = (await t.calls("threadSay")).at(-1);
         assert.equal(sentComposing.params.text,"먼저 쓴 말\n\n조합중","sending during active composition must include deferred pendingDraft prefix");
     },
+    async "talk @ mention input exposes combobox ARIA state while listbox opens and closes (Step 4 P3A-13)"(t) {
+        const {field} = await begin(t);
+        assert.equal(await field.getAttribute("role"),"combobox");
+        assert.equal(await field.getAttribute("aria-autocomplete"),"list");
+        assert.equal(await field.getAttribute("aria-haspopup"),"listbox");
+        assert.equal(await field.getAttribute("aria-expanded"),"false");
+        await field.fill("@src");
+        await t.answer((await t.open("talkFind")).number,{files:["src/a.ts"]});
+        await t.page.locator(".talk-names:not([hidden])").waitFor();
+        assert.equal(await field.getAttribute("aria-expanded"),"true");
+        assert.ok(await field.getAttribute("aria-activedescendant"));
+        await field.press("Escape");
+        await t.page.locator(".talk-names").waitFor({state:"hidden"});
+        assert.equal(await field.getAttribute("aria-expanded"),"false");
+        assert.equal(await field.getAttribute("aria-activedescendant"),null);
+    },
 };

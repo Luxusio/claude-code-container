@@ -97,18 +97,19 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     const awaited = ({state,answered}: TerminalStatus) => !answered && ["connecting","running"].includes(state);
     /** Keys wait for the first answer and go to the program then, or what follows would arrive there without its beginning. Without a server nothing waits. */
     const waits = (s: TerminalStatus) => interactive && s.connected && awaited(s);
-    const types = (s: TerminalStatus) => s.owner && s.state === "running" || waits(s);
+    const types = (s: TerminalStatus) => interactive && s.owner && s.state === "running" || waits(s);
 
     function tell(change: Partial<TerminalStatus>) {
         if (disposed) return;
         const next = {...status,...change};
-        if ((next.note === early || next.note === earlyPaste || next.note === pipeOnly) && !awaited(next)) next.note = undefined;
+        const earlyPipePaste = next.note === pipePaste && status.note === pipePaste && awaited(status);
+        if ((next.note === early || next.note === earlyPaste || next.note === pipeOnly || earlyPipePaste) && !awaited(next)) next.note = undefined;
         if (JSON.stringify(next) === JSON.stringify(status)) return;
         status = next;
         // Switching this off would drop a syllable that is still being composed, so change it only when needed.
         const locked = !types(status);
         if (term.options.disableStdin !== locked) term.options.disableStdin = locked;
-        root.classList.toggle("fixed",!status.owner || status.state !== "running");
+        root.classList.toggle("fixed",!interactive || !status.owner || status.state !== "running");
         for (const listener of [...listeners]) listener();
     }
     const input = createInput({
@@ -119,8 +120,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         problem(kind,error) {
             const note = inputProblem(kind,error);
             tell({note});
-            if (kind === "unknown") checking = status.note;
-            if (kind === "offline") offlineNote = status.note;
+            checking = kind === "unknown" ? status.note : undefined;
+            offlineNote = kind === "offline" ? status.note : undefined;
         },
         ask:() => { abort?.abort(); schedule(0); },
     });
@@ -132,7 +133,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (tellsCursor || automaticAnswer(data)) {
             // While old output is replayed, xterm answers old questions of the program. Nobody waits for that.
             // A program that prints without pause keeps this state, so keys must still get through.
-            if (!replaying && status.owner) input.report(data);
+            if (!replaying && interactive && status.owner) input.report(data);
             return;
         }
         if (status.note) tell({note:undefined});
@@ -147,7 +148,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         return replaying;
     });
     const rowHeight = () => (root.querySelector(".xterm-screen")?.clientHeight ?? 0) / term.rows;
-    const takes = () => status.owner && status.state === "running";
+    const takes = () => interactive && status.owner && status.state === "running";
     const refused = () => { tell({note:!interactive ? pipePaste : awaited(status) ? earlyPaste : notNow("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.")}); };
     /** Pictures reach the program as a path, in the order of the user. Other files have no such way here. */
     function give(files: readonly Blob[]) {
@@ -269,7 +270,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         const lease = input.lease();
         // The size at the end counts, so it is looked at once more.
         if (resizing) resized = true;
-        if (!shown() || resizing || cursor < goal || !status.owner || status.state !== "running" || lease === undefined) return;
+        if (!interactive || !shown() || resizing || cursor < goal || !status.owner || status.state !== "running" || lease === undefined) return;
         const size = fitted();
         if (!size) return;
         if (term.cols !== size.cols || term.rows !== size.rows) term.resize(size.cols,size.rows);
@@ -295,9 +296,11 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (shown() && !drained) timer = window.setTimeout(() => void read(),delay);
     }
     function claimedNote() {
+        const wasChecking = !!checking && status.note === checking;
+        if (wasChecking) checking = undefined;
         const wasOffline = !!offlineNote && status.note === offlineNote;
         if (wasOffline) offlineNote = undefined;
-        return wasOffline ? inputProblem("undelivered") : (status.note === early || status.note === earlyPaste) ? undefined : status.note;
+        return wasChecking ? inputProblem("undecided") : wasOffline ? inputProblem("undelivered") : (status.note === early || status.note === earlyPaste) ? undefined : status.note;
     }
     /** Takes the input if the window that had it is gone. It moves no focus: the user may be typing somewhere else. */
     async function inherit() {
@@ -355,7 +358,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 const answer = await ports.request<{lease?: number; arrived?: boolean}>("sessionFence",{...holder,lease,sequence},own.signal);
                 if (disposed) return;
                 // Any other note is about something else, and stays.
-                if (input.settle(doubt,answer) && status.note === checking) tell({note:undefined});
+                if (input.settle(doubt,answer) && status.note === checking) { checking = undefined; tell({note:undefined}); }
                 return;
             }
             const focused = document.hasFocus();
@@ -368,11 +371,11 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (disposed) return;
             // An answer from before a claim or a failed input says nothing about the input right now.
             const current = mark === input.mark();
-            if (output.owner && output.lease !== undefined) input.accept(mark,output.lease,output.sequence ?? 0);
+            if (interactive && output.owner && output.lease !== undefined) input.accept(mark,output.lease,output.sequence ?? 0);
             else if (status.answered) input.revoke(mark);
             const dropOffline = !!offlineNote && status.note === offlineNote;
             if (dropOffline) offlineNote = undefined;
-            tell({connected:true,trouble:undefined,...(dropOffline ? {note:inputProblem("undelivered")} : {}),...(current ? {owner:output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
+            tell({connected:true,trouble:undefined,...(dropOffline ? {note:inputProblem("undelivered")} : {}),...(current ? {owner:interactive && output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
             const {picture,sizes = [],end,console:build} = output;
             if (build !== undefined && term.options.windowsPty?.buildNumber !== build) term.options.windowsPty = {backend:"conpty",buildNumber:build};
             if (output.gap || late) {
@@ -498,6 +501,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         begun: () => unsent !== false || !!root.querySelector(".composition-view.active"),
         /** The keyboard follows only a user who is still where they asked for it. */
         async claim() {
+            if (!interactive) return;
             const from = document.activeElement, turn = ++claimTurn;
             claiming++;
             let lease: number;
@@ -528,7 +532,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             let lease: number;
             try { ({lease} = await ports.request<{lease: number}>("sessionClaim",holder)); }
             finally { claiming--; }
-            if (!disposed && !drained && turn === claimTurn) {
+            if (interactive && !disposed && !drained && turn === claimTurn) {
                 input.claimed(lease);
                 tell({owner:true,answered:true,note:claimedNote()});
             }

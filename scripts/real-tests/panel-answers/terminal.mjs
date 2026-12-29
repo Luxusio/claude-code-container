@@ -568,4 +568,43 @@ export const parts = {
         const noteText = await t.page.locator(".note").innerText();
         assert.doesNotMatch(noteText,/출력은 그대로 볼 수 있습니다|위 출력의 오류 내용/);
     },
+    async "pipe paste notice clears on connect (Step 4 P3A-7)"(t) {
+        await t.on("sessionRead",{held:true});
+        await t.surface(shell("pipe-paste",{mode:"pipe",refs:{runtime:"claude",environment:"local",cwdRef:"c"}}));
+        const readCall = await t.open("sessionRead");
+        await t.page.evaluate(() => {
+            const screen = document.querySelector(".term-screen");
+            const clipboardData = new DataTransfer();
+            clipboardData.setData("text/plain","paste");
+            screen.dispatchEvent(new ClipboardEvent("paste",{clipboardData,bubbles:true,cancelable:true}));
+        });
+        await t.page.getByText("입력할 수 없는 출력 전용 세션에는 붙여넣을 수 없습니다.").waitFor();
+        await t.answer(readCall.number,output("ok\r\n",{owner:false}));
+        await t.settle();
+        assert.equal(await t.page.getByText("입력할 수 없는 출력 전용 세션에는 붙여넣을 수 없습니다.").count(),0,"pipePaste clears once answered");
+        // Cold-Eyes R1: pasting AFTER connect on a pipe session MUST still show pipePaste!
+        await t.page.evaluate(() => {
+            const screen = document.querySelector(".term-screen");
+            const clipboardData = new DataTransfer();
+            clipboardData.setData("text/plain","after-connect");
+            screen.dispatchEvent(new ClipboardEvent("paste",{clipboardData,bubbles:true,cancelable:true}));
+        });
+        await t.page.getByText("입력할 수 없는 출력 전용 세션에는 붙여넣을 수 없습니다.").waitFor();
+    },
+    async "Codex .opening scrolls on short viewport without clipping (Step 4 P3A-9)"(t) {
+        await t.on("sessionResize",{answer:{}});
+        const prompt = ["Trust this folder?","","1. Trust and continue","2. Back"].join("\r\n");
+        await t.on("sessionRead",{answer:once(prompt)});
+        await t.page.setViewportSize({width:360,height:160});
+        await t.surface(shell("codex-short",{refs:{runtime:"codex",environment:"local",cwdRef:"c"}}));
+        const opening = t.page.locator(".opening");
+        await opening.waitFor();
+        const metrics = await opening.evaluate(el => {
+            const stage = el.closest(".stage").getBoundingClientRect();
+            const r = el.getBoundingClientRect();
+            return {overflowY:getComputedStyle(el).overflowY,bottom:r.bottom,stageBottom:stage.bottom};
+        });
+        assert.equal(metrics.overflowY,"auto",".opening must allow vertical scrolling on short panes");
+        assert.ok(metrics.bottom <= metrics.stageBottom + 1,"clamped .opening must not overflow .stage bottom");
+    },
 };

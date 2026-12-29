@@ -1,7 +1,7 @@
 import type { Reach } from "../../src/agent/domain/reach.js";
 import { mention } from "../../src/talk/domain/find.js";
 import type { ShownNow } from "../../src/talk/application/shown.js";
-import { markedName, pinsIn, withPins, type Pin, type ShownFile } from "../../src/talk/domain/shown.js";
+import { markedName, pinsIn, shownLimits, withPins, type Pin, type ShownFile } from "../../src/talk/domain/shown.js";
 import { withoutWords } from "../../src/slash/domain/index.js";
 import { orderIn } from "../../src/board/domain/handed.js";
 import { isPicture, nameOf, spoken, withFiles, filesIn } from "../../src/talk/domain/files.js";
@@ -191,12 +191,16 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const conversations = shared ??= createRooms(), {rooms,pins:drafts,pinWishes,keyOfSession,failedToasts,clearFailed} = conversations;
     const shownIds = new Set<string>(), inFlightChecks = new Set<string>(), checkedOnce = new Set<string>(), checkedExited = new Set<string>();
     const lookupSession = (id: string) => acts.session?.(id) ?? (session || opening ? page().store.session(about().project,id) : undefined);
+    async function sendMark(of: Target["of"], mark: {file: string; pins: Pin[]}) {
+        for (let i = 0; i < mark.pins.length; i += shownLimits.pins)
+            await app.change({about:"그림에 단 의견",of,done:() => undefined,run:send => send("talkMark",{project:of.project,file:mark.file,pins:mark.pins.slice(i,i + shownLimits.pins)})}).catch(() => undefined);
+    }
     function flushMark(own: Own | undefined, of: Target["of"]) {
         const mark = own?.mark;
         if (!own || !mark) return;
         delete own.mark;
         rooms.save();
-        void app.change({about:"그림에 단 의견",of,done:() => undefined,run:send => send("talkMark",{project:of.project,file:mark.file,pins:mark.pins})}).catch(() => undefined);
+        void sendMark(of,mark);
     }
     /** The conversation that is drawn here. */
     let here = "", showing = false, mergedWhileShowing = false, composing = false, pendingDraft: {prefix: string; suffix: string} | undefined;
@@ -251,6 +255,10 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         ready();
     });
     const names = h("div",{class:"talk-names",id:"talk-names-" + ++talks,hidden:true,attrs:{role:"listbox","aria-label":"프로젝트 파일"}});
+    field.setAttribute("role","combobox");
+    field.setAttribute("aria-autocomplete","list");
+    field.setAttribute("aria-haspopup","listbox");
+    field.setAttribute("aria-expanded","false");
     field.setAttribute("aria-controls",names.id);
     const chosen = fileInput({multiple:true,onchange:list => { give(list); chosen.value = ""; }}), add = iconButton("attach","파일 첨부",() => chosen.click());
     const submit = iconButton("up","보내기",() => void write());
@@ -417,7 +425,12 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         apply();
     }
     const picked = () => names.hidden ? undefined : names.querySelector<HTMLElement>("[aria-selected=true]") ?? undefined;
-    function mark() { const one = picked(); if (one) { field.setAttribute("aria-activedescendant",one.id); one.scrollIntoView({block:"nearest"}); } else field.removeAttribute("aria-activedescendant"); }
+    function mark() {
+        field.setAttribute("aria-expanded",String(!names.hidden));
+        const one = picked();
+        if (one) { field.setAttribute("aria-activedescendant",one.id); one.scrollIntoView({block:"nearest"}); }
+        else field.removeAttribute("aria-activedescendant");
+    }
     function drop() { asked++; pendingSuggest = undefined; names.hidden = true; mark(); }
     function take(path: string) {
         const word = mention(field.value,field.selectionStart);
@@ -641,7 +654,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 await source.say(id,text);
                 if (pinWishes.known(wishKey!) === current) pinWishes.forget(wishKey!);
                 app.say("‘" + source.title + "’ 스레드에 보냈습니다.");
-                if (mark) await app.change({about:"그림에 단 의견",of,done:() => undefined,run:send => send("talkMark",{project:of.project,...mark})}).catch(() => undefined);
+                if (mark) await sendMark(of,mark);
             } catch (error) {
                 const stays = mayBeDone(error) && (error as {code?: string}).code !== "uncertain";
                 const offline = error instanceof RequestError && error.code === "offline";

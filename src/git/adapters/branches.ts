@@ -385,7 +385,7 @@ export async function landed(repo: Repository, now: Snapshot, request: Of<"merge
     const target = request.kind === "merge" ? seen.source : seen.onto;
     if (now.operation?.kind === request.kind && now.operation.other === target) return now.conflicts ? {state:"conflict",head:now.head} : undefined;
     if (now.operation || now.head === seen.head || now.branch !== seen.branch || !await commitOf(repo,target)) return undefined;
-    if (request.kind === "rebase") return await isAncestor(repo,target,now.head) && !await isAncestor(repo,seen.head,now.head) ? {state:"done",head:now.head} : undefined;
+    if (request.kind === "rebase") return now.head === target || (await isAncestor(repo,target,now.head) && !await isAncestor(repo,seen.head,now.head)) ? {state:"done",head:now.head} : undefined;
     const parents = (await text(repo,["rev-list","--parents","--max-count=1",now.head,"--"])).trim().split(" ").slice(1);
     return now.head === target || (parents[0] === seen.head && parents[1] === target) ? {state:"done",head:now.head} : undefined;
 }

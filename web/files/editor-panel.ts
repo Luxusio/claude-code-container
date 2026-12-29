@@ -216,7 +216,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     function drawLeft() {
         const found = [...documents.values()].filter(d => asideKind(d) !== undefined);
-        const now = JSON.stringify(found.map(d => [place(d.target),d.target.path,d.folderPath,asideKind(d),reconnected(d),dirty(d),d.saving === undefined,d.outside === null,!!d.lost,!!d.unverified]));
+        const now = JSON.stringify(found.map(d => [place(d.target),d.target.path,d.folderPath,folder(d.target)?.label,asideKind(d),reconnected(d),dirty(d),d.saving === undefined,d.outside === null,!!d.lost,!!d.unverified]));
         if (now === leftOver) return;
         if (leftOver && pressingLeft()) { missedLeft = true; return; }
         leftOver = now;
@@ -498,7 +498,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                     }
                     return;
                 }
-                if (d.outside !== undefined || snapshot === d.saved) return;
+                if (d.outside !== undefined || snapshot === d.saved || (!d.sent.size && !dirty(d))) return;
             }
             const wantedText = encode(d,snapshot);
             d.sent.add(snapshot);
@@ -542,6 +542,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                 d.unverified = false;
                 differs(d,undefined);
             }
+            // The in-flight save snapshot is already on disk, so keep any newer editor typing.
+            else if (d.saving !== undefined && content.text === encode(d,d.saving)) stored(d,content.revision,d.saving);
             // Saved after all, or by somebody else.
             else if (content.text === encode(d,textOf(d))) adopt(d,content,"디스크에 같은 내용이 저장되어 있습니다.");
             // The answer to the save was lost, and the user typed on.

@@ -743,4 +743,23 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.evaluate(() => document.activeElement?.dataset?.key),"result:dc1",".work-result keeps focus across redraw");
     },
+    async "reopening a closed extra shell via toast opens parent terminal panel instead of hijacking main session (Step 4 P3A-15)"(t) {
+        const parentS = {id:"pm3",project:"p",source:"ccc",origin:"user",title:"부모 세션",state:"running",mode:"pty",refs:{runtime:"claude",environment:"local",cwdRef:"c"}};
+        const extraSh = {id:"sh1",project:"p",source:"ccc",origin:"user",parent:"pm3",title:"터미널 1",state:"running",mode:"pty",refs:{runtime:"shell",environment:"local",cwdRef:"c",parent:"pm3",origin:"user"}};
+        await t.on("sessionRead",{held:true});
+        await t.on("sessionClose",{answer:{}});
+        await t.on("sessionReopen",{answer:{}});
+        await t.state({projects:[project],sessions:[parentS,extraSh]});
+        await t.panel("terminal",{project:"p",checkout:"c",session:"pm3"});
+        await t.page.getByRole("button",{name:"닫기",exact:true}).click();
+        const reopenToastBtn = t.page.locator('.ui-toast [data-action="reopen"]');
+        await reopenToastBtn.waitFor();
+        await t.state({sessions:[parentS,{...extraSh,closed:Date.now()}]});
+        await t.on("sessionList",{answer:{sessions:[parentS,extraSh]}});
+        await t.state({sessions:[parentS,extraSh]});
+        await reopenToastBtn.click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "sessionReopen"));
+        await t.settle();
+        assert.deepEqual(await t.opened(),[["terminal",{project:"p",session:"pm3"}]],"reopening extra shell must open parent terminal panel, never select shell as main session");
+    },
 };

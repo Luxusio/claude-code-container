@@ -100,8 +100,10 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services,ev
         talkSay:action(z.strictObject({...session,requestId:z.uuid(),text}),async ({project,session:id,requestId,text:words}) => {
             // Its program ends in a moment, and the work on this message with it. The user can take the closing back first.
             const found = (await sessions.list(project)).sessions.find(s => s.id === id);
-            if (found && "closed" in found && found.closed !== undefined) throw new ServerError("exited","닫는 중인 세션입니다. 되살린 뒤 보내세요.");
-            const {environment = "",profile,checkout} = found?.source === "ccc" ? {...found.refs,checkout:found.refs.cwdRef} : {};
+            if (!found) throw new ServerError("not-found","세션을 찾을 수 없습니다. 목록을 새로 읽으세요.");
+            if (found.source !== "ccc") throw new ServerError("no-channel",explained["no-channel"]!);
+            if ("closed" in found && found.closed !== undefined) throw new ServerError("exited","닫는 중인 세션입니다. 되살린 뒤 보내세요.");
+            const {environment,profile,cwdRef:checkout} = found.refs;
             const handed = await handover(project,{environment,profile,checkout},words);
             plain(() => { saidIn(project).say(id,requestId,handed); });
         }),

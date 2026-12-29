@@ -1053,4 +1053,20 @@ export const parts = {
         await t.answer(verifyCall.number,{state:"s1-done",entries:[],listens:false,busy:false,said:[],entered:[sayCall.params.requestId]});
         await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "talkMark" && c.params.file === "f-prune"),undefined,{timeout:5000});
     },
+    async "empty and gone threads block 완료로 표시 in the thread menu (Step 4 P3A-14)"(t) {
+        await begin(t,read([
+            thread("t-empty",{title:"빈 스레드",empty:true}),
+            thread("t-gone",{title:"사라진 스레드",gone:true}),
+            thread("t-ok",{title:"정상 스레드"}),
+        ]));
+        for (const [title,blocked] of [["빈 스레드",true],["사라진 스레드",true],["정상 스레드",false]]) {
+            await t.page.getByRole("button",{name:title + " 더보기"}).click();
+            const menu = t.page.locator(".ui-menu:popover-open");
+            await menu.waitFor();
+            const done = menu.locator('[data-action="done"]');
+            assert.equal((await done.getAttribute("aria-disabled")) === "true",blocked,title);
+            await t.page.keyboard.press("Escape");
+            await menu.waitFor({state:"hidden"});
+        }
+    },
 };

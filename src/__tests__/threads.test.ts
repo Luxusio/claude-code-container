@@ -1067,6 +1067,28 @@ it("marks threads with missing conversation files as gone and never resurrects a
     expect((await t.read(pid)).threads.find(th => th.id === "conv-gone-thread")?.gone).toBeUndefined();
     keptImpl = async () => { throw Object.assign(new Error("EACCES"),{code:"EACCES"}); };
     expect((await t.read(pid)).threads.find(th => th.id === "conv-gone-thread")?.gone).toBeUndefined();
+
+    // P3A-14: finish() rejects marking gone and empty threads done with ThreadError("invalid"), while unmarking a previously-done gone thread and marking normal resting threads still succeed.
+    keptImpl = async () => ({entries:[],more:false,unanswered:false});
+    await expect(t.finish(pid,"conv-gone-thread",true)).resolves.toBeUndefined();
+    expect((await t.read(pid)).threads.find(th => th.id === "conv-gone-thread")?.state).toBe("done");
+    keptImpl = async () => undefined;
+    await expect(t.finish(pid,"conv-gone-thread",false)).resolves.toBeUndefined();
+    await expect(t.finish(pid,"conv-gone-thread",true)).rejects.toMatchObject({code:"invalid"});
+    // Restore conversation readability to prove the unmark (false) actually persisted in store:
+    keptImpl = async () => ({entries:[],more:false,unanswered:false});
+    expect((await t.read(pid)).threads.find(th => th.id === "conv-gone-thread")?.state).not.toBe("done");
+    keptImpl = async () => undefined;
+    const sEmpty = {id:"s-empty-p3a14",title:"빈 세션",state:"exited",source:"ccc",createdAt:250,refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    const t2 = createThreads({
+        ...ports(),
+        list:async () => [sNewMain,sEmpty],
+        past:async () => ({incomplete:false,talks:[talk("conv-new"),talk("conv-ok")]}),
+        kept:{read:async () => undefined},
+    });
+    t2.setMain(pid,"s-new-main","claude");
+    await expect(t2.finish(pid,"s-empty-p3a14",true)).rejects.toMatchObject({code:"invalid"});
+    await expect(t2.finish(pid,"conv-ok",true)).resolves.toBeUndefined();
 });
 
 it("does not clobber a moved-on main conversation when resending an older requestId after server restart (R5 L3)", async () => {

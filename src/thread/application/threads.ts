@@ -413,6 +413,8 @@ export function createThreads(ports: Ports) {
         },
         async finish(project: string, id: string, is: boolean) {
             const thread = await find(project,id);
+            if (is && thread.empty) throw new ThreadError("invalid","This session ended before a conversation began and cannot be marked done.");
+            if (is && thread.gone) throw new ThreadError("invalid","The conversation file of this thread is missing and cannot be marked done.");
             store(project).update(s => { mark(s,thread.keys,{is,at:now()}); });
             ports.changed(project);
         },

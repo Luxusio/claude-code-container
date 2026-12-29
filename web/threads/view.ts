@@ -39,6 +39,9 @@ register("threadSay",{
     "main-changed":"다른 창에서 메인 대화가 바뀌었습니다. 바뀐 대화를 확인한 뒤 다시 보내세요.",
     "not-found":"이 스레드를 찾을 수 없습니다. 목록을 새로 읽으세요.",
 });
+register("threadFinish",{
+    invalid:"이어갈 수 없는 대화는 완료로 표시할 수 없습니다. 더 쓰지 않으면 보관하세요.",
+});
 type ContainerPlace = Partial<{checkout: string; profile: string}>;
 type Tab = "threads" | "decisions" | "about";
 interface Kept { shown?: Opening["shown"]; entries: Opening["entries"]; more: boolean; readable: boolean }
@@ -503,7 +506,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const own = sessionOf(thread.session), isDone = thread.state === "done", more = own ? sessionMenu(app,own).filter(i => i.data?.action !== "archive") : [];
         const talkOf = thread.talk && {...thread.talk,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {}),...(thread.unopenable ? {unopenable:true as const} : {})} as FoundTalk | undefined;
         return [
-            {label:isDone ? "완료 표시 지우기" : "완료로 표시",blocked:thread.state === "working" ? "일하는 중입니다." : thread.state === "waiting" ? "답변을 기다립니다." : "",data:{action:"done"},run:() => change("스레드 표시","threadFinish",{thread:thread.id,done:!isDone})},
+            {label:isDone ? "완료 표시 지우기" : "완료로 표시",blocked:thread.state === "working" ? "일하는 중입니다." : thread.state === "waiting" ? "답변을 기다립니다." : !isDone && thread.empty ? "대화가 시작되기 전에 끝난 세션입니다. 더 쓰지 않으면 보관하세요." : !isDone && thread.gone ? "대화 기록 파일이 없는 스레드입니다. 더 쓰지 않으면 보관하세요." : "",data:{action:"done"},run:() => change("스레드 표시","threadFinish",{thread:thread.id,done:!isDone})},
             ...(isAsked(thread) ? [{label:"터미널에서 이어가기",blocked:thread.runs ? "답을 기다리는 중입니다." : "",data:{action:"terminal"},run:() => { openThere(thread); }}] : thread.session ? [{label:"터미널로 보기",data:{action:"terminal"},run:() => { inTerminal(thread.session); }}] : []),
             {label:"보관",data:{action:"archive"},title:"목록에서 빼고 설정의 보관한 대화로 옮깁니다.",run:async () => {
                 if (own) await complete(app,own,true); else if (talkOf) await archiveTalk(app,talkOf,{project:thread.project ?? project!.id,...(thread.talk!.checkout === undefined ? {} : {checkout:thread.talk!.checkout})});

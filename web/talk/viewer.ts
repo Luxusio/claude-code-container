@@ -147,7 +147,7 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
         ready();
     }
     async function submit() {
-        const of = picture, targets = written(of), pins = targets.map(p => ({...p,text:p.text.trim()}));
+        const of = picture, targets = written(of).slice(0,shownLimits.pins), pins = targets.map(p => ({...p,text:p.text.trim()}));
         if (!to || isSending(of) || !pins.length) return;
         sendingDrafts.add(of.draft);
         for (const t of targets) sendingPins.add(t);

@@ -105,12 +105,21 @@ export function createInput(ports: InputPorts) {
                     if (together) burst = performance.now();
                     continue;
                 }
+                const atLease = lease, atSince = since;
                 let text: string;
                 try { text = await ports.image(data); }
-                catch (error) { if (disposed) break; ports.problem("image",error); continue; }
+                catch (error) {
+                    if (disposed) break;
+                    if (lease !== atLease || since !== atSince) {
+                        if (typed) ports.problem("undelivered");
+                        break;
+                    }
+                    ports.problem("image",error);
+                    continue;
+                }
                 if (disposed) break;
-                if (lease === undefined) {
-                    ports.problem("undelivered");
+                if (lease === undefined || lease !== atLease || since !== atSince) {
+                    if (typed) ports.problem("undelivered");
                     break;
                 }
                 if (!await deliver(text,typed)) break;
@@ -127,8 +136,10 @@ export function createInput(ports: InputPorts) {
         since = ++clock;
         lease = current;
         sequence = 0;
+        const lost = doubt;
         doubt = undefined;
         ready = true;
+        if (lost) giveUp(lost);
         void flush();
     }
     return {

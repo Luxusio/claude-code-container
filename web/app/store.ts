@@ -178,6 +178,19 @@ export function createStore(connection: Connection, events: Events, failed: (err
         if (gap || list.some(e => e.type.startsWith("project."))) return void load();
         for (const id of new Set(list.map(e => e.project))) if (id && polled(id)) void loadSessions(id);
     });
+    /** Ensures sessions are fetched when navigating directly (e.g. Back/Forward or link) to an archived project whose sessions were not polled. */
+    let ensuring = false;
+    function ensureSessions() {
+        if (ensuring) return;
+        ensuring = true;
+        queueMicrotask(() => {
+            ensuring = false;
+            if (!("project" in view) || !connection.online()) return;
+            const id = view.project;
+            if (!projects.some(p => p.id === id) || reads.has(id) || loading.has(id) || reads.get("") === "failed") return;
+            void loadSessions(id);
+        });
+    }
     // Going back can also bring the path of an earlier server, which the connection corrects. No `hashchange` follows that.
     // Both events come for one step.
     for (const moved of ["hashchange","popstate"]) window.addEventListener(moved,() => {
@@ -185,6 +198,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
         if (next !== asked) history.replaceState(null,"",format(next));
         if (format(next) !== format(view)) visits++;
         view = next;
+        ensureSessions();
         changed();
     });
     let timer = 0;
@@ -236,6 +250,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
             // Going back to an empty one would only choose a place again.
             if (instead || isFresh()) history.replaceState(state,"",format(view));
             else if (format(parse(location.hash)) !== format(view)) history.pushState(state,"",format(view));
+            ensureSessions();
             changed();
         },
         /** A project that the server has just made, so that work in it does not wait for the list. */

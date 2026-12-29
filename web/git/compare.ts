@@ -182,5 +182,5 @@ export class Compare {
             data.truncated && "너무 커서 일부만 표시합니다." + (present && this.git.full ? " 파일 전체로만 스테이징할 수 있습니다." : ""),
             withoutLines(data),lineEnds(data)];
     }
-    dispose() { this.view.dispose(); }
+    dispose() { this.conflicts.end(); this.view.dispose(); }
 }

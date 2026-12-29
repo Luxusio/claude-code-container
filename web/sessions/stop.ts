@@ -49,6 +49,12 @@ const extraShells = (session: Session) => relations(page().store.sessions(sessio
 export const closes = (session: Session) => session.source === "ccc" && session.mode !== "pipe" && session.state !== "unknown" && !archived(session);
 export const reopens = (session: Session) => session.closed !== undefined && session.state === "running";
 const reopening = new Set<string>();
+/** Opens a reopened session, keeping extra shells in their parent's terminal panel instead of replacing the main view. */
+function openReopened(app: App, project: string, id: string) {
+    const all = page().store.sessions(project), live = all.find(s => s.id === id), parent = live?.parent;
+    if (parent && relations(all).shells(parent).some(s => s.id === id)) return app.open("terminal",{project,session:parent});
+    app.select({project,session:id});
+}
 export async function reopenSession(app: App, session: Session) {
     if (reopening.has(session.id)) return;
     reopening.add(session.id);
@@ -58,13 +64,15 @@ export async function reopenSession(app: App, session: Session) {
         // Its shells were closed at the same moment.
         const now = store.sessions(project), at = now.find(s => s.id === id)?.closed ?? session.closed;
         const along = now.filter(s => s.parent === id && s.closed !== undefined && s.closed === at).map(s => s.id);
-        const {told} = await app.change({about:nameOf(session) + " 되살리기",of:{project,session:id},shown:() => store.visits() === before,why,
-            done:() => ({kind:"info",text:"되살렸습니다.",next:{label:"열기",run:() => app.select({project,session:id})}}),
+        const owner = session.parent && session.origin === "user" && session.refs.runtime === "shell" && !session.pinned
+            && now.some(s => s.id === session.parent) && !now.some(s => s.parent === id) ? session.parent : id;
+        const {told} = await app.change({about:nameOf(session) + " 되살리기",of:{project,session:owner},shown:() => store.visits() === before,why,
+            done:() => ({kind:"info",text:"되살렸습니다.",next:{label:"열기",run:() => openReopened(app,project,id)}}),
             async run(send) {
                 await send("sessionReopen",{project,id,along});
                 await store.loadSessions(project);
             }});
-        if (!told && store.visits() === before) app.select({project,session:id});
+        if (!told && store.visits() === before) openReopened(app,project,id);
     } catch (error) {
         app.failed(error,{why:why(error)});
         await store.loadSessions(project);
