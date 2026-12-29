@@ -37,6 +37,8 @@ function answerTo(request, script) {
     // Codex looks at a picture by its path.
     const files = [...text.matchAll(/^- (\/.*|[A-Za-z]:\\.*)$/gm)].map(m => m[1]).filter(path => /\.(?:png|jpe?g|gif|webp)$/i.test(path));
     if (files.length) return {text,item:files.map((path,i) => ({...use("view_image",{path}),id:"f" + n + "-" + i,call_id:"call" + n + "-" + i}))};
+    // In a container Codex never asks, and refuses a command that wants to.
+    if (text.includes("컨테이너에서 명령")) return {text,item:use("exec_command",{cmd:"touch made-by-codex"})};
     if (text.includes("명령")) return {text,item:use("exec_command",{cmd:"touch made-by-codex",sandbox_permissions:"require_escalated",justification:"파일 만들기"})};
     return {text,item:say("답: " + text.trim().split("\n").at(-1).slice(0,60))};
 }
