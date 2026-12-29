@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { createServer, request } from "node:http";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -30,10 +30,11 @@ afterEach(async () => {
     vi.unstubAllEnvs();
     rmSync(home,{recursive:true,force:true});
 });
-const freePort = async () => {
-    const server = createTcp();
-    await new Promise<void>(done => server.listen(0,done));
-    const {port} = server.address() as AddressInfo;
+/** Not one that the system hands out: on Windows the one after it can belong to a page of this test, on loopback only, and the door still gets it. */
+const freePort = async (): Promise<number> => {
+    const port = 20000 + randomInt(8000), server = createTcp();
+    const free = await new Promise<boolean>(done => { server.once("error",() => done(false)); server.listen(port,() => done(true)); });
+    if (!free) return freePort();
     await new Promise(done => server.close(done));
     return port;
 };
