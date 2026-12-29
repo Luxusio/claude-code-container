@@ -3,6 +3,7 @@ import "../ui/tokens/tokens.css";
 import "../ui/tokens/work-tokens.css";
 import "../app/app.css";
 import "../ui/motion.css";
+import "../ui/contrast.css";
 import "./gallery.css";
 import { profilePicker } from "../accounts/parts/profile";
 import { accountRow } from "../accounts/parts/row";
@@ -91,7 +92,11 @@ const askName = () => form({title:"브랜치 만들기",about:"",action:"만들�
 const words = input({label:"비교할 값",placeholder:"눌러서 고르거나 직접 쓰기"});
 suggest(words,() => [{value:"{{event.title}}",label:"이슈 제목"},{value:"{{event.author}}",label:"작성자"},{value:"{{steps.a.answer}}",label:"답변"}]);
 const file = fileField({accept:".json"});
+const unbroken = "feature/" + "a_very_long_branch_name_".repeat(8) + "끝", longOpener = iconButton("more","긴 이름의 메뉴");
 const molecules = [
+    part("without a space",h("div",{class:"gallery-tight"},checkbox(unbroken),toggle(unbroken),field(unbroken,input({value:unbroken}),{hint:unbroken,error:unbroken}).root,
+        section(unbroken,[],{actions:[button("추가")]}),empty(unbroken,{title:unbroken}),choice("이름",[{value:"a",label:unbroken},{value:"b",label:"짧은 이름"}],{name:"gallery-long"}).root,
+        line(select([{value:"a",label:unbroken},{value:"b",label:"main"}],{label:"긴 브랜치",value:"a"}),longOpener))),
     part("select",line(select([{value:"docker",label:"Docker 컨테이너"},{value:"local",label:"이 컴퓨터"},{value:"x",label:"원격 실행",blocked:"플러그인이 꺼져 있음"}],
         {label:"실행 위치",value:"local"}),select([{value:"default",label:"default"}],{label:"프로필",value:"work",missing:"사용할 수 없음"}),
         select([{value:"claude",label:"Claude",logo:"claude"},{value:"codex",label:"Codex",logo:"codex"}],{label:"도구"}))),
@@ -110,6 +115,8 @@ const molecules = [
             h("div",{class:"ui-actions end"},button("취소",() => close()))]); }),
         button("확인",() => { void confirm({title:"세션을 종료할까요?",text:"실행 중인 명령이 중단됩니다.",action:"종료",danger:true,
             effects:effects([{text:"실행 중인 명령이 중단됩니다.",tone:"bad"},{text:"작업 사본의 파일은 그대로 남습니다.",tone:"good"}])}); }),
+        button("긴 양식",() => { void form({title:"긴 양식",about:"",action:"저장",body:Array.from({length:16},(_,i) => field("칸 " + (i + 1),input({value:"값"})).root),
+            failed:() => notice(failures[2]),submit() { throw new Error("example"); }}); }),
         button("넓은 대화상자",() => { void dialog("변경 내용",close => [table(["항목","현재","변경"],[["도구","claude","codex"]],"변경"),
             h("div",{class:"ui-actions end"},button("닫기",() => close()))],{wide:true}); }))),
     part("menu",line(opener)),
@@ -130,6 +137,7 @@ const molecules = [
     part("details",details("자세히",[h("p",{},"필요한 사람만 보는 내용")])),
     part("table",table(["이름","상태","마지막 사용"],[["app",badge("실행 중","good"),time(Date.UTC(2026,11,22,3,4))],[long,badge("종료됨"),"없음"]],"컨테이너")),
 ];
+menu(longOpener,() => [{label:unbroken,run() { /* example */ }},{label:"삭제",blocked:unbroken,run() { /* example */ }}]);
 menu(opener,() => [{label:"이름 바꾸기",icon:"editor",run() { toast("이름 바꾸기"); }},
     {label:"폴더 연결 해제",blocked:"마지막 폴더입니다.",run() { throw new Error("A blocked item ran."); }},{label:"보관",danger:true,run() { toast("보관"); }}]);
 

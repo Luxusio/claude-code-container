@@ -1,5 +1,6 @@
 /* As high as the switch, so both stand in one line. It keeps to the first line of a name that takes several. */
 .ui-check{display:inline-flex;align-items:flex-start;gap:8px;min-height:var(--target);padding-block:max(0px,(var(--target) - 1lh) / 2);cursor:pointer}
+.ui-check>span{min-width:0;overflow-wrap:anywhere}
 .ui-check input{appearance:none;flex:none;display:grid;place-items:center;width:18px;height:18px;margin:calc((1lh - 18px) / 2) 0;border:1.5px solid var(--border-control);border-radius:5px;background:var(--bg-field);font:inherit;line-height:inherit;cursor:pointer}
 .ui-check:hover input:enabled{border-color:var(--text-soft)}
 .ui-check input:is(:checked,:indeterminate){border-color:var(--main);background:var(--main)}.ui-check:hover input:enabled:is(:checked,:indeterminate){border-color:var(--main-hover);background:var(--main-hover)}
