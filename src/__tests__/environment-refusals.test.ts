@@ -8,6 +8,9 @@ const native = vi.hoisted(() => ({state:"running",change:vi.fn(),tried:vi.fn()})
 vi.mock("../environment/adapters/container.js",async original => ({...await original<object>(),
     observeContainer:() => ({state:native.state,claims:[]})}));
 vi.mock("../container/application/container-exec.js",async original => ({...await original<object>(),assertNewContainerCanStart:native.tried}));
+// The machine that runs this may have no Docker at all.
+vi.mock("../container-runtime.js",async original => ({...await original<object>(),getRuntimeInvocation:() => ({}),
+    runWithNativeRuntimeInvocation:(_: unknown,work: () => unknown) => work()}));
 vi.mock("../device-lab-cleanup.js",() => ({cleanupOwnerDevices:() => ({results:[]})}));
 vi.mock("../container/composition/container-destructive-lifecycle.js",() => ({
     createNativeContainerDestructiveLifecycle:(ports: {cleanupDevices(path: string, timeout: number): object}) => {

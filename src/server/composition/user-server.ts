@@ -214,9 +214,20 @@ export async function serveUser(entry: string, folder?: string, parent?: number)
     const project = folder === realPath(homedir()) ? undefined : folder;
     preparePrivateDirectory(agentsDirectory());
     preparePrivateDirectory(serverDirectory());
+    // Not once: a terminal window that closes can send the same signal twice, and the second one would end this process at once.
+    const signals = ["SIGINT","SIGTERM","SIGHUP"] as const;
+    let stop: (() => void) | undefined, asked = false;
+    const end = () => { asked = true; stop?.(); };
     const result = await withSharedMutationLockAsync(serverLock(),async () => {
         const running = await runningServer();
-        if (!running) return {own:await become(entry,project)};
+        if (!running) {
+            // From here on others can find this server, so it must already know how to end in order.
+            for (const signal of signals) process.on(signal,end);
+            const own = await become(entry,project);
+            stop = own.end;
+            if (asked) stop();
+            return {own};
+        }
         if (project !== undefined) await openFolder(running,project);
         return {running};
     },{waitMs:60000});
@@ -230,11 +241,8 @@ export async function serveUser(entry: string, folder?: string, parent?: number)
     // One fault must not end the page, the hooks and the messages of every project.
     process.on("uncaughtException",error => noted("Unexpected",error));
     process.on("unhandledRejection",error => noted("Unexpected",error));
-    const signals = ["SIGINT","SIGTERM","SIGHUP"] as const;
-    // Not once: a terminal window that closes can send the same signal twice, and the second one would end this process at once.
-    for (const signal of signals) process.on(signal,own.end);
     // It ends as soon as its successor has, not some seconds after a signal.
-    const watching = () => { for (const signal of signals) process.off(signal,own.end); };
+    const watching = () => { for (const signal of signals) process.off(signal,end); };
     // Whatever a feature has left open: nobody can reach this process any more, so it must not stay.
     void own.ended.then(() => { setTimeout(() => process.exit(),3000).unref(); });
     const hasParent = parentWatch(parent);

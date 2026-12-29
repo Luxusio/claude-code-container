@@ -112,6 +112,8 @@ sandbox(async t => {
     await until(() => git("log","-1","--format=%s") === "바로 커밋","committed with the hook");
     // The panel empties the message once it has the answer, and would take the next one with it.
     await until(async () => await message.inputValue() === "","the panel knows of the commit with the hook");
+    // What was staged for it may stand there a moment longer, and would be taken for the next file.
+    await panel.locator(".git-group",{hasText:"스테이징됨 0"}).or(panel.locator(".git-work",{hasText:"변경 없음"})).first().waitFor();
     put("a.txt","3\n");
     git("add","a.txt");
     await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();
@@ -158,7 +160,7 @@ sandbox(async t => {
     await kept.waitFor();
     await until(async () => await button("Pop").getAttribute("aria-disabled") !== "true","the stash is known");
     await button("Pop").click();
-    await until(() => read("b.txt") === "바꿈\n" && existsSync(file("secret.txt")) && git("stash","list") === "","taken back");
+    await until(() => read("b.txt") === "바꿈\n" && existsSync(file("secret.txt")) && !existsSync(join(root,".git/refs/stash")),"taken back");
     await kept.waitFor({state:"detached"});
     git("checkout","-q","b.txt");
 
