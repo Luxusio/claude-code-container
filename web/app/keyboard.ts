@@ -7,3 +7,8 @@ export function worksElsewhere(root: Element, from?: Element | null) {
     const panel = now.closest(".dock-panel");
     return panel !== null && panel !== root.closest(".dock-panel") || now.closest("dialog,[popover],input,textarea,select,iframe,[contenteditable=true]") !== null;
 }
+/** The same for a panel that was loaded after the choice. That can take a second, and then also a button beside the panels counts, if the user went there meanwhile. */
+export function wentElsewhere(root: Element, from: Element | null) {
+    const now = document.activeElement;
+    return worksElsewhere(root,from) || !!from?.isConnected && !!now && now !== document.body && now !== from && !root.contains(now);
+}

@@ -76,9 +76,10 @@ export function createStore(connection: Connection, events: Events, failed: (err
     const known = new Set<string>();
     let home: Home = {elsewhere:[]};
     try { home = {...home,...JSON.parse(localStorage.getItem("ccc-home") ?? "{}")}; } catch { /* no storage */ }
-    let projects: Project[] = [], view = parse(location.hash), loaded = false, last = "", visits = 0;
+    let projects: Project[] = [], view = parse(location.hash), loaded = false, last = "", visits = 0, visitedFrom = document.activeElement;
     let options: Options = {profiles:[{id:"default",name:"default"}],defaultTool:"claude",missing:[],refreshSeconds:10};
 
+    const visit = () => { visits++; visitedFrom = document.activeElement; };
     /** Nobody has said yet what to look at. This is not the same as 홈, although both have its view. */
     const isFresh = () => location.hash.length < 2;
     function changed() {
@@ -154,7 +155,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
     for (const moved of ["hashchange","popstate"]) window.addEventListener(moved,() => {
         const asked = parse(location.hash), next = followed(asked);
         if (next !== asked) history.replaceState(null,"",format(next));
-        if (format(next) !== format(view)) visits++;
+        if (format(next) !== format(view)) visit();
         view = next;
         changed();
     });
@@ -181,6 +182,8 @@ export function createStore(connection: Connection, events: Events, failed: (err
         isFresh,
         /** Counts choices of the user. Choosing the same session again moves the focus there. */
         visits: () => visits,
+        /** What had the keyboard at the last choice, for a panel that is loaded only after it. */
+        visitedFrom: () => visitedFrom,
         projects: () => projects,
         project: (id?: string) => projects.find(p => p.id === id),
         sessions: (project: string) => sessions.get(project) ?? [],
@@ -201,7 +204,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
         },
         /** `instead`: nobody chose this. It takes the place of the address that led here, so that going back does not come here again. */
         show(next: View, instead = false) {
-            visits++;
+            visit();
             view = followed(next);
             // The address is what counts: after it changes, the event for that comes only later.
             // Going back to an empty one would only choose a place again.
