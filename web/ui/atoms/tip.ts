@@ -1,6 +1,6 @@
 import { h, mark } from "../element";
 
-let tip: HTMLElement | undefined, owner: Element | undefined, watch: MutationObserver | undefined;
+let tip: HTMLElement | undefined, owner: Element | undefined, watch: MutationObserver | undefined, following = false;
 /** One line of explanation beside an element, above everything else. For the eye only: the element itself has to carry
  *  the same words for screen readers. */
 export function showTip(at: Element, text: string) {
@@ -14,6 +14,11 @@ export function showTip(at: Element, text: string) {
     // An element that is removed under the pointer or with the focus tells nobody.
     watch ??= new MutationObserver(() => { if (!owner?.isConnected) hideTip(); });
     watch.observe(document,{childList:true,subtree:true});
+    if (!following) {
+        following = true;
+        // It would stay behind where the element was.
+        document.addEventListener("scroll",event => { if (owner && (event.target as Node).contains(owner)) hideTip(); },{capture:true,passive:true});
+    }
     const place = at.getBoundingClientRect(), {width,height} = tip.getBoundingClientRect();
     const below = place.bottom + 6 + height < innerHeight, left = place.width < 60 ? place.left + (place.width - width) / 2 : place.left;
     tip.style.left = Math.max(8,Math.min(left,innerWidth - width - 8)) + "px";
