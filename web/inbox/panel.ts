@@ -13,6 +13,7 @@ import { button, setButton } from "../ui/atoms/button";
 import { textarea, unsendable } from "../ui/atoms/input";
 import { select, setOptions } from "../ui/molecules/select";
 import { h, type Child } from "../ui/element";
+import { pressing } from "../ui/organisms/late";
 import { empty } from "../ui/molecules/empty";
 import { kindText, noticeHead, noticeKinds, noticeProgress, noticeTone, type NoticeKind, type NoticeState } from "./parts/notice";
 
@@ -169,9 +170,10 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
         const card = id === undefined ? undefined : cards.get(id)?.element;
         ([...card?.querySelectorAll<HTMLElement>("button,textarea") ?? []].find(e => e.tagName === before.tagName && e.ariaLabel === before.ariaLabel && (e.tagName === "TEXTAREA" || e.textContent === before.textContent) && !e.closest("[hidden]")) ?? list).focus({preventScroll:true});
     }
-    /** Unchanged cards stay in place, so focus and an open composition survive an update. */
+    const pressed = pressing(list,() => { draw(); });
+    /** Unchanged cards stay in place, so focus and an open composition survive an update. One that is made anew under a press never gets its click. */
     function draw() {
-        if (!found.value()) return;
+        if (!found.value() || pressed()) return;
         const rows = shown(), wanted: Node[] = [], active = document.activeElement as HTMLElement | null, held = [...cards].find(([,c]) => c.element.contains(active))?.[0], had = !!active && active !== list && (list.contains(active) || active === all);
         for (const [i,n] of rows.entries()) {
             const first = !i && !!brief?.lead, key = JSON.stringify([n,first,brief?.names?.(n),sending.has(n.id),n.project && projects.get(n.project)]), old = cards.get(n.id);

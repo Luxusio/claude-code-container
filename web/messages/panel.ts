@@ -7,7 +7,9 @@ import { createReading } from "../app/reading";
 import type { Session } from "../app/store";
 import { badge, button, checkbox, empty, h, input, select, setButton, setOptions, textarea, timeText,
     type Child, type Tone, details } from "../ui";
+import { restFocus } from "../ui/atoms/rest";
 import { unsendable } from "../ui/atoms/input";
+import { pressing } from "../ui/organisms/late";
 import { helperWords, sessionWords } from "../../src/agent/domain/index.js";
 import { isJob, runtimes, sessionState, toolName as nameOf } from "../sessions/parts/state";
 import "../ui/molecules/layout.css";
@@ -128,10 +130,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const focused = target.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined;
         target.replaceChildren(...build().filter(c => !!c) as (Node | string)[]);
         if (!focused) return;
-        // The same action of the same row, another one of that row, or at least this list.
-        const row = [...target.querySelectorAll<HTMLElement>("[data-row]")].filter(b => b.dataset.row === focused.dataset.row);
-        target.tabIndex = -1;
-        (row.find(b => b.textContent === focused.textContent) ?? row.at(-1) ?? target).focus({preventScroll:true});
+        // The same action of the same row, or this list.
+        restFocus([...target.querySelectorAll<HTMLElement>("[data-row]")].find(b => b.dataset.row === focused.dataset.row && b.textContent === focused.textContent) ?? target);
     }
     const chosen = (map: Map<string,HTMLElement>) => [...map].filter(([,row]) => boxOf(row).checked).map(([id]) => id);
     function touched() {
@@ -175,7 +175,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const found = anywhere(id);
         return found && found.listed.title + (found.at.loose ? "" : " · " + found.at.name);
     };
+    const pressed = pressing(content,() => { draw(); });
     function draw() {
+        // What is made anew under a press never gets its click.
+        if (pressed()) return;
         const view = conversation.value(), self = view && store.session(scope.project,key());
         // Before the first answer `problem` says what happens. A session that was removed has nothing to say.
         if (!view || !self) return showBelow(!scope.session ? given.project && !given.session ? noTalk : noSession : view !== undefined ? noSession : undefined);

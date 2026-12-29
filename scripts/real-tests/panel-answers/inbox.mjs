@@ -47,4 +47,17 @@ export const parts = {
         },[name,words]);
         assert.equal(talk,0,"the same question in the conversation with the main agent");
     },
+    async "a click counts also when its card changes under the press"(t) {
+        await begin(t,[notice("a",{project:"p",session:"s"})]);
+        const {x,y,width,height} = await t.page.getByRole("button",{name:"세션 열기"}).boundingBox();
+        await t.page.mouse.move(x + width / 2,y + height / 2);
+        await t.page.mouse.down();
+        await t.on("inboxList",{answer:{notices:[notice("a",{project:"p",session:"s",text:"더 읽을 말",revision:2})]}});
+        await t.tell("inbox.changed",{});
+        await t.page.waitForTimeout(300);
+        await t.page.mouse.up();
+        await t.settle();
+        assert.deepEqual((await t.opened()).at(-1),["select",{project:"p",session:"s"}]);
+        await t.page.getByText("더 읽을 말").waitFor();
+    },
 };
