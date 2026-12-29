@@ -11,6 +11,10 @@ export function placeOfNext({scope: asked}: Next, scope?: Scope): Scope | undefi
     const {project,checkout: _folder,profile: _profile,...rest} = asked;
     return {...(project === scope.project ? asked : rest),...scope};
 }
+/** Whether a step to a tool of the session screen leads anywhere: that is always about a project. `here`: the project on the screen, which a
+ *  request that named none was not about. */
+export const hasPlace = (next: Next, error: unknown, scope?: Scope, here?: string) => placeOfNext(next,scope)?.project !== undefined
+    || here !== undefined && !(error instanceof RequestError && error.action !== undefined && !error.about);
 export interface Explained extends NoticeContent { kind: Kind; title: string; next?: Next }
 /** What happened and what to do next. A function gets what the server added to the failure. */
 export type Words = string | ((details: Record<string,unknown>) => string);
@@ -28,7 +32,7 @@ const ways: Record<Kind,string> = {
 };
 /** Whether a text says what to do, or that nothing is left to do. A test holds every text of the page to that. */
 export const saysWay = (text: string) => /세요(?=[.,:\s)]|$)|할 일은 없습니다/.test(text);
-const withWay = (text: string, {kind,next,output}: Pick<Explained,"kind" | "next" | "output">) => next || saysWay(text) ? text
+const withWay = (text: string, {kind,next,output,rule}: Pick<Explained,"kind" | "next" | "output"> & {/** The text is what a field takes, which says already what to correct. */ rule?: boolean}) => next || rule || saysWay(text) ? text
     // The program has said what it wants, and waiting does not give it that.
     : text + (/[.!?)]$/.test(text) ? " " : /\n/.test(text) ? "\n" : ". ") + (output && kind === "outside" ? "아래에 나온 이유를 확인해 고친 뒤 다시 시도하세요." : ways[kind]);
 /** For a code that nobody wrote a text for. */
@@ -132,7 +136,7 @@ function describe(error: unknown): Explained | undefined {
     const next = way && error.about ? {...way,scope:{...placeOf(error.about),...way.scope}} : way;
     const title = kind === "outside" ? titlesByCode.find(([start]) => code.startsWith(start))?.[1] ?? titles.outside : titles[kind];
     const output = typeof details.output === "string" && details.output ? {output:details.output} : {};
-    return {kind,title,text:withWay(textOf(own?.text,code,kind,original,details),{kind,next,...output}),...output,...(next ? {next} : {}),...(useless.has(code) ? {useless:true} : {})};
+    return {kind,title,text:withWay(textOf(own?.text,code,kind,original,details),{kind,next,...output,rule:kind === "input" && typeof details.field === "string"}),...output,...(next ? {next} : {}),...(useless.has(code) ? {useless:true} : {})};
 }
 /** One sentence about a refusal. `own`: what its feature says about the code. */
 export function textOf(own: Words | undefined, code: string, kind: Kind, original: string, details: Record<string,unknown> = {}) {

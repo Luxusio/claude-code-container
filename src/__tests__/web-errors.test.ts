@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { codes, kindOf } from "../failure/domain/index.js";
 import { RequestError } from "../../web/app/contract.js";
 import "../../web/files/texts.js";
-import { explain, hasText, placeOfNext, register, setBuild } from "../../web/app/errors.js";
+import { explain, hasPlace, hasText, placeOfNext, register, setBuild } from "../../web/app/errors.js";
 import "../../web/app/messages.js";
 // Registers its texts.
 import "../../web/repositories/panel.js";
@@ -25,6 +25,13 @@ it("takes no folder of one project into another one", () => {
     expect(placeOfNext(next,{project:"a",checkout:"main"})).toEqual({project:"a",checkout:"main",profile:"work"});
     expect(placeOfNext(next)).toEqual(next.scope);
     expect(placeOfNext({label:"",panel:"install",scope:{tool:"codex"}},{project:"b"})).toEqual({project:"b",tool:"codex"});
+});
+it("offers no step to the tool of a project for a request that was about none", () => {
+    const next = {label:"",panel:"repositories"}, asked = failure("folder-missing",{action:"projectOpen"});
+    expect([hasPlace(next,asked),hasPlace(next,asked,undefined,"a")]).toEqual([false,false]);
+    expect(hasPlace(next,asked,{project:"b"},"a")).toBe(true);
+    expect(hasPlace({...next,scope:{project:"b"}},failure("folder-missing",{action:"gitState",about:{project:"b"}}))).toBe(true);
+    expect(hasPlace(next,failure("folder-missing"),undefined,"a")).toBe(true);
 });
 it("shows nothing for what the user cancelled", () => {
     expect(explain(failure("aborted"))).toBeUndefined();
@@ -83,6 +90,17 @@ it("prefers the words of the feature, then a Korean message of the server, then 
     expect(text("conflict","other","English")).toMatch(/^같은 요청이 다른 내용으로 이미 처리되었습니다/);
     expect(explain(failure("busy",{action:"trialSave"},{by:"app"}))).toMatchObject({text:"app이(가) 사용 중입니다.",next:{panel:"x"}});
     expect(() => register("trial",{})).toThrow();
+});
+
+it("adds nothing to what a field takes, because that says what to correct", () => {
+    const text = (details?: unknown) => explain(failure("invalid",{kind:"input",original:"별칭은 1자부터 60자까지 쓸 수 있습니다."},details))?.text;
+    expect(text({field:"alias"})).toBe("별칭은 1자부터 60자까지 쓸 수 있습니다.");
+    expect(text()).toMatch(/고친 뒤 다시 시도하세요\.$/);
+});
+it("tells the last folder of a project from one in use, wherever it is disconnected", () => {
+    const text = (code: string) => explain(failure(code,{action:"other"}))?.text;
+    expect(text("in-use")).toBe("이 폴더에서 실행 중인 세션을 먼저 종료하세요.");
+    expect(text("last-folder")).toContain("마지막 폴더");
 });
 
 it("calls an exception of the page a defect, one number for one place, without its message or the private address", () => {

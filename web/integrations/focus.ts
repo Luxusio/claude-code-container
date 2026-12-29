@@ -10,6 +10,6 @@ export const controlOf = (box: HTMLElement, key: string) => box.querySelector<HT
  *  the same kind: Enter would do to that what was meant for the first. */
 export function drawAround(box: HTMLElement, draw: () => void, end: () => HTMLElement | null | undefined) {
     const isInside = box.contains(document.activeElement);
-    keepFocus(box,undefined,draw,{isLeft:() => false});
+    keepFocus(box,undefined,draw);
     if (isInside && !box.contains(document.activeElement)) end()?.focus();
 }

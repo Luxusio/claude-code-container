@@ -121,6 +121,8 @@ export interface Panel {
     ready?: Promise<unknown>;
     /** Unsaved input. The page asks before it closes the panel. */
     dirty?(): boolean;
+    /** The names of what would be lost, for that question. Not all of it has to be in sight. */
+    unsaved?(): string[];
     /** Remove listeners, timers and frames. */
     dispose(): void;
 }

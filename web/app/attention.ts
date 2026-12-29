@@ -89,7 +89,8 @@ export function createAttention(app: App, store: Store) {
         // The user can have answered elsewhere while the browser was asked.
         if (!calling().some(c => c.id === id && c.state === state)) return;
         // One notice per session. A newer one takes its place.
-        const notice = new Notification(nameOf(s).name,{tag:"ccc-" + id,body:(store.project(project)?.name ?? "") + " · " + sessionState(s).label});
+        // The folder of a session without a project has a name that says nothing to the user.
+        const own = store.project(project), notice = new Notification(nameOf(s).name,{tag:"ccc-" + id,body:(own && !own.loose ? own.name + " · " : "") + sessionState(s).label});
         notice.onclick = () => { window.focus(); store.show({project,session:id}); notice.close(); };
         notices.set(id,{notice,state});
     }

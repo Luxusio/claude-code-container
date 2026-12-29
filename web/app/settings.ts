@@ -1,6 +1,7 @@
 import { mayBeDone } from "./change";
 import type { App, Panel, PanelEntry, Scope } from "./contract";
 import { button, details, field, h, input, loading, select, setOptions, toggle, isSelect, type Select, bare } from "../ui";
+import { restFocus } from "../ui/atoms/rest";
 import { setText } from "./dom";
 import { failure } from "./failure";
 import { createHost, type Host } from "./host";
@@ -125,11 +126,13 @@ function general(root: HTMLElement, app: App): Panel {
             const stored = await app.request<Settings>("pageSettings");
             fill(stored);
             controls.hidden = false;
+            const asked = trouble.contains(document.activeElement);
             first.remove();
             // The file cannot be written either until the user repairs it.
             setText(problem,stored.problem ?? "");
             controls.inert = !!stored.problem;
             trouble.replaceChildren();
+            if (asked) restFocus(root.closest(".section-panel")?.querySelector<HTMLElement>("h2") ?? root);
             if (stored.problem && last?.name !== "theme") last = undefined;
             if (last && every[last.name].get(stored) !== last.now) last = undefined;
             say(last ? changed(last) : "",!!last);

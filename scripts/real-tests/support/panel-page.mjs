@@ -42,7 +42,7 @@ function send(action,params = {},signal) {
 }
 const say = text => { said.push(text); };
 const fail = (error,more = {}) => { const shown = explain(error); if (shown) failures.push(more.why ?? shown.text ?? String(error)); };
-const app = {request:send,say,failed:fail,confirm:async question => { said.push("? " + question.title); return globalThis.t.agrees; },select:scope => opened.push(["select",scope]),
+const app = {request:send,say,failed:fail,confirm:async question => { said.push("? " + question.title); globalThis.t.questions.push(question.text); return globalThis.t.agrees; },select:scope => opened.push(["select",scope]),
     open:(panel,scope) => opened.push([panel,scope]),onEvents(types,handle) { const one = {types,handle}; listeners.add(one); return () => listeners.delete(one); },
     change:createChange({send,allow:async () => false,failed:fail,say,projectName:id => id,tell:content => said.push(content.text)})};
 const connection = {start() {},reachable:async () => true,online:() => true,onChange(listener) { connected.add(listener); return () => connected.delete(listener); },
@@ -57,7 +57,7 @@ const shared = {app,connection,terminal,newSession() {},open:panel => opened.pus
 setPage({...shared,store});
 let host, talk, real, dock;
 const root = document.getElementById("panel");
-globalThis.t = {calls,said,failures,opened,agrees:true,
+globalThis.t = {calls,said,failures,opened,questions:[],agrees:true,
     state(next) { state = {...state,...next}; },
     /** The page has read its list of projects. */
     projects() { for (const listener of [...drawn]) listener(); },
@@ -130,12 +130,12 @@ globalThis.t = {calls,said,failures,opened,agrees:true,
     async bell() { root.append((await import("./web/app/attention")).noticeSwitch({...app,say:(text,kind = "info") => say(kind + ": " + text)},real)); },
     /** What the page does before it opens its list of commands. */
     async leaveMenu() { (await import("./web/app/keyboard")).leaveMenu(); },
-    /** The free arrangement, with panels that have nothing in them. */
-    async dock(ids) {
-        const {mountDock} = await import("./web/app/dock"), area = h("div",{id:"docks"}), empty = async () => ({mount:() => ({setVisible() {},dispose() {}})});
+    /** The free arrangement, with panels that have nothing in them. \`unsaved\`: what would be lost with one of them. */
+    async dock(ids,unsaved = {}) {
+        const {mountDock} = await import("./web/app/dock"), area = h("div",{id:"docks"}), empty = id => async () => ({mount:() => ({setVisible() {},dispose() {},dirty:() => id in unsaved,unsaved:() => unsaved[id]})});
         area.style.flex = "1";
         root.append(area);
-        dock = mountDock(area,app,ids.map(id => ({id,title:id,place:"right",load:empty})),() => undefined);
+        dock = mountDock(area,app,ids.map(id => ({id,title:id,place:"right",load:empty(id)})),() => undefined);
         await dock.restore();
         dock.show({},false);
     },

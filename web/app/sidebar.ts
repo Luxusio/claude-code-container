@@ -172,7 +172,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         // Until everything that belongs into the list is known, the rows would only move.
         const waits = store.listed() === "loading" || store.listed() === "read" && !talks.settled();
         if (waits) return tree.replaceChildren(skeleton("tree"));
-        keepFocus(tree,search,() => { fill(query); },{became,isLeft:key => !/^[fn]:/.test(key) && !talks.opened(key)});
+        keepFocus(tree,tree,() => { fill(query); },{became});
     }
     function fill(query: string) {
         const projects = store.projects().filter(p => !p.loose), loose = store.projects().filter(p => p.loose && !p.archived), hidden = projects.filter(p => p.archived);
@@ -197,7 +197,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
             ...store.projects().filter(p => !p.archived).flatMap(p => sessionsOf(p,query).away.flatMap(row => sessionRow(p.id,row))),...talks.archived(query)] : [];
         // Its heading is always there.
         const recent = recentRows(loose,query);
-        if (!all.length && !put.length && !(query && recent.length > 1)) tree.append(h("p",{class:"empty"},query ? "찾는 프로젝트나 세션이 없습니다."
+        if (!all.length && !put.length && !(query && recent.length > 1)) tree.append(h("p",{class:"empty"},query ? talks.reading() || store.projects().some(p => !p.archived && store.listed(p.id) === "loading") ? "아직 찾은 것이 없습니다. 목록을 읽고 있습니다." : "찾는 프로젝트나 세션이 없습니다."
             : store.listed() === "read" && projects.length ? projects.some(p => !p.archived) ? "프로젝트가 모두 다른 홈에 있습니다. 이름을 검색하면 여기에 나옵니다." : "＋ 버튼으로 프로젝트를 만드세요. 보관한 프로젝트는 이름을 검색하면 여기에 나옵니다."
             : nothing[store.listed() as "read" | "failed"]));
         tree.append(...recent);

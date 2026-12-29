@@ -35,6 +35,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     /** What the wide screen showed when it was last looked at, and that as text. */
     let seen: LayoutNode | undefined, shown = "";
     let active = false, narrow = false, changing = false, scope: Scope = {};
+    /** The panel in front of the group that had the whole area when the window became narrow. */
+    let large: string | undefined;
 
     function part(id: string) {
         const existing = parts.get(id);
@@ -50,12 +52,13 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         if (large) api.maximize(); else api.exitMaximized();
     }
     async function close(id: string) {
-        if (parts.get(id)?.host.dirty() && !await app.confirm({title:"저장하지 않은 변경이 있습니다",text:"이 탭을 닫으면 저장하지 않은 변경을 잃습니다.",action:"변경을 버리고 닫기",danger:true})) return;
-        const had = document.activeElement, isLost = had !== null && (parts.get(id)?.root.contains(had) || had.closest("[data-tab]")?.getAttribute("data-tab") === id);
+        const host = parts.get(id)?.host, lost = host?.unsaved() ?? [];
+        if (host?.dirty() && !await app.confirm({title:"저장하지 않은 변경이 있습니다",text:"이 탭을 닫으면 저장하지 않은 변경을 잃습니다." + lost.map(name => "\n" + name).join(""),action:"변경을 버리고 닫기",danger:true})) return;
+        const had = document.activeElement;
         remove(id);
         if (narrow) edited(removePanel(desktop,id));
-        // The keys go to what is in front now.
-        const next = isLost && dock.activePanel && parts.get(dock.activePanel.id)?.root;
+        // What had the keys went with the panel, or with the group that is empty now. They go to what is in front.
+        const next = had && !had.isConnected && dock.activePanel && parts.get(dock.activePanel.id)?.root;
         if (next) hold(next);
     }
     function remove(id: string) {
@@ -266,7 +269,11 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         if (!active || !root.clientWidth || !root.clientHeight) return;
         const next = root.clientWidth < 680;
         // One group over the whole area hides what changed in it from the arrangement.
-        if (!narrow && next && dock.hasMaximizedGroup()) { dock.exitMaximizedGroup(); regained(); }
+        if (!narrow && next && dock.hasMaximizedGroup()) {
+            large = dock.groups.find(group => group.api.isMaximized())?.activePanel?.id;
+            dock.exitMaximizedGroup();
+            regained();
+        }
         if (!narrow) noticed();
         if (narrow !== next) {
             const ids = dock.panels.map(p => p.id);
@@ -290,6 +297,10 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         dock.layout(root.clientWidth,root.clientHeight,true);
         // A panel at its smallest size takes another share now. That is not a change of the user.
         if (!narrow) look();
+        // With room again it has the whole area as before, unless the user went to another group meanwhile.
+        const again = narrow || !large ? undefined : dock.getPanel(large);
+        if (!narrow) large = undefined;
+        if (again && again.group === dock.activePanel?.group && dock.groups.length > 1) again.api.maximize();
         settle();
     }
     /** The tab in front stays in sight when the strip gets narrower, also through the count of hidden tabs at its end. */

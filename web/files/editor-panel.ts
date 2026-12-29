@@ -403,6 +403,10 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (visible) void look();
         },
         dirty: () => [...documents.values()].some(unsettled),
+        unsaved: () => [...documents.values()].filter(unsettled).map(({target}) => {
+            const own = folder(target);
+            return target.path + (own ? " (" + own.label + ")" : "");
+        }),
         dispose() {
             off();
             closed.abort();

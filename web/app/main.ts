@@ -5,7 +5,7 @@ import { lookForLeft } from "./written";
 import { openRows } from "./written-rows";
 import { createConnection } from "./connection";
 import { RequestError, type App, type PanelEntry, type Scope } from "./contract";
-import { explain, placeOfNext, setBuild } from "./errors";
+import { explain, hasPlace, placeOfNext, setBuild } from "./errors";
 // One by one: the list of all parts would bring every part into the first view. The styles that all parts share come with the page.
 import "../ui/atoms/atoms.css";
 import "../ui/molecules/molecules.css";
@@ -27,13 +27,14 @@ import { placeOf } from "./where";
 import { panels } from "./panels";
 import { ask, prepare } from "./questions";
 import { createSidebar } from "./sidebar";
-import { firstPlace, remember, remembered } from "./last";
+import { firstPlace, keepTask, remember, remembered, taskKept } from "./last";
 import { createStore, type Session } from "./store";
 import type { TaskRow } from "../tasks/words";
 import { startTheme } from "./theme";
 import { relations } from "./tree";
 import { workspacePanels } from "./workspace";
 import { setTip } from "../ui/atoms/tip";
+import { restFocus } from "../ui/atoms/rest";
 
 startTheme();
 // Order of life: connection, then events, then state, then panels. Each part only knows the earlier ones.
@@ -89,7 +90,8 @@ const app: App = {
     failed(error,{again,check,about,why,scope} = {}) {
         const shown = explain(error,about,why);
         if (!shown) return;
-        const {next} = shown;
+        const view = store.view(), here = "project" in view ? view.project : undefined;
+        const next = shown.next && (!tools.some(t => t.id === shown.next!.panel) || hasPlace(shown.next,error,scope,here)) ? shown.next : undefined;
         // The same failure does not pile up.
         const made: HTMLElement = notice(shown,{
             again:again && (() => { close(); return again(); }),
@@ -124,7 +126,7 @@ const app: App = {
     },
     sessionName:(project,session) => store.session(project,session)?.title,
 };
-const changing = createChange({...app,send:connection.request,allow:async (send,refusal) => (await import("../automation/trust")).askTrust(app,send,refusal),projectName:id => store.project(id)?.name,
+const changing = createChange({...app,send:connection.request,allow:async (send,refusal) => (await import("../automation/trust")).askTrust(app,send,refusal),projectName:id => { const own = store.project(id); return own?.loose ? undefined : own?.name; },
     tell(content,key) { toast(notice(content),{stay:true,key}); }});
 const isPage = (id: string) => panels.some(p => p.id === id && (p.entry === "page" || p.overview)), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
 const creating = () => load(() => import("../sessions/create"));
@@ -174,7 +176,8 @@ const reload = button("새 버전으로 새로고침",() => location.reload());
 reload.hidden = true;
 const gone = h("div",{hidden:true},"이 주소에서 CCC 서버를 찾을 수 없습니다. 서버가 꺼졌거나 다른 주소에서 실행 중일 수 있습니다. 터미널에서 ccc agent serve를 실행하면 현재 링크가 나옵니다. 저장하지 않은 편집은 이 페이지를 닫기 전에 복사해 두세요.");
 gone.setAttribute("role","alert");
-const header = h("header",{},iconButton("menu","사이드바",() => document.body.classList.toggle("menu")),
+const cover = iconButton("menu","사이드바",() => document.body.classList.toggle("menu"));
+const header = h("header",{},cover,
     iconButton("sidebar","사이드바 접기",() => document.body.classList.toggle("compact")),title,place);
 /** Only while there is something to say about it: everybody expects a page to be connected. */
 const line = h("span",{class:"line clip"},state,link);
@@ -184,6 +187,7 @@ document.body.append(sidebar.root,h("main",{},header,
 
 /** Pages stay loaded after the first visit, hidden and silent. */
 const pageScopes = new Map<string,Scope>();
+if (location.hash === "#v/tasks" && taskKept() !== undefined) pageScopes.set("tasks",{task:taskKept()});
 const pages = new Map<string,{root: HTMLElement; host: Host}>();
 const settings: Pick<PanelEntry,"id" | "load"> = {id:"settings",load:() => import("./settings")};
 let chosen = "", dock: Dock | undefined, loadingDock: Promise<void> | undefined, pending: [id: string, scope?: Scope][] = [], visits = 0;
@@ -248,7 +252,7 @@ function drawStart(shown: boolean) {
     }).catch(error => { started = false; failed(error); }); // the next drawing tries again
 }
 function draw() {
-    const view = store.view(), choice = JSON.stringify([store.visits(),view]);
+    const used = document.activeElement, view = store.view(), choice = JSON.stringify([store.visits(),view]);
     if (chosen !== choice) uncover();
     chosen = choice;
     const asked = "page" in view ? view.page : undefined;
@@ -306,6 +310,10 @@ function draw() {
         if (shown) host.setScope(pageScopes.get(page!) ?? {});
         host.setVisible(shown && !document.hidden);
     }
+    if (page === "tasks") keepTask(pageScopes.get(page)?.task);
+    // What led here is out of sight with the page it stood on. The keys go to what is shown now, if that did not take them itself.
+    const front = shownPage === undefined ? undefined : pages.get(shownPage)?.root;
+    if (front && used && !used.checkVisibility() && (document.activeElement === used || document.activeElement === document.body)) restFocus(front);
     if (!usable) dock?.hide();
     else if (!dock) loadDock();
     else {
@@ -368,7 +376,12 @@ document.addEventListener("keydown",event => {
         // At once if it can be. Then the first letters are not lost.
         if (finder) open(finder); else loadFinder().then(open).catch(failed);
     }
-    if (event.key === "Escape" && !typing && !event.isComposing) uncover();
+    if (event.key === "Escape" && !typing && !event.isComposing) {
+        const inside = sidebar.root.contains(document.activeElement);
+        uncover();
+        // In a wide window it stays, and so does the focus.
+        if (inside && !sidebar.root.checkVisibility()) cover.focus();
+    }
 },true);
 document.querySelector(".content")!.addEventListener("pointerdown",uncover);
 // A file that is let go where nothing takes it would be opened by the browser, in a new tab or in place of this page. The code editor takes one.

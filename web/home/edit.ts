@@ -143,7 +143,7 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
             setButton(down,{blocked:fixed(id) ? placed : list.at(-1) === id ? "맨 아래입니다." : ""});
         }
         // A widget with other settings is made anew.
-        keepFocus(own,done,() => { grid.draw(doc,catalog); });
+        keepFocus(own,own,() => { grid.draw(doc,catalog); });
         page.dataset.changed = String(JSON.stringify(doc) !== before);
     }
     let ended!: () => void;

@@ -4,6 +4,7 @@ import { h } from "../ui/element";
 import { loading as loadingPart } from "../ui/molecules/empty";
 import { notice } from "../ui/molecules/notice";
 import { explain } from "./errors";
+import { hold } from "./keyboard";
 import { load as loadPart, page } from "./page";
 import { staysDark } from "./panels";
 
@@ -73,7 +74,9 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
     async function load() {
         if (loading || panel || life.signal.aborted) return;
         loading = true;
+        const again = root.contains(document.activeElement);
         root.replaceChildren(loadingPart());
+        if (again) hold(root);
         try {
             const module = await loadPart(entry.load);
             if (life.signal.aborted) return;
@@ -113,6 +116,7 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
         },
         enlarged(large: boolean) { safely(() => panel?.enlarged?.(large)); },
         dirty: () => panel?.dirty?.() ?? false,
+        unsaved: () => panel?.unsaved?.() ?? [],
         dispose() {
             if (life.signal.aborted) return;
             visible = false;

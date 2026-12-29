@@ -144,6 +144,8 @@ export function createTalks(app: App, changed: () => void) {
         state:() => [answer,failed,late,[...open]],
         /** The first answer is there, or takes too long to wait for it. */
         settled:() => answer !== undefined || failed || late,
+        /** Nobody knows yet which there are. */
+        reading:() => answer === undefined && !failed,
         /** Read again when a folder has become a project, or is none any more. */
         follow(now: string) {
             if (now === projects) return;
