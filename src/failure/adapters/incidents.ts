@@ -76,6 +76,14 @@ export function noted(work: string, error: unknown, ports: IncidentPorts = nativ
     ports.log(ports.now().toISOString() + " " + work + ": " + described(error));
 }
 
+/** One fault must not end a process that holds the shells or the pages of the user. */
+export function outliveFaults() {
+    process.on("uncaughtException",error => noted("Unexpected",error));
+    process.on("unhandledRejection",error => noted("Unexpected",error));
+    // On a full disk no line gets into the log file. Nobody else hears of that, or each line about it would be the next one that fails, without end.
+    process.stderr.on("error",() => { /* The next line may have room again. */ });
+}
+
 /** Writes down failures of background work. `closing`: the program ends, so whatever is refused for that reason is no failure and
  *  would only fill the terminal of the user with places in the code. */
 export const reporter = (closing: () => boolean, ports: IncidentPorts = native) => (error: unknown) => {
