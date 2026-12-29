@@ -11,6 +11,10 @@ export function fileField({accept,name,onchange}: {accept: string; name?: string
         chosen.textContent = next?.name ?? "고른 파일 없음";
         onchange?.(next);
     }});
-    const control = button("파일 고르기",() => hidden.click());
+    const control = button("파일 고르기",() => {
+        // The browser tells nothing when the same file is chosen again, but it can have been written anew since, and then the first one can't be read.
+        hidden.value = "";
+        hidden.click();
+    });
     return {root:h("div",{class:"ui-file"},control,chosen,hidden),control,get file() { return file; }};
 }

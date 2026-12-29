@@ -24,7 +24,7 @@ import "../dashboard/icons";
 import "../git/icons";
 import "../graph/icons";
 import "../home/icons";
-import { badge, bare, button, checkbox, choice, clock, code, confirm, details, dialog, dot, effects, empty, field, fileField, form, h, icon, iconButton, input, loading, working, menu, meter, notice, row, section,
+import { badge, bare, button, checkbox, choice, clock, code, confirm, details, dialog, dot, effects, empty, field, fileField, form, h, icon, iconButton, input, lateDrawing, loading, working, menu, meter, notice, row, section,
     select, setButton, setTip, suggest, table, tabs, textarea, time, toast, toggle,
     type Child, type NoticeContent, type Tone } from "../ui";
 
@@ -99,7 +99,15 @@ let left = ["하나","둘","셋"];
 const search = input({type:"search",label:"목록 검색"}), shrinking = h("div",{class:"gallery-line",attrs:{role:"list"}});
 const shrink = () => keepFocus(shrinking,search,() => { shrinking.replaceChildren(...left.map(name => button(name + " 삭제",() => { left = left.filter(n => n !== name); shrink(); },{data:{key:name}}))); });
 shrink();
+/** Answers come in the middle of a press. */
+let presses = 0;
+const answering = h("div",{class:"gallery-line"}), answers = lateDrawing(answering,() => {
+    answering.replaceChildren(button("눌림 " + presses,() => { presses++; answers.now(); },{data:{key:"press"}}));
+});
+answers.now();
+setInterval(() => answers.late(),100);
 const molecules = [
+    part("lateDrawing",answering),
     part("keepFocus",search,shrinking),
     part("without a space",h("div",{class:"gallery-tight"},checkbox(unbroken),toggle(unbroken),field(unbroken,input({value:unbroken}),{hint:unbroken,error:unbroken}).root,
         section(unbroken,[],{actions:[button("추가")]}),empty(unbroken,{title:unbroken}),choice("이름",[{value:"a",label:unbroken},{value:"b",label:"짧은 이름"}],{name:"gallery-long"}).root,

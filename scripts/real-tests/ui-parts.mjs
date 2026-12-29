@@ -207,6 +207,14 @@ try {
     assert.equal(await page.evaluate(() => scrollY),scrolled); await page.keyboard.press("Tab"); assert.equal(await focused(),"하나 삭제");
     pass("the focus never goes on to another action by itself");
 
+    const press = part("lateDrawing").getByRole("button"), presses = () => press.textContent();
+    await press.focus(); await page.keyboard.down("Space"); await page.waitForTimeout(300); await page.keyboard.up("Space");
+    assert.equal(await presses(),"눌림 1","an answer in the middle of the space bar takes no press away");
+    const {x,y} = await part("lateDrawing").locator(".gallery-line").boundingBox(); await page.mouse.move(x + 9,y + 9); await page.mouse.down(); await page.waitForTimeout(300); await page.mouse.up();
+    assert.equal(await presses(),"눌림 2","nor one in the middle of a click");
+    await press.evaluate(e => { e.old = true; }); await page.locator("h1").click(); await page.waitForFunction(() => !document.querySelector("[data-key=press]").old);
+    pass("what comes late waits for the end of a press");
+
     const group = part("choice").getByRole("radiogroup").first();
     await group.getByRole("radio").first().focus(); await page.keyboard.press("ArrowRight");
     assert.equal(await group.getByRole("radio").nth(1).isChecked(),true);
@@ -287,6 +295,9 @@ try {
     assert.equal(await words.inputValue(),"{{event.author}}");
     const [chooser] = await Promise.all([page.waitForEvent("filechooser"),part("field").getByRole("button",{name:"파일"}).click()]);
     await chooser.setFiles({name:"a.json",mimeType:"application/json",buffer:Buffer.from("{}")}); await part("field").getByText("a.json").waitFor();
+    const [another] = await Promise.all([page.waitForEvent("filechooser"),part("field").getByRole("button",{name:"파일"}).click()]);
+    assert.equal(await another.element().evaluate(e => e.files.length),0,"the same file can be chosen again, after it was corrected");
+    assert.equal(await part("field").getByText("a.json").count(),1,"and stays the chosen one until then");
     pass("a time, a suggestion and a file are chosen in parts of CCC");
 
     const shownTip = page.locator(".ui-tip:popover-open");
