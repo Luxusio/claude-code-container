@@ -81,7 +81,7 @@ interface Agent {
     _$onProcessExit(code: number): void;
 }
 let ends = false;
-/** Three things that node-pty 1.1.0 for Windows does at the end of a terminal.
+/** Four things that node-pty 1.1.0 for Windows does at the end of a terminal.
  *  With the console of Windows it asks a further program which processes use that console. That program opens a visible console window, and if
  *  it does not answer, node-pty ends whatever has the number of the shell five seconds later. Closing the console already ends every
  *  process in it, and `hangUp` looks after the shell. So nobody asks.
