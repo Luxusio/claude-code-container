@@ -4,7 +4,7 @@ import type { FoundTalk } from "./past";
 import { talkName } from "./parts/state";
 
 let last: object | undefined, starting: FoundTalk | undefined;
-const visits = () => { try { return page().store.visits?.() ?? 0; } catch { return 0; } };
+const visits = () => page().store.visits();
 
 /** The user pressed something that leads elsewhere. The answer tells whether they have pressed something else since then, which is
  *  what they want now. Nothing opens for the earlier press unless its session was asked for already. */

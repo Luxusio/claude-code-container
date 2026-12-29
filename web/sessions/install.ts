@@ -85,9 +85,9 @@ export async function askInstall(app: App, tool: string) {
     const readyCheckout = npmKind !== "mise" && "project" in view ? store.project(view.project)?.checkouts.find(c => c.state === "ready") : undefined;
     const here = readyCheckout && "project" in view ? {project:view.project,checkout:readyCheckout.id} : undefined;
     let start: (() => Promise<Awaited<ReturnType<ReturnType<typeof startSession>>>>) | undefined;
-    const before = store.visits?.() ?? 0;
+    const before = store.visits();
     try {
-        const {value:session,told} = await app.change({about:name + " 설치",shown:() => (store.visits?.() ?? 0) === before,done:() => "터미널 세션에서 설치를 시작했습니다. 프로젝트의 스레드 목록에서 여세요.",async run(send) {
+        const {value:session,told} = await app.change({about:name + " 설치",shown:() => store.visits() === before,done:() => "터미널 세션에서 설치를 시작했습니다. 프로젝트의 스레드 목록에서 여세요.",async run(send) {
             const target = here ?? {project:(await looseFolder(send)).id};
             start ??= startSession({...target,environment:"local",runtime:"shell"});
             const opened = await start();

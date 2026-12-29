@@ -43,9 +43,10 @@ export function createConnection({key,build}: {key: string; build: string}) {
     function address() { if (location.pathname !== path) history.replaceState(history.state,"",path + location.hash); }
     window.addEventListener("popstate",address);
     // What a panel still saves while the page is left must arrive although nobody reads the answer.
-    let leaving = false;
-    window.addEventListener("pagehide",() => { leaving = true; });
-    window.addEventListener("pageshow",() => { leaving = false; });
+    let leaving = false, stopped = false;
+    const onHide = () => { leaving = true; }, onShow = () => { leaving = false; };
+    window.addEventListener("pagehide",onHide);
+    window.addEventListener("pageshow",onShow);
 
     /** Someone else could have taken the port of a stopped server. Only a CCC server of this user can seal its
      *  path for this page, this port and this question. Until then nothing private is sent. */
@@ -79,21 +80,22 @@ export function createConnection({key,build}: {key: string; build: string}) {
     let timer = 0;
     async function recover(delay: number) {
         clearTimeout(timer);
-        if (document.hidden) return; // `visibilitychange` continues
-        if (await check()) return;
+        if (stopped || document.hidden) return; // `visibilitychange` continues
+        if (await check() || stopped) return;
         const strange = strangers >= 3;
         if (!missing && (strange || Date.now() - since > 30000)) { missing = true; tell(); }
         clearTimeout(timer);
         timer = window.setTimeout(() => void recover(Math.min(delay * 1.6,strange ? 15000 : 3000)),delay);
     }
     function lost() {
-        if (!online) return;
+        if (!online || stopped) return;
         online = false;
         since = Date.now();
         tell();
         void recover(250);
     }
-    document.addEventListener("visibilitychange",() => { if (!document.hidden) void check().then(ok => { if (!ok) { lost(); void recover(250); } }); });
+    const onVisibility = () => { if (!stopped && !document.hidden) void check().then(ok => { if (!ok && !stopped) { lost(); void recover(250); } }); };
+    document.addEventListener("visibilitychange",onVisibility);
 
     /** Resolves only if the server has proven itself just now. */
     async function reachable(action?: string, about?: Scope) {
@@ -128,6 +130,15 @@ export function createConnection({key,build}: {key: string; build: string}) {
     }
     return {
         start: () => recover(250),
+        stop() {
+            stopped = true;
+            clearTimeout(timer);
+            listeners.clear();
+            window.removeEventListener?.("popstate",address);
+            window.removeEventListener?.("pagehide",onHide);
+            window.removeEventListener?.("pageshow",onShow);
+            document.removeEventListener?.("visibilitychange",onVisibility);
+        },
         online: () => online,
         happened:() => happened,
         reachable:() => reachable(),

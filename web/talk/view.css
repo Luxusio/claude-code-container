@@ -7,7 +7,7 @@
 .talk-doing{flex:none}
 .session-talk .talk-write textarea{flex:1;max-height:min(220px,30dvh);padding:5px 0;border:0;outline:0;background:none;field-sizing:content}
 /* A long name in it takes no more lines than what is typed. */
-.session-talk .talk-write textarea::placeholder{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.session-talk .talk-write textarea::placeholder{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .talk-files,.talk-given{display:flex;flex-wrap:wrap;gap:8px}.talk-files{max-height:25dvh;overflow:auto;padding:0 4px 8px}.talk-given{justify-content:flex-end;align-items:flex-end;max-width:80%}
 .talk-file{display:flex;align-items:center;gap:6px;max-width:260px;min-height:36px;padding:3px 10px;border-radius:var(--radius-group);background:var(--chip);font-size:var(--size-small)}
 .talk-file>small:not(.warn){flex:none;white-space:nowrap}

@@ -49,19 +49,19 @@ const extraShells = (session: Session) => relations(page().store.sessions(sessio
 export const closes = (session: Session) => session.source === "ccc" && session.mode !== "pipe" && session.state !== "unknown" && !archived(session);
 export const reopens = (session: Session) => session.closed !== undefined && session.state === "running";
 export async function reopenSession(app: App, session: Session) {
-    const {project,id} = session, {store} = page(), before = store.visits?.() ?? 0;
+    const {project,id} = session, {store} = page(), before = store.visits();
     const why = (error: unknown) => (error as {code?: string}).code === "exited" ? "그사이 종료되었습니다. 왼쪽에서 이름을 검색하면 지난 세션에 나옵니다." : undefined;
     try {
         // Its shells were closed at the same moment.
         const now = store.sessions(project), at = now.find(s => s.id === id)?.closed ?? session.closed;
         const along = now.filter(s => s.parent === id && s.closed !== undefined && s.closed === at).map(s => s.id);
-        const {told} = await app.change({about:nameOf(session) + " 되살리기",of:{project,session:id},shown:() => (store.visits?.() ?? 0) === before,why,
+        const {told} = await app.change({about:nameOf(session) + " 되살리기",of:{project,session:id},shown:() => store.visits() === before,why,
             done:() => ({kind:"info",text:"되살렸습니다.",next:{label:"열기",run:() => app.select({project,session:id})}}),
             async run(send) {
                 await send("sessionReopen",{project,id,along});
                 await store.loadSessions(project);
             }});
-        if (!told && (store.visits?.() ?? 0) === before) app.select({project,session:id});
+        if (!told && store.visits() === before) app.select({project,session:id});
     } catch (error) {
         app.failed(error,{why:why(error)});
         await store.loadSessions(project);
@@ -94,8 +94,8 @@ export async function stopSession(app: App, session: Session) {
     const asked = question(session);
     const shells = extraShells(session).length;
     if (!await app.confirm({...asked,text:asked.text + goesOn(session) + (shells ? " 터미널 " + shells + "개도 계속 실행됩니다." : "")})) return false;
-    const before = page().store.visits?.() ?? 0;
-    const left = () => (page().store.visits?.() ?? 0) !== before || typeof document !== "undefined" && !!document.querySelector?.("dialog[open]");
+    const before = page().store.visits();
+    const left = () => page().store.visits() !== before || typeof document !== "undefined" && !!document.querySelector?.("dialog[open]");
     // Always with the name: the user may look at another session by then, in the same panel.
     const about = "‘" + session.title + "’ 세션 " + asked.action;
     /** The list tells how it went well. Only a failure has to reach a user who went on. */

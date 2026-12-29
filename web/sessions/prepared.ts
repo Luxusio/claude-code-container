@@ -10,8 +10,8 @@ import { undecided } from "./start";
  *  again, a dialog prepares it first, as for a new session. Whoever closes that dialog gets no session. */
 export async function openPrepared(app: App, place: Place, dialog: {title: string; action: string},
     start: () => Promise<Session>, change: Omit<Change<Session>,"run">): Promise<{value?: Session; told: boolean}> {
-    const before = page().store.visits?.() ?? 0;
-    const left = () => !!change.shown && !change.shown() || (page().store.visits?.() ?? 0) !== before;
+    const before = page().store.visits();
+    const left = () => !!change.shown && !change.shown() || page().store.visits() !== before;
     try { return await app.change({...change,run:start}); }
     catch (error) {
         if (place.environment !== "docker" || !lacksContainer((error as {code?: string}).code) || left()) throw error;

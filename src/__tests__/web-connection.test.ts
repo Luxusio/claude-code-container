@@ -11,7 +11,7 @@ import type { PageAddress } from "../web/adapters/address.js";
 import { startPage } from "../web/presentation/server.js";
 
 // The connection of the page against the real server, without a browser.
-let home: string, sent: string[], place: {host: string; pathname: string; hash: string}, closers: (() => Promise<void>)[], timers: NodeJS.Timeout[];
+let home: string, sent: string[], place: {host: string; pathname: string; hash: string}, closers: (() => Promise<void>)[], connections: Connection[], timers: NodeJS.Timeout[];
 const native = globalThis.fetch;
 beforeEach(() => {
     home = mkdtempSync(join(tmpdir(),"ccc-connection-"));
@@ -22,7 +22,7 @@ beforeEach(() => {
         writeFileSync(join(home,"assets",name + ".br"),brotliCompressSync(""));
     }
     writeFileSync(join(home,"assets/manifest.json"),JSON.stringify({build:"0123456789abcdef",files:["app.js","app.css"]}));
-    sent = []; closers = []; timers = [];
+    sent = []; closers = []; connections = []; timers = [];
     place = {host:"",pathname:"",hash:"#p/1"};
     vi.stubGlobal("location",place);
     vi.stubGlobal("history",{state:null,replaceState:(_state: unknown, _title: string, url: string) => { place.pathname = url.split("#")[0]; }});
@@ -30,7 +30,7 @@ beforeEach(() => {
     vi.stubGlobal("window",{addEventListener:vi.fn(),setTimeout:(run: () => void) => { const timer = setTimeout(run,20); timers.push(timer); return timer; }});
     vi.stubGlobal("fetch",(url: string, init: RequestInit) => { sent.push(url); return native("http://" + place.host + url,{...init,headers:{...init.headers as object,Origin:"http://" + place.host}}); });
 });
-afterEach(async () => { timers.forEach(clearTimeout); for (const close of closers) await close(); vi.unstubAllGlobals(); vi.restoreAllMocks(); rmSync(home,{recursive:true,force:true}); });
+afterEach(async () => { for (const c of connections) c.stop(); for (const close of closers) await close(); timers.forEach(clearTimeout); vi.unstubAllGlobals(); vi.restoreAllMocks(); rmSync(home,{recursive:true,force:true}); });
 
 // fetch notices a closed connection a moment later.
 const closing = (server: Server) => { const close = () => new Promise<void>(done => { server.close(() => setTimeout(done,50)); server.closeAllConnections(); }); closers.push(close); return close; };
@@ -42,6 +42,7 @@ async function serve(address?: PageAddress, api: () => Promise<{status: number; 
 async function visit(page: Awaited<ReturnType<typeof serve>>) {
     Object.assign(place,{host:page.origin.slice(7),pathname:new URL(page.url).pathname});
     const connection = createConnection({key:page.address.key,build:"0123456789abcdef"}), changes: Change[] = [];
+    connections.push(connection);
     connection.onChange(change => changes.push(change));
     await connection.start();
     return {connection,changes};

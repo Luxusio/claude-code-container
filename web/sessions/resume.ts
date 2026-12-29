@@ -58,7 +58,7 @@ function withOpenSession(session: Session, error: unknown): unknown {
     if (!(error instanceof RequestError) || error.code !== "conversation-open" || !explain(error)) return error;
     const details = (error.details ?? {}) as Record<string,unknown>;
     if (typeof details.session === "string") return error;
-    const goesOnIn = page().store.session?.(session.project,session.id)?.goesOnIn ?? session.goesOnIn;
+    const goesOnIn = page().store.session(session.project,session.id)?.goesOnIn ?? session.goesOnIn;
     if (!goesOnIn) return error;
     return new RequestError(error.code,error.original,{...details,project:session.project,session:goesOnIn},{kind:error.kind,action:error.action,about:error.about,incident:error.incident,uncertain:error.uncertain});
 }
@@ -77,7 +77,7 @@ export async function resumeSession(app: App, session: Session) {
         // Who went on to something else stays there.
         if (opened && !told) app.select({project:opened.project,session:opened.id});
     } catch (error) {
-        if (error instanceof RequestError && error.code === "conversation-open") void page().store.loadSessions?.(session.project);
+        if (error instanceof RequestError && error.code === "conversation-open") void page().store.loadSessions(session.project);
         app.failed(withOpenSession(session,error),{scope:scopeOf(session),why:whyNot(session,error)});
     } finally { busy.delete(session.id); }
 }

@@ -34,7 +34,7 @@ it("keeps the request that failed in the report of a defect", () => {
 
 it("goes on with another conversation while the first one is still being opened, and with each only once", async () => {
     const asked: string[] = [], request = (_action: string, params: {resumeOf: string}) => { asked.push(params.resumeOf); return new Promise(() => undefined); };
-    setPage({connection:{request},terminal:{client:"me"},store:{}} as never);
+    setPage({connection:{request},terminal:{client:"me"},store:{visits:() => 0,session:() => undefined,loadSessions:async () => undefined}} as never);
     const app = {change:({run}: {run(): unknown}) => run(),failed:vi.fn()} as unknown as App, ended = (id: string) => ({id,project:"p",title:id,refs:{runtime:"claude"}}) as Session;
     for (const id of ["a","a","b"]) void resumeSession(app,ended(id));
     await vi.waitFor(() => expect(asked).toEqual(["a","b"]));

@@ -20,7 +20,7 @@ const draft = z.unknown().transform((value,context) => {
     context.addIssue({code:"custom",message:text,params:{typed:true}});
     return z.NEVER;
 });
-const named = {name:typed(name,"자동화 이름은 1자부터 200자까지 쓸 수 있습니다.")}, content = {...named,project:z.uuid().optional(),draft};
+const named = {name:typed(name,"자동화 이름은 1자부터 200자까지 쓸 수 있습니다.")}, content = {name:named.name,project:z.uuid().optional(),draft};
 const json: z.ZodType<Json> = z.json();
 
 /** What the agent gets for a sentence that the user wrote for a new automation. Never the beginning of a command of its CLI. */

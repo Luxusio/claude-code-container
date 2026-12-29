@@ -32,5 +32,4 @@
     .threads[data-side=main]>.thread-side,.threads[data-side=threads]>.thread-main{display:none}}
 .thread-prepare{display:grid;gap:8px;justify-items:start;margin-bottom:10px;padding:12px 14px;border-radius:var(--radius-group);background:var(--ground)}.thread-prepare[data-fixed=true] [data-action=local]{display:none}
 .thread-above{display:contents}.thread-preparing{flex:0 1 auto;min-height:0;max-height:45%;overflow:auto}
-/* The name of a project or thread in it can be long, and the field is as high as what stands in it. */.threads .talk-write textarea::placeholder{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .thread-name{display:flex;align-items:center;gap:8px;min-width:0}:is(.thread-name,.thread-head) .place{display:inline-flex;align-items:center;gap:4px;flex:0 1 auto;min-width:0;color:var(--muted);font-size:var(--size-small);font-weight:400}

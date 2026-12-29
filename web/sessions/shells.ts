@@ -72,8 +72,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             run = startSession({project,checkout,environment:"local",runtime:"shell",parent:session});
             wanted.set(key,run);
         }
-        const before = store.visits?.() ?? 0;
-        const stillHere = () => visible && scope.project === project && scope.session === session && (store.visits?.() ?? 0) === before;
+        const before = store.visits();
+        const stillHere = () => visible && scope.project === project && scope.session === session && store.visits() === before;
         try {
             const {value:started,told} = await app.change({about:"새 터미널",of:{project,session},shown:stillHere,done:() => "열었습니다.",run});
             if (wanted.get(key) === run) wanted.delete(key);

@@ -31,7 +31,7 @@ export function noticeSwitch(app: App, store: Store) {
         button.ariaLabel = on ? "브라우저 알림 끄기" : "브라우저 알림 켜기";
         setTip(button,button.ariaLabel);
         button.setAttribute("aria-pressed",String(on));
-        button.hidden = !supported || !on && !everySession(store).some(s => s.activity);
+        button.hidden = !supported() || !on && !everySession(store).some(s => s.activity);
     }
     listeners.add(draw);
     store.on(draw);
