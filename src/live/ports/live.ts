@@ -9,8 +9,8 @@ export interface LiveSignals {
 }
 export interface LiveLink { send(request: object): void; close(): void }
 export interface LivePorts<Place> {
-    /** The place where a running session of this project works. Nothing if it runs without a container. Throws if there is no such session. */
-    place(project: string, session: string): Promise<Place | undefined>;
+    /** The place where a session of this project works, or why it has none. Throws if there is no such session. */
+    place(project: string, session: string): Promise<Place | "ended" | "local">;
     list(place: Place): Promise<LiveScreen[] | NoScreens>;
     connect(place: Place, screen: string, signals: LiveSignals): LiveLink;
     /** Names one screen everywhere, so that only one person uses it at a time. */

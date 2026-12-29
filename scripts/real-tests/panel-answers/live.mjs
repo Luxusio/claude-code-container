@@ -108,4 +108,15 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.locator(".live-keys").evaluate(e => e === document.activeElement),true);
     },
+    async "what was said in the app is confirmed once, also when the user has left"(t) {
+        const words = await begin(t);
+        await words.fill("단추를 키워 줘");
+        await words.press("Enter");
+        const sent = await t.open("messageSend");
+        await t.scope(at("b"));
+        await t.settle();
+        await t.answer(sent.number,{});
+        await t.settle();
+        assert.equal((await t.said()).length,1);
+    },
 };

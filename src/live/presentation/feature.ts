@@ -14,9 +14,10 @@ export const liveFeature = (screens = {list:listScreens,connect:connectScreen}, 
     const views = createLiveViews({
         async place(project,id) {
             const found = (await sessions.list(project)).sessions.find(s => s.id === id);
-            if (!found || found.source !== "ccc" || found.state !== "running") throw new ServerError("not-found","Refresh the session list.");
+            if (!found || found.source !== "ccc") throw new ServerError("not-found","Refresh the session list.");
+            if (found.state !== "running") return "ended";
             const {environment,profile,cwdRef} = found.refs;
-            if (environment !== "docker") return;
+            if (environment !== "docker") return "local";
             const root = projects.resolve(project,cwdRef).checkout.path;
             return container(root,root,profile === "default" ? undefined : profile);
         },
