@@ -143,13 +143,33 @@ it("gives the Sandbox nothing of the computer but its folders and the network", 
     for (const part of ["<VGpu>Disable</VGpu>","<Networking>Enable</Networking>","<ClipboardRedirection>Disable</ClipboardRedirection>","C:\\a &amp; b"]) expect(said).toContain(part);
     expect(said.match(/<ReadOnly>\w+/g)).toEqual(["<ReadOnly>true","<ReadOnly>true","<ReadOnly>false"]);
 });
-it("says so if a window has more than could be read in time", async () => {
-    const folder = join(home,"guest"), [give,take] = ["give","take"].map(n => join(folder,n));
+/** A Windows that answers with these, one after the other. */
+function guest(...all: object[]) {
+    const folder = join(home,"guest"), [give,take] = ["give","take"].map(n => join(folder,n)), asked: {do: string}[] = [];
     for (const f of [give,take]) mkdirSync(f,{recursive:true});
-    const {device} = leadWindows({give,take},() => Promise.resolve()), seen = device.see();
-    await vi.waitFor(() => { expect(readdirSync(give).filter(n => n.endsWith(".json"))).toHaveLength(1); });
-    const [name] = readdirSync(give);
-    writeFileSync(join(take,name + ".part"),JSON.stringify({ok:true,got:{app:"a",title:"t",lines:[],others:[],isCut:true,picture:{width:1,height:1,data:""}}}));
-    renameSync(join(take,name + ".part"),join(take,name));
-    expect((await seen).text).toContain("(cut:");
+    const timer = setInterval(() => {
+        for (const name of readdirSync(give).filter(n => n.endsWith(".json") && !existsSync(join(take,n)))) {
+            const ask = JSON.parse(readFileSync(join(give,name),"utf8")) as {do: string};
+            asked.push(ask);
+            writeFileSync(join(take,name + ".part"),JSON.stringify({ok:true,got:ask.do === "see" ? all.shift() : {}}));
+            renameSync(join(take,name + ".part"),join(take,name));
+        }
+    },10);
+    return {asked,device:leadWindows({give,take},() => { clearInterval(timer); return Promise.resolve(); }).device};
+}
+const screen = {app:"a",title:"t",window:"7",lines:[],others:[],isCut:false,picture:{width:1,height:1,data:""}};
+const box = {depth:0,kind:"ComboBox",name:"Kind",id:"",value:"Out",left:0,top:0,right:20,bottom:10,isFocused:false,isOff:false,isPassword:false};
+it("says so if a window has more than could be read in time", async () => {
+    const {device} = guest({...screen,isCut:true});
+    expect((await device.see()).text).toContain("(cut:");
+    await device.close();
+});
+it("touches a named place only in the window it was seen in, chooses from lists and brings other windows to the front", async () => {
+    const {device,asked} = guest({...screen,lines:[box],others:[{title:"Ledger",window:"9"}]});
+    const {text} = await device.see();
+    expect(text).toContain('ComboBox "Kind" = "Out" [ref=w1]');
+    expect(text).toContain('"Ledger" [ref=o1]');
+    expect(await device.act([{do:"choose",ref:"w1",text:"In"},{do:"tap",ref:"w1"},{do:"tap",ref:"3,4"},{do:"tap",ref:"o1"}])).toEqual({done:4});
+    expect(asked.slice(1)).toEqual([{do:"choose",x:10,y:5,window:"7",text:"In"},{do:"tap",x:10,y:5,window:"7"},{do:"tap",x:3,y:4},{do:"front",window:"9"}]);
+    await device.close();
 });
