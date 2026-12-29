@@ -64,9 +64,9 @@ export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" 
     // The conversation can have it before its CLI says so.
     const has = finder(now.entries ?? []);
     const begins = (at: number) => { const since = (now.entries ?? []).filter(e => e.at >= at); return since.length > 0 && (!reachesTo(now,at) || !since.some(e => saidIn(e) !== undefined)); };
-    const mine = [...own], known = new Set(mine.map(o => o.id)), out: ReturnType<typeof pending> = [];
-    // The others were written in another window.
-    const all: Own[] = [...mine,...now.said.filter(s => !known.has(s.id)).map(({id,text,at}) => ({id,text,at,sent:true}))].sort((a,b) => a.at - b.at);
+    const mine = new Map([...own].map(o => [o.id,o])), said = new Set(now.said.map(s => s.id)), out: ReturnType<typeof pending> = [];
+    // The others were written in another window. Every window goes by when the server got them, or two would show them in another order than the agent gets them.
+    const all: Own[] = [...now.said.map(({id,text,at}) => ({...mine.get(id) ?? {id,text,sent:true},at})),...[...mine.values()].filter(o => !said.has(o.id))].sort((a,b) => a.at - b.at);
     for (const o of all) {
         const reach = now.said.find(s => s.id === o.id)?.reach;
         // One that waits or was refused is not in the conversation. An equal one is another message.

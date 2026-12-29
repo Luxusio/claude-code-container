@@ -227,6 +227,13 @@ it("shows steps in a row as one line, and what was sent until the conversation h
     expect(pending(own,{entries:[],entered:["a"],said:[{id:"d",text:"d",at:4,reach:"waiting"}]}).map(o => o.id + o.state)).toEqual(["bunsure","csending","dwaiting"]);
 });
 
+it("shows what waits in the order in which the server got it, in the window that wrote it too", () => {
+    const said = [{id:"left",text:"왼쪽",at:20,reach:"waiting" as const},{id:"right",text:"오른쪽",at:30,reach:"waiting" as const}], ids = (own: Parameters<typeof pending>[0]) => pending(own,{entries:[],entered:[],said}).map(o => o.id);
+    // The one on the right was sent first, and its request arrived later.
+    expect(ids([{id:"right",text:"오른쪽",at:5,sent:true}])).toEqual(["left","right"]);
+    expect(ids([{id:"left",text:"왼쪽",at:10,sent:true}])).toEqual(["left","right"]);
+    expect(ids([])).toEqual(["left","right"]);
+});
 it("does not show a message twice when the conversation has it before its CLI says so", () => {
     const own = [{id:"a",text:"같은 말",at:5000,sent:true},{id:"b",text:"같은 말",at:6000,sent:true}], said = own.map(o => ({id:o.id,text:o.text,at:o.at,reach:"handed" as const}));
     expect(pending(own,{entered:[],said,entries:[{id:"0",kind:"user",at:1000,text:"같은 말",files:0},{id:"1",kind:"user",at:5500,text:"같은 말",files:0}]}).map(o => o.id)).toEqual(["b"]);
