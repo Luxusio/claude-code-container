@@ -41,7 +41,13 @@ try {
     save("p3-settings",theirs);
     assert.equal(theirs.address,settings);
     const {plan} = await act(phone,{do:"scroll",text:"down"});
-    assert.deepEqual([plan.isFree,plan.pictures.length],[false,1]);
+    assert.equal(plan.isFree,false);
+    // To look around at a point is never a press, so the same list is there afterwards.
+    assert.equal((await act(phone,{do:"scroll",ref:"360,800",text:"up"})).stopped,undefined);
+    assert.match((await phone.see()).text,/Network|Battery|Display/);
+    // Nothing has the focus, so the yes counts for the picture. It is the same as long as nothing moves.
+    const pressed = await act(phone,{do:"key",text:"Tab"});
+    assert.deepEqual([pressed.done,pressed.stopped,pressed.plan.isFree,pressed.plan.pictures.length,pressed.plan.steps[0].text],[1,undefined,false,1,"tab"]);
     pass("another app is seen only after a yes, and a tap there is one to ask for");
 
     await phone.open("test");
