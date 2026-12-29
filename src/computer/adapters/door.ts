@@ -2,6 +2,8 @@ import { constants } from "node:crypto";
 import { once } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:https";
+import { connect } from "node:net";
+import type { Duplex } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { z } from "zod";
 import type { Overview } from "../domain/index.js";
@@ -29,6 +31,8 @@ export interface DoorPorts {
     path(): string;
     page(req: IncomingMessage, res: ServerResponse, seen: Seen): void;
     view(req: IncomingMessage, res: ServerResponse, seen: Seen): void;
+    /** Ports of CCC itself, which are reached only as this door allows it. */
+    own(): number[];
     /** The guest itself gives up its right. */
     left(guest: string): void;
     /** The first connection of a guest is there, or the last one is gone. */
@@ -76,6 +80,23 @@ export function createDoor(ports: DoorPorts) {
     // Whatever knocks at an open port and speaks no TLS is no failure of CCC.
     server.on("tlsClientError",() => undefined);
     server.on("clientError",(_,socket) => { socket.destroy(); });
+
+    /** To a program that answers only on this computer. Whoever may use the terminals here reaches it anyway. */
+    server.on("connect",(req: IncomingMessage, socket: Duplex, first: Buffer) => {
+        const guest = names.get(req.socket), port = Number(/^localhost:(\d{1,5})$/.exec(req.url ?? "")?.[1]);
+        socket.on("error",() => { socket.destroy(); });
+        const refuse = (status: string) => { socket.end("HTTP/1.1 " + status + "\r\n\r\n"); };
+        if (guest === undefined || !ports.allowed(guest) || !(port > 0 && port < 65536) || ports.own().includes(port)) return refuse("403 Forbidden");
+        const near = connect({host:"localhost",port});
+        socket.once("close",() => near.destroy());
+        near.once("error",() => { if (near.connecting || near.pending) refuse("502 Bad Gateway"); else socket.destroy(); });
+        near.once("connect",() => {
+            near.once("close",() => socket.destroy());
+            socket.write("HTTP/1.1 200 OK\r\n\r\n");
+            near.write(first);
+            socket.pipe(near).pipe(socket);
+        });
+    });
 
     async function answer(req: IncomingMessage, res: ServerResponse) {
         const guest = names.get(req.socket);

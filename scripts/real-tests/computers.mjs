@@ -1,5 +1,6 @@
 // Two computers: two CCCs with a home of their own, connected through the real door, and Chromium at one of them.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/computers.mjs
+import { createServer } from "node:http";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -70,6 +71,20 @@ await sandbox(strong => sandbox(async weak => {
     await strong.until(() => strong.content("shop-api/typed.txt")?.includes("typed-42"),"what was typed here arrived there");
     await picture(page,"7-terminal");
 
+    // What a program shows only on its own computer opens here too.
+    const app = createServer((_,res) => { res.setHeader("Content-Type","text/html").end("<h1>made there</h1>"); });
+    await new Promise(done => app.listen(0,"127.0.0.1",done));
+    const opened = page.context().waitForEvent("page");
+    await frame.locator("body").evaluate((body,href) => { const a = Object.assign(document.createElement("a"),{href,target:"_blank",rel:"noopener noreferrer",id:"made",textContent:"made"}); a.style = "position:fixed;top:200px;left:300px;z-index:9"; body.append(a); },"http://localhost:" + app.address().port + "/");
+    await frame.locator("#made").click();
+    const made = await opened;
+    await made.getByRole("heading",{name:"made there"}).waitFor();
+    assert.notEqual(new URL(made.url()).port,String(app.address().port),"both are one computer in this test, so the port was taken");
+    await made.close();
+    await frame.locator("#made").evaluate(a => a.remove());
+    app.closeAllConnections();
+    app.close();
+
     // A new project there, asked for here.
     await page.locator(".far .group").getByRole("button",{name:"개발 PC에 프로젝트 만들기"}).click();
     const make = frame.locator("dialog[open]");
@@ -98,5 +113,8 @@ await sandbox(strong => sandbox(async weak => {
     await atStrong.locator("dialog[open]").getByRole("button",{name:"연결 해제"}).click();
     await page.locator(".computer-bar").getByText("개발 PC에서 이 컴퓨터의 연결을 해제했습니다.").waitFor();
     await picture(page,"10-removed");
+    assert.equal(await page.locator(".computer iframe").count(),0,"nothing of it stays on the screen");
+    // What was on its way when it was removed is refused.
+    weak.problems.splice(0,weak.problems.length,...weak.problems.filter(p => !p.includes("403")));
     console.log("Two computers: connected, used, away, back and removed.");
 }));

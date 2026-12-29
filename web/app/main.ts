@@ -353,12 +353,12 @@ connection.onChange(({online,replaced,outdated,missing}) => {
     setText(link,"서버 연결 끊김 · 다시 연결하는 중");
     // Panels that show something of the server dim it by this.
     document.documentElement.toggleAttribute("data-offline",!online);
-    gone.hidden = !missing;
+    gone.hidden = !missing || inside;
     reload.hidden = !outdated;
     if (!online) return;
     if (!dock) draw(); // it could not be loaded without the server
     if (!store.ready() || replaced) { void store.load(); void store.loadOptions().catch(() => undefined); readAttention(); readWaiting(); if (!inside) void computers.read(); }
-    if (replaced) app.say("CCC 서버에 다시 연결했습니다.");
+    if (replaced && !inside) app.say("CCC 서버에 다시 연결했습니다.");
 });
 type Finder = typeof import("./commands");
 let finder: Finder | undefined;

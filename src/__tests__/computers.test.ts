@@ -225,3 +225,24 @@ it("is found in the network only while its door is open",async () => {
     hide();
     expect(await ask()).toEqual([]);
 });
+
+it("opens at the weak computer what a program shows only on the strong one",async () => {
+    const {strong,weak,id} = await connected(), said: string[] = [];
+    const app = createServer((req,res) => { said.push(req.headers.host ?? ""); res.end("made by an AI"); });
+    await new Promise<void>(done => app.listen(0,"127.0.0.1",done));
+    open.push(() => new Promise(done => { app.close(done); app.closeAllConnections(); }));
+    const {port} = app.address() as AddressInfo, at = "http://localhost:" + port + "/a?b=1#c";
+    const {url} = await weak.run<{url: string}>("computerPort",{id,url:at});
+    // On one computer the same port is taken, so another one leads there.
+    expect(url).toMatch(/^http:\/\/localhost:\d+\/a\?b=1#c$/);
+    expect(url).not.toBe(at);
+    expect(await (await fetch(url)).text()).toBe("made by an AI");
+    expect(await weak.run("computerPort",{id,url:at})).toEqual({url});
+    await expect(weak.run("computerPort",{id,url:"http://localhost:" + await freePort()})).rejects.toMatchObject({code:"computer-refused"});
+    // Its own page is reached only through the door.
+    await expect(weak.run("computerPort",{id,url:strong.page.origin})).rejects.toMatchObject({code:"computer-refused"});
+    await expect(weak.run("computerPort",{id,url:"http://example.com/"})).rejects.toMatchObject({code:"url-invalid"});
+    const [guest] = await guests(strong);
+    await strong.run("computerDismiss",{id:guest.id});
+    await expect(fetch(url)).rejects.toThrow();
+});

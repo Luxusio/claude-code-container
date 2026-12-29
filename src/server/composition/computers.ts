@@ -9,6 +9,7 @@ import { connectHost, type Host } from "../../computer/adapters/host.js";
 import { beFound, lookAround, ownAddress } from "../../computer/adapters/nearby.js";
 import { isProof, proofOf, slowKey } from "../../computer/adapters/proof.js";
 import { ask, NotReached, ProvenAgent, reach } from "../../computer/adapters/reach.js";
+import { localPage, openPort, type OpenPort } from "../../computer/adapters/ports.js";
 import { machineName, usualName, type SavedHost } from "../../computer/adapters/records.js";
 import { openTunnel, type Tunnel } from "../../computer/adapters/tunnel.js";
 import { createLink, createPairing, type Link } from "../../computer/application/index.js";
@@ -20,7 +21,7 @@ import { computerStore, ownIdentity, type ComputerStore } from "./computer-store
 
 type Through = (req: IncomingMessage, res: ServerResponse, seen: Seen) => void;
 /** What the door leads to. `nearby`: the UDP port of the question who is there, only for tests. */
-export interface ComputerOptions { page: {path: string; through: Through; views: {through: Through}}; look?: typeof lookAround; nearby?: number | false; awake?: Pick<ReturnType<typeof createAwake>,"set">; kept?: {store: ComputerStore; identity(): Identity} }
+export interface ComputerOptions { page: {path: string; address: {ports: number[]; views?: number}; through: Through; views: {through: Through}}; look?: typeof lookAround; nearby?: number | false; awake?: Pick<ReturnType<typeof createAwake>,"set">; kept?: {store: ComputerStore; identity(): Identity} }
 
 const away = () => new ServerError("computer-away","그 컴퓨터에 연결하지 못했습니다. 켜져 있는지, 그 컴퓨터의 CCC에서 ‘다른 컴퓨터의 연결 허용’이 켜져 있는지, 방화벽이 CCC를 막지 않는지 확인하세요.");
 const wrongCode = () => new ServerError("pair-code","연결 코드가 맞지 않거나 시간이 지났습니다. 그 컴퓨터에 지금 보이는 코드를 입력하세요.",{field:"code"});
@@ -59,7 +60,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
                 changed();
                 return entered;
             },
-            self:() => ({name:selfName(),machine:machineName()}),overview,path:() => page.path,page:page.through,view:page.views.through,
+            self:() => ({name:selfName(),machine:machineName()}),overview,path:() => page.path,own:() => [...(context.origins?.() ?? [context.origin()]).map(o => Number(new URL(o).port)),...page.address.ports,...(page.address.views ? [page.address.views] : [])],page:page.through,view:page.views.through,
             left:dismiss,
             changed(guest) {
                 store.update(state => { const found = state.guests.find(g => g.id === guest); if (found) found.seen = Date.now(); });
@@ -102,7 +103,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
     }
 
     // The computers that this one shows
-    interface Shown { host: Host; link: Link; tunnel?: Promise<Tunnel> }
+    interface Shown { host: Host; link: Link; tunnel?: Promise<Tunnel>; ports: Map<number,Promise<OpenPort>> }
     const shown = new Map<string,Shown>();
     const savedHost = (host: string) => store.look().hosts.find(h => h.id === host);
     const change = (host: string, how: (saved: SavedHost) => void) => { store.update(state => { const saved = state.hosts.find(h => h.id === host); if (saved) how(saved); }); };
@@ -114,7 +115,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
             if (link.state() !== "connecting" && before) change(host,saved => { if (link.state() === "connected") saved.seen = Date.now(); if (said) saved.name = said; });
             changed();
         }});
-        shown.set(host,{host:connected,link});
+        shown.set(host,{host:connected,link,ports:new Map()});
     }
     async function hide(host: string, leave: boolean) {
         const one = shown.get(host);
@@ -124,6 +125,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
         // So that the other computer does not keep one in its list that will never come again. It can also be removed there.
         if (leave && one.link.state() === "connected") await one.host.leave().catch(() => undefined);
         one.host.close();
+        for (const port of one.ports.values()) void port.then(p => p.close(),() => undefined);
         await (await one.tunnel?.catch(() => undefined))?.close();
     }
     const tunnelOf = (host: string, one: Shown) => one.tunnel ??= (async () => {
@@ -131,6 +133,23 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
         if (tunnel.ports.page !== saved?.page || tunnel.ports.views !== saved?.views) change(host,found => { found.page = tunnel.ports.page; found.views = tunnel.ports.views; });
         return tunnel;
     })().catch((error: unknown) => { one.tunnel = undefined; throw error; });
+
+    async function portOf(one: Shown, port: number) {
+        const through = async () => {
+            const socket = await one.host.port(port);
+            if (!socket) throw new ServerError("computer-refused",(one.link.overview()?.name ?? "그 컴퓨터") + "의 " + port + "번 포트에서 응답하는 프로그램이 없습니다. 그 프로그램이 실행 중인지 확인하세요.");
+            return socket;
+        };
+        // Asked each time: a page that does not answer would say less than CCC can.
+        (await through()).destroy();
+        let open = one.ports.get(port);
+        if (!open) {
+            open = openPort(port,through);
+            one.ports.set(port,open);
+            open.catch(() => one.ports.delete(port));
+        }
+        return (await open).port;
+    }
 
     async function connect(text: string, typedCode: string) {
         const address = readAddress(text), code = readCode(typedCode);
@@ -158,12 +177,28 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
     const one = (host: string) => { const found = shown.get(host); if (!found) throw unknown(); return found; };
     const stateOf = (host: string) => shown.get(host)?.link.state() ?? "connecting";
 
+    function codeNow() {
+        if (!door) throw new ServerError("door-closed","먼저 ‘다른 컴퓨터의 연결 허용’을 켜세요.");
+        const {code,until} = pairing.code();
+        return {code:shownCode(code),left:until - Date.now()};
+    }
+    async function allow(on: boolean) {
+        store.update(state => { state.on = on; });
+        try { if (on) await openDoor(); else await closeDoor(); } finally { changed(); }
+    }
+    async function addressNow() {
+        const host = await ownAddress();
+        return door && host ? {address:showAddress({host,port:door.port})} : {};
+    }
+
     return {
+        /** `ccc agent allow`, for a computer without a screen. */
+        commands:{async allow() { await allow(true); return {name:selfName(),...await addressNow(),...codeNow()}; }},
         actions:{
             /** For the settings. */
             computerState:here(reading(z.strictObject({}),async () => {
-                const state = store.read(), address = await ownAddress();
-                return {name:selfName(),on:state.on,awake:state.awake,...(door && address ? {address:showAddress({host:address,port:door.port})} : {}),...(problem && state.on ? {problem} : {}),
+                const state = store.read();
+                return {name:selfName(),on:state.on,awake:state.awake,...await addressNow(),...(problem && state.on ? {problem} : {}),
                     guests:state.guests.map(({id,name,since,seen}) => ({id,name,since,seen,connected:door?.door.isHere(id) ?? false})),
                     hosts:state.hosts.map(({id,name,address,since,seen}) => ({id,name,address:showAddress(address),since,seen,state:stateOf(id)}))};
             })),
@@ -172,17 +207,10 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
                 const {projects,recent}: Pick<Overview,"projects" | "recent"> = shown.get(id)?.link.overview() ?? {projects:[],recent:[]};
                 return {id,name,address:showAddress(address),state:stateOf(id),projects,recent};
             })}))),
-            computerAllow:here(action(z.strictObject({on:z.boolean()}),async ({on}) => {
-                store.update(state => { state.on = on; });
-                try { if (on) await openDoor(); else await closeDoor(); } finally { changed(); }
-            })),
+            computerAllow:here(action(z.strictObject({on:z.boolean()}),({on}) => allow(on))),
             computerAwake:here(action(z.strictObject({on:z.boolean()}),({on}) => { store.update(state => { state.awake = on; }); stayAwake(); changed(); })),
             /** Only this gives a code, so none counts while nobody looks at it. */
-            computerCode:here(action(z.strictObject({}),() => {
-                if (!door) throw new ServerError("door-closed","먼저 ‘다른 컴퓨터의 연결 허용’을 켜세요.");
-                const {code,until} = pairing.code();
-                return {code:shownCode(code),left:until - Date.now()};
-            })),
+            computerCode:here(action(z.strictObject({}),() => codeNow())),
             computerName:here(action(z.strictObject({name}),({name}) => { store.update(state => { state.name = name; }); changed(); })),
             computerSearch:here(reading(z.strictObject({}),async () => ({found:(await look()).filter(n => n.id !== own().id).map(({id,name,...at}) => ({id,name,address:showAddress(at),connected:savedHost(id) !== undefined}))}))),
             computerConnect:here(action(z.strictObject({address:addressText,code:typed(z.string().max(40),"연결 코드 8자리를 입력하세요.")}),({address,code}) => connect(address,code))),
@@ -206,6 +234,13 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
                 const found = one(id), tunnel = await tunnelOf(id,found);
                 try { return {origin:tunnel.origin,url:tunnel.origin + await found.host.path()}; }
                 catch (error) { found.link.again(); if (error instanceof SyntaxError) throw error; throw away(); }
+            })),
+            /** Where a page can be opened that only that computer reaches. */
+            computerPort:here(action(z.strictObject({id,url:z.string().max(4096)}),async ({id,url}) => {
+                const found = one(id), local = localPage(url);
+                if (!local) throw new ServerError("url-invalid","열 수 없는 주소입니다.");
+                try { return {url:local.at(await portOf(found,local.port))}; }
+                catch (error) { throw error instanceof NotReached ? away() : error; }
             })),
         },
         async start() {

@@ -80,6 +80,8 @@ export interface HookRequest { path: string; headers: IncomingHttpHeaders; body:
 export interface Feature {
     /** Action names start with the feature's own prefix, for example `gitCommit`. */
     actions?: Record<string,Action>;
+    /** What a command of `ccc` on this computer asks a running server. */
+    commands?: Record<string,() => Promise<object>>;
     /** Answers `POST <origin>/hooks/<name>/<path>`. Requests of a browser never get here. */
     hooks?: Record<string,(request: HookRequest) => Promise<{status: number; body: unknown}>>;
     /** A body over the limit of the server was refused. Nobody knows who sent it, so this may only tell the user. */

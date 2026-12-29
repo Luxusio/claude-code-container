@@ -1,6 +1,7 @@
 import type { Blocked } from "../../src/account/domain/index.js";
 import { accountProblem } from "../accounts/parts/blocked";
 import { createIntent } from "../app/change";
+import { workComputer } from "../app/within";
 import type { Answers } from "../app/answers";
 import type { App } from "../app/contract";
 import { folderName, setText } from "../app/dom";
@@ -174,7 +175,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     const toolNote = h("p",{hidden:true});
     /** For the wanted tool, or for the first one if there is no agent at all. */
     const install = h("div",{hidden:true});
-    const environment = select([{value:"local",label:"이 컴퓨터"},{value:"docker",label:"Docker 컨테이너"},...more(extended.environments)]);
+    const environment = select([{value:"local",label:workComputer()},{value:"docker",label:"Docker 컨테이너"},...more(extended.environments)]);
     const closed = new Map(environment.offered.map(o => [o.value,o.blocked]));
     // What the user wants, also while another choice does not allow it. Otherwise a look at another tool would end in Local.
     const wanted = like?.refs.environment ? {environment:like.refs.environment,profile:like.refs.profile ?? "default"} : {...usual,...last.place};
@@ -238,7 +239,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     const nameIn = (list: Select) => list.offered.find(o => o.value === list.value)?.label ?? "";
     /** In one line all that differs from the usual, so nobody has to open the rest to find it. */
     function inLine() {
-        const where = environment.value === "docker" ? "Docker에서 실행" : environment.value === "local" ? "이 컴퓨터에서 실행, 내 권한 전체"
+        const where = environment.value === "docker" ? "Docker에서 실행" : environment.value === "local" ? workComputer() + "에서 실행, 내 권한 전체"
             : nameIn(environment) + "에서 실행";
         const path = checkout.value !== usualCheckout && nameIn(checkout), more = [...others.values()].filter(o => o.box.checked).length;
         return [where,environment.value === "docker" && (profile.value !== "default" || nameIn(profile).includes("@")) && "프로필 " + nameIn(profile),

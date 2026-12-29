@@ -5,6 +5,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { launchdLogin } from "../system/adapters/login-item.js";
+import { systemdLogin } from "../system/adapters/login-linux.js";
+import { registryLogin } from "../system/adapters/login-windows.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 const local = it.skipIf(process.platform === "win32");
@@ -96,4 +98,83 @@ local("remembers which containers and which folders of the CLIs the user works w
     for (const [key,value] of Object.entries(places)) expect(content).toContain("<key>" + key + "</key><string>" + value + "</string>");
     // An account of CCC belongs to one session.
     expect(content).not.toMatch(/do-not-copy|PROXY|CLAUDE_CONFIG_DIR/);
+});
+
+const units = () => join(home,".config/systemd/user"), unit = () => join(units(),"ccc-server.service");
+function linux(entry = join(home,"a & b $1 50%/dist/index.js"), environment: NodeJS.ProcessEnv = {PATH:"/opt/tools/bin:/usr/bin",LANG:"ko_KR.UTF-8",SECRET_KEY:"do-not-copy"}) {
+    const systemctl = join(home,"systemctl");
+    writeFileSync(systemctl,`#!/bin/sh
+echo "$@" >> "${home}/calls"
+if [ "$2" = is-enabled ]; then cat "${home}/enabled" 2>/dev/null || echo enabled; fi
+[ ! -e "${home}/enabled" ]
+`,{mode:0o755});
+    return systemdLogin(entry,{systemctl,environment});
+}
+local("has a unit of the user on Linux that starts nothing now and ends no terminal",async () => {
+    const login = linux();
+    expect([await login.state(),calls()]).toEqual(["off",[]]);
+    await login.set(false);
+    await login.set(true);
+    await login.set(true);
+    expect(await login.state()).toBe("on");
+    expect(readdirSync(units())).toEqual(["ccc-server.service"]);
+    const content = readFileSync(unit(),"utf8");
+    expect(content).toContain('"' + join(home,"a & b $$1 50%%/dist/system/composition/server-process.js") + '" "serve"');
+    expect(content).toMatch(/^KillMode=process$/m);
+    expect(content).not.toContain("do-not-copy");
+    expect((await linux(join(home,"other/dist/index.js")).state())).toBe("other");
+    expect(await linux(undefined,{PATH:"/usr/bin",DOCKER_HOST:"unix:///run/user/1000/docker.sock"}).state()).toBe("outdated");
+    for (const [said,state] of [["disabled","blocked"],["masked","blocked"]]) {
+        writeFileSync(join(home,"enabled"),said + "\n");
+        expect(await login.state()).toBe(state);
+    }
+    writeFileSync(join(home,"enabled"),"");
+    await expect(login.state()).rejects.toThrow();
+    rmSync(join(home,"enabled"));
+    await login.set(false);
+    expect([await login.state(),readdirSync(units())]).toEqual(["off",[]]);
+    expect(calls().some(line => /start|stop|--now/.test(line))).toBe(false);
+});
+local("notices on Linux that the saved Node.js is gone",async () => {
+    const versioned = join(home,"node $ %/bin"), environment = {PATH:versioned};
+    mkdirSync(versioned,{recursive:true});
+    symlinkSync(process.execPath,join(versioned,"node"));
+    await linux(undefined,environment).set(true);
+    expect(await linux(undefined,environment).state()).toBe("on");
+    rmSync(join(home,"node $ %"),{recursive:true});
+    expect(await linux(undefined,environment).state()).toBe("stale");
+});
+
+/** The registry of Windows as reg.exe shows it. */
+function registry() {
+    const values = new Map<string,string>();
+    return {values,reg:async ([what,key,,name,...more]: string[]) => {
+        const at = key + "\\" + name;
+        if (what === "add") { values.set(at,"REG_SZ    " + more[3]); return ""; }
+        if (!values.has(at)) return undefined;
+        if (what === "delete") { values.delete(at); return ""; }
+        return "\r\n" + key + "\r\n    " + name + "    " + values.get(at) + "\r\n\r\n";
+    }};
+}
+it("starts on Windows without a window, and after an update the new version",async () => {
+    vi.stubEnv("USERPROFILE",home);
+    const {values,reg} = registry(), programs = join(home,"Programs/ccc"), of = (release: string) => join(programs,"releases",release,"dist/index.js");
+    mkdirSync(join(programs,"releases"),{recursive:true});
+    writeFileSync(join(programs,"ccc.mjs"),"import { writeFileSync } from \"node:fs\"; writeFileSync(" + JSON.stringify(join(home,"started")) + ",JSON.stringify([process.cwd(),process.argv.slice(1)]));");
+    const login = registryLogin(of("release-1"),{reg});
+    expect(await login.state()).toBe("off");
+    await login.set(false);
+    await login.set(true);
+    expect([await login.state(),await registryLogin(of("release-2"),{reg}).state(),await registryLogin(join(home,"other/dist/index.js"),{reg}).state()]).toEqual(["on","on","other"]);
+    const [[key,command]] = [...values], file = /"([^"]*login\.mjs)"$/.exec(command)![1];
+    expect(command).toMatch(/conhost\.exe" --headless "/);
+    execFileSync(process.execPath,[file],{cwd:programs,env:{...process.env,HOME:home,USERPROFILE:home}});
+    expect(JSON.parse(readFileSync(join(home,"started"),"utf8"))).toEqual([homedir(),[join(programs,"ccc.mjs"),"agent","serve"]]);
+    const chosen = key.replace("\\Run\\","\\Explorer\\StartupApproved\\Run\\");
+    values.set(chosen,"REG_BINARY    030000004D");
+    expect(await login.state()).toBe("blocked");
+    await login.set(true);
+    expect([await login.state(),values.has(chosen)]).toEqual(["on",false]);
+    await login.set(false);
+    expect([await login.state(),existsSync(file),values.size]).toEqual(["off",false,0]);
 });

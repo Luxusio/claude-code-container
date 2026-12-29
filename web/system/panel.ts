@@ -20,11 +20,11 @@ const logins: Record<State["login"], string> = {
     on:"다음 로그인부터 CCC 서버가 자동으로 시작됩니다. 지금 실행 중인 서버는 그대로 둡니다.",
     off:"꺼져 있습니다. 필요할 때 프로젝트 폴더에서 ccc agent serve로 시작합니다.",
     other:"다른 위치에 설치된 CCC를 시작하도록 저장되어 있습니다. 껐다가 다시 켜면 지금 CCC로 바뀝니다.",
-    blocked:"macOS 시스템 설정에서 꺼져 있습니다. 껐다가 다시 켜거나 시스템 설정의 로그인 항목을 확인하세요.",
+    blocked:"컴퓨터의 시작 프로그램 설정에서 꺼져 있습니다. 껐다가 다시 켜세요.",
     stale:"저장된 Node.js가 없어져 다음 로그인에 시작되지 않습니다. 껐다가 다시 켜면 지금 Node.js로 바뀝니다.",
     outdated:"다음 로그인부터 자동으로 시작되지만, 저장된 Docker나 AI 도구의 위치가 지금과 다릅니다. 껐다가 다시 켜면 지금 위치로 바뀝니다.",
     unknown:"현재 설정을 읽지 못했습니다.",
-    unsupported:"이 운영체제에서는 아직 지원하지 않습니다.",
+    unsupported:"이 컴퓨터에는 로그인할 때 프로그램을 시작하는 systemd가 없습니다. 컴퓨터를 켠 뒤 ccc agent serve로 시작하세요.",
 };
 function duration(milliseconds: number) {
     const minutes = Math.max(0,Math.floor(milliseconds / 60000)), hours = Math.floor(minutes / 60), days = Math.floor(hours / 24);

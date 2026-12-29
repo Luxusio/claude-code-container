@@ -62,6 +62,8 @@ export const mount: PanelModule["mount"] = (root,app) => {
         }
         for (const [other,{place}] of frames) place.hidden = other !== id;
         drawBar(computer);
+        // It may not ask any more, and nothing of the other computer stays on the screen.
+        if (computer?.state === "removed" && of.frame) { of.frame = undefined; of.ready = false; of.waiting = []; of.place.replaceChildren(); }
         const lost = computer?.state === "away" || computer?.state === "removed";
         of.place.inert = lost;
         places.classList.toggle("away",lost);
@@ -78,12 +80,15 @@ export const mount: PanelModule["mount"] = (root,app) => {
         if (data.ccc === "ready") {
             of.ready = true;
             tell(of,{ccc:"theme",choice:themeChoice()});
+            tell(of,{ccc:"name",name:computers.find(id)?.name ?? ""});
             for (const message of of.waiting.splice(0)) tell(of,message);
         } else if (data.ccc === "shown" && typeof data.at === "string") {
             of.at = data.at;
             const view = store.view();
             // Nobody chose this here, so going back goes back in there.
             if ("page" in view && view.computer === id && view.at !== data.at) { store.show({page:"computer",computer:id,at:data.at},true); visits = store.visits(); }
+        } else if (data.ccc === "open" && typeof data.url === "string") {
+            void app.request<{url: string}>("computerPort",{id,url:data.url}).then(({url}) => { window.open(url,"_blank","noopener,noreferrer"); },app.failed);
         } else if (data.ccc === "sidebar") document.body.classList.toggle(data.over ? "menu" : "compact");
     }
     window.addEventListener("message",heard);

@@ -2,7 +2,7 @@ import { waitMs } from "./door.js";
 import type { Address, Overview } from "../domain/index.js";
 import type { Identity } from "./certificate.js";
 import { lookAround } from "./nearby.js";
-import { ask, NotReached, ProvenAgent, reach, send, type Sent } from "./reach.js";
+import { ask, connectPort, NotReached, ProvenAgent, reach, send, type Sent } from "./reach.js";
 import type { SavedHost } from "./records.js";
 
 export interface HostPorts { own: Identity; saved(): SavedHost | undefined; /** It was found at another address. */ moved(address: Address): void; look?: typeof lookAround }
@@ -50,6 +50,12 @@ export function connectHost({own,saved,moved,look = lookAround}: HostPorts) {
             const {status,body} = await ask<{path?: string}>(agent,"/open",{},{timeout:10_000});
             if (status !== 200 || !/^\/[a-f0-9]{48}$/.test(body.path ?? "")) throw new NotReached("answer");
             return body.path!;
+        },
+        /** Not one of the connections of its page, because those are used again. */
+        async port(port: number) {
+            const host = saved();
+            if (!host) throw new NotReached("removed");
+            return connectPort((await reach(host.address,own,host.id)).socket,port);
         },
         leave:() => ask(agent,"/leave",{},{timeout:3000}),
         send:(what: Sent) => send(agent,what),

@@ -50,6 +50,19 @@ export const send = (agent: Agent, {method,path,headers,body,signal,timeout}: Se
     if (timeout) out.once("timeout",() => out.destroy(new NotReached("time")));
     if (body && !Buffer.isBuffer(body)) { body.once("error",error => out.destroy(error)); body.pipe(out); } else out.end(body);
 });
+/** Leads to a port that only the other computer reaches. Undefined: no program answers there. */
+export const connectPort = (socket: Duplex, port: number) => new Promise<Duplex | undefined>((done,fail) => {
+    const out = request({createConnection:() => socket,host:"ccc",method:"CONNECT",path:"localhost:" + port,timeout:10_000});
+    out.once("error",fail);
+    out.once("timeout",() => out.destroy(new NotReached("time")));
+    out.once("connect",({statusCode},through,first: Buffer) => {
+        if (statusCode !== 200) { through.destroy(); return done(undefined); }
+        through.setTimeout(0);
+        if (first.length) through.unshift(first);
+        done(through);
+    });
+    out.end();
+});
 /** One question of CCC itself. */
 export async function ask<T>(agent: Agent, path: string, value: unknown, options: {signal?: AbortSignal; timeout: number}): Promise<{status: number; body: T}> {
     const body = Buffer.from(JSON.stringify(value));
