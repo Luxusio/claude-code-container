@@ -1,7 +1,7 @@
 import { createIntents } from "../app/change";
 import { RequestError, type App, type Scope } from "../app/contract";
 import { failure } from "../app/failure";
-import { page } from "../app/page";
+import { load, page } from "../app/page";
 import { repairable, repairLabel, repairs } from "../environments/repair";
 import type { Review } from "../environments/end";
 import { phases, problems, whyFailed } from "../environments/words";
@@ -24,7 +24,7 @@ export function createContainer(app: App, name: string, target: () => {project: 
     const root = h("div",{class:"container-state",hidden:true},text,trouble,actions);
     let state: Container = checking;
     let asking: AbortController | undefined;
-    let shown = "", offered = "", turn = 0, timer: ReturnType<typeof setTimeout> | undefined;
+    let shown = "", offered = "", turn = 0, ended = false, timer: ReturnType<typeof setTimeout> | undefined;
     /** One of each container. The answer about one says nothing about the wish for another. */
     const wishes = createIntents();
     /** A start that waits for the next state that lasts. */
@@ -53,14 +53,21 @@ export function createContainer(app: App, name: string, target: () => {project: 
     const repair = repairs(app);
     /** The same question as in the execution environments. The choices of the new session stay behind it. */
     async function replace() {
-        const at = target(), mine = turn, {signal} = asking = new AbortController(), review = () => app.request<Review>("environmentReview",{...at,purpose:"replace"});
-        const [{confirmEnd,named},shown] = await Promise.all([import("../environments/end"),review()]);
-        if (mine !== turn) return;
-        const about = named(name,at.profile);
-        // Not awaited: the button that opened the question is not busy while the user reads.
-        void confirmEnd(app,{signal,purpose:"replace",name:about,shown,look:review,check:() => Promise.resolve(look()),
-            send:consent => app.change({about:about + " 컨테이너",of:{project:at.project},shown:() => mine === turn,done:() => "교체를 시작했습니다.",
-                run:send => send("environmentReplace",{...at,...consent})})}).then(agreed => { if (agreed && mine === turn) follow(); });
+        if (ended) return;
+        asking?.abort();
+        const at = target(), mine = turn, {signal} = asking = new AbortController(), review = () => app.request<Review>("environmentReview",{...at,purpose:"replace"},signal);
+        try {
+            const [{confirmEnd,named},shown] = await Promise.all([load(() => import("../environments/end")),review()]);
+            if (ended || mine !== turn || signal.aborted) return;
+            const about = named(name,at.profile);
+            // Not awaited: the button that opened the question is not busy while the user reads.
+            void confirmEnd(app,{signal,purpose:"replace",name:about,shown,look:review,check:() => Promise.resolve(look()),
+                send:consent => app.change({about:about + " 컨테이너",of:{project:at.project},shown:() => !ended && mine === turn && !signal.aborted,done:() => "교체를 시작했습니다.",
+                    run:send => send("environmentReplace",{...at,...consent})})}).then(agreed => { if (agreed && !ended && mine === turn && !signal.aborted) follow(); });
+        } catch (error) {
+            if (ended || mine !== turn || signal.aborted) return;
+            refuse(refusal(error));
+        }
     }
     /** Without Docker itself there is nothing to do in the execution environments, but an agent may get it to work. */
     function refuse(next: Container, engine?: string) {
@@ -69,7 +76,7 @@ export function createContainer(app: App, name: string, target: () => {project: 
         show(next,offer("다시 확인","check",() => { look(true); }),...environments,...instead());
     }
     /** The container is of an earlier version or has other settings. Only the user may replace it. */
-    const outdated = (next: Container) => { show(next,offer("컨테이너 교체","replace",() => replace().catch((error: unknown) => { refuse(refusal(error)); })),
+    const outdated = (next: Container) => { show(next,offer("컨테이너 교체","replace",() => replace()),
         offer("다시 확인","check",() => { look(true); }),...instead()); };
     /** Forgets answers that are on their way, and the start that waits for them. */
     function leave() {
@@ -89,16 +96,18 @@ export function createContainer(app: App, name: string, target: () => {project: 
         const mine = turn;
         try {
             const answer = await asked;
-            if (mine === turn) run(answer);
+            if (!ended && mine === turn) run(answer);
         } catch (error) {
             // The request may belong to another container by now.
-            if (mine !== turn) return;
+            if (ended || mine !== turn) return;
             refuse(refusal(error));
         }
     }
     /** `pressed`: by the user, who has to see that something was checked also if the answer is there at once and says the same. */
     function look(pressed = false) {
+        if (ended) return;
         clearTimeout(timer);
+        asking?.abort();
         turn++;
         show(checking);
         const asked = app.request<Ready>("environmentReady",{...target(),environment:"docker"});
@@ -111,12 +120,13 @@ export function createContainer(app: App, name: string, target: () => {project: 
         });
     }
     function prepare() {
+        if (ended) return;
         show({state:"working",label:"준비 중",text:working.prepare},...instead());
         const params = target(), preparing = wishes(JSON.stringify(params));
         // Whoever closes the dialog or chooses another place knows that the preparation goes on, but not that it failed.
         // It is shown here exactly as long as `ask` takes the answer.
         const mine = turn;
-        const asked = app.change({about:"컨테이너 준비",of:{project:params.project},shown:() => mine === turn,done:() => undefined,
+        const asked = app.change({about:"컨테이너 준비",of:{project:params.project},shown:() => !ended && mine === turn,done:() => undefined,
             async run(send) {
                 // An earlier press may have come through without an answer, and its preparation may have ended since then.
                 if (preparing.open()) {
@@ -130,6 +140,7 @@ export function createContainer(app: App, name: string, target: () => {project: 
     const progress = (at: object) => app.request<{operation: Preparation | null}>("environmentOperation",at);
     /** Reads the saved progress. The work itself goes on without this dialog. */
     function follow() {
+        if (ended) return;
         clearTimeout(timer);
         void ask(progress(target()),({operation}) => {
             if (operation?.state === "running") {
@@ -155,12 +166,17 @@ export function createContainer(app: App, name: string, target: () => {project: 
         state:() => state,
         /** Asks only when the container is another one. */
         show(docker: boolean) {
+            if (ended) return;
             root.hidden = !docker;
             const next = docker ? JSON.stringify(target()) : "";
             if (next === shown) return;
             shown = next;
             leave();
-            if (docker) look(); else tell.changed({...checking,label:""});
+            if (docker) look();
+            else {
+                state = {...checking,label:""};
+                tell.changed(state);
+            }
         },
         /** Prepares the container once if that is needed. Fails without a message if the state on the screen says why. */
         async ensure() {
@@ -173,7 +189,7 @@ export function createContainer(app: App, name: string, target: () => {project: 
                 prepare();
             }
         },
-        end:leave,
+        end() { ended = true; leave(); },
     };
 }
 

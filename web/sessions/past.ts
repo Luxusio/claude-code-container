@@ -1,7 +1,7 @@
 import { RequestError, type App } from "../app/contract";
 import { ownText, register } from "../app/errors";
 import { page } from "../app/page";
-import type { Project } from "../app/store";
+import type { Project, Session } from "../app/store";
 import { isStarting, starts, wish } from "./opening";
 import { toolName } from "./parts/state";
 import { openPrepared } from "./prepared";
@@ -26,7 +26,7 @@ async function isWanted(app: App, project: Project, talk: Talk) {
         text:"다른 터미널에서 " + toolName(talk.runtime) + "가 실행 중입니다. 같은 대화를 두 곳에서 이어가면 기록이 섞일 수 있습니다.",action:"이어가기"});
 }
 /** Opens it in a new session. False if that failed, which the user has been told. `given`: whether the user wants something else by now. */
-export async function continueTalk(app: App, project: Project, talk: Talk, given = wish()) {
+export async function continueTalk(app: App, project: Project, talk: Talk, given = wish(), onOpened?: (session: Session) => void) {
     if (whyNotHere(talk)) return showWhyNot(app,talk);
     if (!await isWanted(app,project,talk) || given() || isStarting(app,talk)) return true;
     const {runtime,environment,profile,checkout} = talk, scope = {project:project.id,checkout,...(environment === "docker" ? {profile} : {})};
@@ -35,7 +35,10 @@ export async function continueTalk(app: App, project: Project, talk: Talk, given
     try {
         const {value:opened,told} = await starts(talk,() => openPrepared(app,place,{title:"대화 이어가기",action:"이어가기"},startSession({...place,conversation:talk.id}),{about,of:scope,why,
             shown:() => !given(),done:() => "새 세션에서 열었습니다. 프로젝트의 스레드 목록에서 고르세요."}));
-        if (opened && !told) app.select({project:opened.project,session:opened.id});
+        if (opened) {
+            onOpened?.(opened);
+            if (!told) app.select({project:opened.project,session:opened.id});
+        }
         return true;
     } catch (error) {
         app.failed(error,{scope,about:about + ":",why:why(error)});

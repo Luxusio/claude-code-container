@@ -4,10 +4,10 @@ import type { Session } from "../../web/app/store.js";
 
 const terminal = vi.hoisted(() => ({stop:vi.fn(async () => undefined),forget:vi.fn()}));
 const shown = vi.hoisted(() => vi.fn(() => () => undefined));
-const listed = vi.hoisted(() => ({now:[] as Session[],one:undefined as Session | undefined,of:undefined as {name: string; loose?: true} | undefined}));
+const listed = vi.hoisted(() => ({now:[] as Session[],one:undefined as Session | undefined,of:undefined as {name: string; loose?: true} | undefined,visits:0,onLoad:undefined as (() => void) | undefined}));
 vi.mock("../../web/terminal/pool",() => ({terminalFor:() => ({stop:terminal.stop}),forget:terminal.forget}));
 vi.mock("../../web/ui",() => ({notice:(shown: {text: string}) => shown,toast:shown}));
-vi.mock("../../web/app/page",() => ({page:() => ({terminal:{},store:{loadSessions:async () => undefined,session:() => listed.one,sessions:() => listed.now,project:() => listed.of}})}));
+vi.mock("../../web/app/page",() => ({page:() => ({terminal:{},store:{visits:() => listed.visits,loadSessions:async () => { listed.onLoad?.(); },session:() => listed.one,sessions:() => listed.now,project:() => listed.of}})}));
 import { closeSession, reopenSession, stopLabel, stopSession } from "../../web/sessions/stop.js";
 
 const session = (state: string, runtime = "codex") => ({id:"s",title:"작업",project:"p",state,mode:"pty",refs:{runtime}}) as unknown as Session;
@@ -17,6 +17,8 @@ beforeEach(() => {
     vi.clearAllMocks();
     listed.now = [];
     listed.one = listed.of = undefined;
+    listed.visits = 0;
+    listed.onLoad = undefined;
     const request = vi.fn(async () => ({}));
     app = {confirm:vi.fn(async () => true),request,failed:vi.fn(),change:vi.fn(async ({run}: Run) => ({value:await run(request),told:false}))};
 });
@@ -139,4 +141,28 @@ it("names the extra shells that go on when only the program ends", async () => {
     // One that was closed already is over for the user.
     await act(withShell({closed:5}));
     expect(texts()[1]).not.toContain("터미널");
+});
+
+it("skips the unconfirmed-stop alone confirm when the user navigated away", async () => {
+    listed.one = session("unknown");
+    terminal.stop.mockImplementationOnce(async () => {
+        listed.visits++;
+        throw Object.assign(new Error("uncertain"),{code:"unconfirmed"});
+    });
+    expect(await act(session("running"))).toBe(false);
+    // Initial confirm only; alone confirm must NOT open over another view.
+    expect(app.confirm).toHaveBeenCalledTimes(1);
+    expect(app.failed).toHaveBeenCalledTimes(1);
+});
+
+it("does not steal focus/view in reopenSession if the user navigated away while reopening", async () => {
+    const root = {...withShell({closed:5}),closed:5} as Session, select = vi.fn();
+    listed.now = [root];
+    app.change.mockImplementationOnce(async ({run,shown:isShown}: {run(s: unknown): Promise<unknown>; shown?(): boolean}) => {
+        const value = await run(app.request);
+        listed.visits++;
+        return {value,told:isShown ? !isShown() : false};
+    });
+    await reopenSession({...app,select} as unknown as App,root);
+    expect(select).not.toHaveBeenCalled();
 });

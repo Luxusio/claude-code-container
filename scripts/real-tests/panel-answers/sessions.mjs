@@ -342,4 +342,54 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.locator("dialog").count(),0);
     },
+    async "createLoose opens dialog synchronously while projectLoose loads and drops late answer after cancel"(t) {
+        await begin(t);
+        await t.on("projectLoose",{held:true});
+        await t.newLoose();
+        // Dialog opens immediately with loading state and blocked Start button.
+        await t.page.locator("dialog[open]").waitFor();
+        assert.equal(await start(t).getAttribute("aria-disabled"),"true");
+        const looseCall = await t.open("projectLoose");
+        // Cancel before projectLoose resolves -> late resolution must not fetch environmentList or open another dialog.
+        await t.page.getByRole("button",{name:"취소"}).click();
+        await t.page.locator("dialog").waitFor({state:"detached"});
+        await t.answer(looseCall.number,{id:"l1",name:"l1",archived:false,loose:true,checkouts:[{id:"lc1",path:"/tmp/l1",state:"ready"}]});
+        await t.settle();
+        assert.equal(await t.page.locator("dialog").count(),0);
+        assert.equal((await t.calls("environmentList")).length,0);
+    },
+    async "createSession uses accurate Korean josa for shell and specific replaced checkout copy"(t) {
+        await begin(t);
+        await t.state({projects:[{id:"p",name:"가게",archived:false,checkouts:[{id:"r1",path:"/w/shop",state:"replaced"}]}],options:{defaultTool:"claude",missing:["shell"],profiles:[{id:"default",name:"기본"}]}});
+        await t.newSession("p");
+        const folder = t.page.getByRole("combobox",{name:"작업 사본"});
+        await folder.waitFor();
+        assert.match(await folder.textContent(),/다른 폴더로 바뀜/);
+        assert.match(await start(t).getAttribute("aria-description"),/같은 경로에 다른 폴더가 있습니다/);
+        await t.page.getByRole("radio",{name:"터미널"}).check();
+        await t.page.getByText("터미널이 이 컴퓨터에 설치되어 있지 않습니다.").waitFor();
+        await t.page.getByRole("button",{name:"취소"}).click();
+    },
+    async "extra shells keep separate selection per session and never morph 닫기 into 제거 under focus"(t) {
+        const s1a = {id:"a1",project:"p",source:"ccc",title:"터미널 1",state:"running",mode:"pty",parent:"s1",refs:{runtime:"shell",environment:"local",cwdRef:"c"}};
+        const s1b = {id:"a2",project:"p",source:"ccc",title:"터미널 2",state:"running",mode:"pty",parent:"s1",refs:{runtime:"shell",environment:"local",cwdRef:"c"}};
+        const s2a = {id:"b1",project:"p",source:"ccc",title:"터미널 B",state:"running",mode:"pty",parent:"s2",refs:{runtime:"shell",environment:"local",cwdRef:"c"}};
+        await t.on("sessionRead",{held:true});
+        await t.state({projects:[project],sessions:[s1a,s1b,s2a]});
+        await t.panel("terminal",{project:"p",checkout:"c",session:"s1"});
+        // Pick s1a, switch to s2, switch back to s1 -> s1a stays selected.
+        await t.page.locator('[data-session="a1"]').click();
+        assert.equal(await t.page.locator('[data-session="a1"]').getAttribute("aria-pressed"),"true");
+        await t.scope({project:"p",checkout:"c",session:"s2"});
+        await t.scope({project:"p",checkout:"c",session:"s1"});
+        assert.equal(await t.page.locator('[data-session="a1"]').getAttribute("aria-pressed"),"true");
+        // Focus 닫기 while running, then transition a1 to archived/exited -> 닫기 hides, 제거 shows, focus rests off 제거!
+        const closeBtn = t.page.locator('[data-action="close"]');
+        await closeBtn.focus();
+        await t.state({sessions:[{...s1a,state:"exited",mode:"pipe"},s1b,s2a]});
+        await t.changed();
+        await closeBtn.waitFor({state:"hidden"});
+        await t.page.locator('[data-action="remove"]').waitFor();
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.dataset?.action),"remove");
+    },
 };

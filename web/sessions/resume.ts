@@ -2,7 +2,8 @@ import { blockedBy } from "../../src/account/domain/index.js";
 import { accountProblem } from "../accounts/parts/blocked";
 import { RequestError, type App } from "../app/contract";
 import { continued } from "../app/drafts";
-import { ownText, register } from "../app/errors";
+import { explain, ownText, register } from "../app/errors";
+import { page } from "../app/page";
 import type { Session } from "../app/store";
 import { scopeOf } from "../app/where";
 import { openPrepared } from "./prepared";
@@ -16,11 +17,17 @@ const reasons = register("resume",{
     "other-account":"이 프로필은 지금 이 대화를 시작한 계정과 다른 로그인을 쓰거나, 어느 계정인지 알 수 없습니다. 그 계정으로 다시 로그인하세요.",
     unconfirmed:"새 세션이 열렸는지 확인하지 못했습니다. 세션 목록을 확인하세요.",
 });
+const localOtherAccount = "이 컴퓨터에 지금 로그인된 계정이 이 대화를 시작한 계정과 다르거나, 어느 계정인지 알 수 없습니다. 이 컴퓨터에서 그 계정으로 다시 로그인하세요.";
 register("resumeLocal",{...reasons,
-    "other-account":"이 컴퓨터에 지금 로그인된 계정이 이 대화를 시작한 계정과 다르거나, 어느 계정인지 알 수 없습니다. 이 컴퓨터에서 그 계정으로 다시 로그인하세요.",
+    "other-account":localOtherAccount,
 });
+const agyOpen = "실행 중인 다른 Antigravity 세션이 마지막 대화를 열고 있을 수 있습니다. 그 세션을 사용하거나 먼저 종료하세요.";
 register("resumeAntigravity",{...reasons,
-    "conversation-open":"실행 중인 다른 Antigravity 세션이 마지막 대화를 열고 있을 수 있습니다. 그 세션을 사용하거나 먼저 종료하세요.",
+    "conversation-open":agyOpen,
+});
+register("resumeAntigravityLocal",{...reasons,
+    "other-account":localOtherAccount,
+    "conversation-open":agyOpen,
 });
 /** Antigravity names no conversation, so the page must not promise the one of this session. */
 export const resumeLabel = (session: Session) => session.refs.runtime === "antigravity" ? "마지막 대화 이어가기" : "대화 이어가기";
@@ -42,8 +49,18 @@ export function whyNot({refs:{runtime,environment = "local"}}: Session, error: u
     if (!(error instanceof RequestError) || error.kind === "defect") return undefined;
     const blocked = blockedBy(error.code,error.details);
     if (blocked) return accountProblem(blocked,"이 대화를 시작한 계정").text;
-    const action = runtime === "antigravity" ? "resumeAntigravity" : environment === "local" ? "resumeLocal" : "resume";
+    const action = runtime === "antigravity" ? (environment === "local" ? "resumeAntigravityLocal" : "resumeAntigravity") : environment === "local" ? "resumeLocal" : "resume";
     return ownText(error,action);
+}
+
+/** Adds `goesOnIn` session details when the server omitted them so the user can still jump to the running session. */
+function withOpenSession(session: Session, error: unknown): unknown {
+    if (!(error instanceof RequestError) || error.code !== "conversation-open" || !explain(error)) return error;
+    const details = (error.details ?? {}) as Record<string,unknown>;
+    if (typeof details.session === "string") return error;
+    const goesOnIn = page().store.session?.(session.project,session.id)?.goesOnIn ?? session.goesOnIn;
+    if (!goesOnIn) return error;
+    return new RequestError(error.code,error.original,{...details,project:session.project,session:goesOnIn},{kind:error.kind,action:error.action,about:error.about,incident:error.incident,uncertain:error.uncertain});
 }
 
 const busy = new Set<string>();
@@ -60,6 +77,7 @@ export async function resumeSession(app: App, session: Session) {
         // Who went on to something else stays there.
         if (opened && !told) app.select({project:opened.project,session:opened.id});
     } catch (error) {
-        app.failed(error,{scope:scopeOf(session),why:whyNot(session,error)});
+        if (error instanceof RequestError && error.code === "conversation-open") void page().store.loadSessions?.(session.project);
+        app.failed(withOpenSession(session,error),{scope:scopeOf(session),why:whyNot(session,error)});
     } finally { busy.delete(session.id); }
 }

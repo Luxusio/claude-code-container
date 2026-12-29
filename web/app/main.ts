@@ -85,7 +85,19 @@ const app: App = {
     change:change => changing(change),
     onEvents:events.on,
     open(panel,scope) {
-        if (panel === "install") return void load(() => import("../sessions/install")).then(({askInstall}) => askInstall(app,scope?.tool ?? ""),failed);
+        if (panel === "install") {
+            const before = store.visits();
+            return void load(() => import("../sessions/install")).then(({askInstall}) => {
+                if (store.visits() === before) return askInstall(app,scope?.tool ?? "");
+            },failed);
+        }
+        if (panel === "session") {
+            if (scope?.project) {
+                if (scope.session && !store.session(scope.project,scope.session)) void store.loadSessions(scope.project);
+                app.select(scope);
+            }
+            return;
+        }
         if (panel === "settings" || isPage(panel) && !(scope?.session && tools.some(t => t.id === panel)) || isSetting(panel)) {
             if (scope) {
                 const current = store.view();
@@ -170,13 +182,14 @@ let making = false;
 function create(run: (part: Awaited<ReturnType<typeof creating>>) => Promise<void>) {
     if (making) return;
     making = true;
-    void creating().then(run).catch(failed).finally(() => { making = false; });
+    const before = store.visits();
+    void creating().then(part => store.visits() === before ? run(part) : undefined).catch(failed).finally(() => { making = false; });
 }
 const newProject = (back?: Element | null) => create(m => m.createProject(app,back));
 const newSession = (project?: string, like?: Session, back?: Element | null) => create(m => project ? m.createSession(app,project,like,back) : m.createLoose(app,back));
 setPage({app,store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id),failed});
 
-const sidebar = createSidebar(app,store,{newProject,newSession});
+const sidebar = createSidebar(app,store,{newProject,newSession:(project,back) => newSession(project,undefined,back)});
 const setTitle = attend(app,store,sidebar.notices);
 const title = h("strong",{class:"clip"}), place = h("small",{class:"clip"});
 const tools: PanelEntry[] = [...panels.filter(p => p.entry === "session"),...workspacePanels];

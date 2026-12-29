@@ -23,7 +23,7 @@ import { bare } from "../ui/atoms/bare";
 const menus = () => load(() => import("../sessions/menu"));
 const nothing = {read:"＋ 버튼으로 첫 프로젝트를 만드세요.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
 
-export function createSidebar(app: App, store: Store, actions: {newProject(back: Element): void; newSession(project?: string): void}) {
+export function createSidebar(app: App, store: Store, actions: {newProject(back: Element): void; newSession(project?: string, back?: Element | null): void}) {
     const search = input({bare:true,type:"search",placeholder:"프로젝트 · 스레드 검색",label:"검색",oninput:() => draw()});
     search.addEventListener("keydown",event => {
         if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || !search.value) return;
@@ -49,7 +49,8 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     async function rename(s: Session) {
         await renameSession(app,s);
         // The list was drawn anew meanwhile, so the row that opened the dialog is another element now.
-        tree.querySelector<HTMLElement>(`[data-key="s:${s.id}"]`)?.focus();
+        const at = document.activeElement;
+        if (!at || at === document.body || tree.contains(at)) tree.querySelector<HTMLElement>(`[data-key="s:${s.id}"]`)?.focus();
     }
     function sessionRow(project: string, {session:s,depth,work}: Row<Session>) {
         if (!s) return [orphansRow(work)];
@@ -90,8 +91,8 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         const sorted = [...parts.filter(part => part.rows.some(waits)),...parts.filter(part => !part.rows.some(waits))];
         const rows = sorted.flatMap(({p,rows}) => rows.flatMap(row => sessionRow(p.id,row))), old = parts.flatMap(({p,old}) => old.map(row => ({p,row})));
         const lost = projects.some(p => store.listed(p.id) === "failed");
-        return [h("div",{class:"group"},h("span",{},"최근"),lost && h("small",{class:"warn",tip:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인"),
-            iconButton("plus","프로젝트 없이 새 세션",() => actions.newSession())),
+        const addLoose: HTMLButtonElement = iconButton("plus","프로젝트 없이 새 세션",() => actions.newSession(undefined,addLoose),{data:{key:"new:loose"}});
+        return [h("div",{class:"group"},h("span",{},"최근"),lost && h("small",{class:"warn",tip:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인"),addLoose),
             ...rows,...talks.loose(query),...folded("recent","지난 세션",old.flatMap(({p,row}) => sessionRow(p.id,row)),old.length)];
     }
     /** Sessions of projects that stand together: a project, and those that were made for other working trees of its repository. */
@@ -140,13 +141,15 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         draw();
     }
     tree.addEventListener("pointerdown",event => { if (event.button === 0) press(); });
-    tree.addEventListener("keydown",event => { if (event.key === " ") press(); });
+    tree.addEventListener("keydown",event => { if (event.key === " " && !event.repeat && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey) press(); });
     window.addEventListener("click",release);
     // The click comes right after these, if it comes at all. A menu or another window can take the end of a press away.
-    for (const end of ["pointerup","pointercancel","keyup","contextmenu","blur"]) window.addEventListener(end,() => {
+    const scheduleRelease = () => {
         clearTimeout(letGo);
         letGo = window.setTimeout(release);
-    });
+    };
+    for (const end of ["pointerup","pointercancel","contextmenu","blur"]) window.addEventListener(end,scheduleRelease);
+    window.addEventListener("keyup",event => { if (event.key === " ") scheduleRelease(); });
     /** The entry of the sidebar that leads to a page. */
     const entryOf = (page: string) => { const p = panels.find(p => p.id === page); return p?.entry === "settings" ? "settings" : p?.within ?? page; };
     const chosen = (view = store.view()) => "page" in view ? "v:" + entryOf(view.page) : view.session ? "s:" + view.session : "p:" + view.project;
@@ -165,7 +168,8 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     }
     /** A folder that was connected is a project now, and a conversation that was opened is the session that is shown. */
     function became(key: string) {
-        if (talks.opened(key)) return chosen();
+        const next = talks.opened(key);
+        if (next) return next;
         const path = /^[fn]:/.test(key) ? key.slice(2) : undefined, project = path !== undefined && store.projects().find(p => p.checkouts.some(c => c.path === path));
         return project ? "p:" + project.id : undefined;
     }

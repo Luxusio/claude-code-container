@@ -55,8 +55,14 @@ export function createWork(app: App) {
         const s = session;
         if (!s) { root.hidden = true; return; }
         const {cards,work} = relations(store.sessions(s.project)), list = cards(s), helpers = s.state === "running" ? s.subagents ?? [] : [];
+        const wasInside = root.contains(document.activeElement);
         root.hidden = !list.length && !helpers.length;
-        if (root.hidden) { drawn = ""; root.replaceChildren(); return; }
+        if (root.hidden) {
+            drawn = "";
+            root.replaceChildren();
+            if (wasInside && document.activeElement === document.body && root.parentElement) restFocus(root.parentElement);
+            return;
+        }
         const sum = work(s);
         // A new question opens the list once more, also if the user had closed it.
         if (sum.waiting > (waiting.get(s.id) ?? 0)) workShown.delete(s.id);
@@ -86,11 +92,13 @@ export function createWork(app: App) {
     /** A click needs the same element from its beginning to its end. */
     const press = () => { clearTimeout(letGo); pressed = true; };
     const release = () => { clearTimeout(letGo); letGo = window.setTimeout(() => { if (pressed) { pressed = false; draw(); } }); };
-    root.addEventListener("pointerdown",press);
-    root.addEventListener("keydown",event => { if (event.key === " ") press(); });
-    const ends = ["pointerup","pointercancel","keyup","contextmenu","blur"];
+    root.addEventListener("pointerdown",event => { if (event.button === 0) press(); });
+    root.addEventListener("keydown",event => { if (event.key === " " && !event.repeat && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey) press(); });
+    const ends = ["pointerup","pointercancel","contextmenu","blur"];
+    const onKeyUp = (event: KeyboardEvent) => { if (event.key === " ") release(); };
     for (const end of ends) window.addEventListener(end,release);
+    window.addEventListener("keyup",onKeyUp);
     return {root,
         show(next?: Session) { session = next; draw(); },
-        dispose() { unwatch(); clearTimeout(letGo); for (const end of ends) window.removeEventListener(end,release); }};
+        dispose() { unwatch(); clearTimeout(letGo); for (const end of ends) window.removeEventListener(end,release); window.removeEventListener("keyup",onKeyUp); }};
 }

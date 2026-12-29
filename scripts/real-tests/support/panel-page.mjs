@@ -11,7 +11,7 @@ import "./web/app/messages";
 import { createHost } from "./web/app/host";
 import { setPage } from "./web/app/page";
 import { mountPluginView } from "./web/plugins/view";
-import { connectFolder, createProject, createSession } from "./web/sessions/create";
+import { connectFolder, createLoose, createProject, createSession } from "./web/sessions/create";
 import { contextMenu } from "./web/ui/context";
 import { panels } from "./web/app/panels";
 import { workspacePanels } from "./web/app/workspace";
@@ -136,6 +136,7 @@ globalThis.t = {calls,said,failures,named,opened,questions:[],agrees:true,
     /** What a session works on, in the heading. */
     async taskLine(at) { const line = (await import("./web/tasks/line")).createTaskLine(app); root.append(line.root); line.show(at); line.setVisible(true); },
     newSession(id,like) { void createSession(app,id,like); },
+    newLoose() { void createLoose(app); },
     newProject() { void createProject(app); },
     relink(id,checkout) { void connectFolder(app,store.project(id),checkout); },
     /** A button with a menu of its own, as in every list. */
@@ -194,7 +195,7 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","project","sidebar","go","toast","pluginView","terminal","newSession","middle","taskLine","relink","row","dock","dockOpen","toolbar","settings","leaveMenu","bell","beside","projects","newHome","newProject","changed","surface"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","project","sidebar","go","toast","pluginView","terminal","newSession","newLoose","middle","taskLine","relink","row","dock","dockOpen","toolbar","settings","leaveMenu","bell","beside","projects","newHome","newProject","changed","surface"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
             /** What the failures were said to be about. */
             named:() => page.evaluate(() => globalThis.t.named),

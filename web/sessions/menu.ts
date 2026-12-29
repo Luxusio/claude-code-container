@@ -29,22 +29,37 @@ export async function complete(app: App, s: Session, completed: boolean, of: Sco
     } catch (error) { app.failed(error,{about:"‘" + s.title + "’ 세션 " + (completed ? "보관:" : "보관 해제:")}); }
     await page().store.loadSessions(s.project);
 }
+/** Picks the next active session (preferring non-archived parent, then neighbor, then loose sibling or home) without stranding on an empty loose project. */
+function selectNext(app: App, s: Session, before: string[]) {
+    const {store} = page(), view = store.view();
+    if (!("project" in view) || view.project !== s.project || view.session !== s.id) return;
+    const parent = s.parent && s.parent !== s.id ? store.sessions(s.project).find(o => o.id === s.parent && !archived(o)) : undefined;
+    if (parent) return app.select({project:s.project,session:parent.id});
+    const after = store.rows(s.project).active.flatMap(row => row.session && row.session.id !== s.id ? [row.session] : []);
+    if (after.length) {
+        const index = before.indexOf(s.id);
+        const byId = new Map(after.map(item => [item.id,item]));
+        const next = (index >= 0 ? before.slice(index + 1).map(id => byId.get(id)).find(Boolean)
+            ?? before.slice(0,index).reverse().map(id => byId.get(id)).find(Boolean) : undefined) ?? after[0];
+        return app.select({project:s.project,session:next.id});
+    }
+    if (!store.project(s.project)?.loose) return app.select({project:s.project});
+    for (const p of store.projects()) if (p.loose && !p.archived) {
+        const other = store.rows(p.id).active.find(row => row.session && row.session.id !== s.id)?.session;
+        if (other) return app.select({project:p.id,session:other.id});
+    }
+    store.show({page:"home"});
+}
 async function stop(app: App, s: Session) {
-    const {store} = page();
+    const before = page().store.rows(s.project).active.flatMap(row => row.session ? [row.session.id] : []);
     if (!await stopSession(app,s)) return;
-    const view = store.view();
-    if (!("session" in view) || view.session !== s.id) return;
-    // The user goes on where the removed session came from.
-    app.select({project:s.project,...(s.parent && store.session(s.project,s.parent) ? {session:s.parent} : {})});
+    selectNext(app,s,before);
 }
 /** The next session of the list, as when a tab is closed. */
 async function close(app: App, s: Session) {
-    const {store} = page();
+    const before = page().store.rows(s.project).active.flatMap(row => row.session ? [row.session.id] : []);
     if (!await closeSession(app,s)) return;
-    const view = store.view();
-    if (!("session" in view) || view.session !== s.id) return;
-    const next = store.sessions(s.project).find(o => o.id === s.parent && !archived(o)) ?? store.rows(s.project).active.find(row => row.session)?.session;
-    app.select({project:s.project,...(next ? {session:next.id} : {})});
+    selectNext(app,s,before);
 }
 export async function archiveProject(app: App, project: Project) {
     const {id,archived:hidden} = project;

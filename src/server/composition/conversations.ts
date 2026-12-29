@@ -36,28 +36,31 @@ export function conversations({accounts,restored}: Ports) {
     }
     const isOpening = (conversation: string, request: string) => [...opening].some(o => o.conversation === conversation && o.request !== request);
 
+    const openDetails = (active: Listed | undefined) => active ? {project:active.project,session:active.id} : undefined;
     /** The one that the CLI of the earlier session reported. */
     function takeReported(earlier: Listed, all: Listed[], known: Map<string,string>, request: string, hold: Hold) {
         const id = known.get(earlier.id)!;
-        if (mayRun(earlier)) throw new ServerError("conversation-open","This conversation is still open in a running session.");
+        if (mayRun(earlier)) throw new ServerError("conversation-open","This conversation is still open in a running session.",openDetails(earlier));
         keepFrom(id,all,known,request,hold);
     }
     /** Nobody else can open it until this start is decided. */
     function keepFrom(id: string, all: Listed[], known: Map<string,string>, request: string, hold: Hold) {
-        if (isOpening(id,request) || all.some(s => mayRun(s) && known.get(s.id) === id)) throw new ServerError("conversation-open","This conversation is still open in a running session.");
+        const active = all.find(s => s.state === "running" && known.get(s.id) === id) ?? all.find(s => mayRun(s) && known.get(s.id) === id);
+        if (isOpening(id,request) || active) throw new ServerError("conversation-open","This conversation is still open in a running session.",openDetails(active));
         reserve(hold,request,id);
         const lost = all.filter(s => s.state === "lost" && known.get(s.id) === id);
         hold.take({opened:() => { restored?.continued(lost,Date.now()); }});
     }
     /** The last one can be that of any session that shares its files. Profiles without settings of their own share those of the home folder. */
     function takeLast(earlier: Listed, all: Listed[], request: string, hold: Hold) {
-        if (mayRun(earlier)) throw new ServerError("conversation-open","This conversation is still open in a running session.");
+        if (mayRun(earlier)) throw new ServerError("conversation-open","This conversation is still open in a running session.",openDetails(earlier));
         const {runtime,environment,profile} = earlier.refs;
         const filesOf = (at: string, name?: string) => at === "docker" && isSeparate(name) ? name : "home", files = filesOf(environment,profile);
         const shares = ({refs}: Listed) => refs.runtime === runtime && filesOf(refs.environment,refs.profile) === files;
         const last = ["last",earlier.project,runtime,files].join(" ");
-        if (isOpening(last,request) || all.some(s => mayRun(s) && shares(s)))
-            throw new ServerError("conversation-open","Another running session could have the last conversation open.");
+        const active = all.find(s => s.state === "running" && shares(s)) ?? all.find(s => mayRun(s) && shares(s));
+        if (isOpening(last,request) || active)
+            throw new ServerError("conversation-open","Another running session could have the last conversation open.",openDetails(active));
         reserve(hold,request,last);
     }
     return {

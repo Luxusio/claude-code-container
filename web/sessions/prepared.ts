@@ -1,6 +1,6 @@
 import type { App, Change } from "../app/contract";
 import { failure } from "../app/failure";
-import { page } from "../app/page";
+import { load, page } from "../app/page";
 import type { Session } from "../app/store";
 import { form, h } from "../ui";
 import { lacksContainer, type Place } from "./place";
@@ -10,12 +10,12 @@ import { undecided } from "./start";
  *  again, a dialog prepares it first, as for a new session. Whoever closes that dialog gets no session. */
 export async function openPrepared(app: App, place: Place, dialog: {title: string; action: string},
     start: () => Promise<Session>, change: Omit<Change<Session>,"run">): Promise<{value?: Session; told: boolean}> {
-    const before = page().store.visits();
-    const left = () => !!change.shown && !change.shown() || page().store.visits() !== before;
+    const before = page().store.visits?.() ?? 0;
+    const left = () => !!change.shown && !change.shown() || (page().store.visits?.() ?? 0) !== before;
     try { return await app.change({...change,run:start}); }
     catch (error) {
         if (place.environment !== "docker" || !lacksContainer((error as {code?: string}).code) || left()) throw error;
-        const {containerFor,said} = await import("./container");
+        const {containerFor,said} = await load(() => import("./container"));
         if (left()) throw error;
         let value: Session | undefined, main: ((state: {blocked: string}) => void) | undefined, last = {blocked:""};
         const container = containerFor(app,place,state => { last = state; main?.(state); });

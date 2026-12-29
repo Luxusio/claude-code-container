@@ -1,4 +1,5 @@
 import { looksSecret } from "../../dashboard/domain/index.js";
+import { wakingWords } from "./message.js";
 
 const longest = 60;
 /** Characters that cannot be seen or change how the text around them is shown. The one that joins emoji to a family is part of a picture. */
@@ -68,7 +69,7 @@ export const delegatedLine = "Delegated task:";
 export function nameFrom(line: string): string | undefined {
     // Far more than a name shows. A prompt can be one line of any length.
     const text = line.trim().slice(0,1000);
-    if (!text || text === delegatedLine || /^\/[\w:-]+(\s|$)/.test(text)) return undefined;
+    if (!text || text === delegatedLine || text === wakingWords || /^\/[\w:-]+(\s|$)/.test(text)) return undefined;
     if (looksSecret(text) || spoken(text) || commanded(text) || password(text) || text.split(/\s+/).some(random)) return undefined;
     return cleanName(text) || undefined;
 }

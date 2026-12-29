@@ -13,21 +13,22 @@ const connected = (id: string, name = id, more = {}) => ({id,name,archived:false
 const folder = (path: string, ...talks: object[]) => ({path,talks});
 const numbered = (n: number) => Array.from({length:n},(_,i) => talk("t" + i,"일 " + i,{at:100 - i}));
 vi.mock("../../web/ui/organisms/toast.js",() => ({toast:() => () => undefined}));
-let answer: unknown, sent: [string,Record<string,unknown>][], selected: object[], failed: unknown[], app: App;
+let answer: unknown, sent: [string,Record<string,unknown>][], selected: object[], failed: unknown[], app: App, visits = 0;
 const newSession = vi.fn();
 let heard: (events: never[], gap: boolean) => void;
 beforeEach(() => {
     standInPage();
     newSession.mockClear();
     [sent,selected,failed] = [[],[],[]];
+    visits = 0;
     const send = async (action: string, params: Record<string,unknown> = {}) => {
         if (action === "conversationFolders") { if (answer instanceof Error) throw answer; return answer; }
         sent.push([action,params]);
         if (action === "projectOpen" || action === "checkoutConnect") return {id:"p",name:"b",checkouts:[{id:"c",path:params.path,state:"ready"}]};
         return {id:"s",project:"p"};
     };
-    app = {request:send,onEvents:(_types: string[], handle: typeof heard) => { heard = handle; return () => undefined; },failed:(e: unknown) => failed.push(e),select:(s: object) => selected.push(s),change:async ({run}: {run(s: typeof send): unknown}) => ({value:await run(send),told:false})} as unknown as App;
-    setPage({store:{load:async () => undefined,loadSessions:async () => undefined,add() {},put() {},sessions:() => []},connection:{request:send,reachable:async () => true},terminal:{client:"me"}} as never);
+    app = {request:send,open:vi.fn(),onEvents:(_types: string[], handle: typeof heard) => { heard = handle; return () => undefined; },failed:(e: unknown) => failed.push(e),select:(s: object) => { visits++; selected.push(s); },change:async ({run}: {run(s: typeof send): unknown}) => ({value:await run(send),told:false})} as unknown as App;
+    setPage({store:{visits:() => visits,load:async () => undefined,loadSessions:async () => undefined,add() {},put() {},sessions:() => []},connection:{request:send,reachable:async () => true},terminal:{client:"me"}} as never);
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 async function shown() {
@@ -281,4 +282,42 @@ it("says which conversation could not be archived or opened", async () => {
     await archiveTalk(own,one);
     await continueTalk(own,connected("p") as never,one);
     expect(told).toEqual(["‘하나’ 대화 보관:","‘하나’ 대화 이어가기:"]);
+});
+
+it("deduplicates double-clicks on the same talk, cancels on navigation, and never opens archived talk rows directly", async () => {
+    const t1 = talk("same","하나"), arch = talk("arch","옛 일",{archived:true});
+    answer = {folders:[folder("/w/b",t1,arch)],unplaced:0,incomplete:false};
+    const {list,press,projects} = await shown(), change = app.change;
+    let release!: () => void;
+    const held = new Promise<void>(done => { release = done; });
+    Object.assign(app,{change:(async what => { await held; return change(what); }) as App["change"]});
+
+    // Double-click same talk: only ONE projectOpen, no self-cancel.
+    const rows = projects("하나");
+    press(rows,"t:same");
+    press(rows,"t:same");
+    await new Promise(done => setTimeout(done,20));
+    release();
+    await vi.waitFor(() => expect(selected).toEqual([{project:"p"},{project:"p",session:"s"}]),5000);
+    expect(sent.filter(([a]) => a === "projectOpen")).toHaveLength(1);
+    expect(list.opened("t:same")).toBeUndefined();
+
+    // Navigating elsewhere while connected() is in flight cancels continueTalk.
+    let release2!: () => void;
+    const held2 = new Promise<void>(done => { release2 = done; });
+    Object.assign(app,{change:(async what => { await held2; return change(what); }) as App["change"]});
+    sent.length = 0; selected.length = 0;
+    press(projects("하나"),"t:same");
+    await new Promise(done => setTimeout(done,10));
+    visits++; // simulated sidebar click to another page/project
+    release2();
+    await new Promise(done => setTimeout(done,30));
+    expect(sent.filter(([a]) => a === "sessionStart")).toEqual([]);
+
+    // Clicking an archived talk row in sidebar search must NOT start a session.
+    sent.length = 0;
+    Object.assign(app,{change});
+    press(list.archived("옛 일"),"t:arch");
+    await new Promise(done => setTimeout(done,30));
+    expect(sent.filter(([a]) => a === "sessionStart")).toEqual([]);
 });

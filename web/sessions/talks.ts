@@ -4,7 +4,7 @@ import { folderName, icon } from "../app/dom";
 import { homeOfFolder, keyOf, placeIn, type Placed as KnownFolder } from "../app/family";
 import { load, page } from "../app/page";
 import { holds } from "../app/search";
-import type { Project } from "../app/store";
+import type { Project, Session } from "../app/store";
 import { iconButton } from "../ui/atoms/button";
 import { h } from "../ui/element";
 import { contextMenu } from "../ui/context";
@@ -58,20 +58,26 @@ async function connected(app: App, {path,loose,project:own,origin,inner}: Pick<T
     return project;
 }
 /** Goes on in a conversation. Its folder becomes a project if it is none yet. */
-export async function openTalk(app: App, folder: TalkFolder, talk: FoundTalk) {
+export async function openTalk(app: App, folder: TalkFolder, talk: FoundTalk, onOpened?: (session: Session) => void, given = wish(), onWish?: (next: () => boolean) => void) {
     if (isStarting(app,talk)) return true;
-    const given = wish();
+    // Nothing is connected for something that cannot be opened.
+    if (talk.app || talk.unopenable) {
+        const {showWhyNot} = await load(() => import("./talk-archive"));
+        if (given()) return true;
+        return showWhyNot(app,talk);
+    }
     // The first view does without it.
     const {continueTalk} = await load(() => import("./past"));
-    // Nothing is connected for something that cannot be opened.
-    if (talk.app || talk.unopenable) return (await load(() => import("./talk-archive"))).showWhyNot(app,talk);
     if (given()) return true;
     const project = await connected(app,folder);
     if (given()) return true;
     const checkout = project.checkouts.find(c => c.path === folder.path) ?? project.checkouts[0];
     // If it cannot start, the project is there and lists the conversation.
     if (!folder.loose) app.select({project:project.id});
-    return continueTalk(app,project,{...talk,checkout:checkout.id},given);
+    // Fresh wish after synchronous `app.select` (which increments `store.visits()`).
+    const next = wish();
+    onWish?.(next);
+    return continueTalk(app,project,{...talk,checkout:checkout.id},next,onOpened);
 }
 
 /** Projects stay where the user saw them first. Otherwise one would jump away under the pointer when a click connects its folder. */
@@ -88,22 +94,23 @@ export function keepOrder() {
  *  CCC connects the folder only when the user goes on in it, because a session needs that. `changed`: there is something else to draw. */
 export function createTalks(app: App, changed: () => void) {
     const open = new Set<string>();
-    let answer: Answer | undefined, failed = false, late = false, reading = false, again = false, projects = "";
+    let answer: Answer | undefined, failed = false, late = false, reading = false, projects = "";
+    let pending: Promise<void> | undefined, queued: Promise<void> | undefined;
     setTimeout(() => { late = true; if (!answer && !failed) changed(); },patience);
 
-    async function read() {
-        if (document.hidden) return;
-        // What is read now may not know the latest change yet.
-        if (reading) { again = true; return; }
+    function read(): Promise<void> {
+        if (document.hidden) return Promise.resolve();
+        // What is read now may not know the latest change yet; callers await the follow-up read.
+        if (reading) return queued ??= pending!.then(() => { queued = undefined; return read(); });
         reading = true;
-        again = false;
-        try {
-            answer = await app.request("conversationFolders");
-            failed = false;
-        } catch { failed = true; } // the heading says so, and it is read again
-        finally { reading = false; }
-        changed();
-        if (again) void read();
+        return pending = (async () => {
+            try {
+                answer = await app.request("conversationFolders");
+                failed = false;
+            } catch { failed = true; } // the heading says so, and it is read again
+            finally { reading = false; }
+            changed();
+        })();
     }
     onArchive(() => void read());
     // After the server was away, what was read before or failed then says nothing.
@@ -116,25 +123,44 @@ export function createTalks(app: App, changed: () => void) {
         try { await work(); } catch (error) { app.failed(error); }
         finally { busy.delete(what); void read(); }
     }
+    const active = new Map<string,() => boolean>();
     /** Connects a folder and goes on there, unless the user has pressed something else meanwhile. */
-    async function openFolder(path: string, then: (project: string) => void) {
+    async function openFolder(path: string, key: string, then: (project: string) => void) {
+        const prev = active.get(key);
+        if (prev && !prev()) return;
         const given = wish();
+        active.set(key,given);
         try {
             const {id} = await connected(app,{path});
             if (!given()) then(id);
         } catch (error) { app.failed(error); }
-        finally { void read(); }
+        finally {
+            if (active.get(key) === given) active.delete(key);
+            void read();
+        }
     }
     const archive = (talk: FoundTalk) => doing(async () => (await load(() => import("./talk-archive"))).archiveTalk(app,talk),talk.id);
-    const opened = new Set<string>();
+    const opened = new Map<string,string>();
     async function go(folder: TalkFolder, talk: FoundTalk) {
-        opened.add("t:" + talk.id);
-        try { await openTalk(app,folder,talk); } catch (error) { app.failed(error); }
-        finally { void read(); }
+        if (talk.archived) return;
+        const key = "t:" + talk.id, prev = active.get(key);
+        if (prev && !prev()) return;
+        let current = wish(), made: string | undefined;
+        active.set(key,current);
+        try {
+            await openTalk(app,folder,talk,session => { made = "s:" + session.id; opened.set(key,made); },current,
+                next => { current = next; active.set(key,next); });
+        }
+        catch (error) { app.failed(error); }
+        finally {
+            if (active.get(key) === current) active.delete(key);
+            await read();
+            if (made && opened.get(key) === made) opened.delete(key);
+        }
     }
     function talkRow({folder,talk}: Placed, alone = false) {
         const name = talkName(talk), words = [name,placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.unopenable && "이어갈 수 없음",talk.environment === "docker" && "Docker",talk.open && "다른 곳에서 실행 중"].filter(Boolean).join(" · ");
-        const line = bare({class:"session talk",tip:words + "\n" + folder.path,ariaLabel:words,data:{key:"t:" + talk.id},onclick:() => void go(folder,talk)},
+        const line = bare({class:"session talk",tip:words + "\n" + folder.path,ariaLabel:words,data:{key:"t:" + talk.id},onclick:() => talk.archived ? app.open("archive") : void go(folder,talk)},
             toolIcon(talk.runtime),h("span",{class:"clip name"},name),placeMark(placeIn(folder)),
             talk.open ? h("small",{},openElsewhere(talk.runtime)) : h("small",{data:{since:String(talk.at)}},shortAgo(talk.at)));
         return contextMenu(h("div",{class:"session-row"},indented(line,0,alone ? -14 : 0),iconButton(talk.archived ? "undo" : "archive",talk.archived ? "보관 해제" : "보관",() => archive(talk),{data:{key:"a:" + talk.id}})),
@@ -166,8 +192,8 @@ export function createTalks(app: App, changed: () => void) {
         },
         read,
         every,
-        /** Whether the user went on in the conversation of this row, so that a session stands in its place. */
-        opened:(key: string) => opened.has(key),
+        /** The session key that replaced this conversation row, if opening it created a session. */
+        opened:(key: string) => opened.get(key),
         /** Below the sessions of a project, also those in other working trees of its repository. */
         of:(project: Project, all: Project[], query: string, named: boolean) => rows(project.id,folders().filter(f => !f.loose && keyOf(homeOfFolder(f,all)) === "p:" + project.id),query,{named}),
         /** Those that began without a project. */
@@ -184,7 +210,7 @@ export function createTalks(app: App, changed: () => void) {
                 const name = folderName(path), named = !!query && holds(path,query), below = [...held.get(path) ?? [],...rows(path,parts,query,{named})];
                 if (!below.length) return [];
                 const twice = names.filter(n => n === name).length > 1 && folderName(path.slice(0,-name.length));
-                const show = () => void openFolder(path,project => app.select({project})), create = () => openFolder(path,newSession);
+                const show = () => void openFolder(path,"f:" + path,project => app.select({project})), create = () => openFolder(path,"n:" + path,newSession);
                 return [{path,rows:[contextMenu(h("div",{class:"project"},bare({tip:path,data:{key:"f:" + path},onclick:show},
                     icon("folder"),h("span",{class:"clip"},name),twice && h("small",{class:"clip"},twice)),
                     iconButton("plus",name + "에 새 스레드",create,{data:{key:"n:" + path}})),

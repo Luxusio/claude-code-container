@@ -3,6 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanName, firstLine, nameFrom } from "../agent/domain/name.js";
+import { wakingWords } from "../agent/domain/message.js";
 import { applySettings, generalSettings, namesFromPrompt, portableSettings, readSettingsFile } from "../home/presentation/settings.js";
 import { sessionNames } from "../server/adapters/names.js";
 import { shortFolder } from "./helpers/short-folder.js";
@@ -21,7 +22,7 @@ it("makes one short clean line of a prompt", () => {
     expect(cleanName("a\u200db\u200d")).toBe("a b");
     expect(cleanName("한글 이름 ".repeat(8).normalize("NFD"))).toBe("한글 이름 ".repeat(8).trim());
     expect(cleanName("👨‍👩‍👧".repeat(9),12)).toBe("👨‍👩‍👧".repeat(2) + "…");
-    for (const command of ["","/clear","/model opus"]) expect(nameFrom(command)).toBeUndefined();
+    for (const command of ["","/clear","/model opus",wakingWords,"  " + wakingWords + "  "]) expect(nameFrom(command)).toBeUndefined();
     expect(nameFrom("/Users/me/app 폴더의 테스트를 고쳐줘")).toContain("/Users/me/app");
     expect(firstLine("Delegated task:\n\n  검토해줘\n둘째 줄")).toBe("검토해줘");
 });

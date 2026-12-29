@@ -7,6 +7,7 @@ export interface Next { label: string; panel: string; scope?: Scope }
 /** `scope`: what the place of the failure knows about it. That is more than the request told. */
 export function placeOfNext({scope: asked}: Next, scope?: Scope): Scope | undefined {
     if (!asked || !scope) return asked ?? scope;
+    if (asked.session !== undefined) return asked.project !== undefined || !scope.project ? asked : {project:scope.project,...asked};
     // A folder and a profile mean nothing in another project.
     const {project,checkout: _folder,profile: _profile,...rest} = asked;
     return {...(project === scope.project ? asked : rest),...scope};

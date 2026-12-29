@@ -49,18 +49,22 @@ const extraShells = (session: Session) => relations(page().store.sessions(sessio
 export const closes = (session: Session) => session.source === "ccc" && session.mode !== "pipe" && session.state !== "unknown" && !archived(session);
 export const reopens = (session: Session) => session.closed !== undefined && session.state === "running";
 export async function reopenSession(app: App, session: Session) {
-    const {project,id} = session;
+    const {project,id} = session, {store} = page(), before = store.visits?.() ?? 0;
+    const why = (error: unknown) => (error as {code?: string}).code === "exited" ? "그사이 종료되었습니다. 왼쪽에서 이름을 검색하면 지난 세션에 나옵니다." : undefined;
     try {
         // Its shells were closed at the same moment.
-        const now = page().store.sessions(project), at = now.find(s => s.id === id)?.closed ?? session.closed;
+        const now = store.sessions(project), at = now.find(s => s.id === id)?.closed ?? session.closed;
         const along = now.filter(s => s.parent === id && s.closed !== undefined && s.closed === at).map(s => s.id);
-        await app.change({about:nameOf(session) + " 되살리기",done:() => "되살렸습니다.",run:send => send("sessionReopen",{project,id,along})});
-        await page().store.loadSessions(project);
-        app.select({project,session:id});
+        const {told} = await app.change({about:nameOf(session) + " 되살리기",of:{project,session:id},shown:() => (store.visits?.() ?? 0) === before,why,
+            done:() => ({kind:"info",text:"되살렸습니다.",next:{label:"열기",run:() => app.select({project,session:id})}}),
+            async run(send) {
+                await send("sessionReopen",{project,id,along});
+                await store.loadSessions(project);
+            }});
+        if (!told && (store.visits?.() ?? 0) === before) app.select({project,session:id});
     } catch (error) {
-        const why = (error as {code?: string}).code === "exited" ? "그사이 종료되었습니다. 왼쪽에서 이름을 검색하면 지난 세션에 나옵니다." : undefined;
-        app.failed(error,{why});
-        await page().store.loadSessions(project);
+        app.failed(error,{why:why(error)});
+        await store.loadSessions(project);
     }
 }
 /** Asks only where something could be lost: it works, waits for an answer or has a result that nobody has seen. True if it was closed. */
@@ -90,6 +94,8 @@ export async function stopSession(app: App, session: Session) {
     const asked = question(session);
     const shells = extraShells(session).length;
     if (!await app.confirm({...asked,text:asked.text + goesOn(session) + (shells ? " 터미널 " + shells + "개도 계속 실행됩니다." : "")})) return false;
+    const before = page().store.visits?.() ?? 0;
+    const left = () => (page().store.visits?.() ?? 0) !== before || typeof document !== "undefined" && !!document.querySelector?.("dialog[open]");
     // Always with the name: the user may look at another session by then, in the same panel.
     const about = "‘" + session.title + "’ 세션 " + asked.action;
     /** The list tells how it went well. Only a failure has to reach a user who went on. */
@@ -119,7 +125,7 @@ export async function stopSession(app: App, session: Session) {
         const text = "‘" + session.title + "’의 프로세스가 아직 실행 중일 수 있습니다."
             + " 직접 확인한 뒤 목록에서만 제거하세요. CCC는 아무것도 종료하지 않습니다.";
         const alone = {title:"종료를 확인할 수 없습니다",text,action:"목록에서만 제거",danger:true};
-        if (code === "unconfirmed" && await listed() === "unknown" && await app.confirm(alone)) {
+        if (code === "unconfirmed" && !left() && await listed() === "unknown" && !left() && await app.confirm({...alone,sudden:true})) {
             try { return await remove(); }
             catch (reason) { return failed(reason); }
         }

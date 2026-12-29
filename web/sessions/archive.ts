@@ -69,10 +69,10 @@ export const mount: PanelModule["mount"] = (root,app) => {
         try { await work(); } catch (error) { app.failed(error); } finally { busy.delete(what); }
     }
     // Archived is everything here, so it says how the session is otherwise.
-    const sessionOf = (s: Session, at: number) => row({lead:toolIcon(s.refs.runtime),title:nameOf(s).name,tip:s.title,data:{session:s.id},open:() => app.select({project:s.project,session:s.id}),
+    const sessionOf = (s: Session, at: number) => row({lead:toolIcon(s.refs.runtime),title:nameOf(s).name,tip:s.title,data:{key:"s:" + s.id,session:s.id},open:() => app.select({project:s.project,session:s.id}),
         detail:h("span",{},[placeOfCheckout(store.project(s.project),s.refs.cwdRef)?.text,toolName(s.refs.runtime),s.refs.environment === "docker" && "Docker",sessionState({...s,completed:undefined}).label].filter(Boolean).join(" · "),at ? " · " : "",at ? time(at) : ""),
         actions:[button("보관 해제",() => doing(s.id,() => complete(app,s,false,{})),{data:{key:"a:" + s.id}})]});
-    const talkOf = (folder: TalkFolder, talk: FoundTalk) => row({lead:toolIcon(talk.runtime),title:talkName(talk),tip:talkName(talk) + "\n" + folder.path,data:{talk:talk.id},
+    const talkOf = (folder: TalkFolder, talk: FoundTalk) => row({lead:toolIcon(talk.runtime),title:talkName(talk),tip:talkName(talk) + "\n" + folder.path,data:{key:"t:" + talk.id,talk:talk.id},
         detail:h("span",{},[placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.unopenable && "이어갈 수 없음",talk.environment === "docker" && "Docker"].filter(Boolean).join(" · ") + " · ",time(talk.at)),
         actions:[button("보관 해제",() => doing(talk.id,() => archiveTalk(app,talk,{},() => void doing("open",() => openTalk(app,folder,{...talk,archived:undefined})))),{data:{key:"a:" + talk.id}})]});
     function groupOf(group: Group, all: boolean) {
@@ -97,7 +97,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
         const at = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
         list.replaceChildren(...(incomplete ? [h("p",{class:"ui-quiet"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다.")] : []),
             ...(answer?.folders.some(f => f.older) ? [h("p",{class:"ui-quiet"},olderWords)] : []),
-            ...(projects.length ? [section("보관한 프로젝트",projects.map(p => row({lead:icon("folder"),title:p.name,tip:p.checkouts.map(c => c.path).join("\n"),
+            ...(projects.length ? [section("보관한 프로젝트",projects.map(p => row({lead:icon("folder"),title:p.name,tip:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},
                 open() { app.select({project:p.id}); void store.loadSessions(p.id); },actions:[button("복원",() => doing(p.id,() => archiveProject(app,p)),{data:{key:"r:" + p.id}})]})))] : []),
             ...wanted.map(g => groupOf(g,!!query)),
             ...(wanted.length || projects.length ? [] : [empty(tools.hidden ? "보관한 대화가 없습니다." : "찾는 대화가 없습니다.")]));

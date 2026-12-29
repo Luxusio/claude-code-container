@@ -84,7 +84,9 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const silent = new Set<string>(), hasTalk = (s: Session) => talk.listens(s.id) || s.state !== "running" && (!s.exitCode || s.exitCode === 130) && !silent.has(s.id) && talk.known(s.id);
     function showsTalk(s: Session) {
         if (!talks(s)) return false;
-        if (s.state === "running" && !talk.listens(s.id)) silent.add(s.id);
+        if (s.state === "running") {
+            if (talk.listens(s.id)) silent.delete(s.id); else silent.add(s.id);
+        }
         const wanted = choice(s.id);
         // What the user is typing or answering right now stays in front of them.
         return wanted ? wanted === "talk" : hasTalk(s) && !surface.typing(s.id) && !surface.asks(s.id);
@@ -115,10 +117,19 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     function drawPath(s: Session) {
         const above = relations(store.sessions(s.project)).above(s), now = JSON.stringify([s.id,s.title,above.map(a => [a.id,a.title])]);
+        const at = document.activeElement, wasInPath = path.contains(at);
+        const heldKey = wasInPath && at instanceof HTMLElement ? at.dataset.key : undefined;
         path.hidden = !above.length;
-        if (path.dataset.shown === now) return;
+        if (path.dataset.shown === now) {
+            if (wasInPath && path.hidden && document.activeElement === document.body) restFocus(terminal);
+            return;
+        }
         path.dataset.shown = now;
         path.replaceChildren(...(above.length ? [pathBack(above,s,id => app.select({project:s.project,session:id}))] : []));
+        if (wasInPath) {
+            const target = heldKey ? path.querySelector<HTMLElement>(`[data-key="${CSS.escape(heldKey)}"]`) : null;
+            restFocus(target ?? (path.hidden ? terminal : path));
+        }
     }
     function draw() {
         if (!visible) return;

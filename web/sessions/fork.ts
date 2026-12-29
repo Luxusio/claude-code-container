@@ -2,14 +2,15 @@ import type { App } from "../app/contract";
 import { failure } from "../app/failure";
 import type { Session } from "../app/store";
 import { button, effects, form, h, leaveDialog } from "../ui";
-import { runtimes } from "./parts/state";
+import { toolName } from "./parts/state";
 import { scopeOf } from "../app/where";
+import { containerFor, said } from "./container";
 import { samePlace, whyNot } from "./resume";
 import { startSession, undecided } from "./start";
 
 /** Why the conversation cannot be copied. Empty if it can. */
 export function forkBlocked({fork,refs,state}: Session) {
-    if (fork === "unsupported") return runtimes[refs.runtime] + "에는 대화를 복사해 새 세션으로 여는 문서화된 명령이 없습니다.";
+    if (fork === "unsupported") return toolName(refs.runtime) + "에는 대화를 복사해 새 세션으로 여는 문서화된 명령이 없습니다.";
     if (fork === "unknown" && state !== "running") return "이 세션의 AI 도구가 대화를 알려 주지 않아 복사할 대화를 알 수 없습니다.";
     if (fork === "unknown") return "AI 도구가 아직 대화를 알려 주지 않았습니다. 첫 메시지를 보낸 뒤 포크할 수 있습니다.";
     return "";
@@ -18,7 +19,7 @@ export function forkBlocked({fork,refs,state}: Session) {
 export async function forkSession(app: App, session: Session) {
     const place = samePlace(session), start = startSession({...place,forkOf:session.id});
     let made: Session | undefined, main: ((state: {blocked: string}) => void) | undefined, last = {blocked:""};
-    const docker = place.environment === "docker" ? await import("./container") : undefined, container = docker?.containerFor(app,place,state => { last = state; main?.(state); });
+    const container = place.environment === "docker" ? containerFor(app,place,state => { last = state; main?.(state); }) : undefined;
     const copy = button("새 작업 사본 만들기",() => {
         if (leaveDialog(copy)) app.open("repositories",{project:session.project,checkout:session.refs.cwdRef});
     });
@@ -32,6 +33,6 @@ export async function forkSession(app: App, session: Session) {
             try { made = await start(); }
             catch (error) { if (!undecided(error)) container?.look(); throw error; }
         },
-        failed:error => docker && error === docker.said ? undefined : failure(app,error,{scope:scopeOf(session),why:whyNot(session,error)})}).finally(() => container?.end());
+        failed:error => container && error === said ? undefined : failure(app,error,{scope:scopeOf(session),why:whyNot(session,error)})}).finally(() => container?.end());
     if (accepted && made) app.select({project:made.project,session:made.id});
 }
