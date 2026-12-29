@@ -51,9 +51,15 @@ export class Undo {
     constructor(private readonly git: Git) {}
     /** Something was done, from the state `before`. What takes back the last action also removes it, whoever asked for it. */
     note(checkout: string | undefined, request: Request, before: Status | undefined, outcome: Outcome) {
-        if (!checkout || !before || outcome.state !== "done") return;
+        if (!checkout || !before) return;
         const steps = this.steps.get(checkout) ?? [], last = steps.at(-1);
         this.steps.set(checkout,steps);
+        if (request.kind === "stash-apply") {
+            // The changes are out again. So they are where they met others and Git has kept the stash.
+            this.steps.set(checkout,steps.filter(step => step.request.kind !== "stash-apply" || step.request.stash !== request.stash));
+            return;
+        }
+        if (outcome.state !== "done") return;
         if (last && asks(request,last.request)) {
             steps.pop();
             return;

@@ -23,7 +23,7 @@ export async function read(...[place,args,{codes = [0],env,config = [],...option
     if (stopped === "time") throw new ServerError("git-slow","Git 응답이 너무 늦습니다. 다시 시도하세요.");
     if (stopped === "cancelled") throw new ServerError("cancelled","취소했습니다. 바뀐 것은 없습니다.");
     const truncated = stopped === "size";
-    if (!truncated && !codes.includes(code ?? -1)) throw new ServerError("git-failed","Git이 저장소를 읽지 못했습니다.");
+    if (!truncated && !codes.includes(code ?? -1)) throw new ServerError("git-failed","Git이 저장소를 읽지 못했습니다.",err.trim() ? {output:err.trim()} : undefined);
     return {code,out,err,truncated};
 }
 export const text = async (...asking: Asking) => (await read(...asking)).out.toString("utf8");

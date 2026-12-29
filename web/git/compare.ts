@@ -91,7 +91,8 @@ export class Compare {
         if (conflicts.isSolving(shown.row.id)) return undefined;
         const now = next.changes.find(r => r.id === shown.row.id);
         if (!now) {
-            if (!conflicts.editing) this.close();
+            // Ended here, for example with all of the merge, it is no news. What was typed is given back.
+            if (own || !conflicts.editing) this.close();
             else git.message.say("이 파일의 충돌이 다른 곳에서 없어져 편집한 내용을 저장할 수 없습니다. 파일을 닫으세요. 편집한 내용은 복사할 수 있게 따로 보여 드립니다.",{kind:"state",about:"edit"});
             return undefined;
         }

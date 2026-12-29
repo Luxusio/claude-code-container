@@ -31,6 +31,8 @@ export class Changes {
     private items: Item[] = [];
     /** IDs of the rows that the user picked for one action. */
     private readonly picked = new Set<string>();
+    /** Where the range of the Shift key begins, and what it has picked so far. Another end of it takes its place. */
+    private ranged: {from: string; rows: string[]} | undefined;
     /** Closed parts, and closed folders with their part in front. */
     private readonly closed = new Set<string>();
     /** Rows that the user is moving into the stage or out of it. */
@@ -39,6 +41,7 @@ export class Changes {
     private readonly title = h("strong");
     private readonly clear = button("선택 해제",() => {
         this.picked.clear();
+        this.ranged = undefined;
         this.draw();
         this.body.focus();
     },{kind:"quiet"});
@@ -63,6 +66,7 @@ export class Changes {
     get chosen() { return this.git.folder.status?.changes.filter(r => this.picked.has(r.id)) ?? []; }
     reset() {
         this.picked.clear();
+        this.ranged = undefined;
         this.closed.clear();
         this.list.home();
     }
@@ -186,6 +190,7 @@ export class Changes {
     private press(event: MouseEvent, i: number, row: Row) {
         if (event.shiftKey) return this.range(i);
         this.list.at = i;
+        this.ranged = undefined;
         if (event.metaKey || event.ctrlKey) {
             if (!this.picked.delete(row.id)) this.picked.add(row.id);
             this.draw();
@@ -197,8 +202,11 @@ export class Changes {
         void this.git.compare.openRow(row);
     }
     private range(to: number) {
-        const from = this.list.current ?? to;
-        for (const item of this.items.slice(Math.min(from,to),Math.max(from,to) + 1)) if ("row" in item) this.picked.add(item.row.id);
+        const {ranged} = this, known = ranged ? this.items.findIndex(item => keyOf(item) === ranged.from) : -1, from = known < 0 ? this.list.current ?? to : known;
+        if (known >= 0) for (const id of ranged!.rows) this.picked.delete(id);
+        const rows = this.items.slice(Math.min(from,to),Math.max(from,to) + 1).flatMap(item => "row" in item && !this.picked.has(item.row.id) ? [item.row.id] : []);
+        for (const id of rows) this.picked.add(id);
+        this.ranged = this.items[from] && {from:keyOf(this.items[from]),rows};
         this.list.at = to;
         this.draw();
     }
@@ -206,7 +214,7 @@ export class Changes {
         if (event.target !== this.body) return;
         const next = this.list.target(event.key), {current} = this.list, item = current === undefined ? undefined : this.items[current], row = item && "row" in item ? item.row : undefined;
         if (next !== undefined) {
-            if (event.shiftKey) this.range(next);
+            if (event.shiftKey) this.range(next); else this.ranged = undefined;
             this.list.go(next);
         } else if (event.key === "Enter") {
             if (row) void this.git.compare.openRow(row);
@@ -243,6 +251,7 @@ export class Changes {
         // What is picked now belongs to another folder.
         if (here()) {
             this.picked.clear();
+            this.ranged = undefined;
             this.draw();
         }
         return steps.length > 0;

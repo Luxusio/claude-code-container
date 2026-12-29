@@ -745,7 +745,7 @@ export const parts = {
         assert.equal(await at(),"커밋 그래프");
         await press(t.page.getByRole("button",{name:"Git 전체 보기",exact:true}));
         assert.equal(await at(),"변경된 파일");
-        // Of the next conflict it is the first button.
+        // Of the next conflict it is the list of its places, where the same key solves nothing yet.
         const both = ["a.txt","b.txt"].map(path => row(path,"conflict","UU")), side = text => ({exists:true,text,label:"x"});
         const text = "<<<<<<< HEAD\n1\n=======\n2\n>>>>>>> b\n";
         await t.on("gitConflict",{answer:"=>({id:asked.id,path:asked.id.slice(8),seen:'1',base:" + JSON.stringify(side("0")) + ",ours:" + JSON.stringify(side("1")) + ",theirs:" + JSON.stringify(side("2")) + ",result:{editable:true,text:" + JSON.stringify(text) + "}})"});
@@ -754,14 +754,13 @@ export const parts = {
         await t.page.getByText("b.txt",{exact:true}).first().waitFor();
         await t.page.getByText("a.txt",{exact:true}).first().click();
         await t.settle();
-        for (const [left,next] of [[[both[1]],"BUTTON"],[[],"변경된 파일"]]) {
+        for (const [left,next] of [[[both[1]],"남은 충돌"],[[],"변경된 파일"]]) {
             await t.page.getByRole("button",{name:"위쪽 사용"}).click();
             await press(t.page.getByRole("button",{name:"이 내용으로 해결"}));
             const run = await t.open("gitRun");
             await now({one:status("one",{changes:left,conflicts:left.length})});
             await t.answer(run.number,done);
             await t.page.waitForFunction(wanted => (document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName) === wanted,next,{timeout:8000});
-            if (left.length) assert.equal(await t.page.evaluate(() => document.activeElement.textContent),"위쪽 사용");
         }
     },
     async "the menu key opens the menu of a changed file"(t) {
@@ -802,6 +801,185 @@ export const parts = {
             assert.ok(await height() >= 56,`${width} x ${tall}: ${await height()}`);
             await t.page.getByRole("button",{name:"파일 비교 닫기"}).click();
         }
+    },
+    async "a commit can be written and made while the lines of a file are open in a low window"(t) {
+        const {message,commit} = await begin(t), box = t.page.locator(".git-commit");
+        const amend = t.page.getByRole("checkbox",{name:"마지막 커밋 고치기"});
+        for (const [width,tall] of [[380,500],[380,700],[1360,500],[1360,630]]) {
+            await t.page.setViewportSize({width,height:tall});
+            await t.page.getByText("a.txt",{exact:true}).first().click();
+            await t.settle();
+            assert.ok(await message.isVisible() && await commit.isVisible(),`${width} x ${tall}`);
+            const seen = await box.evaluate(e => ({height:e.clientHeight,cut:e.scrollWidth > e.clientWidth,below:e.getBoundingClientRect().bottom > e.closest(".git-work").getBoundingClientRect().bottom + 1}));
+            assert.ok(seen.height < 60 && !seen.cut && !seen.below,`${width} x ${tall}: ${JSON.stringify(seen)}`);
+            await t.page.getByRole("button",{name:"파일 비교 닫기"}).click();
+        }
+        // What counts is seen.
+        await amend.check();
+        await t.page.getByText("a.txt",{exact:true}).first().click();
+        assert.ok(await amend.isVisible());
+    },
+    async "a range of the Shift key gets smaller again, and leaves alone what was picked before"(t) {
+        await begin(t,{one:status("one",{changes:["a","b","c","d","e"].map(name => row(name,"unstaged"))})});
+        const line = name => t.page.locator(".git-work .git-row",{has:t.page.getByText(name,{exact:true})});
+        const picked = () => t.page.locator(".git-work .git-row[aria-selected=true] .file").allTextContents();
+        await line("e").click({modifiers:["Control"]});
+        await line("b").click({modifiers:["Control"]});
+        await line("b").click({modifiers:["Control"]});
+        for (const [key,names] of [["Shift+ArrowDown","bce"],["Shift+ArrowDown","bcde"],["Shift+ArrowDown","bcde"],["Shift+ArrowUp","bcde"],["Shift+ArrowUp","bce"],["Shift+ArrowUp","be"],["Shift+ArrowUp","abe"]]) {
+            await t.page.keyboard.press(key);
+            assert.equal((await picked()).join(""),names,key);
+        }
+        await line("d").click({modifiers:["Shift"]});
+        assert.equal((await picked()).join(""),"bcde");
+    },
+    async "what is pressed or has the keys in the list of moves outlives a change from elsewhere"(t) {
+        const {now} = await begin(t), move = n => ({sha:String(n).repeat(40),name:"HEAD@{0}",action:"commit",at:n,subject:"이동 " + n,lost:false});
+        const moves = async (...list) => {
+            await t.on("gitReflog",{answer:{entries:list.map(move)}});
+            await now({one:status("one",{refs:"r" + list.join("")})});
+            const before = (await t.calls("gitReflog")).length;
+            await t.tell("git.changed",{project,data:{repository:"one"}});
+            await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "gitReflog").length > n,before);
+            await t.settle();
+        };
+        await t.on("gitReflog",{answer:{entries:[move(1)]}});
+        await t.page.getByRole("tab",{name:"복구",exact:true}).click();
+        const look = n => t.page.locator(".git-card",{hasText:"이동 " + n}).getByRole("button",{name:"내용 보기"}), {x,y,width,height} = await look(1).boundingBox();
+        await t.page.mouse.move(x + width / 2,y + height / 2);
+        await t.page.mouse.down();
+        await moves(2,1);
+        await t.page.mouse.up();
+        await t.open("gitCommitDetail");
+        await t.page.getByRole("tab",{name:"복구",exact:true}).click();
+        await look(2).waitFor();
+        const back = t.page.locator(".git-card",{hasText:"이동 1"}).getByRole("button",{name:"새 브랜치로 되살리기"});
+        await back.focus();
+        await moves(3,2,1);
+        await look(3).waitFor();
+        assert.ok(await back.evaluate(e => e === document.activeElement),"the same button");
+        await moves(3);
+        await back.waitFor({state:"detached"});
+        assert.equal(await t.page.evaluate(() => document.activeElement.ariaLabel),"복구");
+    },
+    async "a merge that is ended here gives the typed solution back at once, and closing that keeps the keys"(t) {
+        const conflict = {id:"c1",seen:"1",path:"a.txt",kind:"양쪽에서 수정",base:{label:"원본",exists:true,text:"1\n"},ours:{label:"현재",exists:true,text:"2\n"},theirs:{label:"가져올 쪽",exists:true,text:"3\n"},
+            result:{label:"파일",exists:true,text:"<<<<<<< a\n2\n=======\n3\n>>>>>>> b\n",editable:true,crlf:false}};
+        await t.on("gitConflict",{answer:conflict});
+        const {now} = await begin(t,{one:status("one",{conflicts:1,operation:{kind:"merge"},changes:[{...row("a.txt","conflict","UU"),id:"c1"}]})});
+        await t.page.locator(".git-work .git-row",{hasText:"a.txt"}).click();
+        await t.page.locator(".git-conflict textarea").fill("쓰던 해결");
+        await t.on("gitPreview",{answer:{ids:{},warnings:[],facts:{}}});
+        await t.page.getByRole("button",{name:/^중단/}).first().click();
+        const agree = t.page.locator("dialog[open]").getByRole("button",{name:"중단",exact:true});
+        if (await agree.isVisible({timeout:1000}).catch(() => false)) await agree.click();
+        const run = await t.open("gitRun");
+        assert.equal(run.params.request.kind,"abort");
+        await now({one:status("one",{changes:[],stamp:"after"})});
+        await t.answer(run.number,done);
+        await t.page.locator(".git-returned",{hasText:"쓰던 해결"}).waitFor();
+        assert.equal(await t.page.getByText(/다른 곳에서 없어져/).count(),0);
+        assert.equal(await t.page.locator(".git-conflict textarea:visible").count(),0);
+        await t.page.locator(".git-returned").getByRole("button",{name:"닫기"}).click();
+        assert.equal(await t.page.evaluate(() => document.activeElement.getAttribute("role")),"listbox");
+    },
+    async "a search says why it finds nothing, and takes that back with the next one"(t) {
+        await begin(t);
+        const search = t.page.getByRole("searchbox",{name:"커밋 찾기"}), nothing = t.page.getByText(/맞는 커밋이 없습니다/), short = t.page.getByText(/두 글자부터/), sha = "a".repeat(40);
+        const find = async (words,commits) => {
+            await t.on("gitSearch",{answer:{commits}});
+            await search.fill(words);
+            await search.press("Enter");
+            await t.settle();
+        };
+        await find("고",[]);
+        await short.waitFor();
+        await find("없는말",[]);
+        await nothing.waitFor();
+        assert.equal(await short.count(),0);
+        await t.on("gitCommitDetail",{answer:{sha,subject:"일",author:"나",email:"n@x",at:1,committer:"나",committedAt:1,body:"",parents:[],files:[],truncated:false}});
+        await find("aaaaaaa",[{sha,subject:"일",author:"나",at:1}]);
+        await t.page.locator(".git-detail",{hasText:"일"}).waitFor();
+        assert.equal(await nothing.count(),0);
+    },
+    async "in the plain view a save that is left takes back what it staged, and nothing is taken back before the first one"(t) {
+        const {now} = await begin(t,{one:status("one",{changes:[row("a.txt","unstaged"),row("b.txt")]})});
+        await simple(t);
+        await t.page.getByRole("textbox",{name:"무엇을 바꿨는지 적어 두세요"}).fill("첫 일");
+        await t.on("gitPreview",{answer:{ids:{},warnings:[],facts:{},blocked:{code:"no-author",message:"이름이 없습니다."}}});
+        await t.page.getByRole("button",{name:"변경 저장",exact:true}).click();
+        const staged = await t.open("gitRun");
+        assert.equal(staged.params.request.kind,"stage");
+        await now({one:status("one",{changes:[row("a.txt"),row("b.txt")]})});
+        await t.answer(staged.number,done);
+        const sheet = t.page.locator("dialog[open]");
+        await sheet.getByLabel("이름",{exact:true}).fill("나");
+        await t.on("gitAuthor",{answer:{}});
+        await t.on("gitPreview",{answer:{ids:{},warnings:[],facts:{author:"나"}}});
+        await sheet.getByLabel("이메일").press("Enter");
+        await sheet.getByText("작성자").waitFor();
+        assert.ok(await sheet.evaluate(e => e.contains(document.activeElement) && !document.activeElement.matches("button,input")),"the keys stay in the dialog");
+        await sheet.getByRole("button",{name:"닫기"}).click();
+        const back = await t.open("gitRun");
+        assert.deepEqual(back.params.request,{kind:"unstage",files:["stageda.txt"]});
+        await now({one:status("one",{head:"",changes:[row("a.txt","untracked","?")]})});
+        await t.answer(back.number,done);
+        await t.settle();
+        await t.page.locator(".git-work .git-row",{hasText:"a.txt"}).hover();
+        await t.page.getByRole("button",{name:"이 파일의 변경 되돌리기"}).first().click();
+        await t.page.getByText(/아직 저장한 적이 없어/).waitFor();
+        assert.equal(await t.page.locator("dialog[open]").count(),0);
+    },
+    async "the keys stay near when a remark goes away or is sent"(t) {
+        await begin(t,{one:status("one",{changes:[row("a.txt","unstaged")]})});
+        await simple(t);
+        await t.page.locator(".git-work .git-row",{hasText:"a.txt"}).click();
+        const words = t.page.getByRole("textbox",{name:"의견"}), at = () => t.page.evaluate(() => document.activeElement.ariaLabel ?? document.activeElement.getAttribute("role") ?? document.activeElement.tagName);
+        for (const n of [0,1]) {
+            await t.page.locator(".git-code .gutter.talk").nth(n).click();
+            await words.fill("고쳐 주세요 " + n);
+            await t.page.getByRole("button",{name:"의견 추가"}).click();
+        }
+        const remove = t.page.getByRole("button",{name:"의견 지우기"});
+        await remove.first().press("Enter");
+        await t.settle();
+        assert.equal(await at(),"남긴 의견");
+        await remove.first().press("Enter");
+        await t.settle();
+        assert.notEqual(await at(),"BODY");
+        assert.equal(await t.page.locator(".git-review").isVisible(),false);
+    },
+    async "a button of an unfinished merge gets its click and keeps the keys while an agent changes files"(t) {
+        const merging = (...names) => status("one",{operation:{kind:"merge"},changes:names.map(name => row(name))}), {now} = await begin(t,{one:merging("a.txt")});
+        const change = async (...names) => {
+            await now({one:merging(...names)});
+            await t.tell("git.changed",{project,data:{repository:"one"}});
+            await t.page.getByText(names.at(-1),{exact:true}).first().waitFor();
+            await t.settle();
+        };
+        const abort = t.page.locator(".git-op").getByRole("button",{name:"중단"});
+        await abort.focus();
+        await change("a.txt","b.txt");
+        assert.ok(await abort.evaluate(e => e === document.activeElement));
+        const {x,y,width,height} = await abort.boundingBox();
+        await t.page.mouse.move(x + width / 2,y + height / 2);
+        await t.page.mouse.down();
+        await change("a.txt","b.txt","c.txt");
+        await t.page.mouse.up();
+        await t.page.locator("dialog[open]",{hasText:"중단"}).waitFor();
+    },
+    async "the choice of the parent keeps the keys when the files of the other one are shown"(t) {
+        await begin(t);
+        const sha = "a".repeat(40), parents = ["b".repeat(40),"c".repeat(40)];
+        await t.on("gitSearch",{answer:{commits:[{sha,subject:"합침",author:"나",at:1}]}});
+        await t.on("gitCommitDetail",{answer:"=>({sha:asked.commit,subject:'합침',author:'나',email:'n@x',at:1,committer:'나',committedAt:1,body:'',parents:" + JSON.stringify(parents) + ",files:[{path:asked.parent ? 'zweite' : 'erste',code:'M'}],truncated:false})"});
+        await t.page.getByRole("searchbox",{name:"커밋 찾기"}).fill("합침");
+        await t.page.keyboard.press("Enter");
+        const parent = t.page.locator(".git-detail [data-key=parent]");
+        await parent.press("Enter");
+        await t.page.getByRole("option",{name:/^부모 2/}).press("Enter");
+        await t.page.getByText("zweite").waitFor();
+        assert.ok(await parent.evaluate(e => e === document.activeElement));
     },
     async "a newer commit has a line to the present one, and only the uncommitted changes a dashed one"(t) {
         const {now} = await begin(t,{one:status("one",{changes:[]})}), [newer,present] = ["a".repeat(40),"1".repeat(40)], commit = {subject:"일",author:"나",at:1,refs:[],through:[]};
@@ -851,7 +1029,7 @@ export const parts = {
         }
         assert.ok(widths[1] < widths[0],widths.join(" "));
     },
-    async "Pull says that the remote branch is gone, before and after it has fetched"(t) {
+    async "Pull fetches first, and only then says that the remote branch is gone"(t) {
         const branch = {name:"main",ref:"refs/heads/main",sha:"1".repeat(40),current:true}, up = {upstream:"origin/main"};
         const {now} = await begin(t,{one:status("one",up)}), pull = t.page.getByRole("button",{name:"Pull",exact:true});
         await t.on("gitReferences",{answer:{branches:[branch],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}});
@@ -861,14 +1039,27 @@ export const parts = {
             await t.settle();
         };
         await state({});
-        assert.equal(await pull.getAttribute("aria-disabled"),"true");
-        await state({ahead:0,behind:0});
+        assert.notEqual(await pull.getAttribute("aria-disabled"),"true","it may be there since the last fetch");
         await pull.click();
         const run = await t.open("gitRun");
         await now({one:status("one",up)});
         await t.answer(run.number,{state:"done"});
-        await t.page.getByText(/원격에 origin\/main 브랜치가 없습니다/).waitFor();
+        await t.page.getByText(/원격에 origin\/main 브랜치가 없어/).waitFor();
         assert.equal(await t.page.locator("dialog[open]").count(),0);
+    },
+    async "the first Pull into a folder without a commit goes on after it has fetched"(t) {
+        const up = {upstream:"origin/main",head:"",changes:[]}, {now} = await begin(t,{one:status("one",up)}), pull = t.page.getByRole("button",{name:"Pull",exact:true});
+        await t.on("gitReferences",{answer:{branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}});
+        await now({one:status("one",{...up,refs:"r2"})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+        await t.on("gitPreview",{answer:{ids:{head:"",branch:"main"},warnings:[],facts:{}}});
+        await pull.click();
+        const fetched = await t.open("gitRun");
+        assert.equal(fetched.params.request.kind,"fetch");
+        await t.answer(fetched.number,{state:"done"});
+        const merged = await t.open("gitRun");
+        assert.deepEqual(merged.params.request,{kind:"merge",source:"refs/remotes/origin/main",mode:"ff-only"});
     },
     async "a new file of a stash is read from the commit that has it"(t) {
         const {now} = await begin(t), sha = "a".repeat(40), base = "b".repeat(40), kept = "c".repeat(40);

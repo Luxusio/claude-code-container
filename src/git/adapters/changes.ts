@@ -260,6 +260,15 @@ async function isStash(repo: Repository, sha: string) {
     const [base,index] = await commitOf(repo,sha) ? await parentsOf(repo,sha) : [];
     return index !== undefined && (await parentsOf(repo,index))[0] === base && (await text(repo,["log","-1","--no-show-signature","--format=%s",index,"--"])).startsWith("index on ");
 }
+/** What a stash had staged, as `update-index --index-info` takes it. */
+async function stagedIn(repo: Repository, base: string, index: string) {
+    const parts = (await text(repo,["diff-tree","-r","--raw","-z","--no-renames","--no-abbrev","--end-of-options",base,index],{limit:256 * 1024 * 1024})).split("\0"), list: {path: string; line: string}[] = [];
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+        const [,mode,,sha] = parts[i].split(" "), path = parts[i + 1];
+        list.push({path,line:Number(mode) ? mode + " " + sha + "\t" + path + "\0" : "0 " + sha + "\t" + path + "\0"});
+    }
+    return list;
+}
 export async function stashApply({repo,now}: Context, request: Of<"stash-apply" | "stash-drop">, list: {sha: string; name: string; message?: string}[]): Promise<Plan> {
     const found = list.find(s => s.sha === request.stash) ?? (request.kind === "stash-apply" && await isStash(repo,request.stash) ? {sha:request.stash,name:""} : undefined);
     const facts = {targetSha:found?.sha,...(found?.message ? {target:found.message} : {})};
@@ -279,11 +288,17 @@ export async function stashApply({repo,now}: Context, request: Of<"stash-apply" 
     const [base,index,fresh] = found ? await parentsOf(repo,found.sha) : [];
     const reason = now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : gone ?? await protect(repo,[...await files(repo,base,found!.sha),...(fresh ? await brought(repo,found!.sha,fresh) : [])]);
     return plan(ids,facts,async () => {
-        const before = await snapshot(repo), staging = (await files(repo,base,index)).length > 0 || (await files(repo,index,base)).length > 0;
+        const before = await snapshot(repo), part = await stagedIn(repo,base,index), staging = part.length > 0, others = before.all.filter(row => row.layer === "staged");
         const note = "스테이징한 상태는 되살리지 못했습니다. 모두 작업 중인 변경으로 적용했습니다.";
-        let written = await write(repo,["stash","apply","--quiet",...(staging ? ["--index"] : []),found!.sha]), plain = false;
+        // With `--index` Git first forgets everything else that is staged, and only then sees whether it can go on. So the staged part goes there after the files.
+        const apart = staging && others.length > 0;
+        let written = await write(repo,["stash","apply","--quiet",...(staging && !apart ? ["--index"] : []),found!.sha]), plain = false;
+        if (apart && written.code === 0) {
+            const moved = new Set([...others.flatMap(row => row.from ? [row.path,row.from] : [row.path]),...(await files(repo,base,before.head)).map(target => target.path)]);
+            plain = part.some(({path}) => moved.has(path)) || (await write(repo,["update-index","-z","--index-info"],{input:part.map(({line}) => line).join("")})).code !== 0;
+        }
         // Git tries the staged part first and stops before it touches a file if that does not fit.
-        if (staging && written.code !== 0 && (await snapshot(repo)).stamp === before.stamp) { written = await write(repo,["stash","apply","--quiet",found!.sha]); plain = true; }
+        if (staging && !apart && written.code !== 0 && (await snapshot(repo)).stamp === before.stamp) { written = await write(repo,["stash","apply","--quiet",found!.sha]); plain = true; }
         if (written.code === 0 && plain) return {state:"done",note:note + (request.drop ? " stash는 남겨 두었습니다." : "")};
         if (written.code === 0 && request.drop) {
             // The changes are back, whatever becomes of the stash.

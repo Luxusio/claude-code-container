@@ -139,17 +139,32 @@ export class CommitBox {
         if (!here()) return;
         const rest = folder.status!.changes.filter(r => r.layer !== "staged" && isWork(r) && paths.has(r.path));
         if (rest.length && !await this.git.runAll([{request:{kind:"stage",files:rest.map(r => r.id)},seen:Object.fromEntries(rest.map(r => [r.id,r.seen]))}])) return;
+        // A file that had a staged part before cannot get back the border between both.
+        const before = new Set(asked.changes.filter(r => r.layer === "staged").map(r => r.path)), fresh = new Set(rest.map(r => r.path).filter(path => !before.has(path)));
+        const own = new Map(folder.status!.changes.filter(r => r.layer === "staged" && fresh.has(r.path)).map(r => [r.id,r.seen]));
         // Something that was not in the list has to be read first.
-        if (here()) await this.commit(folder.status!.changes.some(r => r.layer === "staged" && !paths.has(r.path)),asked);
+        if (here()) await this.commit(folder.status!.changes.some(r => r.layer === "staged" && !paths.has(r.path)),asked,() => this.unstage(own,here));
+    }
+    /** Who does not see what is staged must not leave anything there. `own`: what was staged only for a save that did not happen. */
+    private async unstage(own: Map<string,string>, here: () => boolean) {
+        const {folder} = this.git;
+        if (!own.size || !here()) return;
+        await folder.poll();
+        const left = folder.status?.changes.filter(r => own.get(r.id) === r.seen) ?? [];
+        if (!left.length || !here() || folder.locked()) return;
+        try { await folder.write([{request:{kind:"unstage",files:left.map(r => r.id)},seen:Object.fromEntries(left.map(r => [r.id,r.seen]))}],{done:() => undefined}); }
+        catch (error) { this.git.failed(error); }
+        await folder.poll();
     }
     /** `asked`: what the user saw when they pressed the button, if something was staged for them since. */
-    private commit(look = false, asked?: Status) {
+    private commit(look = false, asked?: Status, ended?: () => unknown) {
         const {amended} = this, status = this.git.folder.status!, {head,branch} = asked ?? status, place = this.place, message = this.message.value, amend = this.amend.checked;
         const staged = status.changes.filter(r => r.layer === "staged");
         this.unanswered = undefined;
         return this.git.ask({
             // Not every file could be listed, so the user has not seen them all.
             quick:!look && !isPartial(status),
+            ended,
             title:amend ? "마지막 커밋 고치기" : this.git.full ? "커밋" : "변경 저장",
             action:this.git.full ? "커밋" : "저장",
             ...(this.git.full ? {} : {says:() => ({text:"변경을 이 컴퓨터에 저장했습니다."

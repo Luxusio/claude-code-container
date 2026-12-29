@@ -78,3 +78,8 @@ it("does not guess the folder of a session that did not name one", async () => {
     box.running.push({id:"new",title:"here",state:"running",refs:{checkouts:[f.base.checkout],cwdRef:f.base.checkout}});
     expect(await warnings()).toEqual([expect.stringContaining("세션 1개")]);
 });
+
+it("gives the user the words of Git when it cannot read the repository", async () => {
+    box.put("a","1\n"); box.git("add","a"); box.put(".git/index","broken");
+    await expect(box.feature().status()).rejects.toMatchObject({code:"git-failed",details:{output:expect.stringMatching(/index/)}});
+});

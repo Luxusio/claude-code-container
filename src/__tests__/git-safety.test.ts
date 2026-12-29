@@ -207,6 +207,21 @@ it("stashes the whole of each chosen file and nothing else", async () => {
     const result = await f.go({kind:"stash-apply",stash:head!}); expect(result.note).toContain("스테이징한 상태는"); expect(result.state).toBe("conflict");
 });
 
+it("keeps what is staged when a stash with a staged part comes back, and stages that part again", async () => {
+    save("a","1\n"); save("b","1\n"); save("c","1\n"); save("gone","1\n");
+    box.put("b","staged\n"); box.put("새","neu\n"); box.git("rm","-q","gone"); box.git("add","b","새"); box.put("b","worked\n");
+    const stash = (await f.go({kind:"stash",message:"",untracked:false})).head!;
+    box.put("a","only staged\n"); box.git("add","a"); box.put("a","worked\n");
+    expect(await f.go({kind:"stash-apply",stash,drop:true})).toEqual({state:"done"});
+    expect(["a","b","새"].map(name => box.git("show",":" + name))).toEqual(["only staged","staged","neu"]);
+    expect([box.get("a"),box.get("b"),box.get("새"),box.git("ls-files","gone"),box.git("stash","list")]).toEqual(["worked\n","worked\n","neu\n","",""]);
+    // The same file is staged, so only one of both can stay there.
+    box.git("reset","-q","--hard"); box.put("b","2\n"); box.git("add","b"); box.git("stash","push","-q"); const both = box.git("rev-parse","stash@{0}");
+    box.git("commit","-q","--allow-empty","-m","x"); box.put("b","2\n"); box.git("add","b"); box.put("a","kept\n"); box.git("add","a"); box.put("a","worked\n");
+    await f.go({kind:"stash-apply",stash:both}).catch(() => undefined);
+    expect([box.git("show",":a"),box.git("show",":b")]).toEqual(["kept","2"]);
+});
+
 it("does not end a merge by a stash", async () => {
     conflicting(); await f.go({kind:"merge",source:"refs/heads/side",mode:"ff"}); await settle();
     expect(await code(f.go({kind:"stash",message:"",untracked:false}))).toBe("unfinished"); expect((await f.status()).operation?.kind).toBe("merge");
@@ -465,6 +480,20 @@ it("ends a merge that Git noted but could not apply, because another program hel
     expect(box.git("show","HEAD:b")).toBe("2");
 });
 
+it("goes on with a merge whose conflicts Git has solved like the own side, as it was done before", async () => {
+    save("a","1\n");
+    box.git("switch","-qc","side"); save("a","theirs\n");
+    box.git("switch","-q","main"); const before = save("a","ours\n");
+    box.git("config","rerere.enabled","true"); box.git("config","rerere.autoupdate","true");
+    const request = {kind:"merge" as const,source:"refs/heads/side",mode:"ff" as const};
+    expect((await f.go(request)).state).toBe("conflict");
+    box.put("a","ours\n"); box.git("add","a"); box.git("commit","-qm","solved"); box.git("reset","-q","--hard",before);
+    expect(await code(f.go(request))).toBe("stopped");
+    expect((await f.status()).operation?.kind).toBe("merge");
+    expect((await f.go({kind:"continue"})).state).toBe("done");
+    expect(box.git("rev-list","--parents","-1","HEAD").split(" ")).toHaveLength(3);
+});
+
 it("refuses a name that Git cannot keep beside the one of another branch, and says which", async () => {
     const from = save("a","1\n");
     box.git("branch","feature/one"); box.git("branch","other");
@@ -484,6 +513,11 @@ it("says of a stash that is deleted what its message is", async () => {
     save("a","1\n"); box.put("a","2\n"); box.git("stash","push","-qm","반쯤 한 일");
     const stash = box.git("rev-parse","stash@{0}");
     expect((await f.preview({kind:"stash-drop",stash})).facts.target).toContain("반쯤 한 일");
+});
+
+it("does not call an older stash lost that is in the list of stashes", async () => {
+    save("a","1\n"); box.put("a","2\n"); box.git("stash","push","-qm","alt"); box.put("a","3\n"); box.git("stash","push","-qm","neu");
+    expect((await f.api<{entries: unknown[]}>("gitLost",{})).entries).toEqual([]);
 });
 
 it("lists the new files of a stash, each with the commit that has it", async () => {

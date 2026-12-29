@@ -27,6 +27,8 @@ export class Stashes {
         // An agent can have written or staged something since the list was drawn.
         await folder.poll();
         if (!here()) return;
+        if (!folder.status?.head) return git.message.say(git.full ? "아직 커밋이 없어 되돌릴 이전 내용이 없습니다. 첫 커밋을 만든 뒤부터 되돌릴 수 있습니다."
+            : "아직 저장한 적이 없어 되돌릴 이전 내용이 없습니다. ‘변경 저장’을 한 번 누른 뒤부터 되돌릴 수 있습니다.",{kind:"state"});
         if (of().some(r => seen.get(r.id) !== r.seen)) return git.message.say("방금 파일이 또 바뀌었습니다. 내용을 확인하고 다시 누르세요.");
         const all = folder.status?.changes ?? [], staged = all.filter(r => r.layer === "staged"), others = staged.filter(r => !paths.has(r.path));
         /** What had to leave the stage only for this, as it is since then. */

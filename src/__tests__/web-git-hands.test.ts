@@ -87,6 +87,15 @@ describe("what takes an action back",() => {
         };
         return {undo,git,act,asked};
     }
+    it("does not take a stash out again that met other changes and was kept",() => {
+        const {undo,git,act} = hands();
+        act({kind:"stash",message:"m",untracked:true},"s","main");
+        act({kind:"commit",message:"x"},"b","main");
+        undo.note("c",{kind:"stash-apply",stash:"s",drop:true},git.folder.status,{state:"conflict",head:"b"});
+        expect(undo.label).toContain("커밋 취소");
+        act({kind:"uncommit",commit:"b"},"a","main");
+        expect(undo.label).toBeUndefined();
+    });
     it("goes back step by step, and an undo is not one more step",async () => {
         const {undo,act,asked} = hands();
         act({kind:"commit",message:"x"},"b","main");

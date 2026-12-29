@@ -1,5 +1,5 @@
 import type { Operation as Running, Request, Status } from "../../src/git/domain/model";
-import { button, h } from "../ui";
+import { button, h, lateDrawing } from "../ui";
 import type { Git } from "./git";
 import { joined, operations, short } from "./words";
 
@@ -12,15 +12,18 @@ function progress(o: Running) {
 /** The line for what is unfinished in the folder: an operation, conflicts, a Git that still works, or commands that nobody allowed yet. */
 export class Operation {
     readonly root = h("div",{class:"git-op git-line",hidden:true});
+    private readonly drawing = lateDrawing(this.root,() => this.git.held(() => this.redraw()));
     constructor(private readonly git: Git) {}
-    draw() {
+    /** Comes with every new state of the folder, so also while the user presses one of the buttons. */
+    draw() { this.drawing.late(); }
+    private redraw() {
         const {status} = this.git.folder, o = status?.operation;
         this.root.hidden = !o && !status?.conflicts && !status?.running && !status?.untrusted && !status?.kept;
         if (!status || this.root.hidden) return;
         if (status.untrusted) return this.show("확인 필요",
             "이 저장소의 설정이나 훅이 이 컴퓨터에서 명령을 실행하거나 Git이 연결하는 곳과 방식을 바꾸려고 합니다. "
                 + "허용하기 전에는 보기만 할 수 있고, 변경 표시가 실제와 다를 수 있습니다.",
-            [button("내용 보기…",() => void this.askTrust())]);
+            [button("내용 보기…",() => void this.askTrust(),{data:{key:"trust"}})]);
         // Going on or back while Git still works would start a second one on the same files.
         if (status.running) return this.show("Git 실행 중",
             (o ? operations[o.kind] + " 작업이" : "이 폴더의 Git 작업이") + " 아직 끝나지 않았습니다. 훅이 있으면 시간이 걸릴 수 있습니다. 끝나면 자동으로 다시 표시합니다.");
@@ -28,16 +31,16 @@ export class Operation {
         if (kept && !o && !status.conflicts) return this.show("적용하지 않은 결과",
             "CCC가 꺼진 동안 저장소가 바뀌어서 Git이 하던 작업의 결과를 적용하지 않았습니다. "
                 + (kept.commit ? "그때 만든 커밋: " + kept.commit.slice(0,8) : "그때 만든 커밋이 필요하면 터미널에서 git reflog로 찾으세요."),
-            [...(kept.commit ? [button("브랜치로 남기기…",() => this.git.branchActions.create(kept.commit!))] : []),button("알림 지우기",() => void this.forget(kept.id))]);
+            [...(kept.commit ? [button("브랜치로 남기기…",() => this.git.branchActions.create(kept.commit!),{data:{key:"keep " + kept.id}})] : []),button("알림 지우기",() => void this.forget(kept.id),{data:{key:"forget " + kept.id}})]);
         const conflicts = status.conflicts ? `충돌 ${status.conflicts}개` : "충돌 없음";
         if (!this.git.full) return this.show(status.conflicts ? "합치지 못한 파일 " + status.conflicts + "개" : "진행 중인 작업",
             status.conflicts ? "같은 곳이 서로 다르게 바뀌었습니다. 어느 쪽을 남길지 골라야 합니다." : "변경을 합치는 작업이 끝나지 않았습니다.",
-            [button("Git 전체 보기에서 해결",() => this.git.showFull(true))]);
+            [button("Git 전체 보기에서 해결",() => this.git.showFull(true),{data:{key:"full"}})]);
         if (!o) return this.show("충돌",conflicts);
         this.show(operations[o.kind] + " 진행 중",joined(progress(o),conflicts),[
-            button("계속",() => this.step("continue","계속"),{blocked:status.conflicts ? "충돌을 먼저 해결하세요." : ""}),
-            ...(o.kind === "merge" ? [] : [button("건너뛰기",() => this.step("skip","건너뛰기"))]),
-            button("중단",() => this.step("abort","중단")),
+            button("계속",() => this.step("continue","계속"),{blocked:status.conflicts ? "충돌을 먼저 해결하세요." : "",data:{key:"continue"}}),
+            ...(o.kind === "merge" ? [] : [button("건너뛰기",() => this.step("skip","건너뛰기"),{data:{key:"skip"}})]),
+            button("중단",() => this.step("abort","중단"),{data:{key:"abort"}}),
         ]);
     }
     private show(title: string, text: string, actions: Node[] = []) { this.root.replaceChildren(h("b",{},title),h("span",{},text),...actions); }

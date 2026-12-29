@@ -83,6 +83,13 @@ export class Detail {
         return this.title + (commit ? ` "${commit.subject}"` : "");
     }
     private draw() {
+        this.git.held(() => {
+            const at = document.activeElement, compared = at instanceof HTMLElement && this.box.contains(at) && at.dataset.key === "parent";
+            this.paint();
+            if (compared) this.box.querySelector<HTMLElement>("[data-key=parent]")?.focus({preventScroll:true});
+        });
+    }
+    private paint() {
         const d = this.shown!, c = d.commit;
         this.git.main.classList.add("chosen");
         this.head.replaceChildren(h("strong",{},c && !this.git.full ? c.subject || "(제목 없음)" : this.title),h("span",{class:"ui-quiet"},`파일 ${d.files.length}${d.truncated ? "+" : ""}`),
@@ -106,6 +113,7 @@ export class Detail {
                 void this.pick({sha:d.to,parent});
                 void this.git.history.graph.find();
             }});
+        parents.dataset.key = "parent";
         return [
             h("strong",{},c.subject),
             ...(c.body ? [h("pre",{},c.body)] : []),

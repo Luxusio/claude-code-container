@@ -1,5 +1,5 @@
 import type { Conflict, ConflictSide } from "../../src/git/domain/model";
-import { button, h, marked, textarea } from "../ui";
+import { button, h, marked, restFocus, textarea } from "../ui";
 
 export interface Block { from: number; to: number; ours: string[]; base?: string[]; theirs: string[]; /** It has the line between the sides more than once, so nobody can tell where one ends. */ unclear?: true }
 /** Conflict blocks that Git wrote into the file. */
@@ -37,7 +37,8 @@ export class ConflictView {
     private data: Conflict | undefined;
     private readonly text = textarea({label:"해결한 결과",code:true,oninput:() => this.count()});
     private readonly note = h("span",{class:"ui-quiet",attrs:{role:"status"}});
-    private readonly choices = h("div",{class:"git-blocks"});
+    private readonly choices = h("div",{class:"git-blocks",ariaLabel:"남은 충돌",attrs:{role:"group"}});
+    private readonly title = h("strong",{},"결과");
     private readonly resetButton = button("처음 상태로",() => this.put(0,this.text.value.length,this.original),{kind:"quiet"});
     private readonly saveButton = button("이 내용으로 해결",() => this.save());
     constructor(readonly root: HTMLElement, private readonly resolve: (conflict: Conflict, how: Resolution) => Promise<void>, private readonly changed: () => void) {}
@@ -60,7 +61,7 @@ export class ConflictView {
         this.root.append(h("div",{class:"git-sides"},this.side("공통",data.base),
             this.side(rebase ? "기준 쪽" : "현재 쪽",data.ours,"ours"),this.side(rebase ? "내 커밋" : "가져온 쪽",data.theirs,"theirs")));
         const asIs = button("편집기에서 고친 파일 그대로 사용",() => this.resolve(data,{choice:"file"}));
-        this.root.append(h("div",{class:"git-line"},h("strong",{},"결과"),this.note,editable && this.saveButton,editable && this.resetButton,asIs));
+        this.root.append(h("div",{class:"git-line"},this.title,this.note,editable && this.saveButton,editable && this.resetButton,asIs));
         if (editable) this.root.append(this.choices,this.text);
         else this.root.append(h("p",{},"이 파일은 여기서 편집할 수 없습니다. 위에서 한쪽을 고르거나, 편집기에서 고친 뒤 위 버튼을 누르세요."));
         this.count();
@@ -93,8 +94,8 @@ export class ConflictView {
         if (first > 2) requestAnimationFrame(() => { node.scrollTop = (first - 2) * lineHeight; });
         return node;
     }
-    /** Where the work on it begins. */
-    focus() { (this.choices.querySelector<HTMLElement>("button") ?? (this.data?.result.editable ? this.text : this.root.querySelector<HTMLElement>("button")))?.focus(); }
+    /** Where the work on it begins. No button: the key that solved the file before can come a second time. */
+    focus() { restFocus(this.choices.childElementCount ? this.choices : this.title); }
     private save() {
         const {data} = this;
         if (!data) return undefined;
@@ -123,8 +124,7 @@ export class ConflictView {
             const old = this.text.value, next = choose(old,block,how), rest = old.split("\n").slice(block.to + 1).join("\n").length;
             const from = Math.min(old.split("\n").slice(0,block.from).join("\n").length,next.length), to = Math.max(from,old.length - rest);
             this.put(from,to,next.slice(from,next.length - rest));
-            // Its button is gone. The next conflict is where the work goes on.
-            (this.choices.querySelector<HTMLElement>("button") ?? this.saveButton).focus();
+            this.focus();
         };
         const look = () => {
             const at = this.text.value.split("\n").slice(0,block.from).join("\n").length;
