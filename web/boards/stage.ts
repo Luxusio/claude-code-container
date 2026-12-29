@@ -5,7 +5,7 @@ import type { Catalog } from "../dashboard/widgets";
 import { kindNames, queryHelp } from "../integrations/model";
 import { mountNotices } from "../inbox/panel";
 import { details, empty, h, iconButton, input, menu } from "../ui";
-import { issueRow, redraw } from "./list";
+import { issueRow, keepAt, redraw } from "./list";
 import { createIssues, type Issue } from "./source";
 
 export interface Around {
@@ -58,7 +58,8 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
     root.replaceChildren(h("header",{},h("h2",{},own || (mine ? "내게 배정된 이슈" : "이슈")),finder,options),search,problem,body);
 
     let folded: HTMLDetailsElement | undefined;
-    function draw() {
+    function draw() { keepAt(body,drawParts); }
+    function drawParts() {
         const waiting = issues.filter(i => i.progress?.state === "attention");
         around.counts?.(known ? issues.filter(i => !i.progress).length : undefined,Math.max(waiting.length,asked));
         if (!known) { needs.hidden = true; return; }
@@ -75,6 +76,7 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
         // Its event comes a moment after the click, and the list may be drawn anew before.
         done = folded?.open ?? done;
         folded = over.length ? details(`끝난 것 ${over.length}`,over.map(line),done) : undefined;
+        folded?.querySelector("summary")!.setAttribute("data-key","over");
         redraw(content,root,[...part("진행 중",group("doing")),...part("할 일",group(undefined)),...(folded ? [folded] : []),
             ...(found.length ? [] : [h("p",{class:"ui-quiet"},query ? "찾는 이슈가 없습니다." : "조건에 맞는 이슈가 없습니다.")]),...(more ? [h("p",{class:"ui-quiet"},"처음 " + issues.length + "개만 표시합니다.")] : [])]);
     }

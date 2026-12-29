@@ -19,7 +19,106 @@ async function begin(t,first = state()) {
 }
 const query = t => t.page.getByRole("textbox",{name:"JQL"});
 
+/** Presses a control by keyboard and tells whether the focus is still at work in the panel, and where. */
+const pressed = t => async (name,role = "button") => {
+    const control = t.page.getByRole(role,{name,exact:true}).first();
+    await control.focus();
+    await t.page.keyboard.press(role === "switch" ? " " : "Enter");
+    await t.settle();
+    return t.page.evaluate(() => { const e = document.activeElement; return e === document.body ? "nowhere" : e.getAttribute("aria-label") || e.labels?.[0]?.innerText.trim() || e.innerText.trim(); });
+};
+
 export const parts = {
+    async "a missing e-mail and a name that is taken are told at their fields"(t) {
+        const {tab,press} = await begin(t);
+        await tab("연결");
+        await press("연결 추가");
+        for (const [name,at] of [["계정 이메일","email"],["이름","name"]]) {
+            await t.on("integrationConnectionSave",{failure:{code:"invalid",kind:"input",message:"고치세요.",details:{field:at}}});
+            await press("저장");
+            const field = t.page.getByRole("textbox",{name});
+            assert.deepEqual([await field.getAttribute("aria-invalid"),await field.evaluate(e => e === document.activeElement)],["true",true],name);
+        }
+    },
+    async "a condition that nobody edits here follows what another window makes of it"(t) {
+        const {news,press} = await begin(t);
+        await news(state({watches:[watch("one",{query:"새 조건"}),watch("two")]}));
+        assert.equal(await query(t).inputValue(),"새 조건");
+        await query(t).fill("쓰는 중");
+        await news(state({watches:[watch("one",{query:"또 다른 조건"}),watch("two")]}));
+        assert.equal(await query(t).inputValue(),"쓰는 중");
+        await t.on("integrationWatchSave",{answer:watch("one",{query:"쓰는 중"})});
+        await t.on("integrationState",{answer:state({watches:[watch("one",{query:"쓰는 중"}),watch("two")]})});
+        const looks = (await t.calls("integrationIssues")).length;
+        await press("조건 저장");
+        assert.deepEqual([await query(t).inputValue(),(await t.calls("integrationIssues")).length],["쓰는 중",looks]);
+        await news(state({watches:[watch("two")]}));
+        assert.equal(await query(t).inputValue(),"project = two");
+    },
+    async "a mapping that another window changed says how to get at the change"(t) {
+        const {news,tab,press} = await begin(t), field = t.page.getByRole("textbox",{name:"솔루션을 정하는 필드"});
+        await tab("솔루션 매핑");
+        await field.fill("labels");
+        await news(state({mapping:mapping({solutionField:"milestone"}),revision:2}));
+        await press("매핑 저장");
+        await t.page.getByText(/‘되돌리기’를 눌러 바뀐 매핑을 불러온 뒤/).waitFor();
+        assert.deepEqual([(await t.calls("integrationMappingSave")).length,await field.inputValue()],[0,"labels"]);
+    },
+    async "a merge request without a title or a target leads to the field that is empty"(t) {
+        const {press} = await begin(t,state({records:[record()]}));
+        await t.on("integrationMergeRequests",{answer:{repositories:[{checkout:"c",repository:"shop",source:"a-1",target:"main",connection:"h",kind:"github",requests:[]}]}});
+        await press("병합 요청");
+        await t.page.getByText("새로 만들기 (a-1)").click();
+        for (const name of ["대상 브랜치","제목"]) {
+            const field = t.page.getByRole("textbox",{name});
+            await field.fill(" ");
+            await press("PR 만들기");
+            assert.deepEqual([await field.getAttribute("aria-invalid"),await field.evaluate(e => e === document.activeElement)],["true",true],name);
+        }
+    },
+    async "the long name of a base stays inside a narrow list of issues"(t) {
+        await t.page.setViewportSize({width:380,height:800});
+        await begin(t,state({records:[record({state:"waiting",reason:"mapping",text:"고르세요",main:undefined,session:undefined,bases:{base:"develop",choices:["develop","origin/" + "아주긴브랜치".repeat(12)]}})]}));
+        assert.deepEqual(await t.page.evaluate(() => { const box = document.querySelector(".ccc-integrations"), end = box.getBoundingClientRect().right;
+            return [...box.querySelectorAll("button .ui-label")].filter(b => b.getBoundingClientRect().right > end + 1).map(b => b.innerText); }),[]);
+    },
+    async "the keyboard goes on where it was after every change of a condition and an issue"(t) {
+        const waiting = record({state:"waiting",reason:"environment",text:"컨테이너",main:undefined,session:undefined}), first = state({records:[waiting]});
+        await begin(t,first);
+        const at = pressed(t);
+        for (const name of ["새 이슈 감시","찾은 이슈 자동 시작","새 이슈 감시"]) assert.notEqual(await at(name,"switch"),"nowhere",name);
+        await t.on("integrationIssueStart",{answer:waiting});
+        assert.equal(await at("다시 확인"),"다시 확인");
+        await t.on("integrationIssueCancel",{answer:{...waiting,state:"dismissed"}});
+        await t.on("integrationState",{answer:{...first,records:[]}});
+        assert.notEqual(await at("취소"),"nowhere");
+    },
+    async "the keyboard goes to what was added to a mapping, and to the next thing after a removal"(t) {
+        const {tab} = await begin(t), at = pressed(t);
+        await tab("솔루션 매핑");
+        await t.settle();
+        for (const name of ["솔루션 추가","저장소 추가","기준 브랜치 추가","저장소 삭제","솔루션 삭제","값 추가","되돌리기"]) assert.notEqual(await at(name),"nowhere",name);
+    },
+    async "the keyboard goes into the form of a connection and back to where it was opened"(t) {
+        const {tab} = await begin(t), at = pressed(t);
+        await tab("연결");
+        await t.settle();
+        assert.notEqual(await at("연결 추가"),"nowhere");
+        assert.equal(await at("취소"),"연결 추가");
+        assert.notEqual(await at("수정"),"nowhere");
+        assert.equal(await at("취소"),"수정");
+        await at("수정");
+        await t.on("integrationConnectionSave",{answer:{id:"j",baseUrl:"https://j.example"}});
+        assert.equal(await at("저장"),"수정");
+    },
+    async "the long name of a connection stays inside a narrow panel of mappings"(t) {
+        await t.page.setViewportSize({width:380,height:800});
+        const {tab} = await begin(t,state({connections:[connection({name:"아주긴연결이름".repeat(12)}),connection({id:"h",kind:"github",name:"나"})]}));
+        await tab("솔루션 매핑");
+        await t.settle();
+        assert.deepEqual(await t.page.evaluate(() => { const box = document.querySelector(".ccc-integrations"), end = box.getBoundingClientRect().right;
+            return [...box.querySelectorAll("button, button .ui-label")].filter(b => b.getBoundingClientRect().right > end + 1).map(b => b.className); }),[]);
+    },
     async "a merge request that is being written keeps the focus while other issues change"(t) {
         const {news,press} = await begin(t,state({records:[record()]}));
         await t.on("integrationMergeRequests",{answer:{repositories:[{checkout:"c",repository:"shop",source:"a-1",target:"main",connection:"h",kind:"github",requests:[]}]}});

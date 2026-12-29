@@ -38,7 +38,7 @@ export type IntegrationCode = "not-configured" | "login" | "limited" | "not-foun
     | "exists" | "unconfirmed" | "invalid" | "changed" | "unsupported" | "in-use";
 export class IntegrationError extends CccError {
     declare readonly code: IntegrationCode;
-    /** `field`: what the user entered and has to correct. `baseUrl`, or `settings.` and the name of the setting. */
+    /** `field`: what the user entered and has to correct. `name`, `baseUrl`, `email`, or `settings.` and the name of the setting. */
     constructor(code: IntegrationCode, message: string, readonly retryAt?: number, field?: string) {
         super(code,message,{details:retryAt === undefined && field === undefined ? undefined : {retryAt,field}});
         this.name = "IntegrationError";

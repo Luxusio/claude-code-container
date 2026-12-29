@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { createStarter } from "../integration/application/index.js";
-import { emptyMapping, IntegrationError, issueId, type Connection, type Issue, type IssueRecord, type MainSession, type Mapping, type PreparedCheckout } from "../integration/domain/index.js";
+import { emptyMapping, IntegrationError, issueId, obstacle, type Connection, type Issue, type IssueRecord, type MainSession, type Mapping, type PreparedCheckout } from "../integration/domain/index.js";
 import type { RecordChange, StartPorts } from "../integration/ports/index.js";
 
 const refused = (code: string, details?: object) => Object.assign(new Error(code),{code,details});
@@ -887,4 +887,9 @@ it.each(["watch","manual"] as const)("gives an automation the issue that was que
     // The step looks again and must not hear that the user cancelled the issue.
     expect(await w.starter.start("c1","AB-2","auto")).toMatchObject({state:"started"});
     expect(w.open).toHaveBeenCalledTimes(2);
+});
+it("says what stops a start without a particle that fits only some names", () => {
+    const plan = {project:"p",repositories:[]} as never;
+    for (const [code,details] of [["base-missing",{base:"main"}],["base-ambiguous",{base:"main",candidates:[]}]] as const)
+        expect(obstacle(code,details,plan,"a-1")?.text).toMatch(/^(?!.*\([가-힣]+\)).*"main"/);
 });

@@ -2,6 +2,7 @@ import { RequestError } from "../app/contract";
 import { explain } from "../app/errors";
 import { badge, button, field, h, input, lateDrawing, select, toggle, type Field, type Tone } from "../ui";
 import { isAdded, kindName, kindNames, withValue, type AddedKind, type BuiltinKind, type Connection, type Kind, type Setting, type State } from "./model";
+import { controlOf, drawAround, keyed } from "./focus";
 import type { Host, View } from "./panel";
 
 type Value = string | number | boolean;
@@ -40,12 +41,16 @@ export function connectionsView(host: Host): View {
     const checks = new Map<string,() => unknown>();
     /** Tells the button of one draft from that of the next. */
     let forms = 0;
-    function edit(next: Draft | undefined) {
+    /** `to`: the field that the user has to fill in. */
+    function edit(next: Draft | undefined, to = "service") {
+        const before = draft, isInside = form.contains(document.activeElement);
         forms++;
         draft = next;
         touched = false;
         problem.replaceChildren();
         drawForm();
+        if (next) (controlOf(form,to) ?? controlOf(form,"name"))?.focus();
+        else if (isInside) (before?.id && controlOf(list,"edit:" + before.id) || controlOf(form,"add-connection"))?.focus();
     }
     /** What the plugin asks for. An empty field means its default. */
     function asked({settings,secrets,saved}: Draft, {key,title,type,choices = [],default:initial,description}: Setting) {
@@ -109,14 +114,14 @@ export function connectionsView(host: Host): View {
         email.inputMode = "email";
         return [
             known("baseUrl",field("주소",address,{hint:"https 주소만 사용합니다." + (d.id ? " 같은 서비스의 주소가 바뀐 때만 고치세요. 토큰은 다시 입력해야 합니다." : "")})),
-            kind === "jira-cloud" && field("계정 이메일",email).root,
-            field("토큰",input({type:"password",value:d.secret,max:4000,placeholder:d.id ? change : "",oninput:set("secret")}),
+            kind === "jira-cloud" && known("email",field("계정 이메일",email)),
+            field("토큰",keyed("secret",input({type:"password",value:d.secret,max:4000,placeholder:d.id ? change : "",oninput:set("secret")})),
                 {hint:tokens[kind] + ". 이 컴퓨터에만 저장합니다."}).root,
         ];
     }
     function makeForm() {
         fields.clear();
-        if (!draft) return form.replaceChildren(h("div",{class:"ig-row"},button("연결 추가",() => edit(fresh()),{kind:"main"})));
+        if (!draft) return form.replaceChildren(h("div",{class:"ig-row"},button("연결 추가",() => edit(fresh()),{kind:"main",data:{key:"add-connection"}})));
         const d = draft, added = kinds.find(k => k.kind === d.kind), builtin = isAdded(d.kind) ? undefined : d.kind;
         const services = [...Object.entries(kindNames).map(([value,label]) => ({value,label})),
             ...kinds.map(k => ({value:k.kind as string,label:k.title + " (플러그인)"}))];
@@ -128,14 +133,14 @@ export function connectionsView(host: Host): View {
         }});
         const name = input({value:d.name,max:200,oninput(value) { d.name = value; touched = true; }});
         form.replaceChildren(h("div",{class:"ig-card"},
-            h("div",{class:"ig-grid"},field("서비스",service).root,field("이름",name).root,
+            h("div",{class:"ig-grid"},field("서비스",keyed("service",service)).root,known("name",field("이름",keyed("name",name))),
                 ...(builtin ? builtinFields(d,builtin) : added?.settings.map(s => asked(d,s)) ?? [])),
             !builtin && h("p",{class:"ui-quiet"},added ? "이 연결은 플러그인이 처리합니다. 주소를 바꾸면 비밀값을 다시 입력해야 합니다." : turnedOff),
             problem,
             h("div",{class:"ig-row"},button("저장",() => host.act(() => save(d),{place:problem,about:() => draft}),{kind:"main",data:{key:"save-connection:" + forms},blocked:builtin || added ? "" : turnedOff}),
                 button("취소",() => edit(undefined),{kind:"quiet"}))));
     }
-    const {now:drawForm,late:drawLater} = lateDrawing(form,makeForm);
+    const {now:drawForm,late:drawLater} = lateDrawing(form,() => drawAround(form,makeForm,() => undefined));
     drawForm();
     function status(c: Connection): [tone: Tone, text: string] {
         if (!isAdded(c.kind)) return c.token ? ["good","토큰 저장됨"] : ["wait","토큰 필요"];
@@ -170,14 +175,14 @@ export function connectionsView(host: Host): View {
     function item(c: Connection) {
         const place = h("div",{class:"ig-wide ig-problem"}), added = isAdded(c.kind), what = added ? "비밀값" : "토큰";
         const mark = h("span",{},stands(c)), stored = added ? c.saved!.length > 0 : c.token;
-        const check = () => host.act(() => test(c,mark),{place,again:check,login:() => correct()});
+        const check = () => host.act(() => test(c,mark),{place,again:check,login:() => correct("secret")});
         const {id,kind,name,baseUrl} = c;
-        const correct = async () => { if (touched && !await sure()) return; place.replaceChildren(); edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []}); };
+        const correct = async (to = "name") => { if (touched && !await sure()) return; place.replaceChildren(); edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []},to); };
         checks.set(id,check);
         return h("div",{class:"ig-item"},
             h("div",{class:"ig-title"},h("b",{},name),h("span",{class:"ui-quiet"},[kindName(kind,kinds),baseUrl].filter(Boolean).join(" · ")),mark),
             h("div",{class:"ui-actions"},button("연결 확인",check,{data:{key:"test:" + c.id},blocked:c.token ? "" : added ? turnedOff : "토큰을 먼저 저장하세요."}),
-                button("수정",correct),
+                button("수정",() => correct(),{data:{key:"edit:" + c.id}}),
                 stored && button(what + " 삭제",() => host.act(() => removeToken(c,what),{place}),{kind:"quiet",data:{key:"clear:" + c.id}}),
                 button("연결 삭제",() => host.act(() => remove(c),{place}),{kind:"quiet",data:{key:"remove:" + c.id}})),
             place);
@@ -195,7 +200,7 @@ export function connectionsView(host: Host): View {
             // An unchanged list keeps the focus and what it says about a failure.
             if (now === drawn) return;
             drawn = now;
-            list.replaceChildren(...connections.map(item));
+            drawAround(list,() => { list.replaceChildren(...connections.map(item)); },() => controlOf(form,"add-connection"));
         },
     };
 }

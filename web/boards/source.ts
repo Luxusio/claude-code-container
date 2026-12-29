@@ -4,7 +4,7 @@ import type { App } from "../app/contract";
 import { register } from "../app/errors";
 import { createReading } from "../app/reading";
 import type { Catalog } from "../dashboard/widgets";
-import { trackers } from "../integrations/model";
+import { isAdded, trackers } from "../integrations/model";
 
 register("board",{beginning:{text:"연동 화면에서 이 이슈의 세션을 여는 중입니다. 열리면 여기에도 표시됩니다.",next:{label:"연동 열기",panel:"integrations"}},
     disabled:{text:"꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.",next:{label:"자동화 열기",panel:"automation"}}});
@@ -48,9 +48,11 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
     // Asking the service is slow and counted, so the progress is read by itself.
     const source = reading.reader<string,{setup: Setup} | Listed>({of:() => "issues",place:problem,events:["integration.changed"],every:300000,
         async read(_all,signal) {
-            const {connections,watches} = await trackers(app,signal), wanted = settings.connection, watch = watches.find(w => connections.some(c => c.id === w.connection));
+            const {connections,locked,watches} = await trackers(app,signal), wanted = settings.connection, watch = watches.find(w => connections.some(c => c.id === w.connection));
             const at = wanted ? connectionOf(connections,settings) : connections.find(c => c.id === watch?.connection) ?? connections[0];
             const connect = {label:"연동 설정 열기",run:() => app.open("integrations")};
+            const shut = !at && wanted ? connectionOf(locked,settings) : undefined;
+            if (shut) return {setup:{text:"‘" + shut.name.slice(0,100) + "’ 연결" + (isAdded(shut.kind) ? "의 플러그인이 꺼져 있습니다. 설정의 플러그인에서 켜세요." : "에 저장한 토큰이 없습니다. 연동 설정에서 토큰을 입력하세요."),action:connect}};
             if (!at) return {setup:{text:wanted ? "‘" + String(settings.connectionName ?? wanted).slice(0,100) + "’ 연결이 이 컴퓨터에 없습니다. 연동 설정에서 연결하세요." : "연동 설정에서 이슈 서비스를 연결하세요.",action:connect}};
             const query = typeof settings.query === "string" && settings.query.trim() || (watches.find(w => w.connection === at.id)?.query ?? "");
             if (!query) return {setup:{text:"이 목록의 설정에서 이슈 조건을 입력하세요."}};
