@@ -334,6 +334,7 @@ it("uses plugin triggers only while their rule is on, and schedules once per due
     const s = await serve();
     const rule = enable(s,define([step("make","fake/write",{text:"{{key}}"})],{trigger:{type:"fake/issues",settings:{}}}));
     emit!({id:"7",data:{key:"Z-7"}}); emit!({id:"7",data:{key:"Z-7"}});
+    await new Promise(setImmediate);
     await s.engine.idle();
     expect(writes).toHaveLength(1);
     s.rules.enable(rule,false); s.publishRules();

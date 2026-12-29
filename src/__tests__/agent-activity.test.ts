@@ -146,7 +146,7 @@ it("sends event names only, in the background, and gives up without a word", asy
         if (event.startsWith("Subagent")) continue;
         if (event === "SessionStart") {
             // What is said next must not come before the conversation it belongs to.
-            expect(groups).toEqual([expect.objectContaining({matcher:"resume",hooks:[expect.objectContaining({timeout:5})]})]);
+            expect(groups).toEqual([expect.objectContaining({matcher:"resume|clear",hooks:[expect.objectContaining({timeout:5})]})]);
             continue;
         }
         // Claude Code ignores `async` for an interrupt.

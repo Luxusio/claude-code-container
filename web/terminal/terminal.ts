@@ -10,8 +10,8 @@ import { ask } from "../app/questions";
 import { onTheme } from "../app/theme";
 import { openPage } from "../app/within";
 import { h, type NoticeContent } from "../ui";
-import { automaticAnswer, createInput, droppedPath, isImage, lineAfter, pastedContent, pastedText, type Line } from "./input";
-import { inputProblem, readProblem } from "./texts";
+import { automaticAnswer, createInput, droppedPath, isImage, lineAfter, movedMouse, pastedContent, pastedText, type Line } from "./input";
+import { inputProblem, readProblem, withDropped } from "./texts";
 import { terminalTheme } from "./theme";
 
 export interface TerminalTarget { project: string; id: string }
@@ -88,55 +88,83 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     let cursor = 0, sentSize = "", resizing = false, resized = false, timer = 0, frame = 0, abort: AbortController | undefined;
     const {project,id} = target, holder = {project,id,client:ports.client};
 
-    /** Stands only until the server has answered or the session is known to be over. */
-    const early = notNow("아직 연결하는 중이라 입력을 받지 않았습니다. 화면이 나온 뒤 다시 입력하세요.");
-    const awaited = ({state,answered}: TerminalStatus) => !answered && ["connecting","running"].includes(state);
+    /** Until the server has answered, nobody knows whether this window may type. People type at once all the same, and the end of a line without its beginning would be another command. */
+    const opening = ({state}: TerminalStatus) => state === "connecting" || state === "running", awaited = (s: TerminalStatus) => interactive && !s.answered && s.connected && opening(s);
+    const early: (() => void)[] = [];
+    const unconnected = notNow("연결하는 동안 입력한 것은 이 세션에 전달하지 않았습니다. 연결된 뒤 다시 입력하세요.");
+    /** Keys, pastes and pictures all come through here, so none of them overtakes another. */
+    function inTurn(step: () => void) { if (awaited(status)) early.push(step); else step(); }
+    /** Nobody looks any more. What waited must not run when the user comes back later. */
+    function forget() { if (early.splice(0).length) tell({note:unconnected}); }
 
+    const takes = (s = status) => s.owner && s.state === "running";
     function tell(change: Partial<TerminalStatus>) {
         const next = {...status,...change};
-        if (next.note === early && !awaited(next)) next.note = undefined;
+        const steps = awaited(next) ? [] : early.splice(0);
+        if (steps.length && !takes(next) && opening(next) && !change.note) next.note = unconnected;
         if (JSON.stringify(next) === JSON.stringify(status)) return;
         status = next;
         // Switching this off would drop a syllable that is still being composed, so change it only when needed.
-        const locked = !status.owner || status.state !== "running";
+        const locked = !interactive || !awaited(status) && (!status.owner || status.state !== "running");
         if (term.options.disableStdin !== locked) term.options.disableStdin = locked;
         root.classList.toggle("fixed",locked);
         for (const listener of [...listeners]) listener();
+        if (!takes(next)) return;
+        for (const [at,step] of steps.entries()) {
+            step();
+            // A step takes the last note away. One that leaves its own was not taken, and nothing behind it may go.
+            if (!status.note) continue;
+            if (at + 1 < steps.length) tell({note:withDropped(status.note)});
+            return;
+        }
     }
     const input = createInput({
-        send:(data,lease,sequence) => ports.request("sessionInput",{...holder,data,lease,sequence}),
+        send:(data,lease,sequence,bytes) => ports.request("sessionInput",{...holder,data,lease,sequence,...(bytes ? {bytes} : {})}),
         image:async image => droppedPath((await ports.image(project,id,image)).path,term.modes.bracketedPasteMode),
         // Programs collect a paste for a moment. Two images in one collection would become one text.
         settle:(ms = 400) => wait(ms),
-        problem(kind,error) {
-            tell({note:inputProblem(kind,error)});
+        problem(kind,error,behind) {
+            tell({note:inputProblem(kind,error,behind)});
             if (kind === "unknown") checking = status.note;
         },
         ask:() => { abort?.abort(); schedule(0); },
     });
     term.onData(data => {
         // A composition without a text ends with an empty input. The server refuses that, and the keys behind it would be lost with it.
-        if (!status.owner || !data) return;
+        if (!data) return;
         const tellsCursor = cursorAsked;
         cursorAsked = false;
         if (tellsCursor || automaticAnswer(data)) {
             // While old output is replayed, xterm answers old questions of the program. Nobody waits for that.
             // A program that prints without pause keeps this state, so keys must still get through.
-            if (!replaying) input.report(data);
+            if (status.owner && !replaying) input.report(data);
             return;
         }
-        if (status.note) tell({note:undefined});
-        const before = unsent;
-        unsent = lineAfter(unsent,data);
-        if (before && !unsent) for (const listener of [...sent]) listener();
-        input.push(data);
+        if (!status.owner && !awaited(status)) return;
+        inTurn(() => {
+            if (status.note) tell({note:undefined});
+            const before = unsent;
+            unsent = lineAfter(unsent,data);
+            if (before && !unsent) for (const listener of [...sent]) listener();
+            input.push(data);
+        });
+    });
+    // Programs that know only the old way to hear of the mouse get its place as bytes. Text would make two of a byte for a column behind the 95th.
+    term.onBinary(data => {
+        if (!status.owner) return;
+        // eslint-disable-next-line no-control-regex
+        const bytes = /[^\x00-\x7f]/.test(data) || undefined;
+        if (movedMouse(data)) return input.report(data,bytes);
+        inTurn(() => {
+            if (status.note) tell({note:undefined});
+            input.push(data,bytes);
+        });
     });
     // The question about the cursor. Its answer looks like a key, so an old question is not even asked, and xterm answers a new one right after this.
     for (const prefix of ["","?"]) term.parser.registerCsiHandler({...(prefix ? {prefix} : {}),final:"n"},([about]) => {
         cursorAsked = !replaying && about === 6 && !term.options.disableStdin;
         return replaying;
     });
-    const takes = () => status.owner && status.state === "running";
     const refused = () => { tell({note:notNow("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.")}); };
     /** Pictures reach the program as a path, in the order of the user. Other files have no such way here. */
     function give(files: readonly Blob[]) {
@@ -145,32 +173,32 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         for (const image of images) input.push(image);
     }
     /** Ctrl+Shift+V, the paste key of terminals, is "paste as plain text" to a browser: the event says nothing of a picture. */
-    async function pasteUntold() {
-        let images: Blob[];
-        try { images = await Promise.all((await navigator.clipboard.read()).flatMap(item => { const type = item.types.find(t => t.startsWith("image/")); return type === undefined ? [] : [item.getType(type)]; })); }
-        catch { return; } // The clipboard is empty, or the user does not let the page read it.
-        if (disposed || !images.length) return;
-        if (takes()) give(images); else refused();
+    async function untold() {
+        try { return await Promise.all((await navigator.clipboard.read()).flatMap(item => { const type = item.types.find(t => t.startsWith("image/")); return type === undefined ? [] : [item.getType(type)]; })); }
+        catch { return undefined; } // The clipboard is empty, or the user does not let the page read it.
     }
     root.addEventListener("paste",event => {
         const files = Array.from(event.clipboardData?.files ?? []), content = pastedContent(event.clipboardData?.getData("text/plain") ?? "",files);
         event.preventDefault();
         event.stopPropagation();
-        if (!takes()) return refused();
-        if ("images" in content) return give(content.images);
+        if (!takes() && !awaited(status)) return refused();
+        if ("images" in content) return inTurn(() => { give(content.images); });
         const text = pastedText(content.text);
-        if (text) term.paste(text);
-        else if (files.length) give(files);
-        else void pasteUntold();
+        // How a paste is marked is known only once the output is there.
+        if (text) return inTurn(() => { term.paste(text); });
+        if (files.length) return inTurn(() => { give(files); });
+        // The browser is asked at once, while it knows that the user wants it.
+        const images = untold();
+        inTurn(() => { give([]); input.push(images); });
     },true);
     root.addEventListener("dragover",event => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); });
     root.addEventListener("drop",event => {
         const files = Array.from(event.dataTransfer?.files ?? []);
         if (!files.length) return;
         event.preventDefault();
-        if (!takes()) return refused();
+        if (!takes() && !awaited(status)) return refused();
         term.focus();
-        give(files);
+        inTurn(() => { give(files); });
     });
     /** Ctrl+C copies what is selected and otherwise reaches the program, as in other terminals of Windows. Ctrl+V pastes.
      *  The browser does both if xterm leaves the key alone. */
@@ -188,11 +216,6 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         const taken = term.modes.mouseTrackingMode !== "none";
         term.options.macOptionClickForcesSelection = taken;
         term.options.altClickMovesCursor = !taken;
-    },true);
-    // Every other state in which keys are not taken has its own note.
-    root.addEventListener("keydown",event => {
-        const types = event.key.length === 1 || event.key === "Enter";
-        if (types && awaited(status)) tell({note:early});
     },true);
 
     // xterm reads a completed syllable a moment later from its input field.
@@ -214,7 +237,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     const placed = () => visible && !disposed && !document.hidden && root.clientHeight > 0 && root.clientWidth > 0;
     /** xterm pauses while it is hidden and learns only a frame later that it is shown. Resized before that, it keeps the old
      *  height and no longer follows the output. This observer looks at the same element and is called right after the one of xterm. */
-    const seen = new IntersectionObserver(entries => { drawing = entries.at(-1)!.isIntersecting; if (drawing) wake(); else following = false; });
+    const seen = new IntersectionObserver(entries => { drawing = entries.at(-1)!.isIntersecting; if (drawing) wake(); else { following = false; forget(); } });
     const shown = () => placed() && drawing;
     function fitted() {
         const size = fit.proposeDimensions();
@@ -260,7 +283,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             const {lease} = await ports.request<{lease: number}>("sessionClaim",{...holder,open:await openTabs()});
             if (disposed) return;
             input.claimed(lease);
-            tell({owner:true,answered:true,note:undefined});
+            // What was not sent before this stays said: the user did not ask for this claim.
+            tell({owner:true,answered:true});
             void resize();
         } catch { /* Somebody has it. The button stays. */ }
         finally { asking = false; }
@@ -376,7 +400,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     function wake() {
         cancelAnimationFrame(frame);
         clearTimeout(timer);
-        if (!placed()) { following = false; return abort?.abort(); }
+        if (!placed()) { following = false; forget(); return abort?.abort(); }
         if (!opened) { term.open(root); opened = true; seen.observe(root.querySelector(".xterm-screen")!); }
         if (chosen) {
             if (document.activeElement === chosen.from || document.activeElement === document.body) term.focus();
@@ -413,7 +437,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         wake,
         focus() { if (opened && placed()) term.focus(); else chosen = {from:document.activeElement}; },
         /** A line was begun here and not handed over. */
-        typing: () => unsent === true && status.state === "running",
+        typing: () => early.length > 0 || unsent === true && status.state === "running",
         /** The keyboard follows only a user who is still where they asked for it. */
         async claim() {
             const from = document.activeElement;

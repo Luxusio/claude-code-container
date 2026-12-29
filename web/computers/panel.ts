@@ -1,4 +1,4 @@
-import type { LinkState } from "../../src/computer/domain/index.js";
+import { nameOfPrograms, type LinkState } from "../../src/computer/domain/index.js";
 import type { PanelModule } from "../app/contract";
 import { createReading } from "../app/reading";
 import { rename } from "../app/rename";
@@ -86,7 +86,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
                 button("연결 해제",() => part(g,"computerDismiss",g.name + "에서 이 컴퓨터를 더 볼 수 없습니다. 열려 있는 화면도 바로 닫힙니다. 다시 연결하려면 새 연결 코드가 필요합니다."),{data:{key:"dismiss:" + g.id}}))),
             ...value.hosts.map(o => entry("monitor",o,hostText(o),...(o.state === "away" ? [button("연결 주소 수정",() => askAddress(app,o).then(() => undefined),{kind:"quiet"})] : []),...(o.state === "removed" ? [button("다시 연결",() => askComputer(app,o.address).then(() => undefined))] : []),
                 button("연결 해제",() => part(o,"computerRemove","왼쪽 목록에서 " + o.name + "의 프로젝트가 사라집니다. 그 컴퓨터의 프로젝트와 대화는 그대로 남습니다."),{data:{key:"remove:" + o.id}}))),
-            ...value.hosts.flatMap(o => (o.ports ?? []).map(p => entry("link",{id:o.id,name:"localhost:" + p.here},o.name + "의 " + p.there + "번 포트를 열어 둠",
+            ...value.hosts.flatMap(o => (o.ports ?? []).map(p => entry("link",{id:o.id,name:o.name + "의 " + p.there + "번 포트"},nameOfPrograms(o.id) + ":" + p.here + " 주소로 열어 둠",
                 button("닫기",() => change("computerPortClose",{id:o.id,port:p.there}).catch(app.failed),{data:{key:"port:" + o.id + ":" + p.there}}))))];
         for (const old of first.querySelectorAll("[data-computer]")) old.remove();
         add.before(...rows);

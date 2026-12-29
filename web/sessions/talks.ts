@@ -1,4 +1,5 @@
 import type { Answers } from "../app/answers";
+import type { Command } from "../app/commands";
 import type { App } from "../app/contract";
 import { folderName, icon } from "../app/dom";
 import { homeOfFolder, keyOf, placeIn, type Placed as KnownFolder } from "../app/family";
@@ -22,7 +23,7 @@ export interface Block { path: string; rows: HTMLElement[] }
 interface Placed { folder: TalkFolder; talk: FoundTalk }
 
 /** The server gives no more than these. */
-export const olderWords = "폴더마다 최근 대화 200개까지만 보입니다.";
+export const olderWords = "폴더마다 최근 대화 200개까지만 보입니다. 더 오래된 대화는 그 폴더의 터미널에서 claude --resume이나 codex resume으로 찾으세요.";
 /** So many conversations of one project, and so many folders that are not connected, stand there before the user asks for all. */
 const few = 3, first = 8;
 /** The list is read again this often while somebody can see it. Reading looks only at what has changed. */
@@ -129,7 +130,7 @@ export function createTalks(app: App, changed: () => void) {
         const all = placed(folders).filter(p => !p.talk.archived && (named || matches(query)(p))), more = "o:" + key, isAll = !!query || open.has(more);
         const shown = isAll ? all : all.slice(0,few), left = all.length - few;
         return [...shown.map(p => talkRow(p,alone)),...(!query && left > 0 ? [indented(foldLine(more,isAll ? "접기" : "대화 " + left + "개 더 보기",isAll,() => flip(more)),0,alone ? 9 : 23)] : []),
-            ...(isAll && folders.some(f => f.older) && (all.length > 0 || named) ? [indented(h("small",{class:"ui-quiet"},olderWords),0,alone ? 9 : 23)] : [])];
+            ...(isAll && !query && folders.some(f => f.older) ? [indented(h("small",{class:"ui-quiet"},olderWords),0,alone ? 9 : 23)] : [])];
     }
     const folders = () => answer?.folders ?? [];
     return {
@@ -151,6 +152,13 @@ export function createTalks(app: App, changed: () => void) {
         of:(project: Project, all: Project[], query: string, named: boolean) => rows(project.id,folders().filter(f => !f.loose && keyOf(homeOfFolder(f,all)) === "p:" + project.id),query,{named}),
         /** Those that began without a project. */
         loose:(query: string) => rows("loose",folders().filter(f => f.loose),query,{alone:true}),
+        /** Everything that can be gone on with, for the field that finds all of the page. */
+        commands:(all: Project[]): Command[] => placed(folders()).filter(p => !p.talk.archived).map(({folder,talk}) => {
+            const home = folder.loose ? undefined : homeOfFolder(folder,all);
+            return {label:talkName(talk),hint:(!home ? "최근" : "path" in home ? folderName(home.path) : home.project.name) + " · " + shortAgo(talk.at),logo:talk.runtime,run:() => void go(folder,talk)};
+        }),
+        /** A search cannot tell whether what it does not find is among the earlier ones. */
+        older:() => folders().some(f => f.older),
         /** Folders that are not connected. They look like the others, and their conversations come up here only in a search. `all`: every project, `held`: rows of sessions that stand with such a folder. */
         projects(query: string, all: Project[], newSession: (project: string) => void, held = new Map<string,HTMLElement[]>()): {blocks: Block[]; more?: HTMLElement} {
             const others = new Map<string,TalkFolder[]>([...held.keys()].map(path => [path,[]]));

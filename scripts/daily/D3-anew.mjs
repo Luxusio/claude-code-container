@@ -1,4 +1,4 @@
-// D3: after an update the container of a project has to be made anew. DAILY_IMAGE names the image, which is changed here and put back.
+// D3: a stopped container goes on after an update. It has to be made anew once it may do more than the user allows now. The image `ccc` is changed here and put back.
 import { strict as assert } from "node:assert";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,16 +12,29 @@ await task("D3","컨테이너 다시 만들기",async t => {
     try {
         const terminal = t.terminal(project), prompt = () => until(() => /^.*\/project\/.*[$#] ?$/.test(terminal.screen().split("\n").at(-1)),"a prompt",120000);
         await t.step("a file and a program that only the container has",async () => {
+            const {code} = await terminal.run("ccc docker-access on",10000); assert.equal(code,0);
             terminal.enter("clear; ccc shell"); await prompt();
             terminal.enter("clear; echo mine > ~/note; echo work > work.txt; exit");
             await until(() => one().state !== "running","the container stops",20000);
         });
         const old = one().id;
         newImage();
-        await t.step("the next start asks, and says what is lost",async () => {
+        await t.step("after an update the next start goes on with it, without a question",async () => {
+            terminal.enter("clear; ccc shell"); await prompt();
+            log("after an update",terminal.screen());
+            assert.doesNotMatch(terminal.screen(),/\[y\/N\]/);
+            assert.equal(one().id,old);
+            terminal.enter("clear; cat ~/note"); await terminal.sees("mine");
+            terminal.enter("exit");
+            await until(() => one().state !== "running","the container stops",20000);
+        });
+        await t.step("without its Docker access the next start asks, and says what is lost",async () => {
+            const {code} = await terminal.run("ccc docker-access off",10000); assert.equal(code,0);
             terminal.enter("clear; ccc shell");
-            await terminal.sees(/\[y\/N\]/,180000);
+            await terminal.sees(/\[y\/N\]/,60000);
             log("question",terminal.screen());
+            assert.match(terminal.screen(),/it can control Docker on this computer/);
+            assert.match(terminal.screen(),/Lost:/);
             assert.equal(one().id,old);
         });
         await t.step("no leaves everything as it was",async () => {
@@ -39,7 +52,7 @@ await task("D3","컨테이너 다시 만들기",async t => {
             assert.equal(one().id,old);
         });
         await t.step("the way to go on with the old one works",async () => {
-            run("start",old);
+            const {code} = await terminal.run("ccc docker-access on",10000); assert.equal(code,0);
             terminal.enter("clear; ccc shell"); await prompt();
             log("old one",terminal.screen());
             terminal.enter("clear; cat ~/note"); await terminal.sees("mine");
@@ -48,6 +61,7 @@ await task("D3","컨테이너 다시 만들기",async t => {
             assert.equal(one().id,old);
         });
         await t.step("yes makes it anew, with the project",async () => {
+            const {code} = await terminal.run("ccc docker-access off",10000); assert.equal(code,0);
             terminal.enter("clear; ccc shell");
             await terminal.sees(/\[y\/N\]/,60000);
             terminal.enter("y"); await prompt();

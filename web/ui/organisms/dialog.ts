@@ -1,4 +1,4 @@
-import { button } from "../atoms/button";
+import { button, setButton } from "../atoms/button";
 import { showTip } from "../atoms/tip";
 import { h, newId, type Child } from "../element";
 import { leave } from "../leave";
@@ -91,6 +91,7 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
         box.scrollTop = 0;
     });
 }
+const suddenMs = 1000;
 /** For everything that cannot be undone or that others notice. The safe answer has the focus if the action destroys something,
  *  or if the question is `sudden`: it comes while the user types elsewhere, and their Enter is not meant for it. */
 export function confirm({title,text,effects,action,keep = "취소",
@@ -100,6 +101,11 @@ export function confirm({title,text,effects,action,keep = "취소",
     const answer = dialog<true>(title,close => {
         const no = button(keep,() => close()), yes = button(action,() => close(true),{kind:danger ? "danger" : "main"});
         (danger || sudden ? no : yes).autofocus = true;
+        if (sudden) {
+            // Whoever is just pressing something here does not mean this answer.
+            setButton(yes,{blocked:"잠시 후 누를 수 있습니다."});
+            setTimeout(() => setButton(yes,{blocked:undefined}),suddenMs);
+        }
         return [text && h("p",{},text),effects,actions = h("div",{class:"ui-actions end"},no,yes)];
     },{signal,back}).then(value => value === true);
     // The browser shows the focus, and with a long text that is the end of it.

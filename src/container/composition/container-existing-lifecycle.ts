@@ -24,11 +24,13 @@ export interface NativeContainerExistingLifecycleContext {
 /** The first container of a new image is unpacked during this call, which takes minutes on a slow disk. */
 const TRY_TIMEOUT_MS = 10 * 60_000;
 
-/** Runs a container that ends at once. `answered`: the engine is done with it, which nobody knows after a timeout. `needed`: why the old one cannot go on. Nothing of the old container has changed when this throws. */
+/** Runs a container that ends at once. `answered`: the engine is done with it, which nobody knows after a timeout or if Ctrl+C cut it off. `needed`: why the old one cannot go on. Nothing of the old container has changed when this throws. */
 export function tryContainer(runner: Pick<BoundNativeRuntimeRunner, "spawnSync" | "invocation">, args: readonly string[], answered: () => void, needed?: string): void {
     const { runtime } = runner.invocation;
     const tried = runner.spawnSync(args, { stdio: ["ignore", "ignore", "pipe"], timeout: TRY_TIMEOUT_MS, killSignal: "SIGKILL" });
-    if (!tried.error && tried.status !== null) answered();
+    const isStopped = (tried.error as NodeJS.ErrnoException | undefined)?.code === "ECANCELED";
+    if (!tried.error && tried.status !== null || isStopped && tried.pid === 0) answered();
+    if (isStopped) throw new CccError("container", "Stopped. The container of this project and its files were left as they are. To go on, run the same command again.", { cause: tried.error });
     if (!tried.error && tried.status === 0) return;
     // Docker adds a pointer to its help.
     const said = String(tried.stderr ?? "").replace(/^(?:Run|See) 'docker run --help'.*$/m, "").trim(), engine = containerEngineFailureHint(said);

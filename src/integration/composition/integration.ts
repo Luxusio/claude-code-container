@@ -88,6 +88,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         const all = settings.read().connections.filter(fit);
         const wanted = typeof name === "string" ? name.trim() : "";
         const found = wanted ? all.filter(c => c.id === wanted || c.name === wanted) : all;
+        if (wanted && !found.length && all.length) throw new IntegrationError("not-configured","고른 연결이 없습니다. 지웠거나 이름을 바꿨을 수 있습니다. 다른 연결을 고르세요.");
         if (found.length !== 1) throw new IntegrationError("not-configured",all.length ? "사용할 연결의 이름을 지정하세요." : "연동 설정에서 먼저 연결하세요.");
         return found[0];
     }

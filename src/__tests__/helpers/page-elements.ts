@@ -44,6 +44,9 @@ export class StandInElement extends EventTarget {
             toggle:(name: string, on: boolean) => { this.className = [...names().filter(n => n !== name),...(on ? [name] : [])].join(" "); },
         };
     }
+    get childNodes() { return this.children; }
+    get firstChild() { return (this.children[0] ?? null) as StandInElement | null; }
+    get nextSibling(): StandInElement | null { return (this.parent?.children[this.parent.children.indexOf(this) + 1] ?? null) as StandInElement | null; }
     hasChildNodes() { return this.children.length > 0; }
     contains(other: unknown) { return other === this || this.all.includes(other as StandInElement); }
     matches() { return false; }
@@ -61,6 +64,7 @@ export class StandInElement extends EventTarget {
     }
     focus() { /* nobody types here */ }
     showPopover() { /* nothing is drawn */ }
+    scrollIntoView() { /* nothing is drawn */ }
     hidePopover() { /* nothing is drawn */ }
     getBoundingClientRect() { return {left:0,top:0,bottom:0,width:0,height:0}; }
     get textContent(): string { return this.children.map(c => typeof c === "string" ? c : c.textContent).join(""); }

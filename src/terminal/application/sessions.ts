@@ -282,7 +282,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             const arrived = s.sequence >= sequence;
             return {...take(s,client),arrived};
         },
-        input(project: string, id: string, client: string, data: string, lease?: number, sequence?: number) {
+        input(project: string, id: string, client: string, data: string, lease?: number, sequence?: number, bytes?: boolean) {
             const s = get(project,id);
             writable(s,client,lease);
             hear(s,client,host.now());
@@ -293,7 +293,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
                 if (sequence !== s.sequence + 1) throw new TerminalError("input-order","Earlier input has not arrived.");
                 s.sequence = sequence;
             }
-            shell.write(data);
+            shell.write(data,bytes);
             return {};
         },
         resize(project: string, id: string, client: string, size: TerminalSize, lease?: number) {

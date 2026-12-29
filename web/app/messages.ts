@@ -3,6 +3,7 @@ import { engineCauseCodes, forCauses } from "../../src/environment/domain/engine
 import { accountProblem, accountsNext } from "../accounts/parts/blocked";
 import { common, steps, titlesByCode, useless, type Next } from "./errors";
 import { installNext, lacking } from "./installs";
+import { workComputer } from "./within";
 
 /** Loaded with the first refusal of the server. */
 Object.assign(common,{
@@ -87,10 +88,10 @@ Object.assign(common,{
     "state-newer":"더 새로운 CCC가 저장한 상태입니다. CCC를 업데이트하세요.",
     "environment-not-ready":"이 프로젝트의 Docker 컨테이너가 실행 중이 아닙니다. 설정의 실행 환경에서 준비하거나 터미널에서 ccc로 시작한 뒤 다시 시도하세요. CCC는 컨테이너를 만들거나 시작하지 않았습니다.",
     "replace-needed":"기존 컨테이너가 이 컴퓨터의 Docker를 제어할 수 있거나 현재 CCC와 맞지 않아 시작하지 않았습니다. 그대로 두었습니다. 계속하려면 실행 환경에서 교체하세요.",
-    "engine-missing":"Docker가 설치되어 있지 않습니다. Docker를 설치하고 실행한 뒤 다시 시도하세요. Docker 없이 시작하려면 실행 위치로 '이 컴퓨터'를 고르세요.",
-    "engine-unavailable":"Docker가 꺼져 있거나 응답하지 않습니다. Docker를 실행한 뒤 다시 시도하세요. Docker 없이 시작하려면 실행 위치로 '이 컴퓨터'를 고르세요.",
-    ...forCauses(({text,way}) => text + " " + way + " Docker 없이 시작하려면 실행 위치로 '이 컴퓨터'를 고르세요."),
-    "engine-unsupported":"웹에서는 Docker 컨테이너만 쓸 수 있습니다. 지금은 Podman이 선택돼 있습니다. Docker가 없으면 먼저 설치하고, CCC_RUNTIME=docker로 CCC 서버를 다시 시작하거나, 실행 위치로 '이 컴퓨터'를 고르세요.",
+    "engine-missing":() => "Docker가 설치되어 있지 않습니다. Docker를 설치하고 실행한 뒤 다시 시도하세요. Docker 없이 시작하려면 실행 위치에서 '" + workComputer() + "' 항목을 고르세요.",
+    "engine-unavailable":() => "Docker가 꺼져 있거나 응답하지 않습니다. Docker를 실행한 뒤 다시 시도하세요. Docker 없이 시작하려면 실행 위치에서 '" + workComputer() + "' 항목을 고르세요.",
+    ...forCauses(({text,way}) => () => text + " " + way + " Docker 없이 시작하려면 실행 위치에서 '" + workComputer() + "' 항목을 고르세요."),
+    "engine-unsupported":() => "웹에서는 Docker 컨테이너만 쓸 수 있습니다. 지금은 Podman이 선택돼 있습니다. Docker가 없으면 먼저 설치하고, CCC_RUNTIME=docker로 CCC 서버를 다시 시작하거나, 실행 위치에서 '" + workComputer() + "' 항목을 고르세요.",
     "environment-running":"이 폴더의 Docker 컨테이너가 계속 실행되도록 설정돼 있습니다. 실행 환경에서 먼저 중지하세요.",
     "environment-unknown":"이 폴더의 Docker 컨테이너가 아직 실행 중인지 확인하지 못해 폴더를 지우지 않았습니다. Docker가 응답하는지 확인한 뒤 다시 시도하세요.",
     "agents-unavailable":"지금은 이 프로젝트에서 에이전트를 시작할 수 없습니다. 서버 출력에서 원인을 확인하세요.",
@@ -143,7 +144,9 @@ Object.assign(common,{
     hooks:"여기에 들어올 커밋이 훅 파일을 미리 확인할 수 없는 내용으로 바꿉니다. 병합을 선택하거나, 터미널에서 git rebase를 실행하세요.",
     answered:"이 질문에는 이미 답했습니다. 더 할 일은 없습니다.",
     "attachment-large":"30 MB 이하의 파일만 첨부할 수 있습니다. 큰 파일은 프로젝트 폴더에 넣고 @로 부르세요.",
+    "attachment-unreadable":"읽을 수 없어 첨부하지 않았습니다. 폴더라면 안에 있는 파일을 골라 첨부하세요. 파일이라면 옮기거나 지우지 않았는지 확인하고 다시 첨부하세요.",
     "attachment-undelivered":"파일을 컨테이너로 복사하지 못했습니다. 컨테이너가 꺼져 있으면 세션을 다시 시작한 뒤 파일을 다시 보내세요.",
+    "image-unreadable":"이미지를 읽을 수 없어 보내지 않았습니다. 파일을 옮기거나 지우지 않았는지 확인하고 다시 넣으세요.",
     "image-undelivered":"이미지를 컨테이너로 복사하지 못했습니다. 컨테이너가 꺼져 있으면 세션을 다시 시작한 뒤 이미지를 다시 붙여넣으세요.",
 });
 titlesByCode.push(["engine-","Docker를 사용할 수 없습니다"],["account-","계정을 사용할 수 없습니다"],["git-missing","Git이 없습니다"],["git-","Git이 작업을 끝내지 못했습니다"],

@@ -5,16 +5,21 @@ import type { AddressInfo } from "node:net";
 import { createConnection, createServer as createTcp, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connect as tlsConnect } from "node:tls";
+import { connect as tlsConnect, createServer as createTls } from "node:tls";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { newIdentity, type Identity } from "../computer/adapters/certificate.js";
 import { beFound, lookAround } from "../computer/adapters/nearby.js";
 import { proofOf, slowKey } from "../computer/adapters/proof.js";
-import { ask, ProvenAgent, reach } from "../computer/adapters/reach.js";
+import { ask, ProvenAgent, reach, send } from "../computer/adapters/reach.js";
 import { openPort } from "../computer/adapters/ports.js";
 import { openTunnel } from "../computer/adapters/tunnel.js";
 import { noComputers, type Computers } from "../computer/adapters/records.js";
 import { createPairing } from "../computer/application/index.js";
+import { placeOf } from "../computer/application/pairing.js";
+import { localPage, nameOfPrograms } from "../computer/domain/index.js";
+import { askedName } from "../computer/adapters/asked-name.js";
 import { readAddress, readCode, shownCode, type Overview } from "../computer/domain/index.js";
 import { createEvents } from "../server/application/events.js";
 import { createComputerFeature } from "../server/composition/computers.js";
@@ -89,6 +94,9 @@ const raw = (url: string, options: {method?: string; headers?: Record<string,str
     out.end(options.body);
 });
 
+/** Not every system knows the names below `localhost`. Browsers do. */
+const visit = (url: string, host = new URL(url).host) => raw("http://127.0.0.1:" + new URL(url).port + new URL(url).pathname,{headers:{Host:host}});
+
 it("reads what a user types as code and address",() => {
     expect(readCode(" k7qf 9mxa")).toBe("K7QF9MXA");
     expect(readCode(shownCode("K7QF9MXA"))).toBe("K7QF9MXA");
@@ -114,10 +122,40 @@ it("ends a code after its time and after one use, but not because somebody else 
     const next = pairing.code().code;
     now = 600_000;
     expect(await pairing.enter("x",next,"1")).toBeUndefined();
-    const last = pairing.code().code;
-    // One address has one try at a time, and another one gets its turn.
-    const all = await Promise.all([...Array.from({length:8},() => pairing.enter("x","wrong","1")),pairing.enter("y",last,"2")]);
-    expect(all).toEqual([{},...Array.from({length:7},() => "busy"),{answer:"yes"}]);
+    // After a new start of CCC the page can still show an earlier code.
+    const later = createPairing({now:() => now,pick:() => 0,check:async () => undefined});
+    expect(later.over()).toBeGreaterThanOrEqual(number);
+});
+it("gives everybody the same chance to try a code, however many tries somebody sends",async () => {
+    let go = () => { /* set below */ }, checks = 0;
+    const begun = new Promise<void>(done => { go = done; });
+    const pairing = createPairing({now:() => 0,pick:randomInt,async check(code,_,proof) { checks++; await begun; return proof === code ? "yes" : undefined; }});
+    const {code} = pairing.code();
+    const flood = Array.from({length:200},(_,n) => pairing.enter("x","wrong","10.0.0." + n)), same = Array.from({length:20},() => pairing.enter("x","wrong","2001:db8:1:2::" + randomInt(9)));
+    // The one that came last waits like all others, and one place has only a few of the places.
+    const user = pairing.enter("y",code,"192.168.0.2");
+    go();
+    const all = await Promise.all([...flood,...same]);
+    expect(all.filter(a => a === "busy").length).toBeGreaterThanOrEqual(200 + 20 - 65);
+    expect(checks).toBeLessThanOrEqual(65);
+    expect(await user).toEqual({answer:"yes"});
+    expect([placeOf("::ffff:10.1.2.3"),placeOf("10.1.2.3")]).toEqual(["10.1.2.3","10.1.2.3"]);
+    expect(placeOf("2001:db8:1:2:3:4:5:6")).toBe(placeOf("2001:db8:1:2::9"));
+    expect(placeOf("fe80::1%eth0")).toBe(placeOf("fe80:0::2"));
+    expect(placeOf("2001:db8:1:3::9")).not.toBe(placeOf("2001:db8:1:2::9"));
+});
+it("does not use up a code for somebody who no longer waits",async () => {
+    let go = () => { /* set below */ }, asked = false;
+    const begun = new Promise<void>(done => { go = done; }), pairing = createPairing({now:() => 0,pick:() => 0,async check(code,_,proof) { asked = true; await begun; return proof === code ? "yes" : undefined; }});
+    const {code} = pairing.code(), [first,second] = [new AbortController(),new AbortController()];
+    const checked = pairing.enter("x",code,"1",first.signal), waits = pairing.enter("x",code,"2",second.signal);
+    await vi.waitFor(() => expect(asked).toBe(true));
+    first.abort();
+    second.abort();
+    expect(await waits).toBe("busy");
+    go();
+    expect(await checked).toEqual({});
+    expect(await pairing.enter("x",code,"1")).toEqual({answer:"yes"});
 });
 it("shows the page of another computer after its code was entered, with the same rights as there",async context => {
     await pagesArriveOrSkip(context);
@@ -180,13 +218,17 @@ it("cuts what is open at once when a computer is removed",async context => {
     await vi.waitFor(async () => expect((await shown(weak))[0].state).toBe("removed"),5000);
     const answer = await raw(url).catch(() => ({status:0,body:""}));
     expect(answer.status).not.toBe(200);
-    // The other way round: it is gone there too.
+    // The other way round: it is gone there too, also when it has been connected for long.
     const code = await allow(strong);
     await weak.run("computerConnect",{address:"127.0.0.1:" + strong.port(),code});
     await vi.waitFor(async () => expect((await shown(weak))[0].state).toBe("connected"),5000);
+    await new Promise(done => setTimeout(done,1200));
+    // One that leaves ends no code: that is meant for another one.
+    const next = await allow(strong);
     await weak.run("computerRemove",{id});
     await vi.waitFor(async () => expect(await guests(strong)).toEqual([]));
     expect(await shown(weak)).toEqual([]);
+    await weak.run("computerConnect",{address:"127.0.0.1:" + strong.port(),code:next});
 },20_000);
 it("lets nobody in without the code, whoever stands in between",async context => {
     await pagesArriveOrSkip(context);
@@ -239,9 +281,14 @@ it("opens at the weak computer what a program shows only on the strong one",asyn
     const {port} = app.address() as AddressInfo, at = "http://localhost:" + port + "/a?b=1#c";
     const {url} = await weak.run<{url: string}>("computerPort",{id,url:at});
     // On one computer the same port is taken, so another one leads there.
-    expect(url).toMatch(/^http:\/\/localhost:\d+\/a\?b=1#c$/);
-    expect(url).not.toBe(at);
-    expect(await (await fetch(url)).text()).toBe("made by an AI");
+    const {hostname,port:here} = new URL(url);
+    expect(url).toBe("http://" + nameOfPrograms(id) + ":" + here + "/a?b=1#c");
+    expect(here).not.toBe(String(port));
+    expect(await visit(url)).toMatchObject({status:200,body:"made by an AI"});
+    expect(said).toEqual([hostname + ":" + here]);
+    // Under a name of this computer it would get what the browser keeps for the programs here.
+    for (const other of ["localhost:" + here,"127.0.0.1:" + here,"x." + hostname]) expect(await visit(url,other),other).toMatchObject({status:421,body:expect.stringContaining(hostname) as string});
+    expect(said).toHaveLength(1);
     expect(await weak.run("computerPort",{id,url:at})).toEqual({url});
     await expect(weak.run("computerPort",{id,url:"http://localhost:" + await freePort()})).rejects.toMatchObject({code:"computer-refused"});
     // Its own page is reached only through the door.
@@ -249,7 +296,7 @@ it("opens at the weak computer what a program shows only on the strong one",asyn
     await expect(weak.run("computerPort",{id,url:"http://example.com/"})).rejects.toMatchObject({code:"url-invalid"});
     const [guest] = await guests(strong);
     await strong.run("computerDismiss",{id:guest.id});
-    await expect(fetch(url)).rejects.toThrow();
+    await expect(visit(url)).rejects.toThrow();
 });
 
 const allowedPort = (c: Computer) => ({host:"127.0.0.1",port:c.port()});
@@ -288,6 +335,7 @@ it("has a new key after each connecting, so a copy of an earlier one opens nothi
     await pagesArriveOrSkip(context);
     const {strong,weak,id} = await connected(), copied = weak.at.get(id)!;
     const again = async () => { await weak.run("computerConnect",{address:"127.0.0.1:" + strong.port(),code:(await strong.run<{code: string}>("computerCode")).code}); };
+    await new Promise(done => setTimeout(done,1200));
     await again();
     expect(weak.at.get(id)!.id).not.toBe(copied.id);
     await vi.waitFor(async () => expect((await guests(strong)).map(g => g.id)).toEqual([weak.at.get(id)!.id]));
@@ -340,13 +388,13 @@ it("passes an end on as an end, and gives a port back",async () => {
     await new Promise<void>(done => later.listen(0,"127.0.0.1",done));
     open.push(() => new Promise(done => later.close(done)));
     const {port} = later.address() as AddressInfo, url = "http://localhost:" + port, here = Number(new URL((await weak.run<{url: string}>("computerPort",{id,url})).url).port);
-    const said = await new Promise<string>(done => {
+    const sent = "GET / HTTP/1.1\r\nHost: " + nameOfPrograms(id) + "\r\n\r\nall", said = await new Promise<string>(done => {
         const socket = createConnection({host:"127.0.0.1",port:here,allowHalfOpen:true});
         let text = "";
         socket.on("data",(part: Buffer) => { text += part.toString(); }).on("end",() => done(text));
-        socket.end("all");
+        socket.end(sent);
     });
-    expect([said.slice(0,8),said.length]).toEqual(["got allx",300_007]);
+    expect([said.slice(0,4 + sent.length),said.length]).toEqual(["got " + sent,300_004 + sent.length]);
     const ports = async () => (await weak.run<{hosts: {ports: object[]}[]}>("computerState")).hosts[0].ports;
     expect(await ports()).toEqual([{there:port,here}]);
     await weak.run("computerPortClose",{id,port});
@@ -356,17 +404,58 @@ it("passes an end on as an end, and gives a port back",async () => {
     const opening = weak.run<{url: string}>("computerPort",{id,url}).catch(() => undefined);
     await weak.run("computerRemove",{id});
     const left = await opening;
-    if (left) await expect(fetch(left.url)).rejects.toThrow();
+    if (left) await expect(visit(left.url)).rejects.toThrow();
 });
 it("gives a port back that nobody uses, and leaves one alone that a program here has",async () => {
     const taken = createTcp(), port = await freePort();
     await new Promise<void>(done => taken.listen(port,"127.0.0.1",done));
     open.push(() => new Promise(done => taken.close(done)));
     let closed = 0;
-    const opened = await openPort(port,async () => { throw new Error("Not asked."); },() => { closed++; },100);
+    const opened = await openPort("ccc-x.localhost",port,async () => { throw new Error("Not asked."); },() => { closed++; },100);
     expect(opened.port).not.toBe(port);
     await vi.waitFor(() => expect(closed).toBe(1));
     await expect(fetch("http://127.0.0.1:" + opened.port)).rejects.toThrow();
+});
+it("knows by which name somebody comes, also through TLS",async () => {
+    const {key,certificate} = newIdentity(), name = "ccc-x.localhost", far = createTls({key,cert:certificate},socket => { socket.on("error",() => undefined).end("inside"); });
+    await new Promise<void>(done => far.listen(0,"127.0.0.1",done));
+    const opened = await openPort(name,await freePort(),async () => { const socket = createConnection({host:"127.0.0.1",port:(far.address() as AddressInfo).port}); await once(socket,"connect"); return socket; },() => undefined);
+    open.push(() => new Promise(done => far.close(done)),async () => opened.close());
+    const at = (servername: string) => new Promise<string>(done => {
+        const socket = tlsConnect({host:"127.0.0.1",port:opened.port,servername,rejectUnauthorized:false});
+        let text = "";
+        socket.on("data",(part: Buffer) => { text += part.toString(); }).on("error",() => done("refused")).on("close",() => done(text || "refused"));
+    });
+    expect([await at(name),await at("localhost")]).toEqual(["inside","refused"]);
+    const http = (text: string) => askedName(Buffer.from(text));
+    expect(http("GET / HTTP/1.1\r\nHost: LocalHost:3000\r\n")).toBe("more");
+    expect(http("GET / HTTP/1.1\r\nhost: LocalHost:3000\r\n\r\n")).toEqual({name:"localhost"});
+    // Nothing that a page can choose counts as the name.
+    for (const text of ["GET /?Host: ccc-x.localhost HTTP/1.1\r\nA: b\r\n\r\n","GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n","\0\0"]) expect(http(text),text).toEqual({});
+});
+it("takes only pages of the computer itself for its programs",() => {
+    for (const wrong of ["","x://localhost:3000","https://example.com","http://localhost:0","http://localhost.example.com"]) expect(localPage(wrong),wrong).toBeUndefined();
+    expect(localPage("http://[::1]:3000/a?b#c")?.at("x.localhost",1)).toBe("http://x.localhost:1/a?b#c");
+    expect(localPage("https://app.localhost/")?.port).toBe(443);
+});
+it("reads an answer that came while this computer slept",async () => {
+    const there = spawn(process.execPath,["-e",`require("http").createServer((q,s)=>setTimeout(()=>s.end("{}"),+q.url.slice(1))).listen(0,"127.0.0.1",function(){console.log(this.address().port)})`],{stdio:["ignore","pipe","inherit"]});
+    open.push(async () => { there.kill(); });
+    const [first] = await once(there.stdout,"data") as [Buffer], port = Number(first.toString());
+    const agent = new ProvenAgent(async () => { const socket = createConnection({host:"127.0.0.1",port}); await once(socket,"connect"); return socket; });
+    open.push(async () => { agent.destroy(); });
+    expect((await ask(agent,"/0",{},{timeout:3000})).status).toBe(200);
+    const answer = ask(agent,"/200",{},{timeout:400});
+    await new Promise(done => setTimeout(done,50));
+    // Nothing of this process runs meanwhile.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,1500);
+    expect((await answer).status).toBe(200);
+    await expect(ask(agent,"/5000",{},{timeout:300})).rejects.toThrow("time");
+    const late = new ProvenAgent(async () => { const socket = createConnection({host:"127.0.0.1",port}); await once(socket,"connect"); made.push(socket); return socket; }), made: Socket[] = [];
+    const asked = send(late,{method:"GET",path:"/0"}).then(() => "answered",() => "ended");
+    late.destroy();
+    expect(await asked).toBe("ended");
+    await vi.waitFor(() => expect(made.map(s => s.destroyed)).toEqual([true]));
 });
 it("keeps cookies and the key of the page on their own side",async context => {
     await pagesArriveOrSkip(context);
@@ -379,4 +468,8 @@ it("keeps cookies and the key of the page on their own side",async context => {
     await raw(tunnel.origin + "/",{headers:{Cookie:"own=1"}}).catch(() => undefined);
     expect(got).toMatchObject({"ccc-for":"page"});
     expect(got).not.toHaveProperty("cookie");
+    // Every program at 127.0.0.1 can set some, and all of them come here.
+    const many = {Cookie:Array.from({length:60},(_,n) => "c" + n + "=" + "x".repeat(3900)).join("; ")};
+    expect((await raw(url,{headers:many})).status).toBe(200);
+    expect((await raw(weak.page.url,{headers:many})).status).toBe(200);
 });

@@ -25,7 +25,7 @@ export interface DoorPorts {
     identity: Identity;
     allowed(guest: string): boolean;
     /** A computer that nobody knows yet brings the proof that its user has read the code. */
-    enter(guest: string, name: string, proof: string, from: string): Promise<{answer?: string} | "busy" | undefined>;
+    enter(guest: string, name: string, proof: string, from: string, gone: AbortSignal): Promise<{answer?: string} | "busy" | undefined>;
     /** What it tells a computer that has just been let in. */
     self(): {name: string; machine: string};
     /** Answers once there is something else than `known`, or after `waitMs`. */
@@ -118,7 +118,10 @@ export function createDoor(ports: DoorPorts) {
         const {url = "",method} = req, kind = req.headers[headers.kind];
         // Also from a computer that was let in before. Its user has to know that this is the computer with the code.
         if (method === "POST" && url === "/pair" && kind === undefined) {
-            const {name,proof} = asked.parse(await small(req)), entered = await ports.enter(guest,name,proof,req.socket.remoteAddress ?? "");
+            const {name,proof} = asked.parse(await small(req)), gone = new AbortController();
+            res.once("close",() => gone.abort());
+            if (res.destroyed) return;
+            const entered = await ports.enter(guest,name,proof,req.socket.remoteAddress ?? "",gone.signal);
             if (entered === "busy") return reply(res,403,{code:"code-busy"});
             return entered?.answer === undefined ? reply(res,403,{code:entered ? "code-wrong" : "code-over"}) : reply(res,200,{proof:entered.answer,...ports.self()});
         }

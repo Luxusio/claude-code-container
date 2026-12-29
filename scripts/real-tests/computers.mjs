@@ -81,6 +81,12 @@ await sandbox(strong => sandbox(async weak => {
     await weak.until(async () => (await page.evaluate(() => location.hash)).endsWith("/v/settings"),"the page around it follows");
     await page.keyboard.type("og");
     assert.equal(await search.inputValue(),"blog","typing goes on where it was");
+    // Nor can the page in there take it by itself, whatever it does.
+    // What a test runs counts as a press for some seconds, also what it waits for, so it happens later.
+    await frame.locator("body").evaluate(body => { setTimeout(() => { const own = document.createElement("input"); body.append(own); own.focus(); window.focus(); own.focus(); own.remove(); },6500); });
+    await search.click();
+    await page.waitForTimeout(7500);
+    assert.equal(await page.evaluate(() => document.activeElement?.matches("aside .filter input")),true,"the keyboard stays");
     await search.fill("");
     await frame.locator("header strong").click();
     assert.equal(await frame.locator("body").evaluate(() => { try { window.top.location = "about:blank"; return "moved"; } catch { return "refused"; } }),"refused");
@@ -93,13 +99,19 @@ await sandbox(strong => sandbox(async weak => {
     const question = page.locator("dialog[open]");
     await frame.locator("#made").click();
     await picture(page,"8-open");
+    assert.equal(await question.getByRole("button",{name:"열기"}).getAttribute("aria-disabled"),"true","a press meant for something else does not open it");
     await question.getByRole("button",{name:"취소"}).click();
+    // After a no it does not ask at once again, and never without a press.
+    await frame.locator("#made").evaluate(a => { a.click(); a.click(); setTimeout(() => { a.click(); },6500); });
+    await page.waitForTimeout(7500);
+    assert.equal(await question.count(),0,"nobody has pressed anything");
     await frame.locator("#made").click();
     const opened = page.context().waitForEvent("page");
     await question.getByRole("button",{name:"열기"}).click();
     const made = await opened;
     await made.getByRole("heading",{name:"made there"}).waitFor();
     assert.notEqual(new URL(made.url()).port,String(app.address().port),"both are one computer in this test, so the port was taken");
+    assert.match(new URL(made.url()).hostname,/^ccc-[a-f0-9]{16}\.localhost$/,"it gets nothing of the programs here");
     await made.close();
     const again = page.context().waitForEvent("page");
     await frame.locator("#made").click();
@@ -120,12 +132,21 @@ await sandbox(strong => sandbox(async weak => {
     const make = frame.locator("dialog[open]");
     await make.getByLabel("프로젝트 이름").fill("installer");
     await picture(page,"8-new");
+    await page.locator(".far .group").getByRole("button",{name:"개발 PC에 프로젝트 만들기"}).click();
+    assert.equal(await make.getByLabel("프로젝트 이름").inputValue(),"installer","asked for again, it stays");
     await make.getByRole("button",{name:"프로젝트 만들기"}).click();
     await page.locator(".tree .far .project").getByText("installer").waitFor();
 
     // CCC here is started again: the open page of the other computer goes on by itself.
     await here.end("SIGKILL");
     await frame.locator("html[data-offline]").waitFor({state:"attached"});
+    // The page here says so, and there is a way to its side bar.
+    await page.setViewportSize({width:390,height:800});
+    await page.locator("main>header").getByRole("button",{name:"사이드바",exact:true}).waitFor();
+    await page.waitForTimeout(33_000);
+    await picture(page,"8-gone");
+    assert.ok((await page.locator(".computer iframe").boundingBox()).width > 300,"what was typed there can still be read");
+    await page.setViewportSize(look.viewport);
     here = await weak.serve(join(weak.home,"blog"));
     await weak.until(async () => !await frame.locator("html[data-offline]").count(),"the page inside is connected again",30000);
     await page.locator(".tree .far:not(.away) .project").getByText("installer").click();
@@ -150,6 +171,29 @@ await sandbox(strong => sandbox(async weak => {
     await frame.locator(".tools").waitFor();
     await weak.until(async () => !await frame.locator("html[data-offline]").count(),"the page inside is connected again");
 
+    // Whoever typed there goes on there when it is back.
+    await frame.locator("header strong").click();
+    await there.end("SIGKILL");
+    await page.locator(".computer-bar").getByText("개발 PC에 연결할 수 없습니다.").waitFor();
+    there = await strong.serve(join(strong.home,"shop-api"));
+    await page.locator(".computer-bar").waitFor({state:"hidden"});
+    await weak.until(() => page.evaluate(() => document.activeElement?.matches(".computer iframe")),"the keyboard is back in the frame");
+
+    // It goes away in the very moment when its page is loaded.
+    const lost = route => route.request().isNavigationRequest() && route.request().frame() !== page.mainFrame() ? route.abort() : route.fallback();
+    await page.route("**/*",lost);
+    await page.reload();
+    const card = page.locator(".computer .panel-failed");
+    await card.waitFor({timeout:40_000});
+    await picture(page,"9-late");
+    await card.getByRole("button",{name:"다시 시도"}).click();
+    await page.locator(".computer iframe").waitFor();
+    await there.end("SIGKILL");
+    await page.locator(".computer-bar").getByText("개발 PC에 연결할 수 없습니다.").waitFor();
+    await page.unroute("**/*",lost);
+    there = await strong.serve(join(strong.home,"shop-api"));
+    await frame.locator(".tools").waitFor({timeout:30_000});
+
     // Removed in front of the strong one: nothing of it can be used here any more.
     await atStrong.goto(there.url);
     await atStrong.locator("#settings").click();
@@ -159,7 +203,7 @@ await sandbox(strong => sandbox(async weak => {
     await page.locator(".computer-bar").getByText("개발 PC에서 이 컴퓨터의 연결을 해제했습니다.").waitFor();
     await picture(page,"10-removed");
     assert.equal(await page.locator(".computer iframe").count(),0,"nothing of it stays on the screen");
-    // What was on its way when it was removed is refused, and the browser told of the page that wanted to replace this one.
-    weak.problems.splice(0,weak.problems.length,...weak.problems.filter(p => !p.includes("403") && !p.includes("allow-top-navigation")));
+    // What was on its way when it was removed is refused, and the browser told of the page that wanted to replace this one and to take the keyboard.
+    weak.problems.splice(0,weak.problems.length,...weak.problems.filter(p => !p.includes("403") && !p.includes("allow-top-navigation") && !p.includes("focus-without-user-activation")));
     console.log("Two computers: connected, used, away, back and removed.");
 }));

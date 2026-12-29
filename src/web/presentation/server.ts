@@ -8,7 +8,7 @@ import { builtAssets, type Assets, type Encoding } from "../adapters/assets.js";
 import { maxPorts, type PageAddress } from "../adapters/address.js";
 import { maxFileBytes } from "../../talk/adapters/attachments.js";
 import { maxImageBytes } from "../adapters/images.js";
-import { assetPath, linkHtml, pageHtml } from "./page.js";
+import { assetPath, linkHtml, pageHtml, placeHtml } from "./page.js";
 import { startViews } from "./views.js";
 
 /** Where the page stands that another computer shows: the addresses there, on loopback, which lead here. `around`: the page of CCC there. */
@@ -57,6 +57,8 @@ export function reply(res: ServerResponse, status: number, value: unknown) {
 export const maxRequest = 20 * 1024 * 1024;
 
 /** Views of plugins, and the pages of other computers. Those come and go while a page is open, each at a port of its own, and the page itself names them. */
+/** Every program at 127.0.0.1 gets the cookies of all of them, and a page can set many. A smaller limit would refuse every request from then on. */
+export const maxHeaderSize = 1024 * 1024;
 const allFrames = "http://127.0.0.1:*";
 /** One loopback address with a private path that is new at every start. Serves the page, its files and its requests, nothing else. */
 export async function startPage(options: {address?: PageAddress; assets?: Assets; automation?: boolean} = {}) {
@@ -83,13 +85,16 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
         res.setHeader("Cross-Origin-Resource-Policy","same-origin");
         res.setHeader("Referrer-Policy","no-referrer");
         res.setHeader("X-Content-Type-Options","nosniff");
+        // The page of another computer stands in a frame of this one, and both are the same site. One that never ends its work must not stop the other.
+        res.setHeader("Origin-Agent-Cluster","?1");
         res.setHeader("Content-Security-Policy","default-src 'none'; connect-src 'self'; script-src 'nonce-" + nonce + "' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src blob:; media-src blob:; frame-src data: " + (seen ? seen.views : allFrames) + "; frame-ancestors " + (seen ? seen.around.join(" ") : "'none'") + "; base-uri 'none'; form-action 'none'");
         const {host = ""} = req.headers;
-        if (seen ? "http://" + host !== seen.page : !hosts.includes(host)) return void res.writeHead(404).end();
         const {url = "",method} = req, origin = "http://" + host, isJson = req.headers["content-type"] === "application/json";
+        const html = {"Content-Type":"text/html; charset=utf-8"}, isPage = url === "/" || /^\/[a-f0-9]{48}$/.test(url);
+        if (seen ? origin !== seen.page : !hosts.includes(host)) return void (!seen && method === "GET" && isPage && !req.headers.origin && req.socket.localPort
+            ? res.writeHead(404,html).end(placeHtml(req.socket.localPort)) : res.writeHead(404).end());
         if (method === "GET") {
             if (req.headers.origin && req.headers.origin !== origin) return void res.writeHead(404).end();
-            const html = {"Content-Type":"text/html; charset=utf-8"};
             const accepted = req.headers["accept-encoding"]?.split(",").map(e => e.trim()) ?? [];
             const encoding = (["br","gzip"] as const).find(e => accepted.includes(e));
             if (url === path && !req.headers.origin) {
@@ -97,7 +102,7 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
                 if (encoding) res.setHeader("Content-Encoding",encoding);
                 return void res.writeHead(200,html).end(packed(text,encoding));
             }
-            if (url === "/" || /^\/[a-f0-9]{48}$/.test(url)) return void res.writeHead(404,html).end(linkHtml);
+            if (isPage) return void res.writeHead(404,html).end(linkHtml);
             const name = url.startsWith(assetPath) ? url.slice(assetPath.length) : "";
             if (!assets.has(name)) return void res.writeHead(404).end();
             if (encoding) res.setHeader("Content-Encoding",encoding);
@@ -157,7 +162,7 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
         reply(res,status,body);
     }
     const handle = (req: IncomingMessage, res: ServerResponse, seen?: Seen) => void answer(req,res,seen).catch(error => { if (res.headersSent) res.destroy(); else refuse(res,error); });
-    const create = () => createServer((req,res) => handle(req,res));
+    const create = () => createServer({maxHeaderSize},(req,res) => handle(req,res));
     const server = create(), servers = [server];
     const listen = async (port: number, on = server) => { on.listen(port,"127.0.0.1"); await once(on,"listening"); };
     const wanted = options.address?.ports ?? [];

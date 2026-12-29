@@ -97,6 +97,8 @@ export class ConflictView {
         const {data} = this;
         if (!data) return undefined;
         const text = this.text.value;
+        // There is no file, and the empty box is no wish for an empty one.
+        if (!data.result.exists && !text) return this.resolve(data,{choice:"file"});
         return this.resolve(data,{choice:"content",content:data.result.crlf ? text.replaceAll("\n","\r\n") : text});
     }
     private count() {

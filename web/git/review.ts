@@ -1,4 +1,4 @@
-import { button, h, iconButton, select, setButton, setOptions, textarea, bare } from "../ui";
+import { alterOption, button, h, iconButton, select, setButton, setOptions, textarea, bare } from "../ui";
 import { createIntent } from "../app/change";
 import { createDrafts } from "../app/drafts";
 import type { Git } from "./git";
@@ -40,6 +40,8 @@ export class Review {
     private of = "";
     /** The sessions that can get a message now. Undefined: not known. */
     private receivers: string[] | undefined;
+    /** The session that the user saw as the one that gets the request. If it cannot get one any more, no other takes its place by itself. */
+    private meant: {id: string; name: string} | undefined;
     /** The identity of a message whose answer may have been lost. The server recognizes it if the same is sent again. */
     private readonly asking = createIntent(undefined,"review");
     private sending = false;
@@ -50,7 +52,7 @@ export class Review {
     private readonly add = button("의견 추가",() => this.keep(),{kind:"main"});
     private readonly editor = h("div",{class:"git-remark"},this.spot,this.words,h("div",{class:"git-line"},this.add,button("취소",() => this.leave(),{kind:"quiet"})));
     private readonly list = h("ul",{class:"git-remarks",ariaLabel:"남긴 의견"});
-    private readonly target = select([],{label:"요청을 받을 세션"});
+    private readonly target = select([],{label:"요청을 받을 세션",onchange:() => this.draw()});
     private readonly send = button("수정 요청 보내기",() => this.request(),{kind:"main"});
     private readonly none = h("span",{class:"ui-quiet"});
     private readonly foot = h("div",{class:"git-line"},this.target,this.send,this.none,
@@ -111,8 +113,8 @@ export class Review {
     }
     private enable() {
         setButton(this.add,{blocked:this.words.value.trim() ? "" : "의견을 적으세요."});
-        const length = this.text.length;
-        setButton(this.send,{busy:this.sending,blocked:length > longest ? "한 번에 보내기에는 너무 깁니다. 의견을 줄이거나 나누어 보내세요." : ""});
+        const length = this.text.length, {meant} = this, isGone = !!meant && !!this.receivers?.length && !this.receivers.includes(meant.id);
+        setButton(this.send,{busy:this.sending,blocked:isGone ? `‘${meant.name}’ 세션은 이제 요청을 받을 수 없습니다. 받을 세션을 다시 고르세요.` : length > longest ? "한 번에 보내기에는 너무 깁니다. 의견을 줄이거나 나누어 보내세요." : ""});
     }
     /** What an earlier page was writing goes on where it was. */
     private resume() {
@@ -138,7 +140,11 @@ export class Review {
                 h("span",{},note.words),h("small",{class:"ui-quiet"},where(note))),
             iconButton("close","의견 지우기",() => this.remove(note)))));
         const known = receivers?.map(id => ({value:id,label:scope.project && app.sessionName?.(scope.project,id) || "세션"})) ?? [];
-        setOptions(this.target,known,known.some(o => o.value === this.target.value) ? this.target.value : known[0]?.value);
+        const {meant} = this;
+        setOptions(this.target,known,this.target.value || meant?.id || known[0]?.value,known.length ? "받을 수 없음" : undefined);
+        const chosen = known.find(o => o.value === this.target.value);
+        if (chosen) this.meant = {id:chosen.value,name:chosen.label};
+        else if (meant && known.length) alterOption(this.target,meant.id,{label:meant.name});
         this.target.hidden = this.send.hidden = !known.length;
         this.none.textContent = known.length ? "" : !scope.session ? "세션을 열면 그 세션에 보낼 수 있습니다." : receivers ? "메시지를 받을 수 있는 Claude·Codex 세션이 없습니다." : "";
         this.enable();
@@ -163,7 +169,7 @@ export class Review {
     follow() {
         // A line of the earlier folder. What was typed for it stays there.
         if (this.place && this.of !== this.folder) { this.keep(false); this.leave(false); }
-        this.receivers = undefined;
+        this.receivers = this.meant = undefined;
         this.draw();
         void this.refresh();
     }

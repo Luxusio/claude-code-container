@@ -84,6 +84,8 @@ export class Conflicts {
             if (!sure || !here()) return;
         }
         this.solving.add(key);
+        // An earlier refusal is over with this.
+        const settled = message.refusal();
         try {
             await folder.write([{request:{kind:"resolve",file:conflict.id,...how},seen:{[conflict.id]:conflict.seen}}],{done:() => "해결했습니다."});
             // The user can have gone to another file or folder, and the edit was put aside.
@@ -91,6 +93,7 @@ export class Conflicts {
             if (aside === before) this.edits.forget(key);
             // The lines of another folder or of another file are nothing to close.
             if (!here()) return;
+            settled();
             this.edits.forget(key);
             const now = shown() ? this.view.edit.text : aside ?? before, later = now === before ? undefined : now;
             if (shown()) { this.clear(); compare.close(); }

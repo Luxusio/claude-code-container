@@ -10,6 +10,8 @@ export interface ContainerExecOptions {
     /** The user named the profile for this CLI. Keys of the host environment would replace its login. */
     routed?: boolean;
     interactive?: boolean;
+    /** What the user types to open a shell in the same container. */
+    shell?: string;
     env?: Record<string, string>;
     tool?: ToolDefinition;
     worktreeWorkspace?: boolean;
@@ -64,10 +66,11 @@ export type ContainerExecReport =
     | { kind: "mounts-debug"; mounts: ContainerExecMount[] }
     | { kind: "replacement-blocked"; evidence: ContainerExecReplacementReason }
     | { kind: "broker-failed" | "restore-failed"; cause: unknown }
-    | { kind: "ownership-unconfirmed" | "restarted" }
+    | { kind: "ownership-unconfirmed" | "restarted" | "container-lost" }
     | { kind: "mcp-forwarded"; names: string[] }
     | { kind: "environment-skipped" | "environment-multiline"; keys: string[] }
     | { kind: "clipboard-unavailable"; cause: unknown }
+    | { kind: "program-missing"; name: string; shell: string }
     | { kind: "codex-preparation"; result: ContainerExecCodexPreparation };
 export interface ContainerWorkspacePorts {
     ensureRuntime(): void;
@@ -170,6 +173,8 @@ export interface ContainerProvisioningPorts {
     buildMcpConfig(profile: string | undefined, restoreAccess: () => void): string[] | Promise<string[]>;
     setupProxy(id: string): void;
     containerRunning(id: string, target: "id"): boolean;
+    /** Whether a command can run in it at this moment. */
+    containerAnswers(id: string): boolean;
     installTools(id: string, tool: ToolDefinition): void;
     ensureClaude(id: string): void;
     prepareCodexConfig(id: string, profile?: string): void;
@@ -187,6 +192,8 @@ export interface ContainerCommandPorts<Prepared> {
     observeCommandEnvironment(): ContainerExecEnvironmentFacts;
     prepareCommand(intent: ContainerExecCommandIntent): Prepared | Promise<Prepared>;
     prepareCodexCommand(prepared: Prepared): ContainerExecCodexPreparation;
+    /** `false` only if the container says that it has none of this name. */
+    hasProgram(target: string, workdir: string, name: string): boolean;
     launchCommand(prepared: Prepared, interaction: { interactive: boolean; terminal: boolean }): Promise<number>;
     disposeCommand(prepared: Prepared): void;
 }

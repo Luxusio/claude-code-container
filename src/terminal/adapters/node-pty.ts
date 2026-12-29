@@ -103,7 +103,7 @@ function keepDarwinHelper(directory: string) {
  *  number to another file or terminal. It writes in a thread of its own and tries again without a pause while the program reads nothing.
  *  So input is written here, and nothing goes to a terminal that is closed. Its number is free only after `destroyed` is set. */
 function whileOpen(pty: IPty): Pick<Shell,"write" | "resize"> {
-    if (windows) return {write:text => { pty.write(text); },resize:(cols,rows) => { pty.resize(cols,rows); }};
+    if (windows) return {write:(text,bytes) => { pty.write(bytes ? Buffer.from(text,"latin1") : text); },resize:(cols,rows) => { pty.resize(cols,rows); }};
     const {fd,_socket:socket} = pty as unknown as {fd: number; _socket: {destroyed: boolean}};
     let left: Buffer[] = [], timer: NodeJS.Timeout | undefined, pause = 1;
     /** How much the terminal took. It never waits for the program. */
@@ -132,8 +132,8 @@ function whileOpen(pty: IPty): Pick<Shell,"write" | "resize"> {
         left = [];
     }
     return {
-        write(text) {
-            if (text) left.push(Buffer.from(text));
+        write(text,bytes) {
+            if (text) left.push(Buffer.from(text,bytes ? "latin1" : "utf8"));
             if (!timer) flush();
         },
         resize(cols,rows) { if (!socket.destroyed) pty.resize(cols,rows); },
@@ -275,11 +275,18 @@ function library() {
     }
 }
 
-/** Loads the native PTY library, so only the terminal owner calls this. `directory` is private to the caller. */
-export function nativeTerminalHost(changed: () => void, directory: string): TerminalHost {
+/** Loads the native PTY library, so only the terminal owner calls this. `directory` is private to the caller.
+ *  `umask`: which rights new files of the programs do not get, if the one of the caller is stricter than that of the user. */
+export function nativeTerminalHost(changed: () => void, directory: string, umask?: number): TerminalHost {
     keepDarwinHelper(directory);
     if (windows) endLikeOtherTerminals();
     const {spawn} = library(), reader = join(dirname(load.resolve("node-pty")),"worker","conoutSocketWorker.js");
+    /** A program takes over the umask that this process has at its start, which is one step. */
+    function asUser<T>(open: () => T): T {
+        if (umask === undefined) return open();
+        const own = process.umask(umask);
+        try { return open(); } finally { process.umask(own); }
+    }
     function start({cwd,env,...program}: Command, size: TerminalSize) {
         const {file,args} = alone(program.file,program.args);
         // `ccc` in it finds a terminal that every window can show already.
@@ -304,10 +311,10 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
             // The folder was checked by the server. It may have been swapped since.
             if (!isAbsolute(command.cwd) || realpathSync(command.cwd) !== command.cwd || !statSync(command.cwd).isDirectory())
                 throw new TerminalError("invalid","The working folder has moved. Reconnect it to the project.");
-            if (command.mode === "pipe") return pipe(command,data,exit);
+            if (command.mode === "pipe") return asUser(() => pipe(command,data,exit));
             // Without the program that reads the console, Windows would wait for it forever, and with it this process and every terminal.
             if (windows && !existsSync(reader)) throw new TerminalError("restart-needed","The files of this terminal owner are gone.");
-            const pty = start(command,{cols,rows}), started = startOf(pty.pid);
+            const pty = asUser(() => start(command,{cols,rows})), started = startOf(pty.pid);
             let ended = false;
             const stream = pty.onData(windows ? answerConsole(text => pty.write(text),data) : data);
             pty.onExit(({exitCode,signal:ending}) => {

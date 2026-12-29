@@ -1,4 +1,5 @@
 import { signOfLifeMs } from "./door.js";
+import type { Duplex } from "node:stream";
 import type { Address, Overview } from "../domain/index.js";
 import type { Identity } from "./certificate.js";
 import { lookAround } from "./nearby.js";
@@ -35,12 +36,15 @@ export function connectHost({own,saved,moved,look = lookAround}: HostPorts) {
         throw new NotReached("away");
     }
     let found = false;
+    /** To programs there. */
+    const programs = new Set<Duplex>();
+    function drop() { agent.drop(); for (const way of programs) way.destroy(); }
     return {
         async overview(known: string, wait: boolean, signal: AbortSignal) {
             if (!found) {
                 await find(signal);
                 // It was lost or moved. What still seems to be connected leads nowhere.
-                agent.drop();
+                drop();
             }
             found = true;
             try {
@@ -50,7 +54,7 @@ export function connectHost({own,saved,moved,look = lookAround}: HostPorts) {
                 return body;
             } catch (error) {
                 found = false;
-                if (!signal.aborted) agent.drop();
+                if (!signal.aborted) drop();
                 throw error;
             }
         },
@@ -63,11 +67,17 @@ export function connectHost({own,saved,moved,look = lookAround}: HostPorts) {
         async port(port: number) {
             const host = saved();
             if (!host) throw new NotReached("removed");
-            return connectPort((await reach(host.address,own,host.id)).socket,port);
+            const way = await connectPort((await reach(host.address,own,host.id)).socket,port);
+            if (way) { programs.add(way); way.once("close",() => programs.delete(way)); }
+            return way;
         },
-        leave:() => ask(agent,"/leave",{},{timeout:3000}),
+        /** Gives up the right to use it. On a connection of its own, because all others end now. `at`: where it was, as nothing is saved of it any more. */
+        async leave(at: SavedHost) {
+            const once = new ProvenAgent(async () => (await reach(at.address,own,at.id)).socket);
+            try { await ask(once,"/leave",{},{timeout:3000}); } finally { once.destroy(); }
+        },
         send:(what: Sent) => send(agent,what),
-        close() { agent.destroy(); },
+        close() { agent.destroy(); drop(); },
     };
 }
 export type Host = ReturnType<typeof connectHost>;

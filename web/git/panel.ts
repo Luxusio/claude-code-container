@@ -24,6 +24,7 @@ import { Review } from "./review";
 import { Remotes } from "./remotes";
 import { openSheet, runDirectly, type Said, type SheetHost, type SheetOptions } from "./sheet";
 import { Stashes } from "./stash";
+import { askedBy } from "./facts";
 import { agreedTo, isAgreed } from "./agreed";
 import { Undo } from "./undo";
 import { joined, operations, short } from "./words";
@@ -55,7 +56,7 @@ function keepFull(full: boolean) {
     catch { /* It holds until the page is closed. */ }
 }
 /** Creates the parts, puts them in their places and tells them what is new. */
-class GitPanel implements Panel, Git {
+export class GitPanel implements Panel, Git {
     readonly main = h("div",{class:"git-main nofile",data:{tab:"work"}});
     readonly folder: Folder;
     readonly message: Message;
@@ -137,7 +138,7 @@ class GitPanel implements Panel, Git {
             },
         });
         this.wished = scope.merge;
-        this.message = new Message(app,() => this.folder.poll());
+        this.message = new Message(app,() => this.folder.poll(),() => { this.showPart(this.message.root,false); });
         this.history = new History(this);
         this.rowMenu = createMenu();
         this.branch.classList.add("git-branch");
@@ -155,13 +156,13 @@ class GitPanel implements Panel, Git {
                 this.tool("간단히","shrink",() => this.showFull(false)))),this.operation.root,this.message.root,this.message.returned,this.tabs.root,this.main,this.review.root);
         // The user may come from the editor beside it, where a file was just saved.
         root.addEventListener("pointerenter",this.enter);
-        const topics = ["git.changed","project.changed","repository.changed","plugin.changed","session.started","session.ended"];
+        const topics = ["git.changed","project.changed","repository.changed","plugin.changed","session.started","session.ended","session.renamed"];
         this.stopEvents = app.onEvents(topics,(events,gap) => {
             if (gap || events.some(e => e.type.startsWith("session."))) void this.review.refresh();
             if (!gap && !events.some(e => e.project === undefined || e.project === this.folder.scope.project)) return;
             const common = this.folder.status?.common;
-            const touched = events.some(e => e.type === "git.changed" && e.data?.repository === common);
-            this.folder.news(gap || events.some(e => e.type !== "git.changed"),gap || touched);
+            const touching = events.filter(e => e.type === "git.changed" && e.data?.repository === common);
+            this.folder.news(gap || events.some(e => e.type !== "git.changed"),gap || touching.length > 0,gap ? "look" : askedBy(touching,this.folder.checkout));
         });
         this.draw();
     }
@@ -455,7 +456,7 @@ class GitPanel implements Panel, Git {
         const stopped = folder.blocked || (folder.busy ? "다른 변경을 처리하는 중입니다." : ""), {label} = this.undo;
         setTip(this.undoButton,label);
         const {plain} = this.undo;
-        this.plainUndo.hidden = !plain;
+        this.showPart(this.plainUndo,!!plain);
         if (plain) setButton(this.plainUndo,{label:plain,blocked:stopped});
         this.plainBranch.textContent = name;
         setTip(this.plainBranch,name && "저장하면 이 브랜치에 기록됩니다: " + name);
@@ -463,6 +464,11 @@ class GitPanel implements Panel, Git {
         setButton(this.branchButton,{blocked:stopped || (status?.head ? "" : "커밋이 아직 없습니다.")});
         setButton(this.stashButton,{blocked:stopped || (folder.changes ? "" : "넣을 변경이 없습니다.")});
         setButton(this.popButton,{blocked:stopped || (folder.refs?.stashes.length ? "" : "꺼낼 stash가 없습니다.")});
+    }
+    showPart(part: HTMLElement, shown: boolean) {
+        const isLeft = !shown && part.contains(document.activeElement);
+        part.hidden = !shown;
+        if (isLeft) this.history.graph.body.focus();
     }
     private branchMenu() {
         // The list of the branches is read after the state, so right after a change it still calls the former one the current one.

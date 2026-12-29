@@ -289,7 +289,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     /** While editing, a panel or widget that is drawn anew keeps the focus. In the others only their own content has it. */
     function draw(replace = false) {
-        if (draft?.view === "visual") keepFocus(main,frame,() => { drawAll(replace); }); else drawAll(replace);
+        if (draft?.view === "visual") keepFocus(main,frame,() => { drawAll(replace); },{isLeft:key => key.startsWith("panel:")}); else drawAll(replace);
     }
     function drawAll(replace: boolean) {
         drawBar();

@@ -9,8 +9,8 @@ export interface ContainerCreateLifecycleRequest {
 
 export type ContainerCreateResult =
     | { kind: "created"; containerId: string | null }
-    /** After a timeout the engine may still be creating the container. */
-    | { kind: "failed"; reason: "refused" | "timeout" };
+    /** After a timeout, and after Ctrl+C, the engine may still be creating the container. */
+    | { kind: "failed"; reason: "refused" | "timeout" | "stopped" };
 
 export type ContainerCreateFailure =
     | { kind: "namespace-appeared"; containerName: string }
@@ -40,7 +40,7 @@ export interface ContainerCreateLifecyclePorts<PreparedCreate> {
     findCollision(): { containerName: string } | null;
     reportCreating(name: string, debug: boolean | undefined): undefined;
     reportLabWarning(): undefined;
-    reportCreateFailure(reason: "refused" | "timeout"): undefined;
+    reportCreateFailure(reason: "refused" | "timeout" | "stopped"): undefined;
     prepareCreate(): PreparedCreate;
     assertProjectSources(): undefined;
     assertDeviceSources(): undefined;
