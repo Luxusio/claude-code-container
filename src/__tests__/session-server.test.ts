@@ -317,6 +317,11 @@ it.skipIf(process.platform === "win32")("starts explicit sessions once, keeps pa
 
     const at = (id: string) => ({project:a.id,id,client});
     expect(await call("sessionComplete",{project:a.id,id:child.id,completed:true})).toMatchObject({completed:true,state:"running"});
+    // Other windows show it again at once.
+    const events = async (after: number) => (await handle({action:"eventList",after})).body as {sequence: number; events: object[]}, {sequence} = await events(0);
+    await call("sessionComplete",{project:a.id,id:child.id,completed:false});
+    expect((await events(sequence)).events).toContainEqual(expect.objectContaining({type:"session.unarchived",project:a.id,session:child.id}));
+    await call("sessionComplete",{project:a.id,id:child.id,completed:true});
     expect((await call("sessionStop",at(parent.id))).status).toBe(200);
     // Ended sessions keep their place and output until the user removes them.
     expect((await call("sessionList",{project:a.id})).sessions.find(s => s.id === parent.id)).toMatchObject({state:"exited"});

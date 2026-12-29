@@ -10,6 +10,27 @@ const loadTexts = () => import("./messages").catch(() => undefined);
 const lateMs = 4000;
 /** So many connections to one server do browsers open. While requests of this page hold them all, a question waits in the browser. */
 const maxConnections = 6;
+/** So many of them may wait for news, in all windows of this browser together. The others stay free for what the user does and for what panels read. */
+const maxWaiting = 4;
+/** A question that found no place to wait comes this much later, and is answered at once. */
+const askAgainMs = 1000;
+/** A place to wait for news, until the returned function is called. Undefined: other requests, perhaps of other windows, hold them all. */
+async function placeToWait(): Promise<(() => void) | undefined> {
+    // Only the browser itself knows all windows. An address that it does not trust has no locks.
+    const locks = navigator.locks as LockManager | undefined;
+    if (!locks) return () => undefined;
+    for (let i = 0; i < maxWaiting; i++) {
+        const leave = await new Promise<(() => void) | undefined>(got => {
+            locks.request("ccc-wait-" + i,{ifAvailable:true},lock => lock ? new Promise<void>(done => { got(done); }) : got(undefined)).catch(() => { got(undefined); });
+        });
+        if (leave) return leave;
+    }
+    return undefined;
+}
+const pause = (ms: number, signal?: AbortSignal) => new Promise<void>(done => {
+    const end = () => { clearTimeout(timer); signal?.removeEventListener("abort",end); done(); }, timer = setTimeout(end,ms);
+    if (signal?.aborted) end(); else signal?.addEventListener("abort",end);
+});
 const unconfirmed = (action: string) => {
     const text = "서버의 응답을 받지 못했습니다. 처리되었는지 확인하세요.";
     return new RequestError("unconfirmed",text,undefined,{kind:"unsure",action,original:text});
@@ -160,13 +181,18 @@ export function createConnection({key,build}: {key: string; build: string}) {
         await loadTexts();
         throw refusal(action,(value ?? {}) as Refusal,about);
     }
+    async function ask<T>(action: string, params: object, signal?: AbortSignal) {
+        const wait = "wait" in params && typeof params.wait === "number" ? params.wait : 0, leave = wait > 0 ? await placeToWait() : undefined, isLate = wait > 0 && !leave;
+        if (isLate) await pause(askAgainMs,signal);
+        try { return await send<T>(action,"/api","application/json",JSON.stringify({...params,...(isLate ? {wait:0} : {}),action}),aboutOf(params),signal,lateMs + (isLate ? 0 : wait)); }
+        finally { leave?.(); }
+    }
     return {
         start: () => recover(250),
         online: () => online,
         happened:() => happened,
         reachable,
-        request:(<T>(action: string, params: object = {}, signal?: AbortSignal) => send<T>(action,"/api","application/json",
-            JSON.stringify({...params,action}),aboutOf(params),signal,lateMs + ("wait" in params && typeof params.wait === "number" ? params.wait : 0))) as Requests,
+        request:(<T>(action: string, params: object = {}, signal?: AbortSignal) => ask<T>(action,params,signal)) as Requests,
         async image(project: string, session: string, image: Blob) {
             if (image.size > maxImageBytes) {
                 await loadTexts();

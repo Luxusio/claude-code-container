@@ -153,6 +153,8 @@ export const createThreadFeature: FeatureFactory = context => {
         const at = placeOf(project,found.from), text = await handover(project,at,words);
         // Two programs would write to it, and the new one would take no words.
         if (found.open && !found.runs) throw new ServerError("conversation-open","이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요.");
+        // Its program ends in a moment, and the work on this message with it. The page may not know yet that it was closed in another window.
+        if (found.runs && found.from.session?.closed !== undefined) throw new ServerError("exited","닫는 중인 스레드입니다. 되살린 뒤 보내세요.");
         if (found.runs) { await enter(at.project,found.session!,text,requestId); return {session:found.session!,project:at.project}; }
         const session = await again(project,found.from,requestId,given(text));
         if (!fitsCommand(text)) await enter(at.project,session,text,requestId);

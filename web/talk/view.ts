@@ -225,6 +225,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 // The answer to it was lost, but the server has it.
                 for (const s of answer.said) { const own = mine.own.get(s.id); if (own) { own.sent = true; delete own.failed; } }
                 for (const id of answer.entered) if (!answer.said.some(s => s.id === id)) mine.own.delete(id);
+                for (const id of answer.taken ?? []) mine.own.delete(id);
                 // The conversation shows only its last part, so what arrived must not be looked for again later.
                 for (const own of mine.own.values()) if (own.opens && beganOtherwise(own,mine.answer)) delete own.opens;
                 const left = new Set(pending(mine.own.values(),mine.answer).map(o => o.id));

@@ -150,6 +150,8 @@ export function sessionApi(ports: {
             if (!(error instanceof ServerError)) noted("Archiving a conversation",error);
             return "refused" as const;
         });
+        // No rule waits for that, but every window shows it again.
+        if (!completed) events.publish({type:"session.unarchived",project,session});
         return conversation ? {...value,conversation} : value;
     }
     const unused = async (project: string) => !(await sessions.list(project)).sessions.length
@@ -205,7 +207,12 @@ export function sessionApi(ports: {
         sessionList:({project}) => sessions.list(project),
         conversationList:({project}) => { known(project); return sessions.past(project); },
         conversationFolders:() => sessions.pastFolders(),
-        conversationArchive:({runtime,environment,profile,conversation,archived}) => sessions.archiveTalk({runtime,environment,profile},conversation,archived),
+        async conversationArchive({runtime,environment,profile,conversation,archived}) {
+            const value = await sessions.archiveTalk({runtime,environment,profile},conversation,archived);
+            // No session shows it, so nothing else tells the other windows.
+            events.publish({type:"talk.archived",data:{archived}});
+            return value;
+        },
         // Whoever has this page is the user. The schema refuses a request that says something else.
         sessionStart:input => sessions.start({...input,origin:"user"}),
         sessionRead:input => owner.call("read",input),

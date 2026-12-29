@@ -17,6 +17,7 @@ import { olderWords, onArchive, openTalk } from "../sessions/talks";
 import { lacksContainer } from "../sessions/place";
 import { openPrepared } from "../sessions/prepared";
 import { startSession, undecided } from "../sessions/start";
+import { reopens, reopenSession } from "../sessions/stop";
 import { complete, sessionMenu } from "../sessions/menu";
 import { borrowedPicture } from "../borrow/picture";
 import { answerAsk, askCard } from "../talk/ask";
@@ -99,7 +100,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             for (const {id,session} of value?.threads ?? []) if (session !== undefined && project) talk.belongs(session,"main " + project.id,"thread " + id);
             draw();
         },
-        events:["thread.changed","session.*","agent.*","task.*","inbox.changed","delegate.*","project.*"],about:e => !e.project || all().includes(e.project),
+        events:["thread.changed","talk.archived","session.*","agent.*","task.*","inbox.changed","delegate.*","project.*"],about:e => !e.project || all().includes(e.project),
         // Conversations that began in another program report nothing.
         every:60_000,
     });
@@ -340,7 +341,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         lent.show(thread?.session);
         if (!thread) return void beside.show(undefined,false);
         const own = isAsked(thread) || !talksHere(thread) || isGone ? undefined : sessionOf(thread.session), leave = () => { delete place().thread; draw(); toList(thread.id); };
-        const state = isGone ? "" : wordOf(thread), words = JSON.stringify([thread.id,thread.title,state,thread.session]);
+        // Closed here or in another window. Until its program ends it takes no words, and only the user can take that back.
+        const closing = own && reopens(own) ? own : undefined;
+        const state = isGone ? "" : closing ? "닫는 중" : wordOf(thread), words = JSON.stringify([thread.id,thread.title,state,thread.session]);
         if (head.dataset.shown !== words) {
             head.dataset.shown = words;
             while (head.children[0] !== headMore) head.children[0]!.remove();
@@ -353,7 +356,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         if (own) readAt.delete(thread.id);
         const said = own || isGone ? kept.get(thread.id) : past(of.id,thread.id,thread.state + thread.at);
         beside.show(own,true,focus,{key:"thread " + thread.id,held:held.has("thread " + thread.id),project:thread.project ?? of.id,placeholder:(thread.title || "이 스레드") + "에 말하기",empty:said?.readable === false ? "이 대화의 기록을 읽지 못했습니다. 말을 보내면 그 도구에서 이어서 열립니다." : copied.has(thread.session ?? "") ? "앞의 대화를 이어받은 사본입니다. 말을 하면 여기서 이어집니다." : "아직 나눈 대화가 없습니다",
-            ...(isGone ? {cannot:"이 스레드는 닫혔거나 보관되었습니다. 쓰던 글이 필요하면 복사해 두세요."} : !talksHere(thread) ? {cannot:"터미널에서 열려 있는 대화입니다.",ways:[{label:"터미널로 보기",run:() => { openThere(thread); }}]} : isAsked(thread) && thread.runs ? {cannot:"답을 기다리는 중입니다."} : isElsewhere(thread) ? {cannot:thread.tool === "codex" ? "Codex가 이 대화를 아직 열어 두고 있습니다. 터미널에서 닫은 뒤에도 한동안 그럴 수 있습니다. 사본으로는 바로 이어갈 수 있습니다." : "다른 프로그램에서 열려 있는 대화입니다. 그 프로그램에서 닫으면 여기서 이어갈 수 있습니다.",ways:waysOn(thread)} : {}),
+            ...(isGone ? {cannot:"이 스레드는 닫혔거나 보관되었습니다. 쓰던 글이 필요하면 복사해 두세요."} : closing ? {cannot:"닫은 스레드입니다. 곧 프로그램이 끝나면 여기서 이어갈 수 있고, 지금 이어가려면 되살리세요.",ways:[{label:"되살리기",run:() => reopenSession(app,closing,true)}]} : !talksHere(thread) ? {cannot:"터미널에서 열려 있는 대화입니다.",ways:[{label:"터미널로 보기",run:() => { openThere(thread); }}]} : isAsked(thread) && thread.runs ? {cannot:"답을 기다리는 중입니다."} : isElsewhere(thread) ? {cannot:thread.tool === "codex" ? "Codex가 이 대화를 아직 열어 두고 있습니다. 터미널에서 닫은 뒤에도 한동안 그럴 수 있습니다. 사본으로는 바로 이어갈 수 있습니다." : "다른 프로그램에서 열려 있는 대화입니다. 그 프로그램에서 닫으면 여기서 이어갈 수 있습니다.",ways:waysOn(thread)} : {}),
             ...(said ? {entries:said.entries,more:said.more,shown:said.shown} : isGone ? {entries:[]} : {}),say:(id,text,send) => say(send,of.id,{thread:thread.id},id,text)});
     }
     function draw(intoThread = false) {

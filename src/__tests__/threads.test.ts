@@ -211,6 +211,12 @@ it("tells a question to Antigravity from its terminal, which takes nothing from 
     await expect(say("open")).rejects.toMatchObject({code:"in-terminal"});
 });
 
+it("takes no words of the user for a thread that is being closed, perhaps in another window", async () => {
+    withMain(); session("busy",{refs:{runtime:"claude"},closed:now}); talks.set("busy","one");
+    const {made} = feature({sessions,begins:[]});
+    await expect(made.actions!.threadSay.run({project,thread:"busy",tool:"claude",text:"또",requestId:"r"} as never)).rejects.toMatchObject({code:"exited"});
+});
+
 it("starts no more threads than the user allows, and lets the user start as many as they want", async () => {
     const t = withMain(); t.allow(project,1); await t.start(project,"main",{title:"하나",task:"일",tool:"claude",requestId:"r1"});
     await expect(t.start(project,"main",{title:"둘",task:"일",tool:"claude",requestId:"r2"})).rejects.toMatchObject({code:"limit"});
