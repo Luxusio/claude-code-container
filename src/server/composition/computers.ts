@@ -1,9 +1,9 @@
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { createAwake } from "../../computer/adapters/awake.js";
-import type { Identity } from "../../computer/adapters/certificate.js";
+import { newIdentity, type Identity } from "../../computer/adapters/certificate.js";
 import { createDoor, type Door, type Seen } from "../../computer/adapters/door.js";
 import { connectHost, type Host } from "../../computer/adapters/host.js";
 import { beFound, lookAround, ownAddress } from "../../computer/adapters/nearby.js";
@@ -17,11 +17,11 @@ import { readAddress, readCode, showAddress, shownCode, type Overview } from "..
 import { ServerError } from "../adapters/errors.js";
 import { action, here, reading, typed, type FeatureFactory } from "../presentation/feature.js";
 import { computerOverview } from "./computer-overview.js";
-import { computerStore, ownIdentity, type ComputerStore } from "./computer-store.js";
+import { computerKeys, computerStore, type ComputerStore, type Keys } from "./computer-store.js";
 
 type Through = (req: IncomingMessage, res: ServerResponse, seen: Seen) => void;
 /** What the door leads to. `nearby`: the UDP port of the question who is there, only for tests. */
-export interface ComputerOptions { page: {path: string; address: {ports: number[]; views?: number}; through: Through; views: {through: Through}}; look?: typeof lookAround; nearby?: number | false; awake?: Pick<ReturnType<typeof createAwake>,"set">; kept?: {store: ComputerStore; identity(): Identity} }
+export interface ComputerOptions { page: {path: string; address: {ports: number[]; views?: number}; through: Through; views: {through: Through}}; look?: typeof lookAround; nearby?: number | false; awake?: Pick<ReturnType<typeof createAwake>,"set">; kept?: {store: ComputerStore; keys: Keys} }
 
 const away = () => new ServerError("computer-away","The other computer does not answer.");
 const wrongCode = () => new ServerError("pair-code","The code is wrong or no longer valid.",{field:"code"});
@@ -34,18 +34,18 @@ const addressText = typed(z.string().trim().min(1).max(300),"컴퓨터의 이름
 
 /** Other computers of the user: the door to this one, and those that this one shows. It is made here, because it needs the page and the sessions,
  *  and nothing needs it. */
-export const createComputerFeature = ({page,look = lookAround,nearby,awake = createAwake(),kept = {store:computerStore(),identity:ownIdentity}}: ComputerOptions): FeatureFactory => context => {
+export const createComputerFeature = ({page,look = lookAround,nearby,awake = createAwake(),kept = {store:computerStore(),keys:computerKeys()}}: ComputerOptions): FeatureFactory => context => {
     const {events,report} = context;
-    const {store} = kept;
+    const {store,keys} = kept;
     let known: Identity | undefined;
-    const own = () => known ??= kept.identity();
+    const own = () => known ??= keys.own();
     const selfName = () => store.look().name ?? usualName();
     const changed = () => { events.publish({type:"computer.changed"}); };
     const overview = computerOverview({projects:context.projects,sessions:context.sessions,events,name:selfName});
 
     // The door
     const pairing = createPairing({now:Date.now,pick:randomInt,async check(code,guest,proof) {
-        const ends = {guest,host:own().id}, key = await slowKey(code,ends.host);
+        const ends = {guest,host:own().id}, key = await slowKey(code,ends);
         return isProof(proof,proofOf("guest",key,ends)) ? proofOf("host",key,ends) : undefined;
     }});
     let door: {door: Door; port: number; hide(): void} | undefined, problem: string | undefined;
@@ -53,9 +53,9 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
     const guestOf = (guest: string) => store.look().guests.find(g => g.id === guest);
     function makeDoor() {
         return createDoor({identity:own(),report,allowed:guest => guestOf(guest) !== undefined,
-            async enter(guest,guestName,proof) {
-                const entered = await pairing.enter(guest,proof);
-                if (entered?.answer === undefined) return entered;
+            async enter(guest,guestName,proof,from) {
+                const entered = await pairing.enter(guest,proof,from);
+                if (entered === "busy" || entered?.answer === undefined) return entered;
                 store.update(state => { state.guests = [...state.guests.filter(g => g.id !== guest),{id:guest,name:guestName,since:Date.now(),seen:Date.now()}]; });
                 changed();
                 return entered;
@@ -68,6 +68,9 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
                 changed();
             }});
     }
+    /** One after the other: on and off at once would leave a door that nobody can close. */
+    let doing: Promise<void> = Promise.resolve();
+    const inTurn = (what: () => Promise<void>) => doing = doing.catch(() => undefined).then(what);
     async function openDoor() {
         if (door) return;
         const wanted = store.look().port;
@@ -97,30 +100,35 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
     }
     function dismiss(guest: string) {
         store.update(state => { state.guests = state.guests.filter(g => g.id !== guest); });
+        // It may have seen the code that counts now.
+        pairing.close();
         door?.door.cut(guest);
         stayAwake();
         changed();
     }
 
     // The computers that this one shows
-    interface Shown { host: Host; link: Link; tunnel?: Promise<Tunnel>; ports: Map<number,Promise<OpenPort>> }
+    /** `number`: another one after each connecting and each start of CCC, so that a page knows when to look for its address again. */
+    interface Shown { host: Host; link: Link; number: string; ended: boolean; tunnel?: Promise<Tunnel>; ports: Map<number,Promise<OpenPort>> }
     const shown = new Map<string,Shown>();
     const savedHost = (host: string) => store.look().hosts.find(h => h.id === host);
     const change = (host: string, how: (saved: SavedHost) => void) => { store.update(state => { const saved = state.hosts.find(h => h.id === host); if (saved) how(saved); }); };
     function show(host: string) {
-        if (shown.has(host)) return;
-        const connected = connectHost({own:own(),look,saved:() => savedHost(host),moved:address => change(host,saved => { saved.address = address; })});
+        const key = keys.at(host);
+        if (shown.has(host) || !key) return;
+        const connected = connectHost({own:key,look,saved:() => savedHost(host),moved:address => change(host,saved => { saved.address = address; })});
         const link: Link = createLink({ask:connected.overview,pause:(ms,signal) => delay(ms,undefined,{signal,ref:false}).catch(() => undefined),changed() {
             const said = link.overview()?.name.slice(0,100), before = savedHost(host);
             if (link.state() !== "connecting" && before) change(host,saved => { if (link.state() === "connected") saved.seen = Date.now(); if (said) saved.name = said; });
             changed();
         }});
-        shown.set(host,{host:connected,link,ports:new Map()});
+        shown.set(host,{host:connected,link,number:randomUUID(),ended:false,ports:new Map()});
     }
     async function hide(host: string, leave: boolean) {
         const one = shown.get(host);
         shown.delete(host);
         if (!one) return;
+        one.ended = true;
         one.link.end();
         // So that the other computer does not keep one in its list that will never come again. It can also be removed there.
         if (leave && one.link.state() === "connected") await one.host.leave().catch(() => undefined);
@@ -129,6 +137,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
         await (await one.tunnel?.catch(() => undefined))?.close();
     }
     const tunnelOf = (host: string, one: Shown) => one.tunnel ??= (async () => {
+        if (one.ended) throw unknown();
         const saved = savedHost(host), tunnel = await openTunnel({ports:{page:saved?.page,views:saved?.views},around:() => context.origins?.() ?? [context.origin()],send:one.host.send});
         if (tunnel.ports.page !== saved?.page || tunnel.ports.views !== saved?.views) change(host,found => { found.page = tunnel.ports.page; found.views = tunnel.ports.views; });
         return tunnel;
@@ -142,11 +151,12 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
         };
         // Asked each time: a page that does not answer would say less than CCC can.
         (await through()).destroy();
+        if (one.ended) throw unknown();
         let open = one.ports.get(port);
         if (!open) {
-            open = openPort(port,through);
-            one.ports.set(port,open);
-            open.catch(() => one.ports.delete(port));
+            const made = open = openPort(port,through,() => { if (one.ports.get(port) === made) one.ports.delete(port); changed(); });
+            one.ports.set(port,made);
+            made.then(changed,() => one.ports.delete(port));
         }
         return (await open).port;
     }
@@ -155,16 +165,22 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
         const address = readAddress(text), code = readCode(typedCode);
         if (!address) throw new ServerError("invalid","컴퓨터의 이름이나 주소를 입력하세요. 예: 10.20.3.15",{field:"address"});
         if (!code) throw new ServerError("invalid","그 컴퓨터에 보이는 연결 코드 8자리를 입력하세요.",{field:"code"});
-        const {socket,id:host} = await reach(address,own()).catch((error: unknown) => { throw error instanceof NotReached ? away() : error; });
+        const mine = newIdentity(), {socket,id:host} = await reach(address,mine).catch((error: unknown) => { throw error instanceof NotReached ? away() : error; });
         const agent = new ProvenAgent(async () => socket);
+        // It may close it while this side works, and then no request would be told.
+        socket.on("error",() => undefined);
         try {
             if (host === own().id) throw new ServerError("computer-itself","This is the address of this computer.",{field:"address"});
-            const ends = {guest:own().id,host}, key = await slowKey(code,host);
-            const {status,body} = await ask<{proof?: string; name?: string; machine?: string}>(agent,"/pair",{version:1,name:selfName(),proof:proofOf("guest",key,ends)},{timeout:15_000})
+            const ends = {guest:mine.id,host}, key = await slowKey(code,ends);
+            if (socket.destroyed) throw away();
+            const {status,body} = await ask<{code?: string; proof?: string; name?: string; machine?: string}>(agent,"/pair",{version:1,name:selfName(),proof:proofOf("guest",key,ends)},{timeout:15_000,signal:AbortSignal.timeout(20_000)})
                 .catch((error: unknown) => { throw error instanceof SyntaxError ? error : away(); });
+            if (body.code === "code-busy") throw new ServerError("pair-busy","The other computer still checks another code.",{field:"code"});
             // Whoever does not know the code either is not the computer that shows it.
             if (status !== 200 || !isProof(String(body.proof),proofOf("host",key,ends))) throw wrongCode();
-            await hide(host,false);
+            // There it still stands in the list under its earlier key.
+            await hide(host,true);
+            keys.keep(host,mine);
             store.update(state => {
                 const before = state.hosts.find(h => h.id === host);
                 state.hosts = [...state.hosts.filter(h => h.id !== host),{...before,id:host,name:String(body.name || address.host).slice(0,100),...(body.machine ? {machine:String(body.machine).slice(0,253)} : {}),address,since:Date.now()}];
@@ -175,16 +191,18 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
         return {id:host};
     }
     const one = (host: string) => { const found = shown.get(host); if (!found) throw unknown(); return found; };
-    const stateOf = (host: string) => shown.get(host)?.link.state() ?? "connecting";
+    const stateOf = (host: string) => shown.get(host)?.link.state() ?? (keys.at(host) ? "connecting" : "removed");
+
+    /** Its programs that this computer reaches now, and at which port of its own. */
+    const portsOf = async (host: string) => (await Promise.all([...shown.get(host)?.ports ?? []].map(([there,open]) => open.then(({port}) => ({there,here:port}),() => undefined)))).filter(p => p !== undefined);
 
     function codeNow() {
         if (!door) throw new ServerError("door-closed","This computer lets no other one in now.");
-        const {code,until} = pairing.code();
-        return {code:shownCode(code),left:until - Date.now()};
+        const {code,until,number} = pairing.code();
+        return {code:shownCode(code),left:until - Date.now(),number};
     }
     async function allow(on: boolean) {
-        store.update(state => { state.on = on; });
-        try { if (on) await openDoor(); else await closeDoor(); } finally { changed(); }
+        try { await inTurn(async () => { store.update(state => { state.on = on; }); await (on ? openDoor() : closeDoor()); }); } finally { changed(); }
     }
     async function addressNow() {
         const host = await ownAddress();
@@ -198,14 +216,15 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
             /** For the settings. */
             computerState:here(reading(z.strictObject({}),async () => {
                 const state = store.read();
-                return {name:selfName(),on:state.on,awake:state.awake,...await addressNow(),...(problem && state.on ? {problem} : {}),
+                const hosts = Promise.all(state.hosts.map(async ({id,name,address,since,seen}) => ({id,name,address:showAddress(address),since,seen,state:stateOf(id),ports:await portsOf(id)})));
+                return {name:selfName(),on:state.on,awake:state.awake,codeOver:pairing.over(),...await addressNow(),...(problem && state.on ? {problem} : {}),
                     guests:state.guests.map(({id,name,since,seen}) => ({id,name,since,seen,connected:door?.door.isHere(id) ?? false})),
-                    hosts:state.hosts.map(({id,name,address,since,seen}) => ({id,name,address:showAddress(address),since,seen,state:stateOf(id)}))};
+                    hosts:await hosts};
             })),
             /** For the side bar. */
             computerList:here(reading(z.strictObject({}),() => ({name:selfName(),computers:store.look().hosts.map(({id,name,address}) => {
                 const {projects,recent}: Pick<Overview,"projects" | "recent"> = shown.get(id)?.link.overview() ?? {projects:[],recent:[]};
-                return {id,name,address:showAddress(address),state:stateOf(id),projects,recent};
+                return {id,name,address:showAddress(address),state:stateOf(id),number:shown.get(id)?.number,projects,recent};
             })}))),
             computerAllow:here(action(z.strictObject({on:z.boolean()}),({on}) => allow(on))),
             computerAwake:here(action(z.strictObject({on:z.boolean()}),({on}) => { store.update(state => { state.awake = on; }); stayAwake(); changed(); })),
@@ -226,6 +245,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
             computerRemove:here(action(z.strictObject({id}),async ({id}) => {
                 store.update(state => { state.hosts = state.hosts.filter(h => h.id !== id); });
                 await hide(id,true);
+                keys.keep(id);
                 changed();
             })),
             computerDismiss:here(action(z.strictObject({id}),({id}) => { dismiss(id); })),
@@ -242,12 +262,14 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
                 try { return {url:local.at(await portOf(found,local.port))}; }
                 catch (error) { throw error instanceof NotReached ? away() : error; }
             })),
+            /** Gives a port back, for example because a program of this computer needs it. */
+            computerPortClose:here(action(z.strictObject({id,port:z.int()}),async ({id,port}) => { (await one(id).ports.get(port))?.close(); })),
         },
         async start() {
             const {on,hosts} = store.read();
             for (const {id} of hosts) show(id);
-            if (on) await openDoor();
+            if (on) await inTurn(openDoor);
         },
-        async stop() { await Promise.all([closeDoor(),...[...shown.keys()].map(host => hide(host,false))]); },
+        async stop() { await Promise.all([inTurn(closeDoor),...[...shown.keys()].map(host => hide(host,false))]); },
     };
 };

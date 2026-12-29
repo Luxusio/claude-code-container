@@ -4,8 +4,6 @@ export const usualPort = 28620;
 /** Without letters and digits that look alike. */
 const letters = "23456789ABCDEFGHJKMNPQRSTUVWXYZ", codeLength = 8;
 export const codeLivesMs = 10 * 60_000;
-/** So many wrong codes end a code. With 31^8 codes nobody finds one by trying. */
-export const codeTries = 5;
 /** `pick`: a random number from 0 up to, not including, its argument. */
 export const newCode = (pick: (below: number) => number) => Array.from({length:codeLength},() => letters[pick(letters.length)]).join("");
 export const shownCode = (code: string) => code.slice(0,4) + "-" + code.slice(4);

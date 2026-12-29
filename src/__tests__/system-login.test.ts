@@ -136,12 +136,12 @@ local("has a unit of the user on Linux that starts nothing now and ends no termi
     expect(calls().some(line => /start|stop|--now/.test(line))).toBe(false);
 });
 local("notices on Linux that the saved Node.js is gone",async () => {
-    const versioned = join(home,"node $ %/bin"), environment = {PATH:versioned};
+    const versioned = join(home,'node $ % " \\ x/bin'), environment = {PATH:versioned};
     mkdirSync(versioned,{recursive:true});
     symlinkSync(process.execPath,join(versioned,"node"));
     await linux(undefined,environment).set(true);
     expect(await linux(undefined,environment).state()).toBe("on");
-    rmSync(join(home,"node $ %"),{recursive:true});
+    rmSync(join(home,'node $ % " \\ x'),{recursive:true});
     expect(await linux(undefined,environment).state()).toBe("stale");
 });
 
@@ -177,4 +177,39 @@ it("starts on Windows without a window, and after an update the new version",asy
     expect([await login.state(),values.has(chosen)]).toEqual(["on",false]);
     await login.set(false);
     expect([await login.state(),existsSync(file),values.size]).toEqual(["off",false,0]);
+});
+it("starts the present build of the Windows app after an update, and keeps the choice of the user",async () => {
+    vi.stubEnv("USERPROFILE",home);
+    const {values,reg} = registry(), of = (build: string) => registryLogin(join(home,"CCC/runtime",build,"ccc/dist/index.js"),{reg});
+    await of("2").renew!();
+    expect(values.size).toBe(0);
+    await of("1").set(true);
+    const [[key]] = [...values], chosen = key.replace("\\Run\\","\\Explorer\\StartupApproved\\Run\\");
+    expect(await of("2").state()).toBe("other");
+    values.set(chosen,"REG_BINARY    030000004D");
+    await of("2").renew!();
+    expect(await of("2").state()).toBe("blocked");
+    values.delete(chosen);
+    expect([await of("2").state(),await of("1").state()]).toEqual(["on","other"]);
+    // Another installation of CCC has not become this one.
+    const other = registryLogin(join(home,"other/dist/index.js"),{reg});
+    await other.renew!();
+    expect(await of("2").state()).toBe("on");
+    await other.set(true);
+    await of("2").renew!();
+    expect(await other.state()).toBe("on");
+});
+local("leaves nothing behind on Linux where no systemd of the user runs",async () => {
+    const login = linux();
+    await login.set(true);
+    const before = readFileSync(unit(),"utf8");
+    writeFileSync(join(home,"systemctl"),"#!/bin/sh\nexit 1\n",{mode:0o755});
+    await expect(login.set(true)).rejects.toThrow();
+    expect(readFileSync(unit(),"utf8")).toBe(before);
+    mkdirSync(join(units(),"default.target.wants"));
+    symlinkSync(unit(),join(units(),"default.target.wants/ccc-server.service"));
+    await login.set(false);
+    expect([await login.state(),readdirSync(join(units(),"default.target.wants"))]).toEqual(["off",[]]);
+    await expect(login.set(true)).rejects.toThrow();
+    expect(await login.state()).toBe("off");
 });

@@ -214,6 +214,12 @@ export function createStore(connection: Connection, events: Events, failed: (err
             else if (format(parse(location.hash)) !== format(view)) history.pushState(null,"",format(view));
             changed();
         },
+        /** What stands in the address without any choice of the user: the page of another computer has moved on. */
+        follow(next: View) {
+            view = next;
+            history.replaceState(null,"",format(view));
+            changed();
+        },
         /** A project that the server has just made, so that work in it does not wait for the list. */
         put(project: Project) {
             projects = projects.some(p => p.id === project.id) ? projects.map(p => p.id === project.id ? project : p) : [...projects,project];

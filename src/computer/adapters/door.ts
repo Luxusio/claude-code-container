@@ -8,6 +8,7 @@ import type { TLSSocket } from "node:tls";
 import { z } from "zod";
 import type { Overview } from "../domain/index.js";
 import { idOf, type Identity } from "./certificate.js";
+import { join } from "./join.js";
 
 /** Where the page stands that a guest has open: the addresses on the computer of the guest. */
 export interface Seen { page: string; views: string; around: string[] }
@@ -16,13 +17,15 @@ export const headers = {kind:"ccc-for",page:"ccc-page",views:"ccc-views",around:
 const local = z.string().regex(/^http:\/\/127\.0\.0\.1:\d{1,5}$/);
 const seen = z.object({page:local,views:local,around:z.array(local).min(1).max(8)});
 const asked = z.looseObject({name:z.string().trim().min(1).max(100),proof:z.string().max(100)});
-export const waitMs = 25_000;
+const waitMs = 25_000;
+/** While it waits it says so often that it is still there. A connection that ends without a word is noticed by that. */
+export const signOfLifeMs = 3000;
 
 export interface DoorPorts {
     identity: Identity;
     allowed(guest: string): boolean;
     /** A computer that nobody knows yet brings the proof that its user has read the code. */
-    enter(guest: string, name: string, proof: string): Promise<{answer?: string} | undefined>;
+    enter(guest: string, name: string, proof: string, from: string): Promise<{answer?: string} | "busy" | undefined>;
     /** What it tells a computer that has just been let in. */
     self(): {name: string; machine: string};
     /** Answers once there is something else than `known`, or after `waitMs`. */
@@ -53,7 +56,8 @@ const reply = (res: ServerResponse, status: number, value: unknown) => { res.wri
 /** The only part of CCC that listens to other computers. Both sides prove their key within TLS 1.3 before the first request. Whoever is not let in
  *  can only offer a proof of the code. `/control` and `/hooks/` are not reached from here: `page` refuses them. */
 export function createDoor(ports: DoorPorts) {
-    const guests = new Map<string,Set<TLSSocket>>(), names = new WeakMap<object,string>();
+    const guests = new Map<string,Set<TLSSocket>>(), names = new WeakMap<object,string>(), all = new Set<Duplex>();
+    let closed = false;
     const server = createServer({key:ports.identity.key,cert:ports.identity.certificate,minVersion:"TLSv1.3",requestCert:true,rejectUnauthorized:false,
         // A connection that goes on with an earlier one would not show the key of the other side again.
         secureOptions:constants.SSL_OP_NO_TICKET,handshakeTimeout:10_000,headersTimeout:15_000,keepAliveTimeout:60_000,maxHeaderSize:32_768},
@@ -61,7 +65,14 @@ export function createDoor(ports: DoorPorts) {
         if (!(error instanceof SyntaxError || error instanceof z.ZodError || (error as NodeJS.ErrnoException).code === "ECONNRESET")) ports.report(error);
         if (res.headersSent) res.destroy(); else reply(res,400,{code:"bad-request"});
     }));
+    // Also those that have not said yet who they are: none may outlive the door.
+    server.on("connection",socket => {
+        if (closed) return void socket.destroy();
+        all.add(socket);
+        socket.once("close",() => all.delete(socket));
+    });
     server.on("secureConnection",socket => {
+        if (closed) return void socket.destroy();
         const certificate = socket.getPeerX509Certificate();
         if (!certificate) return void socket.destroy();
         const guest = idOf(certificate.publicKey);
@@ -85,26 +96,30 @@ export function createDoor(ports: DoorPorts) {
     server.on("connect",(req: IncomingMessage, socket: Duplex, first: Buffer) => {
         const guest = names.get(req.socket), port = Number(/^localhost:(\d{1,5})$/.exec(req.url ?? "")?.[1]);
         socket.on("error",() => { socket.destroy(); });
-        const refuse = (status: string) => { socket.end("HTTP/1.1 " + status + "\r\n\r\n"); };
-        if (guest === undefined || !ports.allowed(guest) || !(port > 0 && port < 65536) || ports.own().includes(port)) return refuse("403 Forbidden");
-        const near = connect({host:"localhost",port});
-        socket.once("close",() => near.destroy());
-        near.once("error",() => { if (near.connecting || near.pending) refuse("502 Bad Gateway"); else socket.destroy(); });
+        socket.allowHalfOpen = true;
+        const refuse = (status: string) => { socket.end("HTTP/1.1 " + status + "\r\n\r\n",() => { socket.destroy(); }); };
+        if (closed || guest === undefined || !ports.allowed(guest) || !(port > 0 && port < 65536) || ports.own().includes(port)) return refuse("403 Forbidden");
+        const near = connect({host:"localhost",port,allowHalfOpen:true}), gone = () => { near.destroy(); }, absent = () => { refuse("502 Bad Gateway"); };
+        socket.once("close",gone);
+        near.once("error",absent);
         near.once("connect",() => {
-            near.once("close",() => socket.destroy());
+            near.off("error",absent);
+            near.on("error",() => undefined);
+            socket.off("close",gone);
             socket.write("HTTP/1.1 200 OK\r\n\r\n");
             near.write(first);
-            socket.pipe(near).pipe(socket);
+            join(socket,near);
         });
     });
 
     async function answer(req: IncomingMessage, res: ServerResponse) {
         const guest = names.get(req.socket);
-        if (guest === undefined) return void res.destroy();
+        if (closed || guest === undefined) return void res.destroy();
         const {url = "",method} = req, kind = req.headers[headers.kind];
         // Also from a computer that was let in before. Its user has to know that this is the computer with the code.
         if (method === "POST" && url === "/pair" && kind === undefined) {
-            const {name,proof} = asked.parse(await small(req)), entered = await ports.enter(guest,name,proof);
+            const {name,proof} = asked.parse(await small(req)), entered = await ports.enter(guest,name,proof,req.socket.remoteAddress ?? "");
+            if (entered === "busy") return reply(res,403,{code:"code-busy"});
             return entered?.answer === undefined ? reply(res,403,{code:entered ? "code-wrong" : "code-over"}) : reply(res,200,{proof:entered.answer,...ports.self()});
         }
         if (!ports.allowed(guest)) {
@@ -121,8 +136,14 @@ export function createDoor(ports: DoorPorts) {
         if (url === "/overview") {
             const {known = "",wait = false} = await small(req) as {known?: unknown; wait?: unknown}, gone = new AbortController();
             res.once("close",() => gone.abort());
-            const answered = await ports.overview(String(known),wait === true ? waitMs : 0,gone.signal);
-            return gone.signal.aborted ? undefined : reply(res,200,answered);
+            res.writeHead(200,{"Content-Type":"application/json"});
+            // Spaces in front of JSON mean nothing.
+            const alive = setInterval(() => { res.write(" "); },signOfLifeMs);
+            try {
+                const answered = await ports.overview(String(known),wait === true ? waitMs : 0,gone.signal);
+                if (!gone.signal.aborted) res.end(JSON.stringify(answered));
+            } finally { clearInterval(alive); }
+            return;
         }
         if (url === "/open") return reply(res,200,{path:ports.path()});
         if (url === "/leave") {
@@ -151,9 +172,10 @@ export function createDoor(ports: DoorPorts) {
         isHere: (guest: string) => guests.has(guest),
         cut,
         close:() => new Promise<void>(done => {
+            closed = true;
             server.close(() => done());
             for (const guest of [...guests.keys()]) cut(guest);
-            server.closeAllConnections();
+            for (const socket of all) socket.destroy();
         }),
     };
 }

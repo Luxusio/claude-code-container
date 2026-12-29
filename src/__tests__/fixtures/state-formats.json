@@ -5889,6 +5889,31 @@
  "computer/identity.json": {
   "1": {
    "properties": {
+    "at": {
+     "additionalProperties": {
+      "properties": {
+       "certificate": {
+        "maxLength": 4000,
+        "type": "string"
+       },
+       "key": {
+        "maxLength": 1000,
+        "type": "string"
+       }
+      },
+      "required": [
+       "key",
+       "certificate"
+      ],
+      "type": "object"
+     },
+     "default": {},
+     "propertyNames": {
+      "pattern": "^[a-f0-9]{64}$",
+      "type": "string"
+     },
+     "type": "object"
+    },
     "own": {
      "properties": {
       "certificate": {

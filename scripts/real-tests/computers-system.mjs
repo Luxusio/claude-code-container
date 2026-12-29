@@ -88,7 +88,7 @@ async function atLogin() {
     await item.set(true);
     assert.equal(await item.state(),"on");
     if (isWindows) {
-        const said = execFileSync("reg.exe",["query","HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run","/v","CCC"],{encoding:"utf8"}), command = /REG_SZ\s+(.*?)\s*$/m.exec(said)[1];
+        const said = execFileSync("reg.exe",["query","HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run","/v","claude-code-container.server"],{encoding:"utf8"}), command = /REG_SZ\s+(.*?)\s*$/m.exec(said)[1];
         console.log("command of " + command.length + " characters");
         // Like the Explorer: without any input or output. With closed ones conhost starts nothing.
         const [,file,args] = /^"([^"]+)" (.*)$/.exec(command);

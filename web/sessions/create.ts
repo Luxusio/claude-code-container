@@ -1,6 +1,7 @@
 import type { Blocked } from "../../src/account/domain/index.js";
 import { accountProblem } from "../accounts/parts/blocked";
 import { createIntent } from "../app/change";
+import { withParticle } from "../app/particle";
 import { workComputer } from "../app/within";
 import type { Answers } from "../app/answers";
 import type { App } from "../app/contract";
@@ -104,9 +105,9 @@ export async function createLoose(app: App, back?: Element | null) {
 
 const agents = ["claude","codex","antigravity"];
 export const notes = {
-    local:"이 컴퓨터의 사용자 권한 전체로 실행됩니다. CCC가 파일, 네트워크, 프로세스 접근을 제한할 수 없습니다. 도구는 이 컴퓨터의 로그인을 사용합니다.",
+    get local() { return workComputer() + "의 사용자 권한 전체로 실행됩니다. CCC가 파일, 네트워크, 프로세스 접근을 제한할 수 없습니다. 도구는 " + workComputer() + "의 로그인을 사용합니다."; },
     docker:"프로젝트 폴더, 프로필, SSH 키와 지원하는 도구의 로그인 폴더가 연결되고 네트워크는 열려 있습니다. 컨테이너는 중지할 때까지 계속 실행됩니다.",
-    plugin:"플러그인이 이 컴퓨터의 사용자 권한으로 실행 명령을 만듭니다. 격리 범위는 그 환경에 따릅니다.",
+    get plugin() { return "플러그인이 " + workComputer() + "의 사용자 권한으로 실행 명령을 만듭니다. 격리 범위는 그 환경에 따릅니다."; },
 };
 
 /** Settings, profiles and plugins as they are now. Plugins may be unavailable. The built-in choices work without them.
@@ -210,7 +211,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         changed({state,label,instead,trouble}) {
             alterOption(environment,"docker",{label:"Docker 컨테이너" + (label && " (" + label + ")")});
             if (open && state === "blocked") {
-                why.replaceChildren(instead + " 이 컴퓨터를 골랐습니다.",trouble ?? "");
+                why.replaceChildren(instead + " " + withParticle(workComputer(),"을","를") + " 골랐습니다.",trouble ?? "");
                 return useLocal(true);
             }
             if (state !== "checking") open = false;
@@ -264,14 +265,14 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         setText(noAccount,used?.blocked ? accountProblem(used.blocked,used.alias + " 계정").text : "");
         noAccount.hidden = !noAccount.textContent;
     }
-    const absent = () => names.get(runtime.value) + "가 이 컴퓨터에 설치되어 있지 않습니다.";
+    const absent = () => names.get(runtime.value) + "가 " + workComputer() + "에 설치되어 있지 않습니다.";
     const lacks = (id: string) => environment.value === "local" && missing.includes(id);
     /** A container brings its own tools. This computer has only what the user installed. */
     function drawTools() {
-        for (const id of names.keys()) runtime.dim(id,lacks(id) ? "이 컴퓨터에 설치되지 않음" : "");
+        for (const id of names.keys()) runtime.dim(id,lacks(id) ? workComputer() + "에 설치되지 않음" : "");
         // An environment of a plugin takes no agent, so what was chosen instead of one stays.
         if (named || !environment.value.includes("/")) runtime.value = named || !lacks(tool) ? tool : [...agents,"shell"].find(id => !lacks(id))!;
-        setText(toolNote,!runtime.value ? goneTool : lacks(runtime.value) ? absent() : runtime.value === tool ? "" : "이 컴퓨터에 " + names.get(tool) + "가 없어 " + names.get(runtime.value) + (runtime.value === "shell" ? "을" : "를") + " 골랐습니다.");
+        setText(toolNote,!runtime.value ? goneTool : lacks(runtime.value) ? absent() : runtime.value === tool ? "" : workComputer() + "에 " + names.get(tool) + "가 없어 " + names.get(runtime.value) + (runtime.value === "shell" ? "을" : "를") + " 골랐습니다.");
         toolNote.hidden = !toolNote.textContent;
         const wants = [tool,...agents].find(id => Object.hasOwn(installs,id) && lacks(id)), offered = lacks(tool) || agents.every(lacks) ? wants : undefined;
         install.hidden = offered === undefined;

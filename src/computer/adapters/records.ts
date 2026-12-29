@@ -18,7 +18,10 @@ export type SavedHost = Computers["hosts"][number];
 export type SavedGuest = Computers["guests"][number];
 export const noComputers = (): Computers => ({on:false,awake:true,port:usualPort,guests:[],hosts:[]});
 
-export const ownKey = z.object({own:z.object({key:z.string().max(1000),certificate:z.string().max(4000)}).optional()});
+const keys = z.object({key:z.string().max(1000),certificate:z.string().max(4000)});
+/** `own`: by which others know this computer when they connect to it. `at`: with which this one shows itself to each of `hosts`, by their ID. Each connection
+ *  has its own, so that connecting a computer again after it was removed gives nothing to a copy of the earlier key. */
+export const ownKey = z.object({own:keys.optional(),at:z.record(id,keys).default({})});
 
 /** As the system knows this computer. macOS adds the name of the local network. */
 export const machineName = () => hostname().slice(0,253) || "computer";

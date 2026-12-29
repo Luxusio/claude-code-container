@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { windowsPathEntries } from "@ccc/device-lab/program-search.js";
-import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { fileStamp } from "../../file-identity.js";
@@ -36,9 +36,12 @@ export function installation(entry: string): Installation | undefined {
     } catch { return undefined; }
 }
 
+/** Folders that are there only until the next start of the computer, or for one shell, as fnm makes them. */
+const passing = (folder: string) => [process.env.XDG_RUNTIME_DIR,"/run"].some(place => place && !relative(place,folder).startsWith("..") && !isAbsolute(relative(place,folder)))
+    || folder.split(/[\\/]/).includes("fnm_multishells");
 /** The Node.js that runs this server, by a path that survives its next update if PATH has one. */
 export function nodeProgram(path = process.env.PATH ?? "", current = process.execPath) {
-    const found = (process.platform === "win32" ? windowsPathEntries(path) : path.split(delimiter)).filter(isAbsolute).map(folder => join(folder,process.platform === "win32" ? "node.exe" : "node")).filter(existsSync);
+    const found = (process.platform === "win32" ? windowsPathEntries(path) : path.split(delimiter)).filter(folder => isAbsolute(folder) && !passing(folder)).map(folder => join(folder,process.platform === "win32" ? "node.exe" : "node")).filter(existsSync);
     const real = existsSync(current) ? realpathSync(current) : undefined;
     return found.find(file => !real || realpathSync(file) === real) ?? current;
 }

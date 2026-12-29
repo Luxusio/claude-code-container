@@ -34,7 +34,8 @@ kbd{font:var(--size-small) system-ui;color:var(--muted);white-space:nowrap}@medi
 .tree .group{justify-content:flex-start;gap:9px}.tree .group>.glyph{flex:none}.tree .group>:is(span,button.clip){flex:1}.tree .group>button.clip{height:auto;padding:0;color:inherit;font:inherit}.tree .group>button.clip:hover{background:none;color:var(--text)}
 .tree>.far:first-child>.group,.tree>.group:first-child{margin-top:18px}.far.away>.project>button{color:var(--muted)}
 /* The page of another computer has a header and a footer of its own. */
-body.far>main>header{display:none}body.far>main>.content{grid-area:1/1/-1}@media(max-width:830px){body.far>footer{display:none}}
+body.far.led>main>header{display:none}body.far.led>main>.content{grid-area:1/1/-1}@media(max-width:830px){body.far.led>footer{display:none}}
+.whose{display:flex;align-items:center;gap:7px;min-width:0;flex:0 1 auto;color:var(--muted)}
 body.within{grid-template-columns:minmax(0,1fr)!important;background:var(--bg)!important}body.within>main{grid-area:1/1!important;border-radius:0!important;box-shadow:none!important}body.within>footer{padding:0 12px;background:none}
 .tree{flex:1;min-height:0;overflow:auto;padding-bottom:10px}
 .project{display:flex;align-items:center}.project>button:first-child{flex:1;overflow:hidden}.project>button:first-child svg{color:var(--muted)}

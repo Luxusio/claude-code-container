@@ -10,7 +10,7 @@ export const codes = {
         "answered","attachment-large","different-repository","duplicate","file-binary","file-large","file-link","file-outside","file-refused","folder-invalid","folder-outside","folder-unreadable",
             "folder-connected","folder-deep","folder-taken","folder-too-wide",
         "id-changed","image-large","image-type","incompatible","input","invalid","is-command","invalid-name","manifest-invalid","name-invalid","name-taken","no-remote","not-allowed",
-        "computer-itself","pair-code","output","outside","package-invalid","package-too-large","package-unsafe","replay","repository-invalid","request-large","setting-invalid","too-large","tool-file-broken","tool-file-missing",
+        "computer-itself","pair-code","pair-busy","output","outside","package-invalid","package-too-large","package-unsafe","replay","repository-invalid","request-large","setting-invalid","too-large","tool-file-broken","tool-file-missing",
         "unauthorized","unknown-account","unknown-checkout","unknown-profile","unknown-project","unknown-repository","unsupported",
             "upload-incomplete","url-invalid"],
     state:["aborted","account-unidentified","agents-unavailable","archived","beginning","branch-in-use","busy","cancelled","changed","changing","confirm",
