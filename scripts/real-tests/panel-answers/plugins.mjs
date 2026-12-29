@@ -116,4 +116,12 @@ export const parts = {
         await t.page.getByRole("button",{name:"플러그인 설정 열기"}).click();
         assert.equal((await t.opened()).at(-1)[0],"plugins");
     },
+    async "a view whose server does not start leads to the plugin"(t) {
+        await t.on("pluginList",{answer:list([plugin()])});
+        await t.on("pluginOpen",{held:true});
+        await t.pluginView("notes",{project:"p0"});
+        await t.fail((await t.open("pluginOpen")).number,{code:"crashed",kind:"outside",text:"플러그인 서버가 종료되었습니다."});
+        await t.page.getByRole("button",{name:"플러그인 설정 열기"}).click();
+        assert.equal((await t.opened()).at(-1)[0],"plugins");
+    },
 };

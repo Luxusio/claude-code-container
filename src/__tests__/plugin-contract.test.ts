@@ -63,7 +63,7 @@ it.each(readdirSync(published))("still runs %s", async name => {
 it("a server that does not start says the last cause, and how it can be started again", async () => {
     const server = pluginServer({type:"stdio",command:"ccc-no-such-program",args:[],env:{},cwd:data} as never,{root:data,data},{report:() => undefined});
     for (let i = 0; i < 3; i++) await expect(server.connect()).rejects.toMatchObject({code:"activation-failed"});
-    await expect(server.connect()).rejects.toMatchObject({code:"crashed",message:expect.stringMatching(/마지막 원인: .*ccc-no-such-program.*껐다가 켜면/)});
+    await expect(server.connect()).rejects.toMatchObject({code:"crashed",message:expect.stringMatching(/마지막 원인: .*이 컴퓨터에 없는 프로그램입니다: ccc-no-such-program.*껐다가 켜세요/)});
     await server.stop();
 });
 it("tells the last words of a server whole, whatever letter they end with", async () => {
