@@ -21,6 +21,7 @@ await task("B16","다른 AI의 의견을 컨테이너에서 부탁하기",async 
         const json = () => { try { return JSON.parse(readFileSync(file,"utf8")); } catch { return {}; } };
         for (const tool of ["claude","codex"]) mkdirSync(join(profile,tool),{recursive:true,mode:0o700});
         writeFileSync(file,JSON.stringify({...json(),...claude.settled(folder)}));
+        writeFileSync(join(profile,"claude/settings.json"),JSON.stringify({skipDangerousModePermissionPrompt:true}));
         writeFileSync(join(profile,"codex/config.toml"),codex.settings(t.models.codex.port,folder),{mode:0o600});
         const server = await t.serve(project), {open} = await t.browser(), page = await open(server.url);
         const main = page.getByLabel("메인 대화",{exact:true}).first(), log = main.getByRole("log",{name:"대화"}), field = main.getByRole("textbox").first();
