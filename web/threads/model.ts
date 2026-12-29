@@ -3,7 +3,8 @@ import type { Ask } from "../../src/agent/application/asks.js";
 import type { Decision, Thread } from "../../src/thread/domain/index.js";
 import { talkRuntimes } from "../../src/agent/domain/conversation.js";
 import { relations, treeRows, type TreeSession } from "../app/tree";
-import { ownTool, type TalkEntry } from "../talk/model";
+import { runtimes } from "../app/labels";
+import { failureOf, ownTool, type TalkEntry } from "../talk/model";
 
 export interface ShownThread extends Thread { /** Why it waits. */ why?: string; /** What its CLI wants to know now. */ asks?: Ask[] }
 export interface Read {
@@ -21,24 +22,27 @@ export interface Read {
 }
 export type State = Thread["state"];
 /** `running`: its program is open and waits for the next words. A thread that rests has none, and the next words open one. */
-type Place = State | "elsewhere" | "running";
+type Place = State | "elsewhere" | "running" | "failed";
 /** The same words as for a session. */
 export const stateWords: Record<Place,string> = {elsewhere:"다른 곳에서 열림",running:sessionWords({state:"running"}).label,waiting:sessionWords({state:"running",activity:"waiting"}).label,working:sessionWords({state:"running",activity:"working"}).label,
-    resting:"이어갈 수 있음",done:sessionWords({state:"exited",job:true,phase:"completed"}).label};
+    failed:sessionWords({state:"running",activity:"failed"}).label,resting:"이어갈 수 있음",done:sessionWords({state:"exited",job:true,phase:"completed"}).label};
 /** Another program has it open, so nothing can be said to it from here. */
 export const isElsewhere = ({open,runs}: Pick<ShownThread,"open" | "runs">) => !!open && !runs;
+/** It gave no answer to what was asked last, and waits for nothing. */
+const isFailed = ({state,failed,words}: ShownThread) => state === "resting" && (failed === true || words?.failed !== undefined);
 /** What the user is told about a thread, the same wherever it stands. */
-export const placeOfThread = (t: ShownThread): Place => isElsewhere(t) ? "elsewhere" : t.state === "resting" && t.runs ? "running" : t.state;
+export const placeOfThread = (t: ShownThread): Place => isElsewhere(t) ? "elsewhere" : isFailed(t) ? "failed" : t.state === "resting" && t.runs ? "running" : t.state;
 export const wordOf = (t: ShownThread) => stateWords[placeOfThread(t)];
 /** What needs the user comes first. A group without threads is left out. */
-export const groups = (threads: readonly ShownThread[]) => (["waiting","working","running","resting","elsewhere","done"] as const).flatMap(state => {
+export const groups = (threads: readonly ShownThread[]) => (["waiting","failed","working","running","resting","elsewhere","done"] as const).flatMap(state => {
     const own = threads.filter(t => placeOfThread(t) === state);
     return own.length ? [{state,threads:own}] : [];
 });
 /** One line below the title. */
-export function lineOf({state,text,why,asks,words,app,unopenable,failed,cut}: ShownThread) {
+export function lineOf({tool,state,text,why,asks,words,app,unopenable,failed,cut}: ShownThread) {
     if (state === "waiting") return text ?? (asks?.length ? asks[0].choices?.[0].question ?? "허락을 기다립니다" : why === "stuck" ? "막혔습니다" : "답을 기다립니다");
     if (state === "working") return text ?? "일하는 중";
+    if (words?.failed) return failureOf(words.failed,runtimes[tool] ?? tool);
     if (text) return text;
     if (failed) return "답하지 못했습니다. 터미널에서 이어가면 까닭을 볼 수 있습니다.";
     if (cut) return "프로그램이 꺼져 하던 일이 끊겼습니다. 이어서 해 달라고 말하면 계속합니다.";

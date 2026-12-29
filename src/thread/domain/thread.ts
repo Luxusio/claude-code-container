@@ -1,7 +1,7 @@
 import { wakingWords } from "../../agent/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
 import { orderIn } from "../../board/domain/index.js";
-import { saidIn, type KeptTalk, type TalkEntry } from "../../talk/domain/index.js";
+import { filesIn, nameOf, owesAnswer, saidIn, type KeptTalk, type TalkEntry, type Why } from "../../talk/domain/index.js";
 import type { Note } from "./notes.js";
 
 /** Turns of the main session that begin without the user. Every prompt of the user there fills them up again. */
@@ -34,7 +34,7 @@ export const initial = (): State => ({turns:automaticTurns,most:together.usual,n
 
 /** `waiting`: only the user can end it. `resting`: it can go on. */
 export type ThreadState = "waiting" | "working" | "resting" | "done";
-export interface Words { said?: string; answer?: string; /** Nothing came after what was asked or done last. */ unanswered?: true }
+export interface Words { said?: string; answer?: string; /** Nothing came after what was asked or done last. */ unanswered?: true; /** Why its AI gave no answer to what was asked last. */ failed?: Why }
 /** One thread as the page and the main session see it. `id`: its conversation or its session. */
 export interface Thread {
     id: string;
@@ -72,11 +72,14 @@ export interface Thread {
 }
 
 const line = (text: string, most: number) => { const one = text.trim().replace(/\s+/g," "); return one.length > most ? one.slice(0,most - 1) + "…" : one; };
+/** Files by their names. Where CCC keeps them says nothing to a person. */
+const askedIn = (said: string) => { const {text,paths} = filesIn(said); return [text,...paths.map(nameOf)].join(" "); };
 /** What the user asked last and how the last answer ended. Taken from the conversation as it is, so it costs no turn. */
 export function wordsOf({entries,unanswered}: Pick<KeptTalk,"entries" | "unanswered">): Words {
     const last = (words: (e: TalkEntry) => string | undefined) => { for (let i = entries.length - 1; i >= 0; i--) { const text = words(entries[i]); if (text) return line(text,limits.words); } return undefined; };
-    const said = last(e => { const text = saidIn(e); return text === wakingWords || text === undefined ? undefined : orderIn(text).text; }), answer = last(e => e.kind === "answer" ? e.text : undefined);
-    return {...(said ? {said} : {}),...(answer ? {answer} : {}),...(unanswered ? {unanswered:true} : {})};
+    const said = last(e => { const text = saidIn(e); return text === wakingWords || text === undefined ? undefined : askedIn(orderIn(text).text); }), answer = last(e => e.kind === "answer" ? e.text : undefined);
+    const end = entries.filter(e => owesAnswer(e) !== undefined).at(-1), failed = end?.kind === "failed" ? end.why : end?.kind === "answer" ? end.failed : undefined;
+    return {...(said ? {said} : {}),...(answer ? {answer} : {}),...(unanswered ? {unanswered:true} : {}),...(failed ? {failed} : {})};
 }
 /** What was said, the newest last, as much as fits. `before`: how many of the newest to leave out, for an earlier part. */
 export function pageOf(entries: readonly TalkEntry[], before: number) {
@@ -94,9 +97,11 @@ export function pageOf(entries: readonly TalkEntry[], before: number) {
 }
 
 const quoted = (text: string) => JSON.stringify(text);
+/** For the main session: its AI gave no answer. */
+export const failures: Record<Why,string> = {limit:"the usage limit of its account is reached",login:"its account is signed out",connection:"the connection to its AI broke",other:"its AI reported an error"};
 const states: Record<ThreadState,string> = {waiting:"waits for the user",working:"works now",resting:"can go on",done:"finished"};
 export const inWords = (t: Thread, time: (at: number) => string) => ({id:t.id,title:t.title,tool:t.tool,state:states[t.state],last_active:time(t.at),
-    ...(t.byMain ? {started_by:"you"} : {}),...(t.text ? {about:t.text} : {}),...(t.cut ? {interrupted:"its program ended in the middle of the work"} : {}),...(t.steps ? {steps:t.steps.done + "/" + t.steps.all} : {}),
+    ...(t.byMain ? {started_by:"you"} : {}),...(t.text ? {about:t.text} : {}),...(t.cut ? {interrupted:"its program ended in the middle of the work"} : {}),...(t.words?.failed ? {failed:"no answer to what was asked last, because " + failures[t.words.failed]} : {}),...(t.steps ? {steps:t.steps.done + "/" + t.steps.all} : {}),
     ...(t.app ? {only_in_its_app:true} : {}),...(t.unopenable ? {cannot_go_on:true} : {}),...(t.open ? {open_in_another_program:true} : {}),...(t.closed ? {closed_by_user:true} : {}),
     ...(t.words?.said ? {user_said_last:t.words.said} : {}),...(t.words?.answer ? {last_answer:t.words.answer} : {})});
 

@@ -410,6 +410,13 @@ it("tells that the work of a session was cut off, until it goes on", async () =>
     now += 9000; sessions[1].activity = {state:"ready",since:now}; read.mockResolvedValue({entries:[said("user","고쳐 줘"),said("answer","고쳤습니다")],more:false,unanswered:false}); expect(await cut()).toBeUndefined();
 });
 
+it("tells that work was cut off whose program ended by itself, but not if the user closed it", async () => {
+    const t = withMain(), one = session("one",{state:"exited",exitCode:137}); talks.set("one","talk"); read.mockResolvedValue({entries:[said("user","고쳐 줘")],more:false,unanswered:true});
+    const cut = async () => { await t.read(project); await pass(); return (await t.read(project)).threads[0].cut; };
+    expect(await cut()).toBe(true);
+    one.closed = now; expect(await cut()).toBeUndefined();
+});
+
 it("says of a conversation whose session has ended that Codex still holds it, and opens it nowhere else", async () => {
     const t = withMain(); session("a",{state:"exited",refs:{runtime:"codex",environment:"local",profile:"default"}}); talks.set("a","one"); past = [talk("one",{runtime:"codex",open:true})];
     expect((await t.read(project)).threads).toMatchObject([{id:"one",open:true,talk:{checkout:"c1"}}]);
@@ -570,4 +577,19 @@ it("shows the user what a thread was asked, without what CCC adds for the agent"
     const {howToReport,orderIn} = await import("../board/domain/index.js"), {withFiles} = await import("../talk/domain/files.js"), {wordsOf} = await import("../thread/domain/index.js");
     expect(orderIn("고쳐 줘" + howToReport.main)).toEqual({text:"고쳐 줘",from:"main"}); expect(orderIn("고쳐 줘")).toEqual({text:"고쳐 줘"});
     expect(wordsOf({entries:[said("user",withFiles("고쳐 줘" + howToReport.main,[]))],unanswered:true}).said).toBe("고쳐 줘");
+    expect(wordsOf({entries:[said("user",withFiles("고쳐 줘" + howToReport.main,["/home/u/.ccc/server/attachments/p/1/매출.csv"]))],unanswered:true}).said).toBe("고쳐 줘 매출.csv");
+});
+
+it("tells the page and the main conversation why the AI of a thread gave no answer, until it answers again", async () => {
+    const t = withMain(), {thread} = await t.start(project,"main",{title:"정리",task:"해 줘",tool:"codex",requestId:"r1"}), failed = {id:"f",at:now,kind:"failed" as const,why:"limit" as const};
+    read.mockResolvedValue({entries:[said("user","해 줘"),failed],more:false,unanswered:false});
+    now += 60_000; sessions.find(s => s.id === thread)!.activity = {state:"ready",since:now}; now += 60_000; await news(t);
+    expect(told.mock.calls[0]?.[1]).toContain("because the usage limit of its account is reached. Its task is not finished");
+    expect((await t.index(project,{})).threads[0]).toMatchObject({failed:expect.stringContaining("usage limit")});
+    expect((await t.read(project)).threads[0].words?.failed).toBe("limit");
+    // Claude says itself what failed, and when it can go on.
+    const {wordsOf} = await import("../thread/domain/index.js"); expect(wordsOf({entries:[said("user","해 줘"),{...said("answer","resets 3pm"),kind:"answer",text:"resets 3pm",failed:"limit"}],unanswered:false})).toEqual({said:"해 줘",answer:"resets 3pm",failed:"limit"});
+    read.mockResolvedValue({entries:[said("user","해 줘"),failed,said("user","다시"),said("answer","다 했습니다")],more:false,unanswered:false});
+    now += 60_000; sessions.find(s => s.id === thread)!.activity = {state:"ready",since:now};
+    expect((await t.index(project,{})).threads[0]).not.toHaveProperty("failed");
 });
