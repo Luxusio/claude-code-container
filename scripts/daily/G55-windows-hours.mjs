@@ -2,6 +2,7 @@
 // restarted in order every 20 minutes while something works, and there are long times in which nobody does anything. After every round: every word
 // is there once and in order, every ended program is gone with its console, and nothing gets slower or larger.
 //   DAILY_MINUTES  how long run.mjs lets it run; it stops 6 minutes before that
+//   G55_RESTART, G55_IDLE  minutes between two restarts of the server, and of a time without anybody. G55_MANY  shells that are opened and ended in a round
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -61,7 +62,8 @@ await task("G55","몇 시간 동안 터미널과 대화",async t => {
                 console.log((error.stack ?? "").split("\n").slice(1,6).join("\n") + "\nurl " + page.url().split("#")[1] + "\n--- terminal\n" + (await t.screen(page).catch(String)).split("\n").filter(Boolean).slice(-25).join("\n") + "\n--- page\n" + await page.evaluate(() => document.querySelector("main, body").innerText.replace(/\n{2,}/g,"\n").slice(0,400)).catch(String) + "\n---");
                 await t.picture(page,`failed-r${round}-${name.replace(/\W+/g,"-").slice(0,30)}-${tally[name][1]}`);
             }
-            await k().press("Escape").catch(() => undefined);
+            // In a terminal this key would change the meaning of the next one.
+            if (await page.locator("dialog[open], [popover]:popover-open").count().catch(() => 0)) await k().press("Escape").catch(() => undefined);
         }
     }
     const line = (text, timeout = 15000) => until(async () => (await rows()).some(r => r.trim() === text),"the line " + text,timeout);
@@ -160,7 +162,7 @@ await task("G55","몇 시간 동안 터미널과 대화",async t => {
         await act(name + " several commands in one line",async () => { await enter(`echo eins${tag} ${ends} echo zwei${tag}`); await line("zwei" + tag); });
     }
     async function talk(tool) {
-        await go(tool); const tag = tool[0] + round;
+        await go(tool); const tag = tool[0] + String(round).padStart(3,"0");
         await act(tool + " answers",async () => { await say(tool,"짧은 말 " + tag); await say(tool,`여러 줄 ${tag}\n\n\t둘째 줄 & <값>\n셋째 줄 ${tag}`); });
         await act(tool + " in its terminal",async () => {
             await page.getByRole("button",{name:"터미널로 보기"}).click(); await page.locator(stage).waitFor(); await takes(); await delay(700);
@@ -177,7 +179,7 @@ await task("G55","몇 시간 동안 터미널과 대화",async t => {
         const made = [], mark = kind => join(t.home,`pid-${kind}-${round}.txt`), read = kind => existsSync(mark(kind)) ? Number(readFileSync(mark(kind),"utf8")) : undefined;
         const background = (kind, noisy) => windows ? `start "" /b node serve.js "${mark(kind)}"${noisy ? " 1" : ""}` : `node serve.js '${mark(kind)}'${noisy ? " 1" : ""} &`;
         const ends = async (id, what) => { const from = Date.now(); await until(async () => { const s = await shellName(id); return !s || s.state !== "running"; },"the page is told that the session has ended: " + what,15000); measure("told the end",Date.now() - from); };
-        for (let i = 0; i < 3; i++) await act("exit",async () => { const id = await start(undefined,"shell","책방 books"); made.push(id); await enter("echo hello"); await line("hello"); await enter("exit"); await ends(id,"exit"); });
+        for (let i = 0; i < (Number(process.env.G55_MANY) || 3); i++) await act("exit",async () => { const id = await start(undefined,"shell","책방 books"); made.push(id); await enter("echo hello"); await line("hello"); await enter("exit"); await ends(id,"exit"); });
         await act("exit during output",async () => { const id = await start(undefined,"shell","책방 books"); made.push(id); await enter(`node long.js x${round} ${windows ? "&" : ";"} exit`); await ends(id,"exit after output"); await until(async () => (await t.screen(page)).includes("END x" + round),"the last line of an ended session",5000); });
         await act("closed while a program runs",async () => { const id = await start(undefined,"shell","책방 books"); made.push(id); await enter(`node serve.js "${mark("closed")}"`); await until(async () => /SERVE \d+/.test(await t.screen(page)),"it runs"); await menu("닫기"); });
         for (const [kind,noisy] of [["quiet",false],["noisy",true]]) await act("exit with a " + kind + " program left behind",async () => { const id = await start(undefined,"shell","책방 books"); made.push(id); await enter(background(kind,noisy)); await until(() => read(kind),"it runs"); await delay(500); await k().press("Enter"); await enter("exit"); await ends(id,"exit with a " + kind + " program"); });
@@ -239,7 +241,7 @@ await task("G55","몇 시간 동안 터미널과 대화",async t => {
             await act("ticks",ticks);
             // A closed session can be taken back for half a minute.
             await delay(36000);
-            await act("the page read anew shows the same",async () => { await go("cmd"); await delay(500); const before = (await t.screen(page)).trim(); await page.reload(); await until(async () => (await t.screen(page)).trim() === before,"the same screen",15000); });
+            await act("the page read anew shows the same",async () => { await go("cmd"); await delay(500); const before = (await t.screen(page)).trim(); await page.reload(); await until(async () => (await t.screen(page)).trim() === before,"the same screen",15000).catch(async error => { console.log("--- before the page was read anew\n" + before.split("\n").slice(-12).join("\n") + "\n--- first row " + before.split("\n")[0] + " / now " + (await t.screen(page)).trim().split("\n")[0] + ", rows " + before.split("\n").length + " / " + (await t.screen(page)).trim().split("\n").length); throw error; }); });
             await act("ledger",async () => { last = await ledger(left); });
             if (Date.now() - restarted > restartEvery) await act("restart",restart);
             took = Date.now() - from;
