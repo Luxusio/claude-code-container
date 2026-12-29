@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { saidFile } from "../agent/adapters/said-file.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -96,6 +96,22 @@ describe("a line of a conversation file", () => {
     });
 });
 
+it("names a tool of a server that Codex used, and keeps the indentation of pasted code", () => {
+    const codex = (payload: object) => codexLine({timestamp:at,type:"response_item",payload},7), code = "    if (a) {\n        b();\n    }";
+    expect(codex({type:"function_call",call_id:"c",name:"file_show",namespace:"mcp__ccc_agent",arguments:"{}"})).toMatchObject([{tool:"mcp__ccc_agent__file_show"}]);
+    expect(codex({type:"message",role:"user",content:[{type:"input_text",text:"\n" + code + "\n"}]})).toMatchObject([{text:code}]);
+    expect(claude("user","\n" + code + "\n")).toMatchObject([{text:code}]);
+});
+it("knows that a command of Codex failed or was not allowed, although its output does not say so", () => {
+    const steps = talk(), take = (type: string, payload: object) => { for (const told of codexLine({timestamp:at,type,payload},7)) steps.take(told); };
+    for (const [id,status] of [["c1","failed"],["c2","declined"],["c3","completed"]]) {
+        take("response_item",{type:"function_call",call_id:id,name:"exec_command",arguments:'{"cmd":"x"}'});
+        take("event_msg",{type:"item_completed",item:{type:"CommandExecution",id,status}});
+        take("response_item",{type:"function_call_output",call_id:id,output:"Process exited"});
+    }
+    expect(steps.read().entries.map(e => e.kind === "step" && e.state)).toEqual(["failed","refused","done"]);
+});
+
 it("keeps the words of the user through a long piece of work, and says where steps are left out", () => {
     const all = talk(3), step = (id: string) => { all.take({id,at:2,kind:"step",tool:"Bash",about:"",state:"running"}); }, ids = () => all.read().entries.map(e => e.id);
     all.take({id:"asked",at:1,kind:"user",text:"해 줘"});
@@ -169,17 +185,20 @@ describe("what the user says to a session", () => {
         said.asked("s",true);
         said.say("s","1","a");
         said.unsay("s","1");
-        said.stopped("s");
+        said.stopped("s","talk",5000); said.stopped("s");
         said.end("s");
         said.carry("s","t");
-        expect(said.read("t")).toMatchObject({said:[],taken:["1"],stops:[1_000_000]});
+        expect(said.read("t")).toMatchObject({said:[],taken:["1"],stops:[{at:995_000,conversation:"talk"},{at:1_000_000}]});
     });
     it("shows a stop once, whether its CLI wrote it down or not", () => {
         const user = {kind:"user",id:"u",at:10,text:"a"} as const, later = {kind:"user",id:"v",at:30,text:"b"} as const, own = {kind:"note",id:"n",at:21,what:"stopped"} as const;
-        expect(withStops([user,later],[20])).toMatchObject([user,{kind:"note",what:"stopped",at:20},later]);
-        expect(isUnanswered(withStops([user],[20]))).toBe(false);
-        expect(withStops([user,own,later],[20])).toEqual([user,own,later]);
-        expect(withStops([user],[5])).toEqual([user]);
+        expect(withStops([user,later],[{at:20}])).toMatchObject([user,{kind:"note",what:"stopped",at:20},later]);
+        expect(isUnanswered(withStops([user],[{at:20}]))).toBe(false);
+        expect(withStops([user,own,later],[{at:20}])).toEqual([user,own,later]);
+        expect(withStops([user],[{at:5}])).toEqual([user]);
+        // The session shows another conversation than the one in which the user stopped.
+        expect(withStops([user],[{at:20,conversation:"a"}],"b")).toEqual([user]);
+        expect(withStops([user],[{at:20,conversation:"a"}],"a")).toHaveLength(2);
     });
     it("finds a message before which CCC put a word", () => {
         expect(finder([{kind:"user",id:"u",at:10,text:"Message: /home/a 봐"}])("/home/a 봐",5)).toBe(true);
@@ -188,6 +207,9 @@ describe("what the user says to a session", () => {
         const at = "2026-01-01T00:00:00Z", result = {type:"tool_result",tool_use_id:"t",is_error:true};
         expect(claudeLine({type:"user",uuid:"a",timestamp:at,permissionDecision:{decision:"reject"},message:{content:[result]}})).toMatchObject([{ends:"t",refused:true}]);
         expect(claudeLine({type:"user",uuid:"a",timestamp:at,message:{content:[result]}})[0]).not.toHaveProperty("refused");
+        // Claude Code says it in this way when the person presses No. What it stopped while it ran had been allowed.
+        expect(claudeLine({type:"user",uuid:"a",timestamp:at,toolDenialKind:"user-rejected",toolDenialBeforeRun:true,toolDenialByPerson:true,message:{content:[result]}})).toMatchObject([{ends:"t",refused:true}]);
+        expect(claudeLine({type:"user",uuid:"a",timestamp:at,toolDenialKind:"user-rejected",toolCallEnded:"stopped_during_run",toolDenialByPerson:true,message:{content:[result]}})[0]).not.toHaveProperty("refused");
         const known = talk();
         known.take({kind:"step",id:"t",at:1,tool:"Bash",about:"",state:"running"});
         known.take({ends:"t",failed:true,refused:true});
@@ -252,6 +274,12 @@ it("knows that the message arrived with which a session was opened, also after i
     expect(beganOtherwise(own,{entries:[other],more:true})).toBe(false); expect(pending([own],{...now,more:true})).toEqual([]);
     expect(pending([own],{entered:[],said:[{...own,reach:"waiting"}],entries:[step]}).map(o => o.state)).toEqual(["waiting"]);
 });
+it("has words for every tool that CCC gives a session", () => {
+    const root = join(import.meta.dirname,".."), files = readdirSync(root,{recursive:true,encoding:"utf8"}).filter(f => /[/\\]presentation[/\\].*\.ts$|adapters[/\\]rpc\.ts$/.test(f));
+    const names = files.flatMap(f => [...readFileSync(join(root,f),"utf8").matchAll(/registerTool\("(\w+)"/g)].map(m => m[1]));
+    expect(names).toContain("task_show");
+    expect(names.filter(name => verbOf("mcp__ccc_agent__" + name).includes(name))).toEqual([]);
+});
 it("names a tool of CCC only if it is one", () => {
     expect(["mcp__ccc_agent__thread_start","mcp__other__thread_start","mcp__notes__file_show","Read"].map(verbOf)).toEqual(["스레드에 맡기기","other · thread_start","notes · file_show","파일 읽기"]);
     const step = (tool: string) => ({id:tool,kind:"step" as const,at:1,tool,about:"일",state:"done" as const});
@@ -264,6 +292,20 @@ it("reads the waiting messages that an earlier version stored", () => {
     try {
         saidFile(id,report).keep({}); writeFileSync(join(folder,id + ".json"),JSON.stringify({version:1,sessions:{s:{said,done:[]}}}),{mode:0o600});
         expect(saidFile(id,report).read()).toEqual({s:{said,done:[]}}); expect(report).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); }
+});
+it("puts aside what a later version stored before it writes, and never the text of a file that it can read", () => {
+    const home = temporaryHome(), id = randomUUID(), folder = join(home,".ccc/server/said"), file = join(folder,id + ".json"), report = vi.fn(), later = JSON.stringify({version:99,sessions:{s:{words:"일"}}});
+    vi.stubEnv("HOME",home); vi.stubEnv("USERPROFILE",home);
+    try {
+        saidFile(id,report).keep({}); writeFileSync(file,later,{mode:0o600});
+        const store = saidFile(id,report);
+        expect(store.read()).toEqual({}); expect(report).toHaveBeenCalledTimes(1);
+        expect(readFileSync(file,"utf8")).toBe(later);
+        store.keep({}); store.keep({});
+        const aside = readdirSync(folder).filter(name => name !== id + ".json");
+        expect(aside).toEqual([expect.stringMatching(/\.\d+\.unreadable$/)]);
+        expect(readFileSync(join(folder,aside[0]),"utf8")).toBe(later);
     } finally { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); }
 });
 it("shows the second of two equal messages while it waits", () => {

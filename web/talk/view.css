@@ -6,17 +6,20 @@
 .talk-steps li{display:flex;gap:8px;min-width:0}.talk-steps li>span{flex:none}.talk-steps code:has(>.clip){display:flex}.talk-steps code>.clip{flex:0 1 auto;min-width:3ch}.talk-steps code>.clip:not(:last-child){flex-shrink:1000}.talk-steps li>small{flex:none}.talk-steps code{font-family:var(--mono);color:var(--text-soft)}
 .talk-doing{flex:none}
 .session-talk .talk-write textarea{flex:1;max-height:min(220px,30dvh);padding:5px 0;border:0;outline:0;background:none;field-sizing:content}
+/* A long name in it takes no more lines than what is typed. */
+.session-talk .talk-write textarea::placeholder{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .talk-files,.talk-given{display:flex;flex-wrap:wrap;gap:8px}.talk-files{max-height:25dvh;overflow:auto;padding:0 4px 8px}.talk-given{justify-content:flex-end;align-items:flex-end;max-width:80%}
 .talk-file{display:flex;align-items:center;gap:6px;max-width:260px;min-height:36px;padding:3px 10px;border-radius:var(--radius-group);background:var(--chip);font-size:var(--size-small)}
+.talk-file>small:not(.warn){flex:none;white-space:nowrap}
 .talk-file img{width:36px;height:36px;border-radius:var(--radius);object-fit:cover}.talk-files .talk-file{padding:4px 4px 4px 6px}
 /* Why a file did not arrive must not push its name away. */
 .talk-file:has(>.warn){max-width:min(100%,520px)}.talk-file:has(>.warn)>.clip{flex:none;max-width:180px}
 button.talk-file{border:0;color:inherit;font-family:inherit;text-align:left;cursor:pointer}button.talk-file:hover{background:var(--active)}
 .talk-shown{display:grid;gap:8px;margin:0}.talk-shown figcaption{color:var(--muted);font-size:var(--size-small)}.talk-row{display:flex;flex-wrap:wrap;gap:8px}
-.talk-own>.talk-note{justify-content:flex-end}
+.session-talk .talk-own>.talk-note{justify-content:flex-end}
 .talk-said{display:grid;gap:4px;padding-left:32px}
-.talk-picture{position:relative;display:block;width:fit-content;max-width:100%;padding:0;border:0;background:var(--chip);cursor:zoom-in;overflow:hidden;border-radius:var(--radius-dialog);color:var(--muted);font-size:var(--size-small)}
-.talk-picture img{display:block;max-width:320px;max-height:220px;border-radius:var(--radius-dialog)}
+.talk-picture{position:relative;display:block;width:fit-content;max-width:min(320px,100%);padding:0;border:0;background:var(--chip);cursor:zoom-in;overflow:hidden;border-radius:var(--radius-dialog);color:var(--muted);font-size:var(--size-small)}
+.talk-picture img{display:block;max-width:100%;max-height:220px;border-radius:var(--radius-dialog)}
 .talk-compose{position:relative}
 .talk-names{position:absolute;inset:auto 0 calc(100% + 6px);z-index:5;display:grid;padding:6px;overflow:auto;border-radius:var(--radius-card);background:var(--bg-raised);box-shadow:var(--shadow-small)}
 .talk-names button{display:flex;align-items:baseline;gap:10px;min-width:0;padding:6px 10px;border:0;border-radius:var(--radius);background:none;color:inherit;font:inherit;text-align:left}
@@ -27,13 +30,13 @@ button.talk-file{border:0;color:inherit;font-family:inherit;text-align:left;curs
 .talk-choice{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:8px;justify-self:stretch}.talk-choice>:is(strong,small,input){grid-column:1/-1}.talk-choice>strong{margin-bottom:4px}.talk-option{display:grid;align-content:start;gap:2px;padding:8px 12px;border:1px solid transparent;border-radius:var(--radius-card);background:var(--chip);color:inherit;font:inherit;text-align:left}
 .talk-option[aria-pressed=true]{border-color:var(--focus)}
 .talk-ways{display:flex;flex:none;gap:4px}.talk-ways:empty{display:none}
-.talk-closed{display:flex;align-items:center;gap:12px;min-height:46px}
+.talk-closed{display:flex;align-items:center;gap:12px;min-height:46px}.talk-closed>button,.talk-doing>button{flex:none}.talk-doing>.talk-status{min-width:0}
 .session-talk[data-drop] .talk-write{box-shadow:0 0 0 2px var(--focus)}
 .session-talk [hidden]{display:none!important}
 @media(max-width:700px){.talk-page{padding:0 12px 10px}}
 
 /* Before and after stand beside each other also where little room is. */
-.talk-row .talk-picture{flex:0 1 320px;min-width:0}.talk-row{flex-wrap:nowrap}.talk-row:has(:nth-child(4)),.talk-row:has(.talk-file){flex-wrap:wrap}.talk-row .talk-picture img{max-width:100%}
+.talk-row .talk-picture{flex:0 1 320px;min-width:0}.talk-row{flex-wrap:nowrap}.talk-row:has(:nth-child(4)),.talk-row:has(.talk-file){flex-wrap:wrap}
 
 /* What did not come from the user stands on the left, on a quiet ground. */
 .talk-wrapped{position:relative;display:grid;gap:10px}
@@ -52,3 +55,5 @@ button.talk-file{border:0;color:inherit;font-family:inherit;text-align:left;curs
 @media(hover:hover){.talk-original:not([open],:focus-within){opacity:0}.talk-turn:hover .talk-original{opacity:1}}
 /* The terminal below it stays in sight. */
 .talk-above{flex:none;max-height:75%;overflow:auto;padding:16px;border-bottom:1px solid var(--border)}.talk-above>*{max-width:640px;margin-inline:auto}
+/* A finger gets no tip with the rest of a line that is cut. */
+@media(hover:none){.talk-steps code:has(>.clip){display:block}.talk-steps code,.talk-steps code>.clip{min-width:0;overflow-wrap:anywhere;white-space:normal}}

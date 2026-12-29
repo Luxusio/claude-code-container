@@ -12,7 +12,7 @@ import type { SavedMessage } from "../domain/message.js";
 import type { AgentFact, AgentHost, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
 import { createAsks } from "../application/asks.js";
-import { asWords, isCommand } from "../../slash-words.js";
+import { asWords, isCommand } from "../../slash/domain/index.js";
 import { wakingWords } from "../domain/message.js";
 import { createSaid, type SaidStore } from "../application/said.js";
 import { isCoordinatorHost } from "./launch.js";
@@ -108,6 +108,8 @@ export interface Surroundings {
     stop?(session: string): void;
     reports?: AgentHost["reports"];
     conversation?(session: string, id: string): void;
+    /** The one that it shows now. */
+    shownIn?(session: string): string | undefined;
     /** Hears what Claude and Codex say about the limits of their account. Codex also names its address. */
     limits?(session: string, windows: LimitWindow[], email?: string): void;
     naming?: Naming;
@@ -153,7 +155,7 @@ const isRefusal = (error: unknown) => error instanceof z.ZodError || error insta
 /** How long a linked CLI waits for an answer without one. Shorter than its own limit. */
 const linkMs = 20000;
 
-export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,limits,naming,plugins,tasks,threads,main,automations,commits = () => false,...around}: Surroundings = {}) {
+export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,shownIn,limits,naming,plugins,tasks,threads,main,automations,commits = () => false,...around}: Surroundings = {}) {
     const admin = secret(), saving = commitRule(commits, continuity?.saved?.commitRule), told = firstTime();
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
@@ -397,7 +399,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 if (path === "entered") said.entered(caller, z.array(z.string()).max(64).parse(data?.ids));
                 if (path === "refused") said.refused(caller, z.array(z.string()).max(64).parse(data?.ids), data?.unsure === true);
                 if (path === "ended" && data?.reason === "aborted") {
-                    said.stopped(caller);
+                    said.stopped(caller, shownIn?.(caller), z.number().min(0).optional().catch(undefined).parse(data.ago));
                     if (turn !== undefined) ended.set(caller, [...ended.get(caller) ?? [], turn].slice(-20));
                 }
                 reply({});
@@ -432,7 +434,13 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             if (caller && req.url === "/asking") {
                 const {key: use, ...ask} = asking.parse(data), gone = new AbortController();
                 let answered = false;
-                res.on("close", () => { gone.abort(); if (!answered) setImmediate(() => { asks.gone(caller, ask.id); }); });
+                // For a question of its own Codex runs no hook that says so.
+                const isTold = !ask.choices || registry.list().find(s => s.id === caller)?.provider !== "codex";
+                if (!isTold) registry.heard(caller, "PermissionRequest");
+                res.on("close", () => { gone.abort(); if (!answered) setImmediate(() => {
+                    asks.gone(caller, ask.id);
+                    if (!isTold && !asks.read(caller).some(a => a.id === ask.id)) registry.answered(caller);
+                }); });
                 const answer = await asks.wait(caller, ask, AbortSignal.any([gone.signal, AbortSignal.timeout(linkMs)]));
                 if (gone.signal.aborted) return;
                 answered = true;

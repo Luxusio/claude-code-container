@@ -201,13 +201,16 @@ export const parts = {
         await t.state({sessions:[session("b")]});
         assert.equal(await t.dirty(),false);
     },
-    async "the focus goes to the message when what was pressed is gone, and stays on steps that go on"(t) {
+    async "the focus goes to the conversation when what was pressed is gone, never to the message, and stays on steps that go on"(t) {
         const {hear,write,field} = await begin(t), step = (n,state) => ({kind:"step",id:"s" + n,at:n,tool:"Read",about:"a" + n,state}), at = () => t.page.evaluate(() => document.activeElement.ariaLabel ?? document.activeElement.textContent);
         await hear({busy:true,entries:[step(1,"running")],asks:[{id:"q",tool:"Bash",about:{command:"npm test"}}]});
         await t.page.getByRole("button",{name:"허락",exact:true}).press("Enter");
         await t.answer((await t.open("talkAnswer")).number,{});
         await hear({busy:true,entries:[step(1,"running")],asks:[]});
-        assert.equal(await at(),"세션에 할 말","after an answer");
+        assert.equal(await at(),"대화","after an answer");
+        await t.page.keyboard.type("나머지");
+        await t.page.keyboard.press("Enter");
+        assert.deepEqual([await field.inputValue(),(await t.calls("talkSay")).length],["",0],"the rest of what was typed there");
         const steps = t.page.locator(".talk-log summary");
         await steps.press("Enter");
         await hear({busy:true,entries:[step(1,"done"),step(2,"running")]});
@@ -216,12 +219,12 @@ export const parts = {
         await t.page.getByRole("button",{name:"멈추기"}).press("Enter");
         await t.answer((await t.open("talkStop")).number,{});
         await hear({entries:[step(1,"done"),step(2,"done")]});
-        assert.equal(await at(),"세션에 할 말","after the stop");
+        assert.equal(await at(),"대화","after the stop");
         await t.fail((await write("고쳐 줘")).number,{text:"꺼져 있습니다."});
         await row(t,"고쳐 줘").getByRole("button",{name:"지우기"}).press("Enter");
         await t.answer((await t.open("talkUnsay")).number,{taken:false});
         await row(t,"고쳐 줘").waitFor({state:"detached"});
-        assert.equal(await at(),"세션에 할 말","after a message was taken away");
+        assert.equal(await at(),"대화","after a message was taken away");
         assert.equal(await field.inputValue(),"");
     },
     async "Enter answers a question, says what is missing, and an own answer comes back when its option is let go"(t) {
@@ -279,7 +282,7 @@ export const parts = {
         const lines = selector => t.page.locator(selector).first().evaluate(e => { const r = document.createRange(); r.selectNodeContents(e); return r.getClientRects().length; });
         assert.deepEqual([await lines(".talk-table th"),await lines(".talk-steps small.warn")],[1,1]);
     },
-    async "after a comment on a picture is taken away the next one has the focus"(t) {
+    async "after a comment on a picture is taken away a second Enter neither sends the others nor makes one"(t) {
         const {hear} = await begin(t), data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
         await t.on("talkPicture",{answer:{data}});
         await hear({entries:[{kind:"user",id:"u",at:1,text:"보세요\n\nAttached files:\n- /files/1/a.png"}]});
@@ -289,19 +292,144 @@ export const parts = {
         await area.press("Enter");
         await area.press("Enter");
         await t.page.getByRole("button",{name:"1번 빼기"}).press("Enter");
-        assert.equal(await at(),"1번 코멘트");
+        await t.page.getByLabel("1번 코멘트").fill("더 크게");
         await t.page.getByRole("button",{name:"1번 빼기"}).press("Enter");
-        assert.match(await at(),/^사진/);
+        await t.page.keyboard.press("Enter");
+        assert.deepEqual([await t.page.locator(".talk-comments li").count(),(await t.calls("talkSay")).length],[0,0]);
+        await t.page.keyboard.press("Escape");
+        assert.equal(await at(),"a.png 크게 보기","back at the picture");
     },
     async "a file that did not arrive can be sent again without choosing it anew"(t) {
         const {field} = await begin(t);
         await t.page.locator('input[type="file"]').setInputFiles({name:"a.txt",mimeType:"text/plain",buffer:Buffer.from("a")});
         await t.fail((await t.open("file")).number,{kind:"outside",text:"연결이 끊겼습니다."});
-        await t.page.getByRole("button",{name:"다시 시도",exact:true}).click();
+        const retry = t.page.getByRole("button",{name:"다시 시도",exact:true});
+        await retry.click();
+        assert.equal(await retry.count(),0,"it is on its way");
         await t.answer((await t.open("file")).number,{path:"/files/1/a.txt"});
         await field.fill("보세요");
         await field.press("Enter");
         assert.match((await t.open("talkSay")).params.text,/a\.txt/);
+    },
+    async "steps that go on keep the reader where they are, also with the focus on them"(t) {
+        const {hear} = await begin(t), log = t.page.locator(".talk-log"), step = n => ({kind:"step",id:"s" + n,at:n,tool:"Read",about:"a" + n,state:"done"}), rest = Array.from({length:60},(_,i) => ({kind:"answer",id:"e" + i,at:i + 1000,text:"답 " + i}));
+        await hear({busy:true,entries:[...rest.map((e,i) => ({...e,id:"f" + i,at:-60 + i})),step(1),...rest]});
+        await t.page.locator(".talk-log summary").focus();
+        await log.evaluate(e => { e.scrollTop = 40; });
+        await t.settle();
+        const top = await log.evaluate(e => e.scrollTop);
+        await hear({busy:true,entries:[...rest.map((e,i) => ({...e,id:"f" + i,at:-60 + i})),step(1),step(2),...rest]});
+        assert.equal(await log.evaluate(e => e.scrollTop),top);
+        assert.equal(await t.page.evaluate(() => document.activeElement.textContent),"파일 읽기 2");
+    },
+    async "an answer that comes during a press takes the click not away"(t) {
+        const {write,hear} = await begin(t), call = await write("고쳐 줘"), id = call.params.requestId;
+        await t.answer(call.number,{});
+        await hear({busy:true,said:[{id,text:"고쳐 줘",at:Date.now(),reach:"waiting"}]});
+        const drop = row(t,"고쳐 줘").getByRole("button",{name:"지우기"});
+        await drop.hover();
+        await t.page.mouse.down();
+        await hear({said:[{id,text:"고쳐 줘",at:Date.now(),reach:"kept"}]});
+        await t.page.mouse.up();
+        assert.equal((await t.open("talkUnsay")).params.requestId,id);
+        await row(t,"보내지 않았습니다").waitFor();
+    },
+    async "a file that is taken away leaves the keyboard at the files, also when another one arrives"(t) {
+        const {field} = await begin(t), at = () => t.page.evaluate(() => document.activeElement.ariaLabel), file = name => ({name,mimeType:"text/plain",buffer:Buffer.from("a")});
+        await field.fill("보세요");
+        await t.page.locator('input[type="file"]').setInputFiles([file("a.txt"),file("b.txt")]);
+        await t.page.getByRole("button",{name:"b.txt 빼기"}).focus();
+        await t.answer((await t.open("file")).number,{path:"/files/1/a.txt"});
+        await t.settle();
+        assert.equal(await at(),"b.txt 빼기");
+        await t.page.keyboard.press("Enter");
+        await t.page.keyboard.press("Enter");
+        assert.deepEqual([await at(),(await t.calls("talkSay")).length],["함께 보낼 파일",0]);
+        await t.page.getByRole("button",{name:"a.txt 빼기"}).press("Enter");
+        await t.page.keyboard.press("Enter");
+        assert.deepEqual([await at(),await field.inputValue()],["대화","보세요"]);
+    },
+    async "comments on another picture are neither sent along nor forgotten"(t) {
+        const {hear} = await begin(t), data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        await t.on("talkPicture",{answer:{data}});
+        await t.on("talkMark",{answer:{}});
+        await hear({entries:[{kind:"user",id:"u",at:1,text:"보세요\n\nAttached files:\n- /files/1/a.png\n- /files/2/b.png"}]});
+        await t.page.waitForFunction(() => document.querySelectorAll(".talk-picture img").length === 2);
+        await t.page.locator(".talk-picture").first().click();
+        const comment = async text => { await t.page.locator(".talk-area").press("Enter"); await t.page.getByLabel("1번 코멘트").fill(text); }, box = t.page.locator(".talk-viewer");
+        await comment("가");
+        await t.page.getByRole("button",{name:"다음 사진"}).click();
+        await comment("나");
+        await box.getByRole("button",{name:"보내기",exact:true}).click();
+        await t.answer((await t.open("file")).number,{path:"/files/3/b.png"});
+        const said = await t.open("talkSay");
+        assert.match(said.params.text,/나/);
+        assert.doesNotMatch(said.params.text,/가/);
+        await box.locator("header small",{hasText:"1/2"}).waitFor();
+        assert.equal(await t.page.getByLabel("1번 코멘트").inputValue(),"가");
+        await box.getByRole("button",{name:"보내기",exact:true}).click();
+        await t.answer((await t.open("file")).number,{path:"/files/4/a.png"});
+        await box.waitFor({state:"detached"});
+    },
+    async "what is said before the conversation was read stands there at once"(t) {
+        await t.state({projects:[{id:project,name:"p",checkouts:[{id:"c"}]}],sessions:[session("a")]});
+        await t.talk();
+        await t.talkOf(project,"a");
+        await t.page.getByLabel("세션에 할 말").fill("고쳐 줘");
+        await t.page.locator(".talk-send").click();
+        await row(t,"고쳐 줘").getByText("보내는 중").waitFor();
+        await t.fail((await t.open("talkSay")).number,{text:"꺼져 있습니다."});
+        await row(t,"고쳐 줘").getByText("보내지 못했습니다. 꺼져 있습니다.").waitFor();
+        await t.answer((await t.open("talkRead")).number,answer());
+        await row(t,"고쳐 줘").getByRole("button",{name:"다시 보내기"}).waitFor();
+        assert.equal(await row(t,"고쳐 줘").count(),1);
+    },
+    async "a message that Claude refuses comes with the way to the terminal"(t) {
+        const {write,hear} = await begin(t), call = await write("고쳐 줘"), id = call.params.requestId;
+        await t.answer(call.number,{});
+        await hear({said:[{id,text:"고쳐 줘",at:Date.now(),reach:"refused"}]});
+        await row(t,"고쳐 줘").getByRole("button",{name:"터미널 열기"}).waitFor();
+    },
+    async "a program that is only starting is not called one that takes no messages"(t) {
+        const {hear} = await begin(t), told = t.page.locator(".talk-closed");
+        await hear({listens:false});
+        assert.match(await told.textContent(),/플러그인이 꺼져/);
+        await t.state({sessions:[{...session("a"),activity:undefined,createdAt:Date.now()},session("b")]});
+        await t.talkOf(project,"a");
+        await hear({listens:false});
+        assert.match(await told.textContent(),/시작하는 중/);
+    },
+    async "a wide picture is whole in a narrow conversation, and a long name in the empty box takes one line"(t) {
+        const {hear,field} = await begin(t);
+        await t.page.setViewportSize({width:390,height:844});
+        const data = await t.page.evaluate(() => { const c = Object.assign(document.createElement("canvas"),{width:1360,height:900}); c.getContext("2d").fillRect(0,0,1360,900); return c.toDataURL().split(",")[1]; });
+        await t.on("talkPicture",{answer:{data}});
+        await hear({entries:[{kind:"user",id:"u",at:1,text:"보세요\n\nAttached files:\n- /files/1/a.png"}]});
+        await t.page.locator(".talk-picture img").waitFor();
+        await t.settle();
+        const [outer,inner] = await t.page.locator(".talk-picture").evaluate(e => [e.getBoundingClientRect().width,e.firstElementChild.getBoundingClientRect().width]);
+        assert.ok(outer > 200 && Math.abs(outer - inner) < 1,outer + " " + inner);
+        await field.evaluate(e => { e.placeholder = "아주 긴 이름의 대화 ".repeat(12); });
+        const height = () => field.evaluate(e => e.getBoundingClientRect().height), empty = await height();
+        await field.fill("가");
+        assert.equal(await height(),empty);
+    },
+    async "the place in the text is the same after a look at the terminal, and when the page hides it first"(t) {
+        const {hear} = await begin(t), log = t.page.locator(".talk-log"), entries = Array.from({length:60},(_,i) => ({kind:"answer",id:"e" + i,at:i + 9,text:"문단 " + i}));
+        await hear({entries});
+        await log.evaluate(e => { e.scrollTop = 300; });
+        await t.settle();
+        const top = () => log.evaluate(e => Math.round(e.scrollTop)), was = await top();
+        await t.talkOf(project,"a",false);
+        await t.talkOf(project,"a");
+        await t.settle();
+        assert.equal(await top(),was,"after the terminal");
+        await t.page.evaluate(() => { const {style} = document.querySelector(".session-talk").parentElement; globalThis.before = style.display; style.display = "none"; });
+        await t.talkOf(project,"b",false);
+        await t.page.evaluate(() => { document.querySelector(".session-talk").parentElement.style.display = globalThis.before; });
+        await t.talkOf(project,"a");
+        await t.settle();
+        assert.equal(await top(),was,"after the page hid it");
     },
     async "the names of files go away once the caret has left the word, so Enter sends"(t) {
         const {field} = await begin(t), list = t.page.locator(".talk-names");

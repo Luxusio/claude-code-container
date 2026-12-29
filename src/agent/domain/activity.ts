@@ -36,6 +36,11 @@ export function askedWithout(asked: Asked, helper: string): Asked | undefined {
     const left = asked.tools.filter(t => t.agent !== helper);
     return left.length === asked.tools.length ? asked : open({...asked,tools:left,answered:Math.max(0,(asked.answered ?? 0) - (asked.tools.length - left.length))});
 }
+/** What is still asked after a turn of the main agent began or ended. Its own questions are over then, but a helper goes on beside it. */
+export function askedByHelpers(asked: Asked | undefined): Asked | undefined {
+    const helpers = asked?.tools.filter(t => t.agent !== undefined) ?? [];
+    return asked && open({...asked,tools:helpers,answered:Math.max(0,(asked.answered ?? 0) - (asked.tools.length - helpers.length))});
+}
 /** The state after an event. The events of one session can arrive late or in another order. */
 export function follow(state: ActivityState | undefined, event: ActivityEvent, notification = ""): ActivityState | undefined {
     switch (event) {

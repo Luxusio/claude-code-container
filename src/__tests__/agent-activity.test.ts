@@ -105,6 +105,34 @@ it("follows answers that do not say what they are about", () => {
     expect(stillAsked(one,{key:"c",took:9},2)).toEqual(one);
 });
 
+it("waits for the user while Codex asks a question of its own, for which it runs no hook", async () => {
+    const {host,url,state} = await serve(), {id,key} = host.open("codex"), choices = [{question:"어디에?",options:[{label:"여기"}]}];
+    const ask = (question: string, signal?: AbortSignal) => fetch(url + "/asking",{method:"POST",headers:{Authorization:"Bearer " + key},signal,body:JSON.stringify({id:question,tool:"AskUserQuestion",about:{},choices})}).then(r => r.json(),() => undefined);
+    host.registry.heard(id,"UserPromptSubmit");
+    const first = randomUUID(), answer = ask(first);
+    await vi.waitFor(() => { expect(host.asks.read(id)).toHaveLength(1); });
+    expect(state(id)).toBe("waiting");
+    void host.asks.answer(id,first,{allow:true,answers:{"어디에?":"여기"}});
+    expect(await answer).toMatchObject({decision:{allow:true}}); expect(state(id)).toBe("working");
+    // Answered in the terminal: Codex gives up its question here.
+    const gone = new AbortController(), other = ask(randomUUID(),gone.signal);
+    await vi.waitFor(() => { expect(state(id)).toBe("waiting"); });
+    gone.abort(); await other;
+    await vi.waitFor(() => { expect(state(id)).toBe("working"); });
+});
+
+it("still waits when a turn of the main agent begins or ends while a helper asks", async () => {
+    const {host} = await serve(), {registry} = host, {id} = host.open("claude"), state = () => registry.list().find(s => s.id === id)?.activity?.state;
+    registry.heard(id,"UserPromptSubmit");
+    registry.heard(id,"PermissionRequest",undefined,undefined,{key:"a",agent:"helper"});
+    for (const event of ["Stop","UserPromptSubmit","Stop"] as const) { registry.heard(id,event); expect(state()).toBe("waiting"); }
+    registry.heard(id,"PostToolUse",undefined,undefined,{key:"a",agent:"helper"});
+    expect(state()).toBe("working");
+    // Its own question is over with its turn, and an interrupt ends all of them.
+    registry.heard(id,"PermissionRequest",undefined,undefined,{key:"b"}); registry.heard(id,"Stop"); expect(state()).toBe("ready");
+    registry.heard(id,"PermissionRequest",undefined,undefined,{key:"c",agent:"helper"}); registry.heard(id,"Interrupt"); expect(state()).toBe("ready");
+});
+
 it("works again as soon as the user has decided on the page, and waits on while another tool asks", async () => {
     const {host,url,state,id,key,says} = await openClaude(), first = {tool_name:"Bash",tool_input:{command:"rm x"}}, second = {tool_name:"Bash",tool_input:{command:"rm y"}};
     await says("UserPromptSubmit",{prompt:"x"}); await says("PermissionRequest",first); await says("PermissionRequest",second);

@@ -39,11 +39,11 @@ What the server must keep, the one place in the code that ensures it, and the te
 
 `~/.ccc/projects` and `~/.ccc/sessions` hold the files of projects and sessions that began without a folder. They belong to the user, are readable only by them, and CCC never deletes them. The page keeps in the browser only what it showed last, the theme, and the tool and place of the last new session, never a text or login.
 
-Below `~/.ccc/server`, without locks and local sockets. Logins and text of conversations are stored only where the last column gives the reason. A `pty/sessions.json` or `state/coordinator-<project>.json` that cannot be read is set aside as `<name>.<time>.unreadable`. It holds the same as the original and stays until the user deletes it.
+Below `~/.ccc/server`, without locks and local sockets. Logins and text of conversations are stored only where the last column gives the reason. A `pty/sessions.json`, `state/coordinator-<project>.json` or `said/<project>.json` that cannot be read is set aside as `<name>.<time>.unreadable`. It holds the same as the original and stays until the user deletes it.
 
 ### After an update
 
-A file of an earlier version is converted when it is read and saved in the new format at its next change. Before that save its original is kept beside it as `<name>.json.v<version>`, private like the file. An earlier CCC refuses the converted file and leaves it unchanged. To go on with the earlier CCC, stop the server and put the original back under its own name. What was changed after the update is then missing.
+A file of an earlier version is converted when it is read and saved in the new format at its next change. Before that save its original is kept beside it as `<name>.json.v<version>`, private like the file. An earlier CCC refuses the converted file and leaves it unchanged. `said/<project>.json` has to take new messages, so an earlier CCC sets a later one aside, as above, before it writes its own. To go on with the earlier CCC, stop the server and put the original back under its own name. What was changed after the update is then missing.
 
 Originals go at the first start of the server after 30 days, and earlier together with their file where CCC itself deletes that. A file of secrets loses its original as soon as one of these secrets is removed or replaced.
 
@@ -117,7 +117,7 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `system/login.log` | Errors of a server that started at login. Set aside in the same way | No |
 | `automation-runs/<run>.json`, `automation-ended/` | Runs with event, prompts and results; IDs of runs that were removed | Text. [A run goes on after a restart](../automation/GUIDE__automation-engine.md) |
 | `automation-events/<rule>.json` | The latest events of a rule, for counting and for trying it out | Text of the events. The user can clear it, and it goes with the rule |
-| `said/<project>.json` | What the user wrote to a session in its conversation, until its CLI has it, IDs of the latest that it got, and when the user stopped its turns | Text. A message must not vanish with a restart |
+| `said/<project>.json` | What the user wrote to a session in its conversation, until its CLI has it, IDs of the latest that it got, and when and in which conversation the user stopped its turns | Text. A message must not vanish with a restart |
 | `attachments/<project>/` | Files that the user attached to a message | The files. The conversation of the CLI goes on naming them, so CCC never deletes one that was sent. One that was never sent goes at the first start of the server after 30 days |
 | `messages/<project>.json` | Messages that wait for a session | Text. [A queued message must not vanish](../agent/REQ__session-delegation.md#why-the-queue-is-on-disk) |
 | `reports/<session>.json` | The result that an agent reported for an automation | Text of the agent. Gone when CCC forgets or the user removes the session |
