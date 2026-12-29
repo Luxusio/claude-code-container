@@ -3,6 +3,7 @@ import { page } from "../app/page";
 import type { Session } from "../app/store";
 import { createSurface } from "../terminal/surface";
 import { button, empty as nothing, h, restFocus, setButton } from "../ui";
+import { pressing } from "../ui/organisms/late";
 import { sessionState } from "./parts/state";
 import { startSession } from "./start";
 import { archived } from "../app/tree";
@@ -15,7 +16,7 @@ function ending(s: Session) {
 }
 /** Extra shells next to a session. They are ordinary sessions that the list on the left leaves out. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
-    let scope: Scope = first, visible = false, disposed = false, drawn = "";
+    let scope: Scope = first, visible = false, disposed = false, due = false, drawn = "";
     const chosen = new Map<string,string>(), wanted = new Map<string,() => Promise<Session>>();
     const opening = new Set<string>(), closing = new Set<string>();
     const closingOwners = new Map<string,string>(), inputSeq = new Map<string,number>();
@@ -34,13 +35,17 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const end = button("종료",event => void stop("stop",event),{kind:"quiet",data:{action:"stop"}});
     const remove = button("제거",event => void stop("remove",event),{kind:"quiet",data:{action:"remove"}});
     const actions = [close,end,remove] as const;
+    const bar = h("div",{class:"bar"},add,tabs,close,end,remove);
+    const isHeld = pressing(bar,() => { if (!disposed && due) { due = false; draw(); } });
     const empty = nothing("이 세션의 작업 폴더에서 터미널을 엽니다. 이 컴퓨터의 사용자 권한 전체로 실행되며 CCC가 접근 범위를 제한할 수 없습니다.");
-    root.append(h("div",{class:"term"},h("div",{class:"bar"},add,tabs,close,end,remove),empty,...surface.nodes));
+    root.append(h("div",{class:"term"},bar,empty,...surface.nodes));
 
     const shells = () => scope.project ? store.sessions(scope.project).filter(s => s.source === "ccc" && s.refs.runtime === "shell" && !archived(s) && s.parent === scope.session && scope.session) : [];
     const modeOf = (s: Session): "close" | "stop" | "remove" => closes(s) ? "close" : stopLabel(s) === "종료" ? "stop" : "remove";
-    function draw(focus = false) {
+    function draw(focus = false, immediate = false) {
         if (!visible || disposed) return;
+        if (!focus && !immediate && isHeld()) { due = true; return; }
+        due = false;
         const list = shells(), owner = scope.session ?? "";
         const selected = owner ? chosen.get(owner) : undefined;
         const current = list.find(s => s.id === selected) ?? list.at(-1);
@@ -48,7 +53,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (current) chosen.set(owner,current.id); else chosen.delete(owner);
         }
         const activeId = current?.id ?? "";
-        const state = JSON.stringify([list.map(s => [s.id,s.title,s.state]),activeId]);
+        const state = JSON.stringify([list.map(s => [s.id,s.title,s.state,s.exitCode]),activeId]);
         if (state !== drawn) {
             drawn = state;
             const heldTab = tabs.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.session : undefined;
@@ -61,17 +66,20 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         }
         const key = scope.project && scope.session ? scope.project + "\0" + scope.session : "";
         setButton(add,{busy:!!key && opening.has(key),blocked:scope.session ? "" : "터미널은 스레드 안에서 열립니다. 스레드의 ⋯ 메뉴에서 ‘터미널로 보기’를 누르세요."});
+        const activeEl = document.activeElement;
+        const inStage = !!activeEl && stage.contains(activeEl);
         empty.hidden = !!current;
         const mode = current ? modeOf(current) : undefined;
         const ownerClosing = !!key && closingOwners.has(key);
         const busyAction = !!current && (closing.has(current.id) || ownerClosing);
-        const heldAction = actions.find(b => b === document.activeElement);
+        const heldAction = actions.find(b => b === activeEl);
         close.hidden = mode !== "close";
         end.hidden = mode !== "stop";
         remove.hidden = mode !== "remove";
         for (const action of actions) setButton(action,{busy:busyAction});
         // If the focused action button went away, changed kind, or its closing shell was replaced by another shell, rest focus off actions.
         if (heldAction && (heldAction.hidden || selected !== undefined && selected !== activeId && closing.has(selected))) restFocus(current ? tabs : empty);
+        else if (inStage && !current) restFocus(empty);
         surface.show(current,focus);
     }
     async function open() {
@@ -131,7 +139,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const off = store.on(() => draw());
     return {
         setVisible(next) { visible = next; surface.setVisible(next); draw(); },
-        setScope(next) { if (next.project !== scope.project || next.session !== scope.session) closedAt = 0; scope = next; draw(); },
+        setScope(next) { if (next.project !== scope.project || next.session !== scope.session) closedAt = 0; scope = next; draw(false,true); },
         dispose() { disposed = true; visible = false; closed.abort(); off(); opening.clear(); closing.clear(); closingOwners.clear(); inputSeq.clear(); wanted.clear(); surface.dispose(); },
     };
 };

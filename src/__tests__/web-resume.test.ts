@@ -96,3 +96,34 @@ it("withOpenSession only attaches goesOnIn when that session is still running (R
     await resumeSession(app,ended);
     expect((failed.mock.calls[0][0] as RequestError).details).toEqual({project:"p",session:"next"});
 });
+
+it("reuses the same requestId across resumeSession retries after unconfirmed and resets after definite failure (Batch 10B)", async () => {
+    const ids: string[] = [];
+    let outcome: "unconfirmed" | "invalid" | "ok" = "unconfirmed";
+    const request = vi.fn(async (_action: string, params: {requestId: string}) => {
+        ids.push(params.requestId);
+        if (outcome === "unconfirmed") throw new RequestError("unconfirmed","unsure",undefined,{kind:"unsure"});
+        if (outcome === "invalid") throw new RequestError("invalid","bad",undefined,{kind:"input"});
+        return {id:"new-1",project:"p",title:"resumed",state:"running",source:"ccc",refs:{runtime:"claude",environment:"local"}};
+    });
+    setPage({
+        store:{visits:() => 0,view:() => ({project:"p",session:"s-retry"}),session:() => undefined,add:vi.fn(),loadSessions:async () => undefined},
+        connection:{request,reachable:async () => true},
+        terminal:{client:"me"},
+    } as never);
+    const app = {change:async ({run}: {run(): unknown}) => ({value:await run(),told:false}),failed:vi.fn(),select:vi.fn()} as unknown as App;
+    const ended = {id:"s-retry",project:"p",title:"old",refs:{runtime:"claude",environment:"local"}} as Session;
+
+    await resumeSession(app,ended);
+    await resumeSession(app,ended);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
+
+    // Definite failure clears cached intent so the next click creates a fresh requestId.
+    outcome = "invalid";
+    await resumeSession(app,ended);
+    expect(ids[2]).toBe(ids[0]);
+    outcome = "ok";
+    await resumeSession(app,ended);
+    expect(ids[3]).not.toBe(ids[0]);
+});

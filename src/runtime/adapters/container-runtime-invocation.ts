@@ -147,7 +147,11 @@ function overlayEnvironment(invocation: NativeRuntimeInvocation, base: NodeJS.Pr
         if (value !== null) env[key] = value;
     }
     // Resolved flags supply native authority; selectors naming mutable aliases must not compete with them.
-    for (const key of ["DOCKER_CONTEXT", "DOCKER_HOST", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "CONTAINER_HOST", "CONTAINER_CONNECTION", "CONTAINER_SSHKEY"]) delete env[key];
+    for (const key of ["DOCKER_CONTEXT", "DOCKER_HOST", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "CONTAINER_HOST", "CONTAINER_CONNECTION", "CONTAINER_SSHKEY"]) {
+        if (process.platform === "win32") {
+            for (const actual of Object.keys(env)) if (actual.toLowerCase() === key.toLowerCase()) delete env[actual];
+        } else delete env[key];
+    }
     return env;
 }
 
@@ -346,7 +350,7 @@ export function captureNativeRuntimeInvocation(runtime: RuntimeName, options: Na
         const path = (value: string): string => atCapturePath(value, cwd, platform);
         let transport: NativeRuntimeTransport;
         if (runtime === "docker") {
-            const home = platform === "win32" ? read("USERPROFILE") ?? "" : read("HOME") || homedir();
+            const home = platform === "win32" ? read("USERPROFILE") || homedir() : read("HOME") || homedir();
             const configDirectory = path(read("DOCKER_CONFIG") || joinPath(home, ".docker"));
             const context = read("DOCKER_CONTEXT");
             const inspection = metadataObject(metadata(executable,

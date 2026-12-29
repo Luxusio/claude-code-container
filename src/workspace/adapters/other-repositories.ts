@@ -23,7 +23,7 @@ export function gitDataBelow(folder: string): { stores: string[]; links: string[
         }
         for (const entry of entries) {
             if (entry.isDirectory()) open.push(join(place, entry.name));
-            else if (entry.name === ".git" && entry.isFile()) links.push(place);
+            else if ((process.platform === "win32" ? entry.name.toLowerCase() === ".git" : entry.name === ".git") && entry.isFile()) links.push(place);
         }
     }
     return { stores, links };
@@ -35,7 +35,7 @@ interface Store { name: string; path: string; directory: string; counterpart?: s
 /** `links`: the folder of each submodule, by the place of its data. */
 function storesOf(sourcePath: string, workspacePath: string): { stores: Store[]; links: Map<string, string> } {
     const below = gitDataBelow(workspacePath), inFolder = below.stores.map((directory): Store => {
-        const path = basename(directory) === ".git" ? dirname(directory) : directory, name = relative(workspacePath, path);
+        const path = (process.platform === "win32" ? basename(directory).toLowerCase() === ".git" : basename(directory) === ".git") ? dirname(directory) : directory, name = relative(workspacePath, path);
         const link = readLink(join(sourcePath, name)), same = join(sourcePath, relative(workspacePath, directory));
         return { name, path, directory, counterpart: path !== directory && link.kind !== "none" && link.kind !== "broken" ? link.common : same };
     });

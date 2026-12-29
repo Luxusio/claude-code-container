@@ -3,6 +3,7 @@ import { page } from "../app/page";
 import type { Session } from "../app/store";
 import { relations, workShown } from "../app/tree";
 import { h, restFocus } from "../ui";
+import { pressing } from "../ui/organisms/late";
 import { helperCard, subtaskCard, workToggle } from "./parts/work";
 import { isJob, nameOf } from "./parts/state";
 import { goesOn, stopSession } from "./stop";
@@ -13,7 +14,9 @@ const live = (s: Session) => s.state === "running" || s.state === "unknown";
 export function createWork(app: App) {
     const {store} = page(), root = h("div",{class:"work-strip",hidden:true});
     const results = new Map<string,string>(), asked = new Map<string,object>(), waiting = new Map<string,number>();
-    let session: Session | undefined, drawn = "", pressed = false, letGo = 0;
+    const closed = new AbortController();
+    let session: Session | undefined, drawn = "", disposed = false;
+    const isHeld = pressing(root,() => { if (!disposed) draw(); });
 
     /** The user may look at another session by the end. The card of `s` is then not there. */
     async function change(s: Session, done: string, action: string, params: object) {
@@ -26,7 +29,7 @@ export function createWork(app: App) {
     async function stop(s: Session) {
         if (s.mode !== "pipe" || s.agent?.phase !== "running") return void await stopSession(app,s);
         const text = nameOf(s).name + "의 프로세스를 끝냅니다. 이미 바꾼 파일은 되돌리지 않습니다." + goesOn(s);
-        if (!await app.confirm({title:"작업을 중지할까요?",text,action:"중지",danger:true})) return;
+        if (!await app.confirm({signal:closed.signal,title:"작업을 중지할까요?",text,action:"중지",danger:true}) || disposed) return;
         await change(s,"중지했습니다.","delegateCancel",{});
         await store.loadSessions(s.project);
     }
@@ -51,7 +54,7 @@ export function createWork(app: App) {
         return results.get(s.id);
     }
     function draw() {
-        if (pressed) return;
+        if (disposed || isHeld()) return;
         const s = session;
         if (!s) { root.hidden = true; return; }
         const {cards,work} = relations(store.sessions(s.project)), list = cards(s), helpers = s.state === "running" ? s.subagents ?? [] : [];
@@ -89,16 +92,7 @@ export function createWork(app: App) {
         for (const event of events) if (event.session) asked.delete(event.session);
         draw();
     });
-    /** A click needs the same element from its beginning to its end. */
-    const press = () => { clearTimeout(letGo); pressed = true; };
-    const release = () => { clearTimeout(letGo); letGo = window.setTimeout(() => { if (pressed) { pressed = false; draw(); } }); };
-    root.addEventListener("pointerdown",event => { if (event.button === 0) press(); });
-    root.addEventListener("keydown",event => { if (event.key === " " && !event.repeat && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey) press(); });
-    const ends = ["pointerup","pointercancel","contextmenu","blur"];
-    const onKeyUp = (event: KeyboardEvent) => { if (event.key === " ") release(); };
-    for (const end of ends) window.addEventListener(end,release);
-    window.addEventListener("keyup",onKeyUp);
     return {root,
         show(next?: Session) { session = next; draw(); },
-        dispose() { unwatch(); clearTimeout(letGo); for (const end of ends) window.removeEventListener(end,release); window.removeEventListener("keyup",onKeyUp); }};
+        dispose() { disposed = true; closed.abort(); unwatch(); }};
 }

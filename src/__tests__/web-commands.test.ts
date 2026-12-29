@@ -76,3 +76,17 @@ it("pageCommands opens pages and settings with an explicit empty scope via app.o
     items.find(c => c.label === "실행 환경")!.run();
     expect(opened).toEqual([["tasks",{}],["settings",{}],["environments",{}]]);
 });
+
+it("renders external plugin runtimes as '플러그인 · 다른 터미널' instead of raw plugin IDs (Batch 10B)", () => {
+    const ext = (id: string, archived = false) => ({
+        session:{id,title:"raw",source:"external",state:archived ? "exited" : "running",completed:archived,refs:{runtime:"acme/secret-agent"}},
+        depth:0,
+    });
+    const store = {
+        view:() => ({project:"a"}),show:vi.fn(),loadSessions:vi.fn(async () => undefined),
+        projects:() => [{id:"a",name:"alpha",archived:false}],
+        rows:() => ({active:[ext("s1",false)],archived:[ext("s2",true)]}),
+    } as unknown as Parameters<typeof sessionCommands>[0] & Parameters<typeof archivedCommands>[0];
+    expect(sessionCommands(store,vi.fn())[0].label).toBe("플러그인 · 다른 터미널");
+    expect(archivedCommands(store)[0].label).toBe("플러그인 · 다른 터미널");
+});

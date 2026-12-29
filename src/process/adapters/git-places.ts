@@ -68,7 +68,7 @@ function listOf(common: string, copies: Copy[]): string | undefined {
             if (!/^refs\/[^\\:]+$/.test(ref) || /\/\./.test(ref) || ref.includes("..")) return undefined;
             head = line(join(common,ref));
             if (head !== undefined) continue;
-            try { packed ??= readFileSync(join(common,"packed-refs"),"utf8").split("\n"); } catch { packed = []; }
+            try { packed ??= readFileSync(join(common,"packed-refs"),"utf8").split(/\r?\n/); } catch { packed = []; }
             head = packed.find(row => row.endsWith(" " + ref))?.split(" ")[0] ?? "0".repeat(40);
         }
         if (!head || !/^[0-9a-f]+$/.test(head)) return undefined;
@@ -99,7 +99,8 @@ export function insteadOfGit(cwd: string, env: NodeJS.ProcessEnv, args: readonly
         if (list !== undefined) return {list:args.includes("-z") ? list : list.replaceAll("\0","\n")};
     }
     // Git finds these by the end of the registered path. It opens the others only if that does not lead to exactly one.
-    const named = ["lock","unlock","remove"].includes(args[1]) ? copies.find(copy => args.includes(copy.path)) : undefined;
-    if (named && !named.away && copies.filter(copy => copy.path.toLowerCase().endsWith(named.path.toLowerCase())).length === 1) return undefined;
+    const norm = (v: string) => process.platform === "win32" ? v.replaceAll("\\","/").toLowerCase() : v;
+    const named = ["lock","unlock","remove"].includes(args[1]) ? copies.find(copy => args.some(arg => norm(arg) === norm(copy.path))) : undefined;
+    if (named && !named.away && copies.filter(copy => norm(copy.path).endsWith(norm(named.path))).length === 1) return undefined;
     return {away:far.file + " → " + far.path};
 }

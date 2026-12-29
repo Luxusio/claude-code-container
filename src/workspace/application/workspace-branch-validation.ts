@@ -53,8 +53,8 @@ export function createWorkspaceBranchValidation(ports: WorkspaceBranchValidation
             );
         }
 
-        // Cannot end with .lock
-        if (branch.endsWith(".lock")) {
+        // Cannot end with .lock in any path segment (case-insensitively)
+        if (branch.split("/").some(part => part.toLowerCase().endsWith(".lock"))) {
             throw new Error(
                 `Invalid branch name '${branch}': cannot end with '.lock'`,
             );

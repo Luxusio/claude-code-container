@@ -113,10 +113,15 @@ function general(root: HTMLElement, app: App): Panel {
         say("");
     });
     /** One write at a time, in the order of the user. */
-    let waiting = 0;
+    let waiting = 0, busy = 0;
     function queue(run: () => Promise<void>) {
         waiting++;
-        work = work.then(() => { waiting--; return run(); });
+        work = work.then(async () => {
+            waiting--;
+            busy++;
+            try { return await run(); }
+            finally { busy--; }
+        });
         return work;
     }
     const change = (name: Name, value: Value) => queue(() => save(name,value));
@@ -162,9 +167,10 @@ function general(root: HTMLElement, app: App): Panel {
     root.append(h("div",{class:"general"},h("p",{class:"ui-quiet"},"바꾸면 바로 저장됩니다."),
         h("div",{class:"controls"},field(themeField.label,look,{hint:"이 브라우저에만 저장됩니다."}).root),unkept,
         first,problem,controls,h("div",{class:"saved"},message,undo),trouble));
-    let known!: () => void;
+    let known!: () => void, shown = false;
     const ready = new Promise<void>(done => { known = done; });
-    return {ready,setVisible(visible) { if (visible) void queue(load).then(known); },dispose:offTheme};
+    const offSettings = app.onEvents(["settings.changed"],() => { if (shown && !waiting && !busy) void queue(load); });
+    return {ready,setVisible(visible) { const was = shown; shown = visible; if (visible && !was) void queue(load).then(known); },dispose() { shown = false; offTheme(); offSettings(); }};
 }
 
 /** Account and settings. Each section is a panel of its area and is loaded when it is opened. */

@@ -8,6 +8,8 @@ import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js"
 vi.mock("../../web/terminal/surface",() => ({createSurface:() => ({nodes:[],show() {},typing:() => false,asks:() => false,setVisible() {},dispose() {}})}));
 vi.mock("../../web/terminal/pool",() => ({terminalFor:vi.fn(),forget:vi.fn()}));
 import { sessionMenu } from "../../web/sessions/menu.js";
+import { continueTalk } from "../../web/sessions/past.js";
+import { whyNotHere } from "../../web/sessions/talk-archive.js";
 import { mount } from "../../web/sessions/view.js";
 
 beforeEach(() => {
@@ -182,4 +184,19 @@ it("selects only running neighbors on close, avoids unrelated sessions on ended 
     currentView = {project:"lp3",session:"ls3"};
     sessionMenu(app,looseMap.get("3")!).find(i => i.data!.action === "close")!.run();
     await vi.waitFor(() => expect(selected).toEqual([{project:"lp2",session:"ls2"}]));
+});
+
+it("hides raw plugin runtime on external sessions, uses Korean josa in past.ts, and gates opencode export hint (Batch 10B)", async () => {
+    const {root} = shown({source:"external",state:"running",refs:{runtime:"acme/custom-runtime"}});
+    expect(root.textContent).toContain("플러그인");
+    expect(root.textContent).not.toContain("acme/custom-runtime");
+
+    expect(whyNotHere({id:"t1",at:1,runtime:"opencode",environment:"docker",profile:"default",unopenable:true})).toContain("opencode export t1");
+    expect(whyNotHere({id:"t2",at:1,runtime:"claude",environment:"docker",profile:"default",unopenable:true})).not.toContain("opencode export");
+
+    const confirm = vi.fn(async () => false);
+    const ext = {id:"e1",project:"p",source:"external",state:"running",refs:{runtime:"shell",environment:"local",profile:"default",cwdRef:"c"}} as Session;
+    setPage({store:{sessions:() => [ext],visits:() => 0,view:() => ({project:"p"})}} as never);
+    await continueTalk({confirm,failed:vi.fn()} as unknown as App,{id:"p",name:"p",archived:false,checkouts:[]} as Project,{id:"t3",at:1,runtime:"shell",environment:"local",profile:"default",checkout:"c"});
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({text:expect.stringContaining("터미널이 실행 중입니다")}));
 });

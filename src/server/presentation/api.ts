@@ -35,7 +35,7 @@ const schemas = {
     projectCreate:z.strictObject({name:projectName,/** Missing from a page of an earlier version. */ requestId:z.uuid().optional()}),
     /** A folder for a session without a project. */
     projectLoose:z.strictObject({/** The window that asks. Another one gets a folder of its own. */ client:z.uuid().optional()}),
-    projectRename:z.strictObject({...project,name:typed(z.string().trim().min(1).max(200),"프로젝트 이름은 1자부터 200자까지 쓸 수 있습니다.")}),
+    projectRename:z.strictObject({...project,name:projectName}),
     projectTrust:z.strictObject({...project,trusted:z.boolean()}),
     projectArchive:z.strictObject({...project,archived:z.boolean()}),
     checkoutConnect:z.strictObject({...project,...path}),

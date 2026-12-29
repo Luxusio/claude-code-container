@@ -71,7 +71,7 @@ export const unasked = ["task_list","task_add","task_update","task_show","automa
     // It is a question to the user itself.
     askTool];
 /** Claude writes a path of Windows in its rules as `//c/folder`. */
-const rulePath = (path: string) => path.replace(/^([A-Za-z]):(?=\\)/,(_,drive: string) => "/" + drive.toLowerCase()).replaceAll(sep,"/");
+const rulePath = (path: string) => /^[A-Za-z]:[\\/]/.test(path) ? "/" + path[0].toLowerCase() + path.slice(2).replaceAll("\\","/") : path.replaceAll(sep,"/");
 /** `asks`: somebody can answer. A job without a terminal would wait for ever instead of being refused. */
 const claudeSettings = (commands: HookCommands, reports: boolean, asks = false, readable?: string) => ({statusLine: {type: "command", command: commands.status},
     permissions: {allow: [...unasked,...(reports ? [reportTool,inputTool] : [])].map(tool => "mcp__" + reportServer + "__" + tool).concat(readable ? ["Read(/" + rulePath(readable) + "/**)"] : [])},

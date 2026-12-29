@@ -47,7 +47,7 @@ export function scanDirectory(
 
     for (const name of readdirSync(dirPath)) {
         // Skip .git only — other dotfiles (.claude, .env, etc.) should be symlinked
-        if (name === ".git") {
+        if (process.platform === "win32" ? name.toLowerCase() === ".git" : name === ".git") {
             continue;
         }
 
@@ -282,16 +282,17 @@ export function scanUnifiedNestedRepositories(
             currentRepository,
             options.strict === true,
         );
-        const trackedPathSet = new Set(trackedPaths);
+        const fold = process.platform === "win32" ? (s: string) => s.toLowerCase() : (s: string) => s;
+        const trackedPathSet = new Set(trackedPaths.map(fold));
         const entries = scanDirectory(currentRepository, options);
-        const others = options.everyWorktree ? new Set<string>() : otherWorktrees(entries.filter(({ name }) => !trackedPathSet.has(name)));
+        const others = options.everyWorktree ? new Set<string>() : otherWorktrees(entries.filter(({ name }) => !trackedPathSet.has(fold(name))));
         for (const entry of entries) {
             if (!entry.isGitRepo) continue;
             if (others.has(entry.path)) {
                 noticeLeftOut(entry.path);
                 continue;
             }
-            if (!trackedPathSet.has(entry.name)) {
+            if (!trackedPathSet.has(fold(entry.name))) {
                 const ignored = hostGit(
                     "git",
                     [
@@ -320,11 +321,11 @@ export function scanUnifiedNestedRepositories(
                 }
                 if (ignored.status === 0) continue;
             }
-            candidates.set(entry.name, entry);
+            candidates.set(fold(entry.name), entry);
         }
 
         for (const name of trackedPaths) {
-            if (candidates.has(name)) continue;
+            if (candidates.has(fold(name))) continue;
             const candidatePath = join(currentRepository, ...name.split("/"));
             if (!pathExistsStrict(join(candidatePath, ".git"))) {
                 if (options.refuseUninitialized) {
@@ -357,7 +358,7 @@ export function scanUnifiedNestedRepositories(
                 }
                 continue;
             }
-            candidates.set(name, {
+            candidates.set(fold(name), {
                 name,
                 path: candidatePath,
                 isGitRepo: true,
@@ -372,7 +373,7 @@ export function scanUnifiedNestedRepositories(
                 candidate.path,
                 options.strict === true,
                 options.allowRegisteredWorktrees === true,
-                trackedPathSet.has(candidate.name) || options.everyWorktree ? "none"
+                trackedPathSet.has(fold(candidate.name)) || options.everyWorktree ? "none"
                     : options.allowRegisteredWorktrees ? "own" : "every",
                 options.unreachable,
             )) continue;

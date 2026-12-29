@@ -579,4 +579,74 @@ export const parts = {
         await t.settle();
         assert.equal((await t.opened()).some(([k,s]) => k === "select" && s.session === "inst4"),false,"must not yank user to install terminal after navigating away");
     },
+    async "shells bar defers redraw while held, updates exitCode label, and moves focus to empty when last shell vanishes; narrow overview checkout wraps cleanly (Batch 10B)"(t) {
+        // 1) Shells: exitCode update redraws tab label; holding a bar button defers redraw; removing last shell while stage focused moves focus to empty.
+        const main = {id:"m1",project:"p",source:"ccc",title:"메인",state:"running",mode:"pty",refs:{runtime:"claude",environment:"local",cwdRef:"c"}};
+        const sh1 = {id:"sh1",project:"p",parent:"m1",source:"ccc",title:"셸 1",state:"exited",exitCode:0,mode:"pty",refs:{runtime:"shell",environment:"local",cwdRef:"c"}};
+        await t.on("sessionRead",{held:true});
+        await t.state({projects:[project],sessions:[main,sh1]});
+        await t.panel("terminal",{project:"p",checkout:"c",session:"m1"});
+        await t.settle();
+        const tab = t.page.locator('[data-session="sh1"]');
+        assert.match(await tab.textContent(),/종료됨/);
+        // Changing exitCode from 0 -> 1 updates tab label cleanly.
+        await t.state({sessions:[main,{...sh1,exitCode:1}]});
+        await t.changed();
+        await t.settle();
+        assert.match(await tab.textContent(),/종료됨 \(코드 1\)/);
+        // Holding tab defers redraw until mouse.up().
+        const box = await tab.boundingBox();
+        await t.page.mouse.move(box.x + box.width / 2,box.y + box.height / 2);
+        await t.page.mouse.down();
+        await t.state({sessions:[main,{...sh1,title:"바뀐 셸",exitCode:1}]});
+        await t.changed();
+        await t.settle();
+        assert.match(await tab.textContent(),/셸 1/,"held bar must defer redraw");
+        await t.page.mouse.up();
+        await t.settle();
+        assert.match(await tab.textContent(),/바뀐 셸/);
+        // Focusing terminal stage then removing last shell moves focus to empty notice (never BODY).
+        await t.page.evaluate(() => {
+            const stage = document.querySelector(".term .stage");
+            if (stage) { stage.tabIndex = -1; stage.focus(); }
+        });
+        await t.state({sessions:[main]});
+        await t.changed();
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement !== document.body && document.querySelector(".term")?.contains(document.activeElement) === true),true);
+
+        // 2) work.ts: holding a work-strip button defers redraw until mouse.up() (pressing guard).
+        const parentS = {id:"pm1",project:"p",source:"ccc",title:"부모",state:"running",mode:"pty",refs:{runtime:"claude",environment:"local",cwdRef:"c"}};
+        const childPipe = {id:"cp1",project:"p",parent:"pm1",source:"ccc",origin:"agent",title:"하위 작업 1",state:"running",mode:"pipe",agent:{phase:"running"},refs:{runtime:"claude",environment:"local",cwdRef:"c"}};
+        await t.state({projects:[project],sessions:[parentS,childPipe]});
+        await t.middle({project:"p",session:"pm1"});
+        await t.settle();
+        const workToggle = t.page.locator(".work-strip button").first();
+        await workToggle.click();
+        const openChild = t.page.locator('.work-list [data-key="open:cp1"]');
+        const ob = await openChild.boundingBox();
+        await t.page.mouse.move(ob.x + ob.width / 2,ob.y + ob.height / 2);
+        await t.page.mouse.down();
+        await t.state({sessions:[parentS,{...childPipe,title:"바뀐 하위 작업"}]});
+        await t.changed();
+        await t.settle();
+        assert.match(await t.page.locator(".work-list").textContent(),/하위 작업 1/,"held work-strip must defer redraw");
+        await t.page.mouse.up();
+        await t.settle();
+        await t.page.locator(".work-list",{hasText:"바뀐 하위 작업"}).waitFor();
+        assert.deepEqual((await t.opened()).at(-1),["select",{project:"p",session:"cp1"}]);
+
+        // 3) Narrow viewport (380x500): project overview .checkout wraps without horizontal overflow.
+        await t.page.setViewportSize({width:380,height:500});
+        const longProject = {id:"p",name:"가게",archived:false,checkouts:[{id:"c",path:"/very/long/path/to/workspace/project-checkout-folder",state:"ready"},{id:"d",path:"/other/long/path/checkout-two",state:"ready"}]};
+        await t.state({projects:[longProject],sessions:[]});
+        await t.on("threadRead",{answer:{project:"p",main:null,threads:[]}});
+        await t.project("p");
+        const toSide = t.page.locator('[data-action="threads"]');
+        if (await toSide.isVisible()) await toSide.click();
+        await t.page.getByRole("tab",{name:"정보"}).click();
+        await t.page.locator(".checkout").first().waitFor();
+        const overflow = await t.page.locator(".overview").first().evaluate(e => e.scrollWidth > e.clientWidth + 1);
+        assert.equal(overflow,false,"narrow checkout row must not overflow horizontally");
+    },
 };

@@ -93,7 +93,7 @@ export async function askInstall(app: App, tool: string) {
             done:session => ({kind:"info",text:"설치 터미널을 열었습니다.",next:{label:"터미널 열기",run:() => app.select({project:session.project,session:session.id})}}),
             async run(send) {
                 const target = here ?? {project:(await looseFolder(send)).id};
-                const session = await startSession({...target,environment:"local",runtime:"shell"})();
+                const session = await startSession({...target,environment:"local",runtime:"shell"},"install:" + tool + ":" + command)();
                 await store.load().catch(() => undefined);
                 return session;
             }});

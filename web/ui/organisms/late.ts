@@ -27,7 +27,7 @@ export function pressing(box: HTMLElement, ended: () => void) {
         const {signal} = over, end = () => {
             over.abort();
             pressed = false;
-            setTimeout(ended);
+            setTimeout(() => { if (box.isConnected) ended(); });
         };
         // A menu or another window can take the end of a press away.
         for (const taken of ["pointercancel","contextmenu","blur"]) window.addEventListener(taken,end,{signal});

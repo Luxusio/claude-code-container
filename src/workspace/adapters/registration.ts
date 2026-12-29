@@ -40,7 +40,9 @@ export function removeRegisteredWorktree(
     const sourceIdentity = captureNestedRepositoryIdentity(sourceRepository);
     const environment = { ...(sourceEnvironment ?? pinnedNestedRepositoryEnvironment(sourceIdentity)) };
     // Git passes it on when it looks for changes in the copy, and would compare the copy with the index of the source.
-    delete environment.GIT_INDEX_FILE;
+    if (process.platform === "win32") {
+        for (const actual of Object.keys(environment)) if (actual.toUpperCase() === "GIT_INDEX_FILE") delete environment[actual];
+    } else delete environment.GIT_INDEX_FILE;
     const registration = requireWorktreeRegistrationFence(registrationFence ?? null, worktreePath);
     const expectedBranch = registration.expectedRef.replace(/^refs\/heads\//, "");
     let currentPath = worktreePath;

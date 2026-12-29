@@ -160,9 +160,10 @@ export function listWorkspaces(sourcePath: string): WorkspaceInfo[] {
         // unless another branch is checked out now.
         const folderBranch = name.slice(prefix.length);
         const current = workspaceCurrentBranch(fullPath);
-        const written = current !== undefined && getWorkspacePath(resolved, current) === fullPath;
+        const expectedPath = current !== undefined ? getWorkspacePath(resolved, current) : undefined;
+        const written = current !== undefined && expectedPath !== undefined && (process.platform === "win32" ? expectedPath.toLowerCase() === fullPath.toLowerCase() : expectedPath === fullPath);
         workspaces.push({
-            branch: written ? current : folderBranch,
+            branch: written && current !== undefined ? current : folderBranch,
             path: fullPath,
             ...(current && !written ? { current } : {}),
         });

@@ -27,7 +27,8 @@ function unlinked(path: string, below: string, repositories: ReadonlyMap<string,
         const directory = join(common, "worktrees", name);
         let marker: string;
         try { marker = managementGitdirBackpointer(join(directory, "gitdir"), path); } catch { continue; }
-        if (marker.replaceAll("\\", "/").endsWith(end)) return { path, common, beside, registered: dirname(marker), directory };
+        const normalized = marker.replaceAll("\\", "/");
+        if (process.platform === "win32" ? normalized.toLowerCase().endsWith(end.toLowerCase()) : normalized.endsWith(end)) return { path, common, beside, registered: dirname(marker), directory };
         copied ||= existsSync(marker);
     }
     return copied ? undefined : { path, beside: path };

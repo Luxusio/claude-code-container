@@ -70,7 +70,7 @@ export async function resumeSession(app: App, session: Session) {
     busy.add(session.id);
     try {
         const place = samePlace(session);
-        const {value:opened,told} = await openPrepared(app,place,{title:"대화 이어가기",action:"이어가기"},startSession({...place,resumeOf:session.id}),{about:"‘" + session.title + "’ 세션의 대화 이어가기",
+        const {value:opened,told} = await openPrepared(app,place,{title:"대화 이어가기",action:"이어가기"},startSession({...place,resumeOf:session.id},"resume:" + session.id),{about:"‘" + session.title + "’ 세션의 대화 이어가기",
             of:{...scopeOf(session),session:session.id},done:() => "새 세션에서 열었습니다. 프로젝트의 스레드 목록에서 고르세요.",
             why:error => whyNot(session,error)});
         if (opened) continued(session.id,opened.id);

@@ -45,9 +45,9 @@ export const nativeFolders: Omit<Folders,"tree"> = {
         const day = new Date(at), two = (n: number) => String(n).padStart(2,"0"), name = [day.getFullYear(),two(day.getMonth() + 1),two(day.getDate())].join("-");
         return numbered(looseFolders(),name,"-");
     },
-    isFresh:path => dirname(path) === realPathOr(looseFolders()),
+    isFresh:path => sameSpelling(dirname(path),realPathOr(looseFolders())),
     named(name) {
-        if (/[/\\:*?"<>|\p{Cc}]/u.test(name) || /^\.|[. ]$/.test(name)) throw new ProjectError("name-invalid","This name cannot be the name of a folder.");
+        if (/[/\\:*?"<>|\p{Cc}]/u.test(name) || /^\.|[. ]$/.test(name) || /^(con|prn|aux|nul|com\d|lpt\d) *(\.|$)/i.test(name)) throw new ProjectError("name-invalid","This name cannot be the name of a folder.");
         try { return numbered(newProjects(),name," "); }
         catch (error) {
             // Systems count bytes, and most letters outside of English have more than one.

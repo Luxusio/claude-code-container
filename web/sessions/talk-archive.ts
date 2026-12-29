@@ -11,7 +11,7 @@ register("conversationArchive",{
 });
 /** Why nothing in CCC goes on with it. Undefined: something does. */
 export const whyNotHere = ({id,runtime,app,unopenable}: FoundTalk) => app ? toolName(runtime) + " 앱에서 이어가세요. 앱에서 한 대화는 CCC에서 열 수 없습니다."
-    : unopenable ? "업데이트 전에 컨테이너에서 한 대화라서 지금 컨테이너의 " + toolName(runtime) + "에는 없습니다. 이어서 할 일은 새 대화에서 시작하세요. 기록은 이 컴퓨터에 그대로 있고, 터미널에서 opencode export " + id + " 명령으로 꺼낼 수 있습니다." : undefined;
+    : unopenable ? "업데이트 전에 컨테이너에서 한 대화라서 지금 컨테이너의 " + toolName(runtime) + "에는 없습니다. 이어서 할 일은 새 대화에서 시작하세요. 기록은 이 컴퓨터에 그대로 있" + (runtime === "opencode" ? "고, 터미널에서 opencode export " + id + " 명령으로 꺼낼 수 있습니다." : "습니다.") : undefined;
 /** Nothing was opened, and the user hears why. */
 export async function showWhyNot(app: App, talk: FoundTalk) {
     await app.confirm({title:talk.app ? toolName(talk.runtime) + " 앱의 대화입니다" : "이어갈 수 없는 대화입니다",text:whyNotHere(talk)!,action:"확인"});

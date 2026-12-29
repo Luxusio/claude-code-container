@@ -11,7 +11,7 @@ const unread = new Map([["login","로그인을 확인하세요"],["unsupported",
 
 /** The short text of the bar, or nothing if it would not help the user. Numbers appear only for an account that is known to serve this session. */
 export function usageSummary(usage: Answer) {
-    const name = runtimes[usage.runtime] ?? usage.runtime;
+    const name = Object.hasOwn(runtimes,usage.runtime) ? runtimes[usage.runtime] : "플러그인";
     const own = usage.account === undefined ? undefined : usage.accounts[0];
     if (own) {
         const lowest = own.windows.reduce<Window | undefined>((low,w) => !low || w.remaining < low.remaining ? w : low,undefined);
@@ -36,7 +36,7 @@ export function createUsage(app: App) {
         const text = usageSummary(usage);
         if (text) setButton(opener,{label:text});
         opener.hidden = !text;
-        details.replaceChildren(h("h2",{},(runtimes[usage.runtime] ?? usage.runtime) + " 계정별 잔여량"),
+        details.replaceChildren(h("h2",{},(Object.hasOwn(runtimes,usage.runtime) ? runtimes[usage.runtime] : "플러그인") + " 계정별 잔여량"),
             h("p",{class:"ui-quiet"},usage.account ? "이 세션은 " + usage.account + " 계정을 사용합니다." + (usage.accounts.length ? "" : " 이 계정의 잔여량은 지금 조회할 수 없습니다.")
                 : "이 세션이 어느 계정을 쓰는지 확인할 수 없습니다."),
             ...usage.accounts.map(a => h("section",{},h("h3",{},a.profile),

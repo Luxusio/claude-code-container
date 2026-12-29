@@ -74,7 +74,12 @@ function removeDrafts(checkout: string) {
 /** Where a Git registration says that its working tree is. */
 function registeredFor(registration: string, ...paths: string[]) {
     const content = noted(join(registration,"gitdir"));
-    return content !== undefined && paths.some(path => resolve(registration,content) === join(path,".git"));
+    if (content === undefined) return false;
+    const found = resolve(registration,content);
+    return paths.some(path => {
+        const expected = join(path,".git");
+        return process.platform === "win32" ? found.toLowerCase() === expected.toLowerCase() : found === expected;
+    });
 }
 /** It is in its place again. */
 function restored(move: Noted<Move>) {

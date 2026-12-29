@@ -33,7 +33,7 @@ const absent = {
 };
 
 /** `shown`: whether the overview of this project is on screen. A session of the project is shown in the same panel. */
-function overview(app: App, project: Project, shown: () => boolean) {
+function overview(app: App, project: Project, shown: () => boolean, signal?: AbortSignal) {
     const {store} = page();
     /** `about` is what changes in the project, and `done` how it ended. False: it did not, and the user knows. */
     const run = async (about: string, done: string, action: string, params: object) => {
@@ -51,8 +51,8 @@ function overview(app: App, project: Project, shown: () => boolean) {
         c.state !== "ready" && button("새 위치 연결",() => void connectFolder(app,project,c.id),{data:{key:"reconnect " + c.id}}),
         project.checkouts.length > 1 && button("연결 해제",() => void disconnect(c),{data:{key:"disconnect " + c.id}}));
     const disconnect = async (c: Project["checkouts"][number]) => {
-        const sure = await app.confirm({title:"연결을 해제할까요?",text:c.path + " 폴더와 파일은 삭제하지 않습니다.",action:"연결 해제"});
-        if (sure) await run(c.path + " 폴더","연결을 해제했습니다.","checkoutDisconnect",{checkout:c.id});
+        const sure = await app.confirm({signal,title:"연결을 해제할까요?",text:c.path + " 폴더와 파일은 삭제하지 않습니다.",action:"연결 해제"});
+        if (sure && !signal?.aborted) await run(c.path + " 폴더","연결을 해제했습니다.","checkoutDisconnect",{checkout:c.id});
     };
     const name = button(project.name,() => void renameProject(app,project),{kind:"quiet",data:{key:"name " + project.id}});
     setTip(name,"이름 변경");
@@ -70,6 +70,7 @@ function overview(app: App, project: Project, shown: () => boolean) {
 /** The middle of the session screen: the terminal of a session, or the main conversation of a project. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, drawn = "", barred = "", told = "", shown: string | undefined, visit = -1, from: Element | null = null, talked: string | undefined;
+    const closed = new AbortController();
     const {store} = page();
     const surface = createSurface(app,() => draw(),(id,reviews) => { if (reviews) choose(id,"terminal"); else draw(); });
     const about = h("div",{class:"about"}), next = h("div",{class:"next"});
@@ -91,7 +92,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         // What the user is typing or answering right now stays in front of them.
         return wanted ? wanted === "talk" : hasTalk(s) && !surface.typing(s.id) && !surface.asks(s.id);
     }
-    const threads = createProjectTalk(app,p => overview(app,p,() => scope.project === p.id && !scope.session)), missing = empty("이 프로젝트를 찾을 수 없습니다.");
+    const threads = createProjectTalk(app,p => overview(app,p,() => scope.project === p.id && !scope.session,closed.signal)), missing = empty("이 프로젝트를 찾을 수 없습니다.");
     const project = h("div",{class:"project-view",hidden:true},threads.root,missing);
     root.append(terminal,project);
 
@@ -185,7 +186,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             talk.show(undefined,false);
             offer(undefined);
             surface.show(undefined);
-            if (changed) body.replaceChildren(empty(sessionState(s).text,{title:runtimes[s.refs.runtime] ?? s.refs.runtime}),
+            if (changed) body.replaceChildren(empty(sessionState(s).text,{title:Object.hasOwn(runtimes,s.refs.runtime) ? runtimes[s.refs.runtime] : "플러그인"}),
                 h("p",{class:"ui-quiet session-id"},"세션 ID " + s.id));
         } else {
             const isTalk = showsTalk(s);
@@ -204,6 +205,6 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         setVisible(next) { visible = next; surface.setVisible(next); talk.setVisible(next); if (next) draw(); else threads.setVisible(false); },
         setScope(next) { scope = next; draw(); },
         dirty:() => talk.dirty() || threads.dirty(),
-        dispose() { off(); offChoice(); talk.dispose(); work.dispose(); threads.dispose(); surface.dispose(); },
+        dispose() { closed.abort(); off(); offChoice(); talk.dispose(); work.dispose(); threads.dispose(); surface.dispose(); },
     };
 };

@@ -22,7 +22,11 @@ export const createPageFeature = (now = Date.now): FeatureFactory => ({sessions,
         pageSettings:reading(z.strictObject({}),() => ({...portableSettings(),...settingsProblem()})),
         pageSettingsApply:action(z.strictObject({candidate:z.unknown(),expected:z.unknown()}),({candidate,expected}) => {
             try { previewSettings(candidate); previewSettings(expected); } catch { throw invalid(); }
-            try { return applySettings(candidate,expected); }
+            try {
+                const saved = applySettings(candidate,expected);
+                events.publish({type:"settings.changed"});
+                return saved;
+            }
             catch (error) {
                 if (error instanceof SettingsChanged) throw new ServerError("changed","The settings changed since the preview. Review them again.");
                 throw error;

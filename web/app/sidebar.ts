@@ -122,12 +122,13 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     }
     /** A click needs the same element from its beginning to its end, and under the pointer. Until then the list stays as it is.
      *  So does a double click. The first one opens the session, whose line below would move the rows before the second. */
-    let pressed = false, letGo = 0;
+    let pressed = false, byKey = false, letGo = 0;
     /** The longest time between two clicks that systems take for a double click by default. */
     const twice = 500;
-    function press() {
+    function press(fromKey: boolean) {
         clearTimeout(letGo);
         pressed = true;
+        byKey = fromKey;
     }
     function release(event?: MouseEvent) {
         clearTimeout(letGo);
@@ -138,10 +139,11 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
             return;
         }
         pressed = false;
+        byKey = false;
         draw();
     }
-    tree.addEventListener("pointerdown",event => { if (event.button === 0) press(); });
-    tree.addEventListener("keydown",event => { if (event.key === " " && !event.repeat && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey) press(); });
+    tree.addEventListener("pointerdown",event => { if (event.button === 0) press(false); });
+    tree.addEventListener("keydown",event => { if (event.key === " " && !event.repeat && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey) press(true); });
     window.addEventListener("click",release);
     // The click comes right after these, if it comes at all. A menu or another window can take the end of a press away.
     const scheduleRelease = () => {
@@ -149,6 +151,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         letGo = window.setTimeout(release);
     };
     for (const end of ["pointerup","pointercancel","contextmenu","blur"]) window.addEventListener(end,scheduleRelease);
+    tree.addEventListener("focusout",() => { if (byKey) scheduleRelease(); });
     window.addEventListener("keyup",event => { if (event.key === " ") scheduleRelease(); });
     /** The entry of the sidebar that leads to a page. */
     const entryOf = (page: string) => { const p = panels.find(p => p.id === page); return p?.entry === "settings" ? "settings" : p?.within ?? page; };

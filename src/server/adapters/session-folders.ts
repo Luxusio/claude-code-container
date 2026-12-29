@@ -6,7 +6,10 @@ import type { Projects } from "../../project/application/projects.js";
 import type { Sessions } from "../composition/sessions.js";
 
 /** Whether `path` is this folder or lies below it. Both are real paths. */
-export const inside = (folder: string, path: string) => path === folder || path.startsWith(folder.endsWith(sep) ? folder : folder + sep);
+export const inside = (folder: string, path: string) => {
+    const a = process.platform === "win32" ? folder.toLowerCase() : folder, b = process.platform === "win32" ? path.toLowerCase() : path;
+    return b === a || b.startsWith(a.endsWith(sep) ? a : a + sep);
+};
 
 interface Used { checkouts: readonly string[]; cwdRef?: string; folder?: string; startFolder?: KnownFolder }
 /** Folders that a session of this project works in: the connected ones it names, and the folder inside of one where it starts.

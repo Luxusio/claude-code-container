@@ -9,7 +9,10 @@ const most = 2;
 /** With these the system speaks about the folder. With any other error the drive did not answer. */
 const aboutFolder = new Set(["ENOENT","ENOTDIR","EACCES","EPERM","ELOOP"]);
 
-const holds = (folder: string, path: string) => path === folder || path.startsWith(folder.endsWith(sep) ? folder : folder + sep);
+const holds = (folder: string, path: string) => {
+    const a = process.platform === "win32" ? folder.toLowerCase() : folder, b = process.platform === "win32" ? path.toLowerCase() : path;
+    return b === a || b.startsWith(a.endsWith(sep) ? a : a + sep);
+};
 /** Nothing if it takes longer than the limit. */
 async function soon<T>(answer: Promise<T>, milliseconds = limitMs): Promise<T | undefined> {
     let limit: ReturnType<typeof setTimeout> | undefined;

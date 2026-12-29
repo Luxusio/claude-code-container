@@ -162,12 +162,12 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
                 },report).catch(() => undefined); // the hold has heard the reason
             });
             const job = handle(id,started);
-            void started.then(() => follow(id,provider,finish,job),error => finish(error instanceof Uncertain ? undefined : false,(error as Error).message));
+            void started.then(() => follow(id,provider,finish,job),error => finish(error instanceof Uncertain ? undefined : false,(error as Error).message)).catch(report);
             return job.cancel;
         },
         resume(id: string, provider: Provider, finish: Finish) {
             const job = handle(id,Promise.resolve());
-            void follow(id,provider,finish,job);
+            void follow(id,provider,finish,job).catch(report);
             return job.cancel;
         },
         stop,rest:(id: string) => endUnlessHeld(owner,{project,id,client}),

@@ -167,7 +167,10 @@ export const gitConfigInstallShell = [
 
 const git = (args: string[]) => {
     const env = { ...process.env };
-    for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"]) delete env[name];
+    const stripped = new Set(["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"]);
+    if (process.platform === "win32") {
+        for (const actual of Object.keys(env)) if (stripped.has(actual.toUpperCase())) delete env[actual];
+    } else for (const name of stripped) delete env[name];
     return spawnSync(hostProgram("git"), args, { env, encoding: "utf8", timeout: 10_000, windowsHide: true });
 };
 

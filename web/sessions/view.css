@@ -5,7 +5,7 @@
 .overview h1 .ui-button{max-width:100%;min-height:0;margin-left:-8px;padding:2px 8px;font:inherit;color:inherit;text-align:left;overflow-wrap:anywhere;white-space:normal}
 .overview h2{margin:28px 0 6px;font-size:14px}
 .checkout{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--border-faint)}
-.checkout>div{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr)}
+.checkout>div{flex:1 1 180px;min-width:0;display:grid;grid-template-columns:minmax(0,1fr)}
 .checkout code{overflow-wrap:anywhere}
 .overview>.ui-button{margin-top:12px}
 .session-info{flex:1}.term>.behind{display:none}.session-id{margin:0;padding:0 16px}

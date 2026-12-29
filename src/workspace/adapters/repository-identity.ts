@@ -135,7 +135,10 @@ function pinnedRepositoryEnvironment(
 
 export function sanitizedGitRepositoryEnvironment(): NodeJS.ProcessEnv {
     const environment = { ...process.env };
-    for (const key of GIT_REPOSITORY_SELECTOR_ENVIRONMENT) {
+    if (process.platform === "win32") {
+        const stripped = new Set(GIT_REPOSITORY_SELECTOR_ENVIRONMENT.map(k => k.toUpperCase()));
+        for (const actual of Object.keys(environment)) if (stripped.has(actual.toUpperCase())) delete environment[actual];
+    } else for (const key of GIT_REPOSITORY_SELECTOR_ENVIRONMENT) {
         delete environment[key];
     }
     return environment;

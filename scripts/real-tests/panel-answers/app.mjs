@@ -464,4 +464,54 @@ export const parts = {
         await t.settle();
         assert.deepEqual(await t.page.evaluate(() => globalThis.t.dockScopes.two),{project:"p",checkout:"c2"});
     },
+    async "sidebar Space+Tab releases pressed state, mouse press stays held across focusout, and settings reloads on settings.changed only when idle (Batch 10B)"(t) {
+        // 1) Sidebar Space followed by Tab (focusout) releases pressed so subsequent project.changed redraws.
+        await left(t,[project("a","가게","/w/a"),project("b","창고","/w/b")],[]);
+        const firstBtn = t.page.locator('.tree [data-key="p:a"]');
+        const secondBtn = t.page.locator('.tree [data-key="p:b"]');
+        await firstBtn.focus();
+        await t.page.keyboard.down(" ");
+        await t.page.keyboard.press("Tab");
+        await t.page.keyboard.up(" ");
+        await t.on("projectList",{answer:{projects:[project("a","가게-수정","/w/a"),project("b","창고","/w/b")]}});
+        await t.tell("project.changed",{});
+        await t.page.locator(".tree",{hasText:"가게-수정"}).waitFor({timeout:4000});
+
+        // 2) Mouse pointerdown on row B while row A is focused triggers focusout, which must NOT release the active mouse press mid-click!
+        await firstBtn.focus();
+        const sb = await secondBtn.boundingBox();
+        await t.page.mouse.move(sb.x + sb.width / 2,sb.y + sb.height / 2);
+        await t.page.mouse.down();
+        await t.page.waitForTimeout(40);
+        await t.on("projectList",{answer:{projects:[project("a","가게-수정","/w/a"),project("b","창고-바뀜","/w/b")]}});
+        await t.tell("project.changed",{});
+        await t.settle();
+        assert.match(await secondBtn.textContent(),/^창고$/,"focusout during mouse press must not release held sidebar press");
+        await t.page.mouse.up();
+        await t.page.locator(".tree",{hasText:"창고-바뀜"}).waitFor({timeout:4000});
+
+        // 3) Settings panel reloads automatically when settings.changed arrives while visible and idle,
+        //    and ignores settings.changed while a save() is still in flight (so error status is not clobbered).
+        await t.on("pageOptions",{answer:{profiles:[],defaultTool:"claude",missing:[],refreshSeconds:10}});
+        await t.on("pageSettings",{answer:{version:1,defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}}});
+        await t.settings();
+        const toolSelect = t.page.getByRole("combobox",{name:"새 세션에서 쓸 도구"});
+        assert.match(await toolSelect.textContent(),/Claude/);
+        await t.on("pageSettings",{answer:{version:1,defaultTool:"codex",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}}});
+        await t.tell("settings.changed",{});
+        await toolSelect.filter({hasText:"Codex"}).waitFor({timeout:4000});
+
+        await t.on("pageSettingsApply",{held:true});
+        await toolSelect.click();
+        await t.page.getByRole("option",{name:"Claude"}).click();
+        const applying = await t.open("pageSettingsApply");
+        const readsBefore = (await t.calls("pageSettings")).length;
+        // Event arrives while pageSettingsApply is still in flight: must NOT trigger a redundant pageSettings read!
+        await t.tell("settings.changed",{});
+        await t.settle();
+        assert.equal((await t.calls("pageSettings")).length,readsBefore,"in-flight save must not be interrupted by settings.changed");
+        await t.answer(applying.number,{version:1,defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}});
+        await t.settle();
+        assert.match(await toolSelect.textContent(),/Claude/);
+    },
 };

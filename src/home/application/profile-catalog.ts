@@ -11,7 +11,7 @@ export interface ProfileCatalog {
 }
 
 export function validateProfileName(name: string): boolean {
-    return /^[a-z0-9][a-z0-9_.\-]{0,63}$/.test(name);
+    return /^[a-z0-9][a-z0-9_.\-]{0,63}$/.test(name) && !name.endsWith(".") && !/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name);
 }
 
 export function createProfileCatalog(ports: ProfileCatalogPorts, defaultProfileName: string): ProfileCatalog {

@@ -17,7 +17,7 @@ export function forkBlocked({fork,refs,state}: Session) {
 }
 /** Copies the conversation into a new session beside the original. Pressing again after a lost answer repeats the same request. */
 export async function forkSession(app: App, session: Session) {
-    const place = samePlace(session), start = startSession({...place,forkOf:session.id});
+    const place = samePlace(session), start = startSession({...place,forkOf:session.id},"fork:" + session.id);
     let made: Session | undefined, main: ((state: {blocked: string}) => void) | undefined, last = {blocked:""};
     const container = place.environment === "docker" ? containerFor(app,place,state => { last = state; main?.(state); }) : undefined;
     const copy = button("새 작업 사본 만들기",() => {
