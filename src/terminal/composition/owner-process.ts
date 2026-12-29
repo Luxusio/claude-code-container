@@ -8,7 +8,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
 import { ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
-import { noted } from "../../failure/adapters/incidents.js";
+import { noted, outliveFaults } from "../../failure/adapters/incidents.js";
 import { terminalSessions, type TerminalSessions } from "../application/sessions.js";
 import { lastingAbsence } from "../domain/absence.js";
 import { recovered, type SessionRecord } from "../domain/session.js";
@@ -149,9 +149,7 @@ async function main() {
     }
     for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,() => void shutdown());
     process.on("SIGHUP",() => { /* The terminal that started the server closed. */ });
-    // One faulty request must not take down every shell of the user.
-    process.on("uncaughtException",error => noted("Unexpected",error));
-    process.on("unhandledRejection",error => noted("Unexpected",error));
+    outliveFaults();
 
     let checking = false, reported = "";
     const homeless = lastingAbsence(homelessMs);
