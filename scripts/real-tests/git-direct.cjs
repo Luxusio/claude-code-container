@@ -13,7 +13,8 @@ sandbox(async t => {
     writeFileSync(join(t.home,".gitconfig"),"[user]\n\tname = 김 개발\n\temail = dev@example.org\n[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n");
     const env = {...process.env,...trialHome(t.home),GIT_CONFIG_NOSYSTEM:"1"};
     const gitIn = cwd => (...args) => execFileSync("git",args,{cwd,env,encoding:"utf8"}).trim();
-    const root = t.folder("app"), git = gitIn(root), file = name => join(root,name), read = name => readFileSync(file(name),"utf8");
+    const root = t.folder("app"), git = gitIn(root), file = name => join(root,name), /** Git takes a file away for a moment while it writes it anew. */
+        read = name => { try { return readFileSync(file(name),"utf8"); } catch (error) { if (error.code !== "ENOENT") throw error; return undefined; } };
     const put = (name,text) => { mkdirSync(join(file(name),".."),{recursive:true}); writeFileSync(file(name),text); };
     const save = (name,text,message) => { put(name,text); git("add","-A"); git("commit","-qm",message); };
     git("init","-q");
@@ -112,12 +113,12 @@ sandbox(async t => {
     await until(() => git("log","-1","--format=%s") === "바로 커밋","committed with the hook");
     // The panel empties the message once it has the answer, and would take the next one with it.
     await until(async () => await message.inputValue() === "","the panel knows of the commit with the hook");
-    // What was staged for it may stand there a moment longer, and would be taken for the next file.
-    await panel.locator(".git-group",{hasText:"스테이징됨 0"}).or(panel.locator(".git-work",{hasText:"변경 없음"})).first().waitFor();
     put("a.txt","3\n");
     git("add","a.txt");
     await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();
     await message.fill("훅이 있는 두 번째");
+    // The message is gone a moment before the button can be pressed again.
+    await panel.locator(".git-commit-run .ui-button.main:not([aria-busy])").waitFor();
     await panel.getByRole("button",{name:"파일 1개 커밋",exact:true}).click();
     await until(() => git("log","-1","--format=%s") === "훅이 있는 두 번째","committed again without a question");
     assert.equal(await sheet.count(),0);
@@ -160,7 +161,7 @@ sandbox(async t => {
     await kept.waitFor();
     await until(async () => await button("Pop").getAttribute("aria-disabled") !== "true","the stash is known");
     await button("Pop").click();
-    await until(() => read("b.txt") === "바꿈\n" && existsSync(file("secret.txt")) && !existsSync(join(root,".git/refs/stash")),"taken back");
+    await until(() => read("b.txt") === "바꿈\n" && existsSync(file("secret.txt")) && !git("for-each-ref","refs/stash"),"taken back");
     await kept.waitFor({state:"detached"});
     git("checkout","-q","b.txt");
 
