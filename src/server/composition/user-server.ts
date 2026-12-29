@@ -179,7 +179,8 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         if (unwanted) return;
         unwanted = true;
         // No server follows that could end what the user has closed.
-        void Promise.race([ends.endAll().catch(report),new Promise(done => { setTimeout(done,5000); })]).then(stop).finally(over);
+        let limit: ReturnType<typeof setTimeout> | undefined;
+        void Promise.race([ends.endAll().catch(report),new Promise(done => { limit = setTimeout(done,5000); })]).finally(() => { clearTimeout(limit); }).then(stop).finally(over);
     }
     try {
         await refresh();

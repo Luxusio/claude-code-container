@@ -126,12 +126,10 @@ await task("G30","ssh와 tmux 너머의 작업 컴퓨터",async t => {
         await delay(1000); await enter("echo six >> typed.txt"); await until(() => typed().length === 5,"the shell goes on",5000); assert.deepEqual(typed(),["one","two","three","four","six"]);
     });
     await t.also("ccc agent serve in a plain window ends with the line; started again, the page and the sessions go on",async () => {
-        const running = (await t.moves.sessions(page)).filter(s => s.state === "running").map(s => s.id).sort(), web = tmux ? await attach("web",100,30) : kept; web.interrupt(); await until(() => !alive(t.server()?.identity?.pid),"the server ends",15000);
+        const running = (await t.moves.sessions(page)).filter(s => s.state === "running").map(s => s.id).sort(), web = tmux ? await attach("web",100,30) : kept, first = t.server().identity.pid; web.interrupt(); await until(() => !alive(first),"the server ends",15000); await web.back();
         const bare = ssh(); bare.enter("ccc agent serve"); await bare.sees("Open terminals keep running",30000); await isBack("found");
         const {pid} = t.server().identity; bare.hangUp(); await until(() => !alive(pid),"the server ends with its line",15000); await seesTrouble(page,"server-gone");
-        const again = () => { web.enter("clear; ccc agent serve"); return until(() => { const now = t.server()?.identity?.pid; return now !== pid && alive(now); },"the server runs again",windows ? 10000 : 30000); };
-        // Windows can throw away the first line that is typed after Ctrl+C, see `stop` in kit.mjs.
-        await again().catch(error => { if (!windows || web.screen().trimEnd().endsWith("serve")) throw error; t.note("the shell of Windows lost the first line after Ctrl+C"); return again(); });
+        web.enter("clear; ccc agent serve"); await until(() => { const now = t.server()?.identity?.pid; return now !== pid && alive(now); },"the server runs again",30000);
         await isBack("found-next");
         assert.deepEqual((await t.moves.sessions(page)).filter(s => s.state === "running").map(s => s.id).sort(),running); web.close();
     });
