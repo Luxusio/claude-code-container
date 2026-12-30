@@ -396,4 +396,65 @@ export const parts = {
         await t.answer(slowRefresh.number,{container:{state:"running",id:"c",kept:false},sessions:[],mise:null,newSocket:false,socketAlways:false,folders:[],operation:null});
         await t.page.locator('[data-key="stop"]').waitFor();
     },
+    async "environments clears stuck loading status on error, re-enables socket switch after project switch, guards in-panel repair handoff, and cleans stale checkout history (Pass 9 projects #1-#4)"(t) {
+        // projects #2: initial environmentState failure updates status text to "확인하지 못했습니다." instead of stuck "확인하는 중입니다."!
+        await t.on("projectList",{answer:{projects:[
+            {id:"p",name:"가게",checkouts:[{id:"c1",path:"/p",state:"ready"},{id:"c2",path:"/p2",state:"ready"}]},
+            {id:"q",name:"창고",checkouts:[{id:"d1",path:"/q",state:"ready"}]},
+        ]}});
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.panel("environments",{project:"p",checkout:"c2"});
+        await t.page.getByText("확인하지 못했습니다.").waitFor();
+        assert.equal(await t.page.getByText("확인하는 중입니다.").count(),0,"failed environmentState must not leave status stuck on 확인하는 중입니다.");
+
+        // projects #4: disconnecting checkout c2 updates history.state via replaceState so stale checkout is removed!
+        await t.page.evaluate(() => { history.replaceState({scope:{project:"p",checkout:"c2"}},""); });
+        await t.on("environmentState",{answer:{container:{state:"running",id:"c1",kept:false},sessions:[],mise:null,newSocket:true,socketAlways:false,folders:[],operation:null}});
+        await t.on("projectList",{answer:{projects:[
+            {id:"p",name:"가게",checkouts:[{id:"c1",path:"/p",state:"ready"}]},
+            {id:"q",name:"창고",checkouts:[{id:"d1",path:"/q",state:"ready"}]},
+        ]}});
+        await t.tell("project.changed",{});
+        await t.page.waitForFunction(() => history.state?.scope?.checkout === undefined);
+
+        // projects #1: toggling Docker socket off with held environmentSocket -> switch p -> q -> p -> fail -> switch re-enables immediately!
+        const socketSwitch = t.page.getByRole("switch",{name:/컨테이너에서 Docker 사용/});
+        await socketSwitch.waitFor();
+        await t.on("environmentSocket",{held:true});
+        await socketSwitch.click();
+        const sockCall = await t.open("environmentSocket");
+        assert.equal(await socketSwitch.getAttribute("aria-busy"),"true");
+        await t.scope({project:"q"});
+        await t.settle();
+        await t.scope({project:"p"});
+        await t.settle();
+        assert.equal(await socketSwitch.isDisabled(),true);
+        await t.fail(sockCall.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        assert.equal(await socketSwitch.isDisabled(),false,"socket switch must re-enable after environmentSocket settles even when state did not change");
+
+        // projects #3: in-panel project switch to q keeps repair handoff for q, and switching back to p mid-flight prevents hijacking via app.select!
+        await t.on("environmentState",{answer:{container:{state:"unavailable",reason:"engine-unavailable"},sessions:[],mise:null,newSocket:false,socketAlways:false,folders:[],operation:null}});
+        await t.page.getByRole("combobox",{name:"프로젝트",exact:true}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"창고"}).click();
+        const repairBtn = t.page.getByRole("button",{name:"Docker 문제를 AI에게 맡기기"});
+        await repairBtn.waitFor();
+        await t.on("environmentRepair",{answer:{session:"s-rep-q"}});
+        const selBefore1 = (await t.opened()).filter(o => o[0] === "select").length;
+        await repairBtn.click();
+        await t.page.waitForFunction(n => globalThis.t.opened.filter(o => o[0] === "select").length > n,selBefore1);
+        assert.deepEqual((await t.opened()).filter(o => o[0] === "select").at(-1),["select",{project:"q",session:"s-rep-q"}]);
+
+        await t.on("environmentRepair",{held:true});
+        const selBefore2 = (await t.opened()).filter(o => o[0] === "select").length;
+        await repairBtn.click();
+        const repCall = await t.open("environmentRepair");
+        await t.page.getByRole("combobox",{name:"프로젝트",exact:true}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"가게"}).click();
+        await t.answer(repCall.number,{session:"s-rep-late"});
+        await t.settle();
+        assert.equal((await t.opened()).filter(o => o[0] === "select").length,selBefore2,"switching project in-panel while repair is in flight must not hijack navigation");
+    },
 };

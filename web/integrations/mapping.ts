@@ -184,6 +184,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         previewTurn++;
         problem.replaceChildren();
         previewProblem.replaceChildren();
+        result.replaceChildren();
         saved = JSON.stringify(state!.mapping);
         draft = JSON.parse(saved) as Mapping;
         ({revision} = state!);
@@ -245,8 +246,10 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
             behind = true;
         },
         sample(solution,cycle) {
+            previewTurn++;
             samples.splice(0,samples.length,{solution:solution.join(", "),cycle:cycle.join(", ")});
             previewProblem.replaceChildren();
+            result.replaceChildren();
             const isInside = element.contains(document.activeElement);
             draw();
             sampleList.scrollIntoView({block:"center"});

@@ -45,7 +45,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     let projects: Project[] = [], offered: List | undefined;
     /** `profile` is only what the user chose, or the one of a container whose notice led the user here. */
     let {project,checkout,profile} = first, looks = 0;
-    const repair = repairs(app);
     const reading = createReading(app), load = async () => { await reading.refresh(); };
     /** Without a choice of the user it is the container that a new session of the project would use in Docker. */
     const usual = ({effective,profiles}: List) => effective.environment === "local" && !profiles.includes(effective.profile)
@@ -66,6 +65,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** The project that the open question is about. None for a container that has no project any more. */
     let asked: string | undefined, askedLeft: string | undefined, askedEnd: Ending | undefined, visible = false, disposed = false;
     const onScreen = () => !disposed && (visible || document.hidden);
+    const repair = repairs(app,at => onScreen() && project === at.project && checkout === at.checkout);
     const syncScope = () => {
         if (!visible) return;
         keepScope({...(project ? {project} : {}),...(checkout ? {checkout} : {}),...(profile ? {profile} : {})},false);
@@ -170,7 +170,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                     catch (error) { app.failed(error,{check:here(load,at)}); }
                     finally {
                         socketBusy.delete(atKey);
-                        if (!disposed) { if (shows(at)) await load(); else draw(); }
+                        if (!disposed) {
+                            draw();
+                            if (shows(at)) await load();
+                        }
                     }
                     return ok;
                 })();
@@ -433,7 +436,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     const own = (event: ServerEvent) => !event.project || event.project === project;
     const lists: Reader<{projects: Project[]; project?: string; list: List}> = reading.reader({of:() => project ?? "",place:wrong,waiting:"",
-        events:["environment.chosen","project.changed"],about:own,
+        events:["environment.chosen","project.changed"],about:own,failed:() => drawStatus(),
         async read(wanted,signal) {
             // The folder of a session without a project is listed only if the user came from there.
             const projects = (await app.request("projectList",{},signal)).projects.filter(p => !p.loose || p.id === wanted);
@@ -459,12 +462,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                     endingRefresh = undefined;
                     if (asked) endQuestion();
                     checkout = undefined;
+                    syncScope();
                 }
             }
             draw();
         }});
     const states: Reader<State> = reading.reader({of:() => lists.value() && project ? target() : undefined,place:wrong,waiting:"",
-        events:["environment.changed","environment.chosen","session.started","session.ended","project.changed"],about:own,
+        events:["environment.changed","environment.chosen","session.started","session.ended","project.changed"],about:own,failed:() => drawStatus(),
         read:(at,signal) => app.request<State>("environmentState",at,signal),
         draw(state) {
             if (askedEnd && asked === project && state && (askedEnd === "stop" ? state.container.state !== "running" : !state.container.id)) endQuestion();

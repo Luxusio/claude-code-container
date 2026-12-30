@@ -470,7 +470,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (view === "preview") return body.replaceChildren(...previewView(w,app,{title,ready:() => !actions.refused(w),failed}));
         const form = h("div"), webhook = hook = webhookPart(w,actions);
         if (view === "blocks" && catalog) {
-            const shown = editor = flowView(w,head.bar,{catalog,choices:() => choices,projects,title:startedBy,calm,crew:() => ({runtime:ground.tool,environment:ground.environment ?? "docker"}),
+            const shown = editor = flowView(w,head.bar,{catalog,choices:() => choices,choicesReady:() => w.project === choicesOf,projects,title:startedBy,calm,crew:() => ({runtime:ground.tool,environment:ground.environment ?? "docker"}),
                 lacks:() => w.draft.trigger.type.startsWith("issue.") && ground.connections === 0 ? "연결 필요: 설정의 연동에서 이슈 서비스를 연결하세요" : undefined,
                 ran:() => rules.find(r => r.id === w.rule?.id)?.last !== undefined,skills:async project => (await app.request<{skills: Skill[]}>("pluginSkills",project ? {project} : {})).skills,
                 moved,open:panel => app.open(panel),advanced:() => { void turnTo("edit"); },history:() => choose("runs"),preview:() => { void turnTo("preview"); },

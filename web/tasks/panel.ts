@@ -14,7 +14,8 @@ const order = ["attention","doing","todo"] as const, keptOpen = 10;
 /** What agents and the user do in all projects. Agents report it themselves; CCC only adds what it knows about their sessions. */
 function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string>, projects: ReadonlySet<string>) => void): Panel & {
     /** To the row of this task, or to the heading if it is gone. */
-    focusOn(task: string): void} {
+    focusOn(task: string): void;
+    drop(task: string): void} {
     const problem = h("div"), heading = h("h2",{},"작업"), list = h("div"), reading = createReading(app);
     let allDone = false;
     const add = button("작업 추가",() => void create(),{icon:"plus",kind:"quiet"});
@@ -81,11 +82,17 @@ function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string
         if (focused) restFocus(rowOf(focused));
     }
     const rowOf = (key: string) => list.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? heading, focusOn = (task: string) => restFocus(rowOf("task-" + task));
-    return {...reading.panel({dispose() { root.replaceChildren(); }}),focusOn};
+    const drop = (task: string) => {
+        const now = found.value();
+        if (!now || !now.tasks.some(t => t.id === task)) return;
+        found.know({...now,tasks:now.tasks.filter(t => t.id !== task)});
+        drawNow();
+    };
+    return {...reading.panel({dispose() { root.replaceChildren(); }}),focusOn,drop};
 }
 /** The list of all tasks, or the page of the one that the scope names. */
 export const mount: PanelModule["mount"] = (root,app,scope) => {
-    const places = [h("div"),h("div")], item = mountItem(places[1],app,replace => app.open("tasks",{},replace ? {replace:true} : undefined)), list = mountList(places[0],app,item.listed);
+    const places = [h("div"),h("div")], item = mountItem(places[1],app,replace => app.open("tasks",{},replace ? {replace:true} : undefined),id => list.drop(id)), list = mountList(places[0],app,item.listed);
     let task = scope.task, visible = false, top = 0;
     root.replaceChildren(...places);
     function draw() {

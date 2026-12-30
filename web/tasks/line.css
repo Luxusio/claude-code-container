@@ -1,5 +1,6 @@
-.task-line{flex:0 1 auto;min-width:0}.task-line[hidden]{display:none}.task-line .ui-row-main{gap:8px}
+.task-line{flex:0 1 auto;min-width:0;overflow:hidden}.task-line[hidden]{display:none}.task-line .ui-row,.task-line .ui-row-main{max-width:100%;min-width:0}.task-line .ui-row-main{gap:8px}
 /* The session keeps its name, and the task takes what is left. */
 main>header:has(.task-line:not([hidden]))>strong{flex:0 1 auto;max-width:30%}
 @media(max-width:1180px){main>header:has(.task-line:not([hidden]))>small{display:none}}
 @media(max-width:830px){.task-line .ui-row-text>.ui-quiet{display:none}}
+@media(max-width:560px){.task-line{display:none}main>header:has(.task-line:not([hidden]))>strong{max-width:none}}

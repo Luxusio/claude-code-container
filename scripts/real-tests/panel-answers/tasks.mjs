@@ -633,4 +633,64 @@ export const parts = {
         assert.equal(metrics.uiTableOverflowX,"auto",".ui-table must scroll horizontally");
         assert.equal(metrics.uiTableFits,true,".ui-table must stay within item bounds");
     },
+    async "task-line collapses below 560px, task delete drops list row immediately focusing heading, and step tick serializes with menu mutation (Pass 9 tasks #1, #2 & #5)"(t) {
+        // tasks #5: .task-line collapses at <=560px and restores main>header>strong width; stays within bounds at 640px!
+        const t1 = task(1,{session:"s",revision:1,title:"매우긴작업제목".repeat(15),steps:[{id:"s1",title:"하나",done:false},{id:"s2",title:"둘",done:false}]});
+        const t2 = task(2,{title:"작업 2"});
+        await begin(t,[t1,t2]);
+        await t.taskLine({project:"p",session:"s"});
+        await t.page.locator(".task-line button").waitFor();
+        await t.page.setViewportSize({width:640,height:600});
+        await t.settle();
+        const at640 = await t.page.evaluate(() => {
+            const line = document.querySelector(".task-line");
+            return {display:getComputedStyle(line).display,overflow:line.scrollWidth > line.clientWidth + 1};
+        });
+        assert.notEqual(at640.display,"none",".task-line stays visible at 640px");
+        assert.equal(at640.overflow,false,".task-line must not overflow at 640px");
+        await t.page.setViewportSize({width:500,height:600});
+        await t.settle();
+        const at500 = await t.page.evaluate(() => getComputedStyle(document.querySelector(".task-line")).display);
+        assert.equal(at500,"none",".task-line must collapse below 560px (Pass 9 tasks #5)");
+        await t.page.setViewportSize({width:1280,height:800});
+
+        // tasks #1: concurrent step tick + menu "완료로 표시" serialize through per-task queue and send rev 2!
+        await t.panel("tasks",{});
+        await t.page.locator('[data-key="task-' + id(1) + '"]').waitFor();
+        await t.scope({task:id(1)});
+        await t.page.getByLabel("하나").waitFor();
+        await t.on("taskChange",{held:true});
+        await t.page.getByLabel("하나").click();
+        const tickCall = await t.open("taskChange",0);
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"완료로 표시"}).click();
+        await t.settle();
+        assert.equal((await t.calls("taskChange")).length,1,"menu mutation must wait behind in-flight step tick");
+        assert.equal(await t.page.getByRole("button",{name:"작업 메뉴"}).getAttribute("aria-busy"),"true","options button stays busy during queued menu mutation");
+        const rev2 = {...t1,revision:2,steps:[{id:"s1",title:"하나",done:true},{id:"s2",title:"둘",done:false}]};
+        await t.on("taskRead",{answer:{task:rev2}});
+        await t.answer(tickCall.number,{task:rev2});
+        const menuCall = await t.open("taskChange",0);
+        assert.equal(menuCall.params.revision,2,"queued menu mutation must use updated revision 2");
+        assert.equal(menuCall.params.state,"done");
+        const rev3 = {...rev2,revision:3,state:"done",shown:{state:"done"}};
+        await t.on("taskRead",{answer:{task:rev3}});
+        await t.answer(menuCall.number,{task:rev3});
+        await t.settle();
+        assert.equal(await t.page.getByRole("button",{name:"작업 메뉴"}).getAttribute("aria-busy"),null);
+
+        // tasks #2: deleting task via menu immediately drops row from cached list and focuses list heading h2 on return (not BODY)!
+        await t.agrees(true);
+        await t.on("taskRemove",{answer:{}});
+        await t.on("taskList",{held:true});
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"삭제"}).click();
+        await t.page.waitForFunction(() => globalThis.t.opened.some(o => o[0] === "tasks"));
+        await t.scope({});
+        await t.settle();
+        assert.equal(await t.page.locator('[data-key="task-' + id(1) + '"]').count(),0,"deleted task row must drop from list immediately without waiting for taskList refresh");
+        const focusInfo = await t.page.evaluate(() => ({tag:document.activeElement?.tagName,text:document.activeElement?.textContent}));
+        assert.equal(focusInfo.tag,"H2","focus after deleting task must land on list heading, not BODY");
+        assert.equal(focusInfo.text,"작업");
+    },
 };

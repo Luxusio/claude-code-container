@@ -728,4 +728,65 @@ export const parts = {
         assert.equal((await t.opened()).filter(o => o[0] === "select").length,selectedBefore,"switching tab during post-start reload must not hijack navigation via app.select");
         assert.ok((await t.said()).some(s => s.includes("BUG-42 이슈: 세션을 시작했습니다.")),"switched-away start completion must announce via toast");
     },
+    async "choice setting error clears on change, mapping revert/sample clear stale preview, and watch delete updates immediately before slow reload (Pass 9 integrations #3, #4 & #5)"(t) {
+        const choiceKind = {kind:"kit/choice",title:"ChoicePlugin",tracker:true,provider:false,settings:[{key:"mode",title:"모드",type:"choice",choices:["a","b"]}]};
+        const {tab,press} = await begin(t,state({
+            kinds:[choiceKind],
+            connections:[connection()],
+            watches:[watch("one",{query:"project = ONE"}),watch("two",{query:"project = TWO"})],
+        }));
+
+        // integrations #5: deleting active watch with held reload immediately switches form to remaining watch and clears stale list!
+        await t.on("integrationIssues",{answer:{issues:[{key:"ONE-1",title:"첫째 조건 이슈",status:"open",fields:{},decision:{state:"ready",explanation:[]}}],complete:true}});
+        await press("조회");
+        await t.page.getByText("ONE-1").waitFor();
+        await t.agrees(true);
+        await t.on("integrationWatchRemove",{answer:{}});
+        await t.on("integrationState",{held:true});
+        await t.on("integrationIssues",{answer:{issues:[{key:"TWO-1",title:"둘째 조건 이슈",status:"open",fields:{},decision:{state:"ready",explanation:[]}}],complete:true}});
+        await press("조건 삭제");
+        const reloadAfterDel = await t.open("integrationState");
+        await t.page.getByText("TWO-1").waitFor();
+        assert.equal(await t.page.getByText("ONE-1").count(),0,"stale issues from deleted watch must clear immediately");
+        assert.equal(await t.page.getByText("연결된 이슈 서비스가 없습니다.").count(),0,"must not flash no-connection empty state");
+        await t.answer(reloadAfterDel.number,state({kinds:[choiceKind],connections:[connection()],watches:[watch("two",{query:"project = TWO"})]}));
+        await t.settle();
+
+        // integrations #3: server field error on plugin choice setting clears when selecting another choice!
+        await tab("연결");
+        await press("연결 추가");
+        await t.page.getByRole("combobox",{name:"서비스"}).click();
+        await t.page.getByRole("option",{name:/ChoicePlugin/}).click();
+        await t.on("integrationConnectionSave",{failure:{code:"invalid",kind:"input",text:"모드 오류",details:{field:"settings.mode"}}});
+        await press("저장");
+        await t.page.getByText("모드 오류").waitFor();
+        await t.page.getByRole("combobox",{name:"모드"}).click();
+        await t.page.getByRole("option",{name:"b",exact:true}).click();
+        await t.settle();
+        assert.equal(await t.page.getByText("모드 오류").count(),0,"changing choice select must clear inline server field error");
+        await press("취소");
+
+        // integrations #4: mapping "되돌리기" clears stale preview result, and "매핑 설정" (sample) clears result and drops in-flight preview!
+        await tab("솔루션 매핑");
+        await t.on("integrationPreview",{answer:{samples:[{solution:["9.0"],cycle:[],decision:{state:"waiting",explanation:["보여줄 미리보기"]}}],issues:[]}});
+        await t.page.getByLabel("솔루션 필드 값").fill("9.0");
+        await press("미리보기");
+        await t.page.getByText("보여줄 미리보기").waitFor();
+        await t.page.getByRole("textbox",{name:"솔루션을 정하는 필드"}).fill("customfield");
+        await press("되돌리기");
+        await t.settle();
+        assert.equal(await t.page.getByText("보여줄 미리보기").count(),0,"takeOver (되돌리기) must clear stale preview result");
+
+        // Hold slow preview, then click "매핑 설정" from an issue in 이슈 tab -> preview clears and late answer is dropped!
+        await t.on("integrationPreview",{held:true});
+        await press("미리보기");
+        const slowPrev = await t.open("integrationPreview");
+        await tab("이슈");
+        await t.on("integrationIssues",{answer:{issues:[{key:"MAP-1",title:"매핑할 이슈",status:"open",fields:{solution:["7.0"]},decision:{state:"waiting",explanation:["매핑 필요"]}}],complete:true}});
+        await press("조회");
+        await t.page.locator(".ig-item",{hasText:"MAP-1"}).getByRole("button",{name:"매핑 설정"}).click();
+        await t.answer(slowPrev.number,{samples:[{solution:["9.0"],cycle:[],decision:{state:"waiting",explanation:["늦게 온 낡은 미리보기"]}}],issues:[]});
+        await t.settle();
+        assert.equal(await t.page.getByText("늦게 온 낡은 미리보기").count(),0,"sample() must bump previewTurn and drop late preview response");
+    },
 };

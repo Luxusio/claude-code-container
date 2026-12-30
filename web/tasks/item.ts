@@ -25,7 +25,7 @@ interface Known { task?: Opened; origin?: Origin; session?: Listed; project?: st
 const mostFiles = 8;
 
 /** One piece of work: what the agent wrote down about it, what it needs from the user and where it goes on. */
-export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean) => void): Panel & {show(id: string | undefined): void;
+export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean) => void, onRemoved?: (id: string) => void): Panel & {show(id: string | undefined): void;
     /** All tasks of these projects, as the list has them now. */
     listed(tasks: ReadonlySet<string>, projects: ReadonlySet<string>): void;
     /** To its heading. */
@@ -33,7 +33,8 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
     const reading = createReading(app), problem = h("div"), asks = h("div"), live = h("div",{class:"item-live",hidden:true}), title = h("h2"), meta = h("p",{class:"ui-quiet"}), needs = h("div",{class:"item-needs",hidden:true}), body = h("div",{class:"item-body"});
     const steps = h("section",{hidden:true}), ways = h("section"), log = h("section",{class:"item-log"}), options = iconButton("more","작업 메뉴"), pictures = new Map<string,string>();
     let id: string | undefined, life = new AbortController(), hasQuestion = false, disposed = false;
-    const ending = new AbortController(), sending = new Set<string>();
+    const ending = new AbortController(), sending = new Set<string>(), menuBusy = new Set<string>();
+    const drawOptions = () => setButton(options,{busy:!!id && menuBusy.has(id)});
     const field = textarea({rows:1,label:"이 작업에 대해 말하기",placeholder:"이 작업에 대해 말하기",oninput:() => { keep(); drawWrite(); }}), send = iconButton("up","보내기",() => say());
     send.classList.add("item-send");
     const toList = button("작업 목록",() => back(),{kind:"quiet",icon:"back"}), write = h("div",{class:"item-write"},h("div",{},field,send));
@@ -108,12 +109,49 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
     const isQuestion = (n: Pick<Notice,"kind" | "state" | "answerable">) => n.state === "open" && n.answerable && ["question","approval","conflict","limit"].includes(n.kind);
     const waiting = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!n.session && n.session === found.value()?.task?.session,key:() => found.value()?.task?.session || undefined,
         names:n => n.kind === "question" && n.answerable ? {title:"답을 기다립니다",detail:""} : undefined,count(_number,_sessions,_visible,shown) { hasQuestion = !!shown?.some(isQuestion); drawNeeds(); },left:() => restFocus(title)});
+    function runMenu(taskId: string, work: () => Promise<unknown>) {
+        if (menuBusy.has(taskId) || disposed) return;
+        menuBusy.add(taskId);
+        drawOptions();
+        void work().finally(() => {
+            menuBusy.delete(taskId);
+            if (!disposed) drawOptions();
+        });
+    }
     menu(options,() => {
         const raw = found.value()?.task, t = raw && newerOf(raw,latest.get(raw.id));
         if (!t) return [];
-        const done = t.state === "done";
-        return [done ? {label:"다시 열기",icon:"undo",run:() => void actions.change(t,{state:"todo"},"다시 열었습니다.")} : {label:"완료로 표시",icon:"check",run:() => void actions.change(t,{state:"done"},"완료로 표시했습니다.")},
-            {label:"수정",icon:"edit",run:() => void actions.edit(t)},{label:"삭제",icon:"close",danger:true,async run() { const removed = await actions.remove(t); if (removed) { gone.add(t.id); if (removed === "shown" && id === t.id) back(true); } }}];
+        const done = t.state === "done", busyNote = menuBusy.has(t.id) ? "앞선 작업이 끝난 뒤 누를 수 있습니다." : "";
+        return [done
+            ? {label:"다시 열기",icon:"undo",blocked:busyNote,run:() => runMenu(t.id,() => queue(t.id,async () => {
+                if (disposed) return;
+                const cur = await freshTask(t);
+                if (disposed) return;
+                const saved = await actions.change(cur,{state:"todo"},"다시 열었습니다.");
+                recordSaved(t.id,cur.revision,saved);
+                if (!disposed && id === t.id) draw(found.value());
+            }))}
+            : {label:"완료로 표시",icon:"check",blocked:busyNote,run:() => runMenu(t.id,() => queue(t.id,async () => {
+                if (disposed) return;
+                const cur = await freshTask(t);
+                if (disposed) return;
+                const saved = await actions.change(cur,{state:"done"},"완료로 표시했습니다.");
+                recordSaved(t.id,cur.revision,saved);
+                if (!disposed && id === t.id) draw(found.value());
+            }))},
+            {label:"수정",icon:"edit",blocked:busyNote,run:() => runMenu(t.id,() => actions.edit(t,{back:options,enqueue:work => queue(t.id,work),onSaved:(rev,saved) => recordSaved(t.id,rev,saved)}))},
+            {label:"삭제",icon:"close",danger:true,blocked:busyNote,run:() => runMenu(t.id,async () => {
+                const removed = await actions.remove(t,{back:options,enqueue:work => queue(t.id,async () => {
+                    if (disposed) return false as const;
+                    const cur = await freshTask(t);
+                    return disposed ? false as const : work(cur);
+                })});
+                if (removed) {
+                    gone.add(t.id);
+                    onRemoved?.(t.id);
+                    if (removed === "shown" && id === t.id) back(true);
+                }
+            })}];
     });
 
     /** Draws a part anew and leaves the focus with its control, or with the heading if that is gone. */
@@ -151,6 +189,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
     function drawAll(now: Known | undefined) {
         const t = now?.task;
         options.hidden = !t;
+        drawOptions();
         if (t) { gone.delete(t.id); homes.set(t.id,t.project); } else if (now && id) gone.add(id);
         title.textContent = t?.title ?? (now ? "삭제된 작업입니다" : "");
         if (!now || !t) {
@@ -201,7 +240,14 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         body.replaceChildren(...(t.result ? [h("section",{},h("h3",{},"결과"),h("p",{},t.result))] : []),...(pieces.length ? [h("p",{class:"ui-quiet"},"에이전트가 정리한 내용"),...pieces] : []),
             ...(t.evidence?.length ? [h("section",{},h("h3",{},"확인한 방법"),...drawPieces(app,t.project,[{type:"checks",items:t.evidence.map(text => ({text,ok:true}))}],pictures,life.signal))] : []),
             ...(paths.length ? [h("section",{},h("h3",{},"이 폴더에서 바뀐 파일",h("span",{},String(paths.length))),h("p",{class:"ui-quiet"},"같은 폴더의 다른 세션이나 직접 바꾼 파일도 함께 보입니다."),h("ul",{class:"item-files"},...paths.slice(0,mostFiles).map(p => h("li",{class:"ui-clip",tip:p},p))),more > 0 && h("p",{class:"ui-quiet"},`그 밖에 ${more}개`))] : []),
-            ...(isFree ? [h("section",{},h("p",{class:"ui-quiet"},t.shown.state === "attention" ? "맡기면 새 세션에서 이어서 합니다." : t.session ? "다시 할 일이 되었습니다. 맡기면 새 세션에서 시작합니다." : "아직 아무도 시작하지 않았습니다."),h("div",{class:"ui-actions"},button("맡기기",() => { const raw = found.value()?.task ?? t; return actions.give(newerOf(raw,latest.get(raw.id))!); },{kind:"main",data:{key:"give:" + t.id}})))]
+            ...(isFree ? [h("section",{},h("p",{class:"ui-quiet"},t.shown.state === "attention" ? "맡기면 새 세션에서 이어서 합니다." : t.session ? "다시 할 일이 되었습니다. 맡기면 새 세션에서 시작합니다." : "아직 아무도 시작하지 않았습니다."),h("div",{class:"ui-actions"},button("맡기기",() => queue(t.id,async () => {
+                if (disposed) return;
+                const cur = await freshTask(found.value()?.task ?? t);
+                if (disposed) return;
+                const saved = await actions.give(cur);
+                recordSaved(t.id,cur.revision,saved);
+                if (!disposed && id === t.id) draw(found.value());
+            }),{kind:"main",data:{key:"give:" + t.id}})))]
                 : !pieces.length && !t.result ? [h("p",{class:"ui-quiet"},!t.session
                     ? (t.shown.state === "done" ? "남긴 결과가 없습니다." : "아직 정리한 내용이 없습니다.")
                     : t.shown.state === "done"
@@ -212,33 +258,43 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
     const ticks = new Map<string,boolean>(), turns = new Map<string,Promise<unknown>>(), latest = new Map<string,TaskRow>(), staleBelow = new Map<string,number>(), savedTicks = new Map<string,{done: boolean; above: number}>();
     const newerOf = (a?: TaskRow, b?: TaskRow) => a && b ? (b.revision > a.revision ? b : a) : a ?? b;
     const tickKey = (taskId: string, stepId: string) => taskId + ":" + stepId;
+    function recordSaved(taskId: string, baseRevision: number, saved: TaskRow | boolean) {
+        if (saved && typeof saved === "object") {
+            latest.set(taskId,saved);
+            for (const [k,v] of savedTicks) if (k.startsWith(taskId + ":") && saved.revision > v.above) savedTicks.delete(k);
+        } else if (saved) {
+            staleBelow.set(taskId,Math.max(staleBelow.get(taskId) ?? 0,baseRevision));
+        }
+    }
+    async function freshTask(first: TaskRow): Promise<TaskRow> {
+        const known = found.value()?.task, current = known?.id === first.id ? known : undefined;
+        const cached = newerOf(current,latest.get(first.id));
+        const needsRead = !cached || cached.revision <= (staleBelow.get(first.id) ?? 0);
+        const fetched = needsRead ? await app.request<{task?: Opened}>("taskRead",{project:first.project,id:first.id},ending.signal).then(r => r.task,() => undefined) : undefined;
+        return newerOf(cached,fetched) ?? first;
+    }
+    function queue<R>(taskId: string, work: () => Promise<R>): Promise<R> {
+        const previous = turns.get(taskId) ?? Promise.resolve();
+        const mine = previous.catch(() => undefined).then(work);
+        turns.set(taskId,mine);
+        const clean = () => { if (turns.get(taskId) === mine) turns.delete(taskId); };
+        mine.then(clean,clean);
+        return mine;
+    }
     function tick(first: Opened, step: string, done: boolean) {
-        const key = tickKey(first.id,step), previous = turns.get(first.id) ?? Promise.resolve();
+        const key = tickKey(first.id,step);
         ticks.set(key,done);
-        const mine = previous.then(async () => {
+        return queue(first.id,async () => {
             if (disposed) return false;
-            const known = found.value()?.task, current = known?.id === first.id ? known : undefined;
-            const cached = newerOf(current,latest.get(first.id));
-            const needsRead = !cached || cached.revision <= (staleBelow.get(first.id) ?? 0);
-            const fetched = needsRead ? await app.request<{task?: Opened}>("taskRead",{project:first.project,id:first.id},ending.signal).then(r => r.task,() => undefined) : undefined;
-            const t = newerOf(cached,fetched) ?? first;
+            const t = await freshTask(first);
             if (disposed) return false;
             const saved = await actions.change(t,{steps:t.steps.map(({id,title,done:was}) => ({id,title,done:id === step ? done : was}))},"바꿨습니다.");
-            if (saved && typeof saved === "object") {
-                latest.set(first.id,saved);
-                for (const [k,v] of savedTicks) if (k.startsWith(first.id + ":") && saved.revision > v.above) savedTicks.delete(k);
-            } else if (saved) {
-                staleBelow.set(first.id,t.revision);
-                savedTicks.set(key,{done,above:t.revision});
-            }
+            recordSaved(first.id,t.revision,saved);
+            if (saved === true) savedTicks.set(key,{done,above:t.revision});
             if (ticks.get(key) === done) ticks.delete(key);
             if (!disposed && id === first.id) draw(found.value());
             return saved !== false;
         });
-        turns.set(first.id,mine);
-        const clean = () => { if (turns.get(first.id) === mine) turns.delete(first.id); };
-        mine.then(clean,clean);
-        return mine;
     }
     const saying = createIntents("task");
     /** What was written about each task and not sent. */
@@ -287,11 +343,12 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
             life = new AbortController();
             keep();
             id = next;
+            drawOptions();
             field.value = (id && drafts.known(id)) ?? "";
             reading.moved();
             waiting.setScope?.({});
         },
         focus() { restFocus(title); },
         setVisible(next) { panel.setVisible(next); waiting.setVisible(next); },
-        dispose() { disposed = true; ending.abort(); latest.clear(); staleBelow.clear(); savedTicks.clear(); keep(); forget(); drafts.end(); panel.dispose(); waiting.dispose(); root.replaceChildren(); }};
+        dispose() { disposed = true; ending.abort(); menuBusy.clear(); latest.clear(); staleBelow.clear(); savedTicks.clear(); keep(); forget(); drafts.end(); panel.dispose(); waiting.dispose(); root.replaceChildren(); }};
 }

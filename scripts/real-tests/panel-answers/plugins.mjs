@@ -450,4 +450,45 @@ export const parts = {
         assert.equal(await cardEl.locator('[name="project/p0"]').isChecked(),false,"old default p0 must clear on scope switch");
         assert.equal(await cardEl.locator('[name="project/p1"]').isChecked(),true,"new scope p1 must pre-select on reopen");
     },
+    async "pluginView stops outcome polling on dispose and avoids spurious pluginOpen after failed initial pluginList (Pass 9 plugins #1 & #2)"(t) {
+        // plugins #2: initial pluginList fails + pluginOpen fails crashed -> plugin.changed succeeds recording baseline version WITHOUT extra pluginOpen!
+        await t.on("pluginList",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.on("pluginOpen",{failure:{code:"crashed",kind:"state",text:"중단됨"}});
+        await t.pluginView("notes",{project:"p0"});
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "pluginOpen"));
+        await t.settle();
+        const opensAfterCrash = (await t.calls("pluginOpen")).length;
+        await t.on("pluginList",{answer:list([plugin({versions:[version("v1")]})])});
+        await t.tell("plugin.changed",{});
+        await t.settle();
+        assert.equal((await t.calls("pluginOpen")).length,opensAfterCrash,"first successful pluginList after failure must record baseline version without spurious pluginOpen");
+        await t.close();
+
+        // plugins #1: disposing pluginView during offline pluginOutcome polling stops further pluginOutcome calls immediately!
+        const mutHtml = `<!doctype html><script>
+            window.addEventListener("message", e => {
+                if (e.data?.method === "ui/notifications/sandbox-resource-ready") {
+                    window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/initialized"}, "*");
+                    window.parent.postMessage({jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"mutate",arguments:{}}}, "*");
+                }
+            });
+            window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/sandbox-proxy-ready"}, "*");
+        </script>`;
+        await t.page.route("http://localhost/p9-v1", route => route.fulfill({contentType:"text/html",body:mutHtml}));
+        await t.on("pluginList",{answer:list([plugin()])});
+        await t.on("pluginRead",{answer:{}});
+        await t.on("pluginChange",{held:true});
+        await t.on("pluginOutcome",{held:true});
+        await t.on("pluginOpen",{answer:{html:"<p>v1</p>",tool:{name:"open"},result:{},state:[],reading:[],revision:"1",title:"화면",address:"http://localhost/p9-v1"}});
+        await t.pluginView("notes",{project:"p0"});
+        await t.page.locator('iframe[src="http://localhost/p9-v1"]').waitFor();
+        const ch = await t.open("pluginChange");
+        await t.fail(ch.number,{code:"unconfirmed",kind:"unsure",text:"확인 필요"});
+        const out1 = await t.open("pluginOutcome");
+        await t.fail(out1.number,{code:"offline",kind:"outside",text:"offline"});
+        const outcomesBeforeDispose = (await t.calls("pluginOutcome")).length;
+        await t.close();
+        await t.page.waitForTimeout(800);
+        assert.equal((await t.calls("pluginOutcome")).length,outcomesBeforeDispose,"disposing pluginView must abort outcome polling immediately");
+    },
 };

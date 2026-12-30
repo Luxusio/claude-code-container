@@ -54,13 +54,20 @@ export function taskActions(app: App, {during,refresh}: {during<R>(run: () => Pr
             const result = await run<{task?: TaskRow}>(t,done,send => send("taskChange",{...at(t),...wanted}));
             return result.ok ? result.value?.task ?? true : false;
         },
-        give:async (t: TaskRow) => (await run(t,"세션에 맡겼습니다.",send => send("taskGive",at(t)))).ok,
-        async remove(t: TaskRow): Promise<"shown" | "left" | false> {
-            if (!await app.confirm({title:"작업을 삭제할까요?",text:withParticle(t.title,"과","와","‘" + t.title + "’") + " 그 기록을 삭제합니다. 세션과 파일은 그대로 있습니다. 되돌릴 수 없습니다.",action:"삭제",danger:true})) return false;
-            const result = await run(t,"삭제했습니다.",send => send("taskRemove",at(t)));
-            return result.ok ? (result.shown ? "shown" : "left") : false;
+        give:async (t: TaskRow) => {
+            const result = await run<{task?: TaskRow}>(t,"세션에 맡겼습니다.",send => send("taskGive",at(t)));
+            return result.ok ? result.value?.task ?? true : false;
         },
-        async edit(first: TaskRow) {
+        async remove(first: TaskRow, {back,enqueue}: {back?: HTMLElement; enqueue?: (work: (latest: TaskRow) => Promise<"shown" | "left" | false>) => Promise<"shown" | "left" | false>} = {}): Promise<"shown" | "left" | false> {
+            if (back?.isConnected && back.checkVisibility?.() !== false) back.focus({preventScroll:true});
+            if (!await app.confirm({title:"작업을 삭제할까요?",text:withParticle(first.title,"과","와","‘" + first.title + "’") + " 그 기록을 삭제합니다. 세션과 파일은 그대로 있습니다. 되돌릴 수 없습니다.",action:"삭제",danger:true})) return false;
+            const exec = async (t: TaskRow): Promise<"shown" | "left" | false> => {
+                const result = await run(t,"삭제했습니다.",send => send("taskRemove",at(t)));
+                return result.ok ? (result.shown ? "shown" : "left") : false;
+            };
+            return enqueue ? enqueue(exec) : exec(first);
+        },
+        async edit(first: TaskRow, {back,enqueue,onSaved}: {back?: HTMLElement; enqueue?: <R>(work: () => Promise<R>) => Promise<R>; onSaved?: (baseRevision: number, saved: TaskRow | boolean) => void} = {}) {
             let t = first, merged: string | undefined;
             const title = input({value:t.title,max:limits.title}), shownTitle = titleField(title), steps = textarea({value:t.steps.map(s => s.title).join("\n"),rows:6}), shown = stepsField(steps,"한 줄에 하나씩 적습니다.");
             /** The agent reports while the user writes. What they wrote stays, and what is new since then comes to it. */
@@ -72,16 +79,20 @@ export function taskActions(app: App, {during,refresh}: {during<R>(run: () => Pr
                 if (added.length) steps.value = [...there,...added].join("\n");
                 t = task;
             }
-            await form({title:"작업 수정",about:t.id,action:"저장",body:[shownTitle.root,shown.root],failed:error => shown.failed(app,error,merged),async submit() {
+            await form({title:"작업 수정",about:t.id,action:"저장",back,body:[shownTitle.root,shown.root],failed:error => shown.failed(app,error,merged),async submit() {
                 merged = undefined;
                 const nextTitle = shownTitle.read();
                 const left = [...t.steps], wanted = shown.read().map(line => {
                     const at = left.findIndex(s => s.title === line), same = at < 0 ? undefined : left.splice(at,1)[0];
                     return same ? {id:same.id,title:line,done:same.done} : {title:line};
                 });
+                const sendEdit = async () => {
+                    const {value} = await app.change<{task?: TaskRow}>({about:about(t),of:{project:t.project},shown:() => true,done:() => "저장했습니다.",run:send => during(() => send("taskChange",{...at(t),title:nextTitle,steps:wanted}))});
+                    onSaved?.(t.revision,value?.task ?? true);
+                };
                 try {
                     // The dialog is in front, so it says what went wrong.
-                    await app.change({about:about(t),of:{project:t.project},shown:() => true,done:() => "저장했습니다.",run:send => during(() => send("taskChange",{...at(t),title:nextTitle,steps:wanted}))});
+                    await (enqueue ? enqueue(sendEdit) : sendEdit());
                 }
                 catch (error) {
                     if (!(error instanceof RequestError) || error.code !== "changed") throw error;

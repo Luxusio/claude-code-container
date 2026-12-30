@@ -4,3 +4,4 @@
 .account-left .usage-window{grid-template-columns:44px minmax(60px,1fr) auto}.account-left .usage-window>span:last-child{display:contents}.account-left .usage-window b{min-width:0}
 .account-left .usage-window .ui-quiet{grid-column:2/-1}
 @container (max-width:580px){.account-row{grid-template-columns:minmax(0,1fr) auto}.account-left{grid-column:1/-1;grid-row:2}}
+@container (max-width:400px){.account-row{grid-template-columns:minmax(0,1fr)}.account-actions{grid-column:1/-1;justify-content:flex-start;flex-wrap:wrap}.account-left{grid-row:auto}}

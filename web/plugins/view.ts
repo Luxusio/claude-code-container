@@ -26,16 +26,26 @@ class Refused extends Error { constructor(readonly code: number, readonly words:
 const farewell = 1500, slowFrame = 10000, patience = 60000;
 const isLoopback = ({hostname}: URL) => /^(localhost|.*\.localhost|127\.[\d.]+|\[::1?\]|\[::ffff:(?:7f[0-9a-f]{2}:[0-9a-f]{1,4}|0:0|127\.[\d.]+|0\.0\.0\.0)\]|0\.0\.0\.0)$/i.test(hostname);
 
+const pause = (ms: number, signal: AbortSignal) => new Promise<void>(done => {
+    if (signal.aborted) return done();
+    const stop = () => { clearTimeout(timer); done(); };
+    const timer = setTimeout(() => { signal.removeEventListener("abort",stop); done(); },ms);
+    signal.addEventListener("abort",stop,{once:true});
+});
+
 /** Sends a change once. If its answer is lost, it asks what became of it. It never sends the change again. */
-async function changeOnce(send: Send, call: object): Promise<unknown> {
+async function changeOnce(send: Send, call: object, signal: AbortSignal): Promise<unknown> {
     try { return await send("pluginChange",call); }
     catch (error) {
         if (!(error instanceof RequestError && error.code === "unconfirmed")) throw error;
-        for (const end = Date.now() + patience; Date.now() < end; await new Promise(next => setTimeout(next,500))) {
+        for (const end = Date.now() + patience; Date.now() < end && !signal.aborted; await pause(500,signal)) {
             try { await send("pluginOutcome",call); }
             catch (later) {
                 if (later instanceof RequestError && later.code === "cancelled") throw later;
-                if (later instanceof RequestError && later.code === "offline") continue;
+                if (later instanceof RequestError && later.code === "offline") {
+                    if (signal.aborted) throw error;
+                    continue;
+                }
                 throw error;
             }
             const done = "플러그인이 요청을 처리했지만 결과를 받지 못했습니다. 지금 상태를 확인하세요.";
@@ -51,6 +61,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
     const isLeaving = () => leaving !== undefined;
     let current: Shown | undefined, frame: HTMLIFrameElement | undefined, slow = 0, stopEvents: (() => void) | undefined;
     let lifetime = new AbortController(), looking = new AbortController(), recent: number[] = [];
+    const ending = new AbortController();
     const answers = new Map<number,() => void>();
 
     const post = (message: object) => {
@@ -83,7 +94,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         if (shown.reading.includes(name)) return app.request("pluginAsk",call,signal);
         return app.change({about:title,of:{project},shown:() => !signal.aborted,done:() => undefined,
             why:error => error instanceof RequestError && error.action === "pluginOutcome" ? error.original : undefined,
-            run:send => createIntent().run("",requestId => changeOnce(send,{...call,requestId}))}).then(({value}) => value);
+            run:send => createIntent().run("",requestId => changeOnce(send,{...call,requestId},ending.signal))}).then(({value}) => value);
     }
     async function limited<T>(work: () => Promise<T>): Promise<T> {
         const now = Date.now(), {signal} = lifetime;
@@ -219,7 +230,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         root.replaceChildren(frame);
     }
     /** The plugin as it was when this was opened, without what only tells how it goes. */
-    let version = "";
+    let version: string | undefined;
     let looked: Promise<unknown> = Promise.resolve();
     /** The server counts how often a plugin could not start. Only the user, or another version, takes one more of these attempts. */
     let stopped = false;
@@ -234,7 +245,9 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         // What it was before has to be known first, or the first failure looks like a change.
         await looked;
         const now = await installed().catch(() => undefined);
-        if (now === undefined || now === version) return;
+        if (now === undefined) return;
+        if (version === undefined) { version = now; return; }
+        if (now === version) return;
         version = now;
         if (!disposed && visible) void load();
     }
@@ -321,6 +334,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             // Best effort: the page takes the frame away at once.
             if (ready) post({id:--asked,method:"ui/resource-teardown",params:{reason:"closed"}});
             disposed = true;
+            ending.abort();
             looking.abort();
             for (const end of [...answers.values()]) end();
             window.removeEventListener("message",receive);

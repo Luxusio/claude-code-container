@@ -511,4 +511,88 @@ export const parts = {
         assert.ok(applied.some(c => c.params.change?.kind === "create" && c.params.change?.profile === "claude-2"),"must create isolated profile claude-2");
         assert.equal(started.at(-1)?.params?.profile,"claude-2","must start login session in isolated profile claude-2, never default");
     },
+    async "narrow accounts stacks actions without overlap, settings.changed updates warningPercent, and system keeps login focus, retry busy, and hidden-tab poll (Pass 9 system #1-#3 & accounts #4-#5)"(t) {
+        // accounts #4 & #5:
+        const account = {id:"a1",runtime:"claude",alias:"회사계정",places:["work"],blocked:{reason:"changed"}};
+        const account2 = {id:"a2",runtime:"codex",alias:"개인계정",places:["default"]};
+        const work = {...profile("work",["a1"]),blocked:{claude:{reason:"changed"}}};
+        const list = {
+            real:[
+                {key:"k1",runtime:"claude",account:"a1",email:"me@example.com",places:["work"],identified:true},
+                {key:"k2",runtime:"codex",account:"a2",email:"me2@example.com",places:["default"],identified:true,usage:{state:"ready",windows:[{label:"5시간",remaining:25,reset:Date.now() + 3600000}]}},
+            ],
+            accounts:[account,account2],
+            logins:[],
+            profiles:[profile("default",["a2"]),work],
+        };
+        await t.on("settingsRead",{answer:{usage:{warningPercent:20}}});
+        await begin(t,list,"docker");
+        // accounts #4: narrow <=400px .acct-list stacks .account-actions onto its own row with ZERO overlap with badge!
+        await t.page.evaluate(() => {
+            const el = document.querySelector(".acct-list");
+            if (el) el.style.width = "360px";
+        });
+        await t.settle();
+        const rects = await t.page.evaluate(() => {
+            const badge = document.querySelector(".account-row .ui-badge")?.getBoundingClientRect();
+            const btn = document.querySelector(".account-actions button")?.getBoundingClientRect();
+            return {badge,btn};
+        });
+        assert.ok(rects.badge && rects.btn,"badge and action button both present");
+        const overlaps = !(rects.badge.right <= rects.btn.left + 1 || rects.btn.right <= rects.badge.left + 1 || rects.badge.bottom <= rects.btn.top + 1 || rects.btn.bottom <= rects.badge.top + 1);
+        assert.equal(overlaps,false,"badge and action button must not overlap at 360px container: " + JSON.stringify(rects));
+
+        // accounts #5: settings.changed refreshes settingsRead and updates warningPercent (25% left becomes low at warningPercent=30)!
+        assert.equal(await t.page.locator(".usage-window.low").count(),0);
+        await t.on("settingsRead",{answer:{usage:{warningPercent:30}}});
+        await t.tell("settings.changed",{});
+        await t.page.locator(".usage-window.low").waitFor();
+
+        // system #2: clicking login toggle keeps focus on <input role="switch"> while isDisabled() === true!
+        const now = Date.now();
+        await t.on("systemState",{answer:{id:"s1",release:"1.0.0",startedAt:now,now,pid:1,node:"24",system:"linux",owner:{state:"running",release:"1.0.0",protocol:1},sessions:[],ended:0,login:"off"}});
+        await t.panel("system",{});
+        await t.on("systemLogin",{held:true});
+        const loginSwitch = t.page.getByRole("switch");
+        await loginSwitch.focus();
+        await loginSwitch.click();
+        const loginCall = await t.open("systemLogin");
+        assert.equal(await loginSwitch.isDisabled(),true,"login switch exposes aria-disabled=true while busy");
+        assert.equal(await loginSwitch.evaluate(el => el === document.activeElement),true,"focus must stay on login switch (never blur/jump to section)");
+        // Clicking busy login switch must be blocked without flipping checked or sending a second systemLogin:
+        assert.equal(await loginSwitch.isChecked(),true,"first click optimistically toggled login switch to on");
+        await loginSwitch.click({force:true});
+        await t.settle();
+        assert.equal(await loginSwitch.isChecked(),true,"busy login switch must not flip checked on click");
+        assert.equal((await t.calls("systemLogin")).length,1,"busy login switch must not send a second systemLogin");
+        await t.answer(loginCall.number,{login:"on"});
+        await t.settle();
+
+        // system #3: clicking "다시 시도" after unchanged-server timeout marks "다시 시작" aria-disabled="true" while retry is in flight!
+        await t.on("systemRestart",{answer:{}});
+        await t.agrees(true);
+        await t.page.evaluate(() => {
+            const origNow = Date.now.bind(Date);
+            let calls = 0;
+            window.__restoreNowP9 = () => { Date.now = origNow; };
+            Date.now = () => origNow() + (++calls > 2 ? 45_000 : 0);
+        });
+        await t.page.getByRole("button",{name:"다시 시작",exact:true}).click();
+        const retryBtn = t.page.locator(".sys-wrong").getByRole("button",{name:"다시 시도"});
+        await retryBtn.waitFor({timeout:3000});
+        await t.page.evaluate(() => { window.__restoreNowP9?.(); });
+        await t.on("systemRestart",{held:true});
+        await retryBtn.click();
+        const retryCall = await t.open("systemRestart");
+        assert.equal(await t.page.getByRole("button",{name:"다시 시작",exact:true}).getAttribute("aria-disabled"),"true","retry must block plain 다시 시작 button while in flight");
+        // system #1: browser tab hiding (document.hidden = true + visible(false)) must keep restart poll alive and land completion!
+        await t.on("systemState",{answer:{id:"s2",release:"1.0.0",startedAt:now,now,pid:2,node:"24",system:"linux",owner:{state:"running",release:"1.0.0",protocol:1},sessions:[],ended:0,login:"on"}});
+        await t.page.evaluate(() => { Object.defineProperty(document,"hidden",{configurable:true,get:() => true}); });
+        await t.visible(false);
+        await t.answer(retryCall.number,{});
+        await t.page.getByText("서버를 다시 시작했습니다.").waitFor({timeout:4000});
+        await t.page.evaluate(() => { delete document.hidden; });
+        await t.visible(true);
+        await t.page.getByText("서버를 다시 시작했습니다.").waitFor();
+    },
 };

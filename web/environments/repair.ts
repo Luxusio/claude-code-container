@@ -5,7 +5,7 @@ export { isRepairable as repairable } from "../../src/environment/domain/engine-
 export const repairLabel = "Docker 문제를 AI에게 맡기기";
 
 /** Opens a session in which an agent finds out why Docker does not work, and repairs it with the user. */
-export function repairs(app: App) {
+export function repairs(app: App, shown?: (at: {project: string; checkout?: string}) => boolean) {
     const asking = createIntent();
     let busy = false;
     return async (project: string, checkout?: string) => {
@@ -13,8 +13,8 @@ export function repairs(app: App) {
         busy = true;
         const at = {project,...(checkout ? {checkout} : {})};
         try {
-            const {value,told} = await app.change({about:"Docker 해결",of:at,done:() => "Docker를 살펴볼 AI 세션을 시작했습니다.",run:send => asking.run(at,requestId => send<{session: string}>("environmentRepair",{...at,requestId}))});
-            if (!told) app.select({project,session:value.session});
+            const {value,told} = await app.change({about:"Docker 해결",of:at,...(shown ? {shown:() => shown(at)} : {}),done:() => "Docker를 살펴볼 AI 세션을 시작했습니다.",run:send => asking.run(at,requestId => send<{session: string}>("environmentRepair",{...at,requestId}))});
+            if (!told && (!shown || shown(at))) app.select({project,session:value.session});
         } catch (error) { app.failed(error); }
         finally { busy = false; }
     };

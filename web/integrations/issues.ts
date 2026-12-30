@@ -91,11 +91,23 @@ export function issuesView(host: Host): View {
         await host.reload();
         if (isShown && draft === own && !dirty()) drawLater();
     }
+    const usable = (of: State | undefined) => {
+        const c = of?.connections.find(c => c.id === draft?.connection);
+        return !!c?.token && c.tracks;
+    };
     async function removeWatch(id: string) {
         const text = "이 조건으로 더 이상 이슈를 찾지 않습니다. 시작한 세션은 유지합니다.";
         if (!await host.confirm({title:"조건 삭제",text,action:"삭제",danger:true}) || !host.alive()) return;
         await host.carryOut("이슈 조건","조건을 지웠습니다.",send => send("integrationWatchRemove",{id}));
-        if (draft?.id === id) draft = undefined;
+        if (state) state = {...state,watches:state.watches.filter(w => w.id !== id)};
+        if (draft?.id === id) {
+            choose(state?.watches[0]);
+            if (host.alive()) {
+                drawForm();
+                drawList();
+                if (draft?.id && usable(state)) void search();
+            }
+        }
         await host.reload();
     }
     function watchStatus({error,nextAt,at,count,complete}: NonNullable<Watch["status"]>) {
@@ -458,10 +470,6 @@ export function issuesView(host: Host): View {
             if (!before || before.limit !== next.limit && limitText === undefined && !limitBad) drawTop(); else drawTopLater();
             drawList();
             // A new connection is there a moment before its token.
-            const usable = (of: State | undefined) => {
-                const c = of?.connections.find(c => c.id === draft?.connection);
-                return !!c?.token && c.tracks;
-            };
             if (usable(next) && (fresh || !dirty() && (!usable(before) || reconnected && searchFailed))) void search();
         },
     };

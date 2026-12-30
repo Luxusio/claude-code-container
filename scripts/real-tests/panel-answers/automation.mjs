@@ -785,4 +785,74 @@ export const parts = {
         const savedTest = (await t.calls("automationSave")).at(-1).params.draft.when[0];
         assert.deepEqual(savedTest,{value:"{{event.type}}",is:"equals",to:""},"switching exists -> equals must initialize test.to to empty string");
     },
+    async "issue trigger requires project for project steps, empty condition blocks second condition, and step waits for switched project choices (Pass 9 automation #1, #2 & #3)"(t) {
+        const issueCat = {
+            ...catalog,
+            triggers:[...catalog.triggers,{id:"issue.assigned",title:"이슈 배정",output:{type:"object",properties:{issue:{type:"object",title:"이슈",properties:{key:{type:"string",title:"키"}}}}}}],
+            operations:[
+                ...catalog.operations,
+                {id:"issue.start",title:"이슈 시작",effect:"write",input:{type:"object",properties:{}},output:{}},
+                {id:"git.summary",title:"변경 요약",effect:"read",project:true,input:{type:"object",required:["checkout"],properties:{checkout:{type:"string",title:"작업 사본","x-ccc-choices":"checkouts"}}},output:{}},
+            ],
+        };
+        // automation #1: issue.assigned + session.delegate without project MUST block "켜기" and mark "프로젝트를 고르세요"!
+        const issueDelegate = rule({
+            id:"r-iss",name:"이슈 AI",project:undefined,enabled:false,active:0,
+            definition:{trigger:{type:"issue.assigned",settings:{}},limit:1,steps:[{id:"s1",type:"session.delegate",input:{runtime:"claude",environment:"local",prompt:"분석"}}]},
+        });
+        await begin(t,{
+            rules:[line({id:"r-iss",name:"이슈 AI",project:undefined,enabled:false,active:0})],
+            read:issueDelegate,
+            scope:{automation:"r-iss"},
+            answers:{automationCatalog:issueCat},
+        });
+        const onBtn = t.page.getByRole("button",{name:"켜기",exact:true});
+        await onBtn.waitFor();
+        assert.equal(await onBtn.getAttribute("aria-disabled"),"true","issue.assigned + session.delegate without project must block 켜기");
+        assert.match(await t.page.locator('[data-block="crew"] .auto-face').innerText(),/프로젝트를 고르세요/);
+
+        // automation #2: adding a pending empty condition blocks "조건" in top-level "블록 추가" menu!
+        await t.page.locator('[data-key="add-steps"]').click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("menuitem",{name:"조건"}).click();
+        const condDlg = t.page.locator("dialog[open]");
+        await condDlg.waitFor();
+        await condDlg.getByLabel("어떤 경우에 할까요?").fill("고칠 수 있으면");
+        await condDlg.getByRole("button",{name:"확인",exact:true}).click();
+        await condDlg.waitFor({state:"detached"});
+        await t.page.locator('[data-key="add-steps"]').click();
+        const condItem = t.page.locator(".ui-menu:popover-open").getByRole("menuitem",{name:"조건"});
+        await condItem.waitFor();
+        assert.equal(await condItem.getAttribute("aria-disabled"),"true","second condition must be blocked while an empty condition is waiting");
+        await t.page.keyboard.press("Escape");
+
+        // automation #3: switching project p1 -> p2 while automationChoices is held defers opening step card until p2's checkouts arrive!
+        await t.close();
+        const choicesRule = rule({
+            id:"r-ch",name:"사본 확인",project:"p1",enabled:false,active:0,
+            definition:{trigger:{type:"manual",settings:{}},limit:1,steps:[{id:"g1",type:"git.summary",input:{}}]},
+        });
+        await begin(t,{
+            rules:[line({id:"r-ch",name:"사본 확인",project:"p1",enabled:false,active:0})],
+            read:choicesRule,
+            scope:{automation:"r-ch"},
+            answers:{
+                automationCatalog:issueCat,
+                projectList:{projects:[{id:"p1",name:"가게"},{id:"p2",name:"창고"}]},
+                automationChoices:{checkouts:[{id:"c1",label:"p1-main"}],repositories:[],profiles:[],accounts:[]},
+            },
+        });
+        await t.page.locator('[data-block="crew"] .auto-face').click();
+        await t.on("automationChoices",{held:true});
+        await t.page.locator('[data-block="crew"]').getByRole("combobox",{name:"프로젝트"}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"창고"}).click();
+        const p2Choices = await t.open("automationChoices");
+        await t.page.locator('[data-block="g1"] .auto-face').click();
+        await t.settle();
+        assert.equal(await t.page.locator('[data-block="g1"] .auto-open').count(),0,"step card must not open with stale p1 choices while p2 choices are loading");
+        await t.answer(p2Choices.number,{checkouts:[{id:"c2",label:"p2-main"}],repositories:[],profiles:[],accounts:[]});
+        await t.page.locator('[data-block="g1"] .auto-open').waitFor();
+        await t.page.locator('[data-block="g1"] .auto-open').getByRole("combobox",{name:"작업 사본 *",exact:true}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"p2-main"}).waitFor();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"p1-main"}).count(),0,"opened step must list only p2 choices");
+    },
 };

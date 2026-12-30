@@ -23,6 +23,8 @@ export interface Source<K, T> {
     about?(event: ServerEvent): boolean;
     /** Milliseconds from the end of a reading to the next one. A function is asked after each reading. */
     every?: number | (() => number | undefined);
+    /** Called after a failed read updates `failure()` and the shared error board. */
+    failed?(error: unknown): void;
 }
 export interface Reader<T> {
     /** What is drawn. Nothing if the panel turned to something else meanwhile. */
@@ -58,7 +60,7 @@ export function createReading(app: App) {
         if (state !== "gone") for (const r of readers) r.sync();
     }
 
-    function reader<K, T>({of,read,draw,place,waiting,events = [],about,every}: Source<K,T>): Reader<T> {
+    function reader<K, T>({of,read,draw,place,waiting,events = [],about,every,failed}: Source<K,T>): Reader<T> {
         if (state !== "building") throw new Error("A reader has to exist before the panel.");
         let key: string | null | undefined = null, known: {value: T; text: string} | undefined, failure: {error: unknown} | undefined;
         let running: AbortController | undefined, due = true, queued = false, drawing = false;
@@ -151,6 +153,7 @@ export function createReading(app: App) {
             if (keyNow() !== key) return moved();
             if ("value" in outcome) accept(outcome.value); else failure = outcome;
             tell();
+            if (!("value" in outcome)) failed?.(outcome.error);
             answer(!failure);
             // The answer may have settled what the other readers are about.
             moved();

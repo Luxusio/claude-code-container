@@ -20,6 +20,7 @@ import { edited, type Work } from "./work";
 export interface FlowPorts {
     catalog: Catalog;
     choices(): Choices;
+    choicesReady?(): boolean;
     projects: {id: string; name: string}[];
     /** What a new block of an agent uses if the automation has none yet. */
     crew(): {runtime: string; environment: string};
@@ -58,7 +59,8 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     const life = new AbortController();
     const askSignal = () => ports.ask ? AbortSignal.any([life.signal,ports.ask()]) : life.signal;
     /** `when`, `crew` or the ID of a step. */
-    let open: string | undefined, form: {dispose(): void} | undefined, before = "", problems = w.problems, skills: Skill[] = [], gone = false, held: string | undefined;
+    let open: string | undefined, pendingOpen: string | undefined, form: {dispose(): void} | undefined, before = "", problems = w.problems, skills: Skill[] = [], gone = false, held: string | undefined;
+    const choicesReady = () => ports.choicesReady ? ports.choicesReady() : true;
     /** A condition that has no block yet. The engine knows none without one. */
     let waiting: {title: string; when: Group["when"]} | undefined;
     let rooms: {host: HTMLElement; own(p: Problem): boolean}[] = [];
@@ -86,6 +88,15 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     /** One thing is open at a time. Closing it keeps what was changed. */
     function turn(next: string | undefined, focus?: string) {
         const changed = open && before !== now();
+        if (next !== undefined && next !== "crew" && !choicesReady()) {
+            pendingOpen = next;
+            open = undefined;
+            before = now();
+            draw();
+            if (changed) kept();
+            return;
+        }
+        pendingOpen = undefined;
         open = next;
         before = now();
         draw();
@@ -104,6 +115,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     }
     /** A change of the order, or a block that came or went. */
     function changed(focus?: string) {
+        pendingOpen = undefined;
         open = undefined;
         kept();
         draw();
@@ -141,9 +153,12 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         const put = (type: string, skill?: ChosenSkill) => insert(place,created(place,type,real,skill),group);
         // An open block closes with the choice. Drawing anew now would take away the button that the menu belongs to.
         menu(made,() => {
-            return offers(catalog,{failed:place === "failed",inside:!!group,issue:d().trigger.type.startsWith("issue."),add:put,skill() { void chooseSkill().then(s => { if (s) put(job,s); }); },condition() { void addCondition(); },others(rest) {
+            const items = offers(catalog,{failed:place === "failed",inside:!!group,issue:d().trigger.type.startsWith("issue."),add:put,skill() { void chooseSkill().then(s => { if (s) put(job,s); }); },condition() { void addCondition(); },others(rest) {
                 void dialog("어떤 블록을 추가할까요?",close => rest.map(({title,items}) => section(title,items.map(i => row({title:i.label,detail:i.detail,lead:icon(i.icon!),open() { close(); i.run(); }})))),{signal:askSignal()});
             }});
+            return waiting && place === "steps" && !group
+                ? items.map(item => item.label === "조건" ? {...item,blocked:"먼저 빈 조건에 블록을 추가하거나 조건을 지우세요."} : item)
+                : items;
         });
         return h("div",{class:"auto-adder"},made);
     }
@@ -158,8 +173,13 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         return {title:found.phrase,when:blocks.judged(by!,found.phrase)};
     }
     async function addCondition() {
-        waiting = await condition("언제 할까요?",d().steps,undefined) ?? waiting;
-        if (waiting && !gone) { draw(); const added = root.querySelector<HTMLElement>("[data-key=add-steps-group]")?.closest<HTMLElement>(".auto-group-of"); if (added) restFocus(added); }
+        if (waiting) return;
+        const next = await condition("언제 할까요?",d().steps,undefined);
+        if (!next || gone || waiting) return;
+        waiting = next;
+        draw();
+        const added = root.querySelector<HTMLElement>("[data-key=add-steps-group]")?.closest<HTMLElement>(".auto-group-of");
+        if (added) restFocus(added);
     }
 
     function deleted(steps: StepDefinition[], name: string) {
@@ -381,8 +401,12 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         const info = catalog.operations.find(o => o.id === id);
         return info?.project !== undefined ? info : id === job ? {id,title:"",effect:"write",input:{},output:{},...info,project:true} : info;
     }}).length > 0 || !!w.rule?.needsProject && !edited(w);
-    /** The event or manual start names the project for issues, CCC events and manual runs. */
-    const missingPlace = () => !w.project && needsPlace() && !/^(issue\.|event$|manual$)/.test(d().trigger.type);
+    /** Whether the chosen trigger names the project at run time (from catalog metadata, with fallback for minimal catalogs). */
+    const triggerProvidesProject = () => {
+        const type = d().trigger.type, info = catalog.triggers.find(t => t.id === type);
+        return info?.project !== undefined ? info.project : type === "event" || type === "manual";
+    };
+    const missingPlace = () => !w.project && needsPlace() && !triggerProvidesProject();
 
     const part = (title: string, ...content: Child[]) => { const heading = h("h3",{id:newId()},title); return h("section",{attrs:{"aria-labelledby":heading.id}},heading,...content); };
     function draw() {
@@ -412,7 +436,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         drawn = state;
         const back = [keepPlace(bar,() => bar.closest("header")),keepPlace(foot,() => root)];
         // What is typed in an open block counts, so it is closed first.
-        const press = (act: (w: Work) => Promise<unknown>) => () => { open = undefined; draw(); return act(w); };
+        const press = (act: (w: Work) => Promise<unknown>) => () => { pendingOpen = undefined; open = undefined; draw(); return act(w); };
         bar.replaceChildren(...[byHand && button("한 번 실행해 보기",press(ports.attempt),{blocked:tryBlocked}),!byHand && button("미리보기",() => { turn(undefined); ports.preview(); }),
             !on ? button("켜기",press(ports.apply),{kind:"main",blocked:applyBlocked}) : changed && button("변경 적용",press(ports.apply),{kind:"main",blocked:applyBlocked})].filter(n => !!n));
         foot.replaceChildren(...[ports.ran() && button("실행 기록",ports.history,{kind:"quiet"}),button("고급",() => { turn(undefined); ports.advanced(); },{kind:"quiet"})].filter(n => !!n));
@@ -427,9 +451,14 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         follow:actions,
         /** For new values to choose from. */
         renew() {
+            if (pendingOpen && choicesReady()) {
+                const next = pendingOpen;
+                pendingOpen = undefined;
+                if (next === "when" || [...d().steps,...d().failed ?? []].some(s => s.id === next)) return turn(next,next);
+            }
             // The card with the project offers what belongs to it. Nothing is typed there.
             if (!open || open === "crew" && !root.querySelector(".ui-menu:popover-open")) draw();
         },
-        dispose() { gone = true; life.abort(); form?.dispose(); },
+        dispose() { gone = true; if (waiting) { waiting = undefined; blocks.forget(d()); } life.abort(); form?.dispose(); },
     };
 }

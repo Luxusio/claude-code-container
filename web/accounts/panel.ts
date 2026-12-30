@@ -48,7 +48,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const pressed = pressing(page,() => draw());
 
     const reading = createReading(app), accounts = reading.reader({of:() => "all",place:problem,
-        events:["account.changed","session.ended"],
+        events:["account.changed","session.ended","settings.changed"],
         // Nothing tells that a limit was reset, or that somebody signed in or out outside of CCC.
         every:60000,
         async read(_all,signal) {

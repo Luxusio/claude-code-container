@@ -34,6 +34,7 @@ export function connectionsView(host: Host): View {
     function known(name: string, made: Field) {
         fields.set(name,made);
         made.root.addEventListener("input",() => made.error());
+        made.root.addEventListener("change",() => made.error());
         return made.root;
     }
     const named = ({name}: {name: string}) => "‘" + name + "’ 연결";

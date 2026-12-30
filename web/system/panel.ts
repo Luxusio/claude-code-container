@@ -59,6 +59,8 @@ export const mount: PanelModule["mount"] = (root, app) => {
     const question = questions();
     let polling: AbortController | undefined;
     const stopPolling = () => { polling?.abort(); polling = undefined; };
+    const onVisibility = () => { if (!document.hidden && !visible) stopPolling(); };
+    document.addEventListener("visibilitychange",onVisibility);
     /** `told`: the server that the messages are about. */
     let told = "", active: HTMLButtonElement | undefined;
 
@@ -108,6 +110,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
     });
     const login = h("p",{class:"ui-quiet sys-login"}), start = toggle("컴퓨터에 로그인하면 CCC 서버도 시작",{onchange:setLogin});
     const box = start.querySelector("input")!;
+    box.addEventListener("click",event => { if (busy) event.preventDefault(); });
     const about = section("CCC 서버",[facts(["버전",version],["주소",h("span",{class:"sys-line"},location.origin,copy)],["실행 시간",uptime],["환경",environment]),
             h("div",{class:"ui-actions"},plain,h("span",{class:"ui-quiet"},"실행 중인 세션은 끝나지 않습니다."),off)]);
     const details = h("div",{hidden:true},about,
@@ -170,7 +173,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         const unknown = state.owner.state === "silent" || state.owner.state === "incompatible";
         put(count,unknown ? "확인할 수 없음" : state.sessions.length + "개");
         running.show(state.sessions);
-        box.disabled = busy;
+        if (busy) box.setAttribute("aria-disabled","true"); else box.removeAttribute("aria-disabled");
         if (!busy) box.checked = !["off","unknown","unsupported"].includes(state.login);
         // Where it cannot be changed, the text alone says why.
         start.hidden = state.login === "unsupported" || state.login === "unknown";
@@ -180,10 +183,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
     function once(error: unknown) { if (server.says(error)) clear(); else failed(error); }
     async function refresh() { if (await server.refresh()) clear(); }
     async function setLogin(on: boolean) {
-        if (busy) {
-            box.checked = !on;
-            return;
-        }
+        if (busy) return false;
         busy = true;
         active = undefined;
         draw();
@@ -195,6 +195,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
             once(error);
         }
         busy = false;
+        active = undefined;
         if (!disposed) draw();
     }
     async function stopServer() {
@@ -210,6 +211,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
             } catch (error) { failed(error); }
         }
         busy = false;
+        active = undefined;
         if (!disposed) draw();
     }
     async function restart() {
@@ -220,6 +222,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         try { await server.during(() => replaceServer(state)); }
         catch (error) { once(error); }
         busy = false;
+        active = undefined;
         if (!disposed) draw();
     }
     async function replaceServer({id,release,sessions,update,ended}: State) {
@@ -236,25 +239,26 @@ export const mount: PanelModule["mount"] = (root, app) => {
         const mine = polling = new AbortController();
         let next: State | undefined;
         try {
-            for (const end = Date.now() + 40000; Date.now() < end && visible && !disposed && !mine.signal.aborted; await pause(500,mine.signal)) {
+            for (const end = Date.now() + 40000; Date.now() < end && onScreen() && !mine.signal.aborted; await pause(500,mine.signal)) {
                 next = await app.request<State>("systemState",{},mine.signal).catch(() => undefined);
                 if (mine.signal.aborted || next && next.id !== id) break;
             }
         } finally {
             if (polling === mine) polling = undefined;
         }
-        if (disposed || !visible || mine.signal.aborted) return disposed ? undefined : clear();
-        if (next) told = next.id;
+        if (disposed || !onScreen() || mine.signal.aborted) return disposed ? undefined : clear();
+        if (next) { told = next.id; server.know(next); }
         const newer = next && next.release !== release ? " 새 버전의 화면을 쓰려면 이 페이지를 새로고침하세요." : "";
         if (next && next.id !== id) return say("서버를 다시 시작했습니다." + newer);
-        if (next) return tell({kind:"state",retryable:true,title:"서버가 바뀌지 않았습니다",text:"지금 서버는 계속 실행 중입니다. 잠시 뒤 다시 시도하거나 터미널에서 서버를 직접 다시 시작하세요."},() => restart());
+        if (next) return tell({kind:"state",retryable:true,title:"서버가 바뀌지 않았습니다",text:"지금 서버는 계속 실행 중입니다. 잠시 뒤 다시 시도하거나 터미널에서 서버를 직접 다시 시작하세요."},() => { active = undefined; return restart(); });
         tell({kind:"unsure",title:"서버가 다시 연결되지 않습니다",text:startAgain + " 그리고 출력된 링크를 여세요. 세션은 계속 실행 중입니다."});
     }
     return reading.panel({
-        setVisible(next) { visible = next; question.setVisible(next); if (!next) stopPolling(); },
+        setVisible(next) { visible = next; question.setVisible(next); if (!next && !document.hidden) stopPolling(); },
         dispose() {
             disposed = true;
             visible = false;
+            document.removeEventListener("visibilitychange",onVisibility);
             stopPolling();
             question.dispose();
             root.replaceChildren();
