@@ -146,7 +146,7 @@ it("never repeats input whose answer was lost, and finds out whether it arrived"
     expect(ask).toHaveBeenCalledOnce();
     expect(problem).toHaveBeenLastCalledWith("unknown");
     input.push("typed meanwhile"); // refused, not queued for later
-    expect(problem).toHaveBeenLastCalledWith("offline");
+    expect(problem).toHaveBeenLastCalledWith("unknown");
     input.accept(old,1,0); // answer of a read that began before the failure
     expect(input.lease()).toBeUndefined();
     problem.mockClear();
@@ -208,7 +208,7 @@ it("drops input when another window takes over, and starts anew after a claim", 
     input.push("x");
     await idle();
     expect(send).not.toHaveBeenCalled();
-    expect(problem).toHaveBeenCalledWith("offline");
+    expect(problem).toHaveBeenCalledWith("undelivered");
     input.claimed(2);
     input.revoke(before); // late answer from before the claim
     input.push("y");

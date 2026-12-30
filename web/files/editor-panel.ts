@@ -617,8 +617,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                 return false;
             }
             // Disk lost the folder/file or replaced it with a link, vs cannot read as editable UTF-8 text.
-            if (lostCodes.has(code)) { markLost(d); d.outside = undefined; d.refused = undefined; d.reason = undefined; }
-            else if (unverifiedCodes.has(code)) { markUnverified(d); d.outside = undefined; d.refused = undefined; d.reason = undefined; }
+            if (lostCodes.has(code) || unverifiedCodes.has(code)) {
+                if (lostCodes.has(code)) markLost(d); else markUnverified(d);
+                clearReread(d);
+                d.outside = undefined; d.refused = undefined; d.reason = undefined;
+            }
             d.unread = reasonOf(error);
             d.unreadCode = code;
             // The same keeps the disk from being read. It is over as soon as that works again, and no longer.
@@ -656,6 +659,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (code === "file-missing") { markLost(d); differs(d,null); return; }
             if (lostCodes.has(code) || unverifiedCodes.has(code)) {
                 if (lostCodes.has(code)) markLost(d); else markUnverified(d);
+                clearReread(d);
                 d.outside = undefined; d.refused = undefined; d.reason = undefined;
                 d.unread = reasonOf(error); d.unreadCode = code;
                 draw();

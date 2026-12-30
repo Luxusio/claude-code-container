@@ -16,8 +16,14 @@ const commands = new Set(["a","b","c","i","u","x","y","z","Enter","ArrowLeft","A
 /** Turns what a person does on `surface` into input for the app. `field` has the focus, so that the keyboard of the person composes letters such as Korean. */
 export function takeInput(surface: HTMLElement, field: HTMLTextAreaElement, {send,at,picks}: Ports) {
     const keys = new Map<string,string>();
+    const held = new Map<number,{button: string; at: {x: number; y: number}}>();
     let turned = {x:0,y:0}, touch: {id: number; x: number; y: number; moved: boolean} | undefined;
-    const press = (event: PointerEvent, type: "press" | "release") => send({type,...at(event),button:buttons[event.button] ?? "left"});
+    function release(pointerId: number, place?: {x: number; y: number}) {
+        const down = held.get(pointerId);
+        if (!down) return;
+        held.delete(pointerId);
+        send({type:"release",...(place ?? down.at),button:down.button});
+    }
     function wheel(place: {x: number; y: number}, dx: number, dy: number) {
         turned = {x:turned.x + dx,y:turned.y + dy};
         const steps = {dx:Math.trunc(turned.x / notch),dy:Math.trunc(turned.y / notch)};
@@ -29,14 +35,22 @@ export function takeInput(surface: HTMLElement, field: HTMLTextAreaElement, {sen
     surface.addEventListener("pointerdown",event => {
         if (event.button > 2) return;
         event.preventDefault();
-        if (picks(at(event))) return;
+        const place = at(event);
+        if (picks(place)) return;
         field.focus({preventScroll:true});
         if (event.pointerType === "touch") { if (event.isPrimary) touch = {id:event.pointerId,x:event.clientX,y:event.clientY,moved:false}; return; }
-        surface.setPointerCapture(event.pointerId);
-        press(event,"press");
+        if (held.has(event.pointerId)) release(event.pointerId,place);
+        try { surface.setPointerCapture?.(event.pointerId); } catch { /* synthetic or detached pointer */ }
+        const button = buttons[event.button] ?? "left";
+        held.set(event.pointerId,{button,at:place});
+        send({type:"press",...place,button});
     });
     surface.addEventListener("pointermove",event => {
-        if (event.pointerType !== "touch") return void send({type:"move",...at(event)});
+        if (event.pointerType !== "touch") {
+            const place = at(event), down = held.get(event.pointerId);
+            if (down) down.at = place;
+            return void send({type:"move",...place});
+        }
         if (touch?.id !== event.pointerId) return;
         // A finger moves the page, as on a phone. A short touch presses.
         const dx = touch.x - event.clientX, dy = touch.y - event.clientY;
@@ -45,14 +59,17 @@ export function takeInput(surface: HTMLElement, field: HTMLTextAreaElement, {sen
         wheel(at(event),dx * 2,dy * 2);
     });
     surface.addEventListener("pointerup",event => {
-        if (event.pointerType !== "touch") { if (surface.hasPointerCapture(event.pointerId)) press(event,"release"); return; }
+        if (event.pointerType !== "touch") { release(event.pointerId,at(event)); return; }
         if (touch?.id !== event.pointerId) return;
         if (!touch.moved) for (const type of ["press","release"] as const) send({type,...at(event),button:"left"});
         touch = undefined;
     });
     surface.addEventListener("pointercancel",event => {
         if (event.pointerType === "touch") { if (touch?.id === event.pointerId) touch = undefined; }
-        else if (surface.hasPointerCapture(event.pointerId)) press(event,"release");
+        else release(event.pointerId);
+    });
+    surface.addEventListener("lostpointercapture",event => {
+        if (event.pointerType !== "touch") release(event.pointerId);
     });
     surface.addEventListener("wheel",event => {
         event.preventDefault();

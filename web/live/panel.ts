@@ -37,7 +37,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     let failedOffline = false, closeFailed: (() => void) | undefined, dueList: {value: List | undefined} | undefined;
     const clearFailed = () => { failedOffline = false; closeFailed?.(); closeFailed = undefined; };
     const reading = createReading(app), {store,connection} = page();
-    const offOnline = connection.onChange(({online}) => {
+    const offOnline = connection?.onChange?.(({online}) => {
         if (online && failedOffline && !disposed) {
             clearFailed();
             over = "";
@@ -114,7 +114,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         view?.stop();
         view = undefined;
         shown = wanted;
-        canvas.getContext("2d")?.clearRect(0,0,canvas.width,canvas.height);
+        canvas.getContext?.("2d")?.clearRect(0,0,canvas.width,canvas.height);
         pointing = false;
         pickEpoch++;
         pick(undefined);
@@ -302,5 +302,5 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             reading.moved();
         },
         setVisible(next) { visible = next; panel.setVisible(next); look(); },
-        dispose() { disposed = true; visible = false; sending.clear(); offOnline(); clearFailed(); dueList = undefined; drafts.end(); look(); panel.dispose(); root.replaceChildren(); }};
+        dispose() { disposed = true; visible = false; sending.clear(); offOnline?.(); clearFailed(); dueList = undefined; drafts.end(); look(); panel.dispose(); root.replaceChildren(); }};
 };

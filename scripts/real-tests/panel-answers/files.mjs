@@ -762,4 +762,24 @@ export const parts = {
         assert.equal(await t.page.locator('.editor button[data-same-left-btn="1"]').count(),1,"adopt() on non-current clean doc must not rebuild left banner");
         assert.equal(await t.page.evaluate(() => document.activeElement?.dataset?.sameLeftBtn),"1","adopt() must preserve focus on left banner button");
     },
+    async "Pass 11 files: check() dismisses stale reread-failure toast when file transitions to lost or unverified (Pass 11 files #1)"(t) {
+        await begin(t);
+        await open(t,"a.txt");
+        await text(t).click();
+        await t.page.keyboard.type("edit");
+        await t.on("fileRead",{answer:{mode:420,revision:"r2",text:"disk-v2"}});
+        await looks(t);
+        const rereadBtn = status(t).locator("[data-action=reread]");
+        await rereadBtn.waitFor();
+        await t.on("fileRead",{failure:{code:"disk",kind:"outside",text:"디스크 오류"}});
+        await rereadBtn.click();
+        await t.page.locator(".ui-toast").getByText(/a\.txt/).waitFor();
+        assert.equal(await t.page.locator(".ui-toast").count(),1);
+
+        // Now check() fails with folder-missing (lostCodes) -> clears d.outside AND must dismiss the stale reread-failure toast!
+        await t.on("fileRead",{failure:{code:"folder-missing",kind:"outside",text:"폴더 없음"}});
+        await looks(t);
+        await t.page.locator(".ui-toast").waitFor({state:"detached"});
+        assert.equal(await t.page.locator(".ui-toast").count(),0,"lostCodes check() must dismiss stale reread-failure toast");
+    },
 };

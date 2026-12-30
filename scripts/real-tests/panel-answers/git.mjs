@@ -1915,4 +1915,31 @@ export const parts = {
         await dlg.waitFor({state:"detached"});
         await t.page.getByText("커밋 2개를 upstream/confirmed-target에 보냈습니다.").waitFor();
     },
+    async "Pass 11 git: out-of-order poll() ignores late failure after newer success and ignores late success after newer failure (Pass 11 git #1)"(t) {
+        await begin(t);
+        // Case A: Poll #1 (held) starts, Poll #2 starts and succeeds, then Poll #1 rejects with not-a-repository -> MUST NOT wipe valid repo!
+        await t.on("gitStatus",{held:true});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        const p1 = await t.open("gitStatus",0);
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        const p2 = await t.open("gitStatus",1);
+        await t.answer(p2.number,status("one",{stamp:"s-new",changes:[row("fresh.txt","unstaged")]}));
+        await t.page.getByText("fresh.txt").waitFor();
+        await t.fail(p1.number,{code:"not-a-repository",kind:"state",text:"Git 저장소가 아닙니다."});
+        await t.settle();
+        assert.equal(await t.page.getByText("fresh.txt").count(),1,"stale poll failure must not wipe newer valid repository state");
+        assert.equal(await t.page.locator(".git-notice").isVisible(),false,"stale poll failure must not display error notice over newer state");
+
+        // Case B: Poll #3 (held) starts, Poll #4 starts and fails (shows notice), then Poll #3 resolves late -> MUST NOT clear Poll #4's notice or revert status!
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        const p3 = await t.open("gitStatus",0);
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        const p4 = await t.open("gitStatus",1);
+        await t.fail(p4.number,{code:"offline",kind:"outside",text:"연결 끊김"});
+        await t.page.locator(".git-notice").waitFor({state:"visible"});
+        await t.answer(p3.number,status("one",{stamp:"s-old",changes:[row("stale.txt","unstaged")]}));
+        await t.settle();
+        assert.equal(await t.page.locator(".git-notice").isVisible(),true,"stale poll success must not clear newer poll failure notice");
+        assert.equal(await t.page.getByText("stale.txt").count(),0,"stale poll success must not revert to older changes");
+    },
 };

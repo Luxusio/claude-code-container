@@ -85,7 +85,11 @@ function roomIn(value: unknown): Room | undefined {
     const {draft = "",files = [],own = [],marks,since} = (value ?? {}) as Partial<{since: number; draft: string; files: {name: string; path: string}[]; own: (Own & {tool?: string})[]; marks: PendingMark[]}>;
     const validMarks = Array.isArray(marks) ? marks.filter(m => typeof m?.file === "string" && m.file && typeof m.of?.project === "string" && m.of.project && Array.isArray(m.pins) && m.pins.length > 0) : undefined;
     return {since,draft,files:files.map(f => ({...f,id:f.path,stop:new AbortController()})),
-        own:new Map(own.map(({tool:_tool,...o}) => [o.id,{...o,left:true,...(o.sent || o.failed !== undefined ? {} : {failed:"CCC가 닫혀 보내지 못했습니다."})}])),
+        own:new Map(own.map(({tool:_tool,...o}) => {
+            const interrupted = !o.sent && o.failed === undefined;
+            const definitelyFailed = !o.sent && o.failed !== undefined && !o.unsure;
+            return [o.id,{...o,...(definitelyFailed ? {} : {left:true as const}),...(interrupted ? {unsure:true as const,failed:"CCC가 닫혀 보내지 못했습니다."} : {})}];
+        })),
         ...(validMarks?.length ? {marks:validMarks} : {})};
 }
 type Moved = (from: string, to: string) => void;
@@ -181,9 +185,14 @@ function createRooms() {
         names.forget(session);
         return session;
     }
-    const failedToasts = new Map<string,() => void>();
+    const failedToasts = new Map<string,() => void>(), pictures = new Map<string,Promise<string | undefined>>(), extraUrls = new Set<string>();
     const clearFailed = (id: string) => { failedToasts.get(id)?.(); failedToasts.delete(id); };
-    return {rooms,pins,pinWishes,views,keyOfSession,failedToasts,clearFailed,marking,
+    return {rooms,pins,pinWishes,views,keyOfSession,failedToasts,clearFailed,marking,pictures,
+        isEnded:() => ended,
+        keepPicture(key: string, url: string) {
+            if (!pictures.has(key)) pictures.set(key,Promise.resolve(url));
+            else extraUrls.add(url);
+        },
         /** This session shows the conversation with that key now, and the one before it does no longer. */
         shows(session: string, key: string) {
             const current = keyOfSession(session);
@@ -206,7 +215,16 @@ function createRooms() {
             rooms.move(from,to);
             if (renamed) names.save();
         },
-        end() { ended = true; checking.clear(); for (const close of failedToasts.values()) close(); failedToasts.clear(); rooms.each(r => { r.files.forEach(release); }); rooms.end(); pins.end(); pinWishes.end(); names.end(); }};
+        end() {
+            ended = true; checking.clear();
+            for (const close of failedToasts.values()) close(); failedToasts.clear();
+            rooms.each(r => { r.files.forEach(release); });
+            for (const p of pictures.values()) void p.then(url => { if (url) URL.revokeObjectURL(url); });
+            pictures.clear();
+            for (const url of extraUrls) URL.revokeObjectURL(url);
+            extraUrls.clear();
+            rooms.end(); pins.end(); pinWishes.end(); names.end();
+        }};
 }
 let shared: ReturnType<typeof createRooms> | undefined, talks = 0;
 function release(f: Given) { f.stop.abort(); if (f.url && !f.path) URL.revokeObjectURL(f.url); }
@@ -243,7 +261,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Shown below steps that did something elsewhere. `key` changes with what they say. */ cards?(steps: Extract<Part,{kind: "steps"}>["steps"]): {key: string; elements(): HTMLElement[]} | undefined;
     /** The conversation that a file shown here came from. What the user says about it goes there. */ source?(session: string): Source | undefined;
     /** Looks up a session by ID across the project family (including worktree projects). */ session?(id: string): Session | undefined}) {
-    const conversations = shared ??= createRooms(), {rooms,pins:drafts,pinWishes,keyOfSession,failedToasts,clearFailed,marking} = conversations;
+    const conversations = shared ??= createRooms(), {rooms,pins:drafts,pinWishes,keyOfSession,failedToasts,clearFailed,marking,pictures} = conversations;
     const shownIds = new Set<string>(), inFlightChecks = new Set<string>(), checkedOnce = new Set<string>(), checkedExited = new Set<string>();
     const lookupSession = (id: string) => acts.session?.(id) ?? (session || opening ? page().store.session(about().project,id) : undefined);
     function dropMark(mine: () => Room, entry: PendingMark) {
@@ -335,7 +353,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         late(redraw);
     };
     conversations.views.add(moved);
-    const cards = new Map<string,{key: string; element: HTMLElement}>(), pictures = new Map<string,Promise<string | undefined>>();
+    const cards = new Map<string,{key: string; element: HTMLElement}>();
     let session: Session | undefined, opening: Opening | undefined, visible = false, takesWords = false, shut = false, openingPicture = false, asking: AbortController | undefined;
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"대화"}}), status = h("span",{class:"talk-status",attrs:{role:"status"}});
     const stop = button("멈추기",() => act("멈추기","talkStop",{}),{kind:"quiet"}), look = button("터미널에서 답하기",acts.terminal);
@@ -575,12 +593,13 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         delete one.next;
         delete one.again;
         page().connection.file(project,one.name,one.file!,one.stop.signal).then(({path}) => {
-            if (one.stop.signal.aborted) return;
+            if (one.stop.signal.aborted || conversations.isEnded()) return;
             one.path = path;
             delete one.file;
             rooms.save();
-            if (one.url) pictures.set(keyOf(path),Promise.resolve(one.url));
+            if (one.url) conversations.keepPicture(keyOf(path),one.url);
         },error => {
+            if (one.stop.signal.aborted || conversations.isEnded()) return;
             const shown = explain(error);
             Object.assign(one,{failed:shown ? explainLine(shown) : "전달하지 못했습니다.",next:shown?.next,again:shown?.kind !== "input"});
         }).finally(() => { if (!disposed && room() === held()) late(drawFiles); });
@@ -612,7 +631,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     async function say(id: string, text: string, {mine,of,open}: Target, mark?: Own["mark"]): Promise<boolean> {
         clearFailed(id);
         const prev = mine().own.get(id);
-        const own: Own = {id,text,at:prev?.unsure ? prev.at : Date.now(),sent:false,...(prev?.unsure ? {unsure:true as const} : {}),...(open ? {opens:true} : of.session !== undefined ? {session:of.session} : {}),...(mark ? {mark} : {})};
+        const wasUnsure = !!prev?.unsure || (!!prev?.left && !prev.sent && !isDefinitelyFailed(prev));
+        const own: Own = {id,text,at:wasUnsure ? prev!.at : Date.now(),sent:false,...(wasUnsure ? {unsure:true as const} : {}),...(open ? {opens:true} : of.session !== undefined ? {session:of.session} : {}),...(mark ? {mark} : {})};
         mine().own.set(id,own);
         rooms.save();
         draw(room() === mine());
@@ -754,10 +774,12 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     const bytesOf = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0));
     const urlOf = (path: string, project = about().project) => {
-        const known = pictures.get(keyOf(path)) ?? app.request<{data?: string}>("talkPicture",{project,path}).then(({data}) => data === undefined ? undefined : URL.createObjectURL(new Blob([bytesOf(data)])),() => undefined);
-        pictures.set(keyOf(path),known);
+        const key = keyOf(path), existing = pictures.get(key);
+        if (existing) return existing;
+        const known = app.request<{data?: string}>("talkPicture",{project,path}).then(({data}) => data === undefined || conversations.isEnded() ? undefined : URL.createObjectURL(new Blob([bytesOf(data)])),() => undefined);
+        pictures.set(key,known);
         // It is asked for again when the picture is drawn the next time.
-        void known.then(url => { if (url === undefined && pictures.get(keyOf(path)) === known) pictures.delete(keyOf(path)); });
+        void known.then(url => { if (url === undefined && pictures.get(key) === known) pictures.delete(key); });
         return known;
     };
     /** Comments go to whoever made the picture, and otherwise to the agent of this conversation. */
@@ -1307,7 +1329,6 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             pendingSuggest = undefined;
             conversations.views.delete(moved);
             if (!conversations.views.size) { conversations.end(); shared = undefined; }
-            for (const p of pictures.values()) void p.then(url => { if (url) URL.revokeObjectURL(url); });
         },
     };
 }

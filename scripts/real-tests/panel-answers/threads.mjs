@@ -1264,4 +1264,36 @@ export const parts = {
         await t.answer(c2Talk.number,{entries:[entry("e2","새 휴면 대화 c2 응답")],more:false,readable:true});
         await main.getByText("새 휴면 대화 c2 응답").waitFor();
     },
+    async "Pass 11 threads: omits 터미널로 보기 without CCC session and syncs closing group/menu immediately from store (Pass 11 threads #1 & #2)"(t) {
+        const sClose = {id:"s-close",project:"p",source:"ccc",title:"닫힐 스레드",state:"running",refs:{runtime:"claude"}};
+        const thUnlisted = thread("th-ext",{title:"세션 미목록 스레드",session:"s-unlisted",runs:true,state:"working"});
+        const thRun = thread("th-run",{title:"닫힐 스레드",session:"s-close",runs:true,state:"working"});
+        await t.state({projects:[project("p")],sessions:[sClose],options:{defaultTool:"claude",missing:[]}});
+        await begin(t,read([thUnlisted,thRun]));
+
+        // threads #1: th-ext has thread.session="s-unlisted" with sessionOf === undefined -> menu MUST NOT show dead "터미널로 보기"!
+        await t.page.locator('.thread-row:has([data-thread="th-ext"]) [data-action="thread-more"]').click();
+        const menu = t.page.locator(".ui-menu:popover-open");
+        await menu.waitFor();
+        assert.equal(await menu.getByRole("menuitem",{name:"터미널로 보기"}).count(),0,"must omit 터미널로 보기 when sessionOf(thread.session) is undefined");
+        await t.page.keyboard.press("Escape");
+        await menu.waitFor({state:"detached"});
+
+        // threads #2: store marks s-close closed BEFORE threadRead refreshes -> row moves to "닫는 중" group AND "완료로 표시" is blocked with "닫는 중입니다."!
+        await t.state({projects:[project("p")],sessions:[{...sClose,closed:Date.now()}],options:{defaultTool:"claude",missing:[]}});
+        await t.changed();
+        await t.page.locator(".thread-list h2",{hasText:"닫는 중"}).waitFor();
+        const closingHeadingOk = await t.page.locator(".thread-list:not([hidden])").evaluate(el => {
+            const kids = [...el.children];
+            const hIdx = kids.findIndex(c => c.tagName === "H2" && c.textContent === "닫는 중");
+            const rIdx = kids.findIndex(c => c.querySelector?.('[data-thread="th-run"]'));
+            return hIdx >= 0 && rIdx > hIdx;
+        });
+        assert.equal(closingHeadingOk,true,"closing thread must immediately group under 닫는 중 heading before threadRead refreshes");
+        await t.page.locator('.thread-row:has([data-thread="th-run"]) [data-action="thread-more"]').click();
+        await menu.waitFor();
+        const doneItem = menu.getByRole("menuitem",{name:"완료로 표시"});
+        assert.equal(await doneItem.getAttribute("aria-disabled"),"true","완료로 표시 must be blocked while closing");
+        assert.match(await doneItem.textContent(),/닫는 중입니다\./);
+    },
 };

@@ -245,15 +245,22 @@ export class Folder {
         const here = this.choices.now("folder"), {signal} = this, started = performance.now(), {checkout} = this, own = this.own.has(checkout), turn = ++this.looks;
         try {
             const next = await this.read<Status | {unchanged: true}>("gitStatus",this.status ? {known:this.status.stamp} : {});
-            if (!here()) return;
-            this.host.readable();
+            if (!here() || signal.aborted) return;
             // Several looks can be on their way at once. An earlier one that answers late does not bring back an old state.
             const late = turn < this.seen;
-            if (!late) this.seen = turn;
-            if (!late) await ("unchanged" in next ? this.host.same() : this.apply(next));
-        } catch (error) { if (here() && !signal.aborted) this.host.failed(error); }
+            if (!late) {
+                this.seen = turn;
+                this.host.readable();
+                await ("unchanged" in next ? this.host.same() : this.apply(next));
+            }
+        } catch (error) {
+            if (here() && !signal.aborted && turn >= this.seen) {
+                this.seen = turn;
+                this.host.failed(error);
+            }
+        }
         if (own && !this.working.has(checkout)) this.own.delete(checkout);
-        if (!here() || !this.visible) return;
+        if (!here() || !this.visible || signal.aborted) return;
         clearTimeout(this.timer);
         this.timer = window.setTimeout(() => void this.poll(),Math.min(60000,Math.max(3000,(performance.now() - started) * 8)));
     }

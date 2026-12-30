@@ -67,11 +67,14 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const sessionOf = (id?: string, of = project?.id): Session | undefined => familyOf(of).map(p => store.session(p,id)).find(s => s?.source === "ccc");
     const inTerminal = (id?: string) => { const own = sessionOf(id); if (!id || !own) return; choose(id,"terminal"); app.select({project:own.project,session:id}); };
     const placeOf = (thread: ShownThread) => { const own = sessionOf(thread.session); return own ? placeOfCheckout(store.project(own.project),own.refs.cwdRef) : thread.folder && placeIn(thread.folder); };
+    /** Reflects local store `session.closed` immediately before the next `threadRead` arrives. */
+    const withClosing = (thread: ShownThread): ShownThread =>
+        thread.runs && !thread.closed && sessionOf(thread.session)?.closed !== undefined ? {...thread,closed:true as const} : thread;
 
     /** One box for each conversation whose container is being prepared. Main cards sit in main; thread cards sit inside the open thread. */
     const preparing = h("div",{class:"thread-preparing"}), threadPreparing = h("div",{class:"thread-preparing"}), asked = h("div",{class:"thread-asks",hidden:true}), warning = h("p",{class:"ui-quiet thread-other",hidden:true});
     const cardsOf = (steps: Parameters<typeof madeBy>[0]) => {
-        const made = madeBy(steps,read?.threads ?? []);
+        const made = madeBy(steps,(read?.threads ?? []).map(withClosing));
         return made.length ? {key:JSON.stringify(made.map(m => [m.title,m.thread?.id,m.thread?.state,m.thread && wordOf(m.thread)])),elements:() => made.map(({thread,title,how}) => threadCard(title,how,thread))} : undefined;
     };
     const sourceOf = (session: string) => {
@@ -105,8 +108,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const headBack = iconButton("back","스레드 목록",() => { delete place().thread; draw(); },{data:{action:"thread-list"}});
     const headMore = iconButton("more","스레드 더보기",undefined,{data:{action:"thread-more"}}), head = h("header",{class:"thread-head"},headBack,headMore,h("span",{class:"thread-narrow"},back()));
     menu(headMore,() => { const latest = current(); return latest ? actions(latest) : []; });
-    const threadLoading = loadingView("스레드를 불러오는 중","talk");
-    threadLoading.hidden = true;
+    const threadLoading = h("div",{hidden:true});
     const open = h("div",{class:"thread-open",hidden:true},head,threadLoading,beside.root);
     const side = h("aside",{class:"thread-side",ariaLabel:"스레드"},overview,open);
     const root = h("div",{class:"threads"},main,side);
@@ -534,7 +536,8 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         Object.assign(place(),{thread:thread.id,side:true});
         draw(true);
     }
-    function actions(thread: ShownThread): MenuItem[] {
+    function actions(rawThread: ShownThread): MenuItem[] {
+        const thread = withClosing(rawThread);
         const own = sessionOf(thread.session), isDone = thread.state === "done", more = own ? sessionMenu(app,own).filter(i => i.data?.action !== "archive") : [];
         const raw = !own && thread.session !== undefined ? familyOf(project?.id).map(p => store.session(p,thread.session)).find(Boolean) : undefined;
         const talkOf = thread.talk && {...thread.talk,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {}),...(thread.unopenable ? {unopenable:true as const} : {})} as FoundTalk | undefined;
@@ -544,7 +547,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             : "";
         return [
             {label:isDone ? "완료 표시 지우기" : "완료로 표시",blocked:thread.closed && thread.runs ? "닫는 중입니다." : thread.state === "working" ? "일하는 중입니다." : thread.state === "waiting" ? "답변을 기다립니다." : !isDone && thread.empty ? "대화가 시작되기 전에 끝난 세션입니다. 더 쓰지 않으면 보관하세요." : !isDone && thread.gone ? "대화 기록 파일이 없는 스레드입니다. 더 쓰지 않으면 보관하세요." : "",data:{action:"done"},run:() => change("스레드 표시","threadFinish",{thread:thread.id,done:!isDone})},
-            ...(isAsked(thread) ? [{label:"터미널에서 이어가기",blocked:thread.runs ? "답을 기다리는 중입니다." : "",data:{action:"terminal"},run:() => { openThere(thread); }}] : thread.session ? [{label:"터미널로 보기",data:{action:"terminal"},run:() => { inTerminal(thread.session); }}] : []),
+            ...(isAsked(thread) ? [{label:"터미널에서 이어가기",blocked:thread.runs ? "답을 기다리는 중입니다." : "",data:{action:"terminal"},run:() => { openThere(thread); }}] : own ? [{label:"터미널로 보기",data:{action:"terminal"},run:() => { inTerminal(own.id); }}] : []),
             {label:"보관",blocked:archiveBlocked,data:{action:"archive"},title:"목록에서 빼고 설정의 보관한 대화로 옮깁니다.",run:async () => {
                 const ofProject = thread.project ?? project?.id;
                 let target = own, loadedExternal = false;
@@ -574,7 +577,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         menu(more,() => actions(thread));
         return {element,set(next) {
             thread = next;
-            const {state} = next, isClosing = next.runs && (next.closed === true || sessionOf(next.session)?.closed !== undefined), shown: ShownThread = isClosing && !next.closed ? {...next,closed:true as const} : next, prep = prepOf(shown), words = lineOf(shown), prepText = prep === "held" ? "컨테이너 준비 필요" : prep === "preparing" ? "컨테이너 준비 중" : "";
+            const shown = withClosing(next), {state} = shown, isClosing = !!(shown.closed && shown.runs), prep = prepOf(shown), words = lineOf(shown), prepText = prep === "held" ? "컨테이너 준비 필요" : prep === "preparing" ? "컨테이너 준비 중" : "";
             const shownWords = prepText ? (words ? prepText + " · " + words : prepText) : words;
             const effectiveState = isClosing ? "closing" : prep === "held" ? "waiting" : state;
             const called = next.title || toolName(next.tool) + " 대화", place = placeOf(next), ago = shortAgo(next.at), now = JSON.stringify([next.id,effectiveState,prep,wordOf(shown),shownWords,called,place?.text,place?.tip,ago,next.steps]);
@@ -631,8 +634,8 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     }
     function drawList() {
         if (!read) return void put(list,threads.failure() ? [] : [loading]);
-        const {done} = place(), rows = rowsOf(read.threads,threadRows,threadRow,t => t.session), others = rowsOf(project ? terminals() : [],terminalRows,terminalRow);
-        put(list,[...(read.threads.length ? groups(read.threads).flatMap(({state,threads:own}) => {
+        const {done} = place(), listed = read.threads.map(withClosing), rows = rowsOf(listed,threadRows,threadRow,t => t.session), others = rowsOf(project ? terminals() : [],terminalRows,terminalRow);
+        put(list,[...(listed.length ? groups(listed).flatMap(({state,threads:own}) => {
             if (state !== "done") return [heading(state),...own.map(t => rows.get(t.id)!.element)];
             setButton(doneThreads,{label:stateWords.done + " " + own.length});
             doneThreads.ariaExpanded = String(done);
@@ -883,12 +886,17 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         }
         if (!isOpen && read) delete place().thread;
         shownThread = undefined;
-        threadLoading.hidden = !isOpen || !!thread;
+        const showLoading = isOpen && !thread;
+        if (threadLoading.hidden === showLoading) {
+            threadLoading.hidden = !showLoading;
+            threadLoading.replaceChildren(...(showLoading ? [loadingView("스레드를 불러오는 중","talk")] : []));
+        }
         if (!thread) { clearHead(); beside.show(undefined,false); if (wasInOverview) restFocus(open); return; }
-        const own = isAsked(thread) || !talksHere(thread) || isGone ? undefined : sessionOf(thread.session);
+        const shown = isGone ? thread : withClosing(thread);
+        const own = isAsked(shown) || !talksHere(shown) || isGone ? undefined : sessionOf(shown.session);
         shownThread = own;
-        const isClosing = thread.runs && (thread.closed === true || own?.closed !== undefined);
-        const state = isGone ? "" : isClosing ? stateWords.closing : wordOf(thread), threadPlace = placeOf(thread);
+        const isClosing = !!(shown.closed && shown.runs);
+        const state = isGone ? "" : wordOf(shown), threadPlace = placeOf(shown);
         const words = JSON.stringify([thread.id,thread.title,thread.tool,state,thread.session,isGone,threadPlace?.text,threadPlace?.tip]);
         if (head.dataset.shown !== words) {
             head.dataset.shown = words;

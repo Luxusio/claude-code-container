@@ -431,4 +431,30 @@ export const parts = {
         await t.settle();
         assert.equal(await pointBtn.getAttribute("aria-pressed"),"false","switching screens via look() must reset pointing mode");
     },
+    async "Pass 11 live: losing pointer capture releases held mouse button once using tracked button and coordinates (Pass 11 live #3)"(t) {
+        await begin(t);
+        await open(t);
+        await t.on("liveInput",{answer:{}});
+        const screen = t.page.locator(".live-screen");
+        await screen.evaluate(el => {
+            const r = el.querySelector("canvas").getBoundingClientRect();
+            const x1 = r.left + 10, y1 = r.top + 10, x2 = r.left + 40, y2 = r.top + 30;
+            el.dispatchEvent(new PointerEvent("pointerdown",{pointerType:"mouse",pointerId:7,button:2,clientX:x1,clientY:y1,bubbles:true,cancelable:true}));
+            el.dispatchEvent(new PointerEvent("pointermove",{pointerType:"mouse",pointerId:7,button:-1,clientX:x2,clientY:y2,bubbles:true}));
+            // Simulate capture loss (e.g. surface.inert = true or Alt+Tab) BEFORE pointerup (note button: -1 and clientX/Y: 0 on lostpointercapture):
+            el.dispatchEvent(new PointerEvent("lostpointercapture",{pointerType:"mouse",pointerId:7,button:-1,clientX:0,clientY:0,bubbles:true}));
+            // Subsequent pointerup / pointercancel must NOT double-release!
+            el.dispatchEvent(new PointerEvent("pointerup",{pointerType:"mouse",pointerId:7,button:2,clientX:x2,clientY:y2,bubbles:true}));
+        });
+        await t.settle();
+        const reqs = (await t.calls("liveInput")).flatMap(c => c.params.requests);
+        const presses = reqs.filter(r => r.type === "press");
+        const moves = reqs.filter(r => r.type === "move");
+        const releases = reqs.filter(r => r.type === "release");
+        assert.equal(presses.length,1);
+        assert.equal(presses[0].button,"right");
+        assert.equal(releases.length,1,"lostpointercapture must send release exactly once");
+        assert.equal(releases[0].button,"right","release must preserve held right button");
+        assert.deepEqual({x:releases[0].x,y:releases[0].y},{x:moves.at(-1).x,y:moves.at(-1).y},"release must use last tracked pointermove coordinates");
+    },
 };

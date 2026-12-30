@@ -95,10 +95,11 @@ export function askCard(ask: Ask, acts: Acts) {
                 return;
             }
             pendingFill = false;
+            aside = "";
             const before = drafts.of(ask.id).get(c.question);
             if (field.value) {
                 if (!c.many && field.value.trim()) mine.clear();
-                else if (!mine.size && before?.picked.length) for (const label of before.picked) mine.add(label);
+                else if (c.many || !mine.size) for (const label of before?.picked ?? []) mine.add(label);
                 press();
                 keep();
             } else {
@@ -129,6 +130,7 @@ export function askCard(ask: Ask, acts: Acts) {
         function press() { for (const one of options) one.setAttribute("aria-pressed",String(mine.has(one.dataset.option!))); }
         fills.push(() => {
             if (composing) { pendingFill = true; return; }
+            aside = "";
             const before = drafts.of(ask.id).get(c.question), next = before?.own ?? "";
             mine.clear();
             for (const label of before?.picked ?? []) mine.add(label);
