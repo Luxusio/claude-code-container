@@ -349,15 +349,16 @@ describe("Pass-9 Wave P9-D regressions", () => {
         panel.setVisible(true);
         await waitUntil(() => expect(root.querySelector('input[role="switch"]')).toBeTruthy());
 
-        // system #2: login toggle uses aria-disabled (NOT native disabled), preserves focus, and prevents clicks while busy!
+        // system #2: login toggle uses aria-busy (NOT native disabled or self aria-disabled), preserves focus, and prevents clicks while running!
         const loginBox = root.querySelector('input[role="switch"]') as unknown as StandInElement & {checked: boolean; disabled?: boolean; click(): void};
         loginBox.focus();
         loginBox.click();
         await waitUntil(() => expect(releaseLogin).toBeDefined());
-        expect(loginBox.getAttribute("aria-disabled")).toBe("true");
+        expect(loginBox.getAttribute("aria-busy")).toBe("true");
+        expect(loginBox.getAttribute("aria-disabled")).toBeNull();
         expect(loginBox.disabled).toBeFalsy();
         expect(document.activeElement).toBe(loginBox);
-        // Clicking / toggling while aria-disabled="true" must not flip checked or send a second systemLogin!
+        // Clicking / toggling while aria-busy="true" must not flip checked or send a second systemLogin!
         const beforeChecked = loginBox.checked;
         const clickEv = new Event("click",{bubbles:true,cancelable:true});
         loginBox.dispatchEvent(clickEv);
@@ -366,7 +367,7 @@ describe("Pass-9 Wave P9-D regressions", () => {
         expect(loginBox.checked).toBe(beforeChecked);
         expect(loginCalls).toBe(1);
         releaseLogin();
-        await waitUntil(() => expect(loginBox.getAttribute("aria-disabled")).toBeNull());
+        await waitUntil(() => expect(loginBox.getAttribute("aria-busy")).toBeNull());
 
         // system #3 & #1: trigger unchanged-server timeout -> click "다시 시도" -> plain "다시 시작" becomes aria-disabled="true", AND document.hidden=true + setVisible(false) preserves poll until new server id arrives!
         clockJump = true;

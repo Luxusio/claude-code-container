@@ -169,7 +169,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
     const mergedTask = (raw: Opened | undefined): Opened | undefined => {
         if (!raw) return undefined;
         const newer = latest.get(raw.id);
-        return newer && newer.revision > raw.revision ? {...raw,...newer} : raw;
+        return newer && newer.revision > raw.revision ? {...newer,log:raw.log,pieces:raw.pieces} : raw;
     };
     function drawNeeds() { if (!(isDue ||= isPressed())) around(makeNeeds); }
     function makeNeeds() {

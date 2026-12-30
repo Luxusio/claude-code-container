@@ -484,4 +484,46 @@ export const parts = {
         await t.tell("project.changed",{});
         await t.page.waitForFunction(() => history.state?.scope?.project === "p2" && history.state?.scope?.checkout === undefined);
     },
+    async "Pass 11 environments: repairs() allows concurrent projects and start() uses default folder path when checkout is undefined (Pass 11 projects #1 & #2)"(t) {
+        const two = [
+            {id:"p1",name:"가게",checkouts:[{id:"c1",path:"/work/shop-a",state:"ready"}]},
+            {id:"p2",name:"창고",checkouts:[{id:"c2",path:"/work/shop-b",state:"ready"}]},
+        ];
+        await t.on("projectList",{answer:{projects:two}});
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:{container:{state:"unavailable",reason:"engine-unavailable"},sessions:[],mise:null,newSocket:false,socketAlways:false,folders:[],operation:null}});
+        await t.panel("environments",{project:"p1"});
+        const repairBtn = t.page.getByRole("button",{name:"Docker 문제를 AI에게 맡기기"});
+        await repairBtn.waitFor();
+
+        // projects #1: start repair on p1 (held), switch to p2, click repair on p2 -> MUST send second environmentRepair for p2 with distinct requestId!
+        await t.on("environmentRepair",{held:true});
+        await repairBtn.click();
+        const rep1 = await t.open("environmentRepair",0);
+        assert.equal(rep1.params.project,"p1");
+        await t.scope({project:"p2"});
+        await t.settle();
+        await repairBtn.click();
+        const rep2 = await t.open("environmentRepair",1);
+        assert.equal(rep2.params.project,"p2");
+        assert.notEqual(rep1.params.requestId,rep2.params.requestId,"separate projects must have isolated repair intents");
+        await t.answer(rep1.number,{session:"s-r1"});
+        await t.answer(rep2.number,{session:"s-r2"});
+        await t.settle();
+
+        // projects #2: start() with default checkout (undefined) uses folders[0].path ("/work/shop-a") in off-container notification, NOT "프로젝트 폴더"!
+        await t.on("environmentState",{answer:state(null,{state:"stopped",id:"ct1",kept:false})});
+        await t.scope({project:"p1"});
+        await t.settle();
+        await t.on("environmentPrepare",{held:true});
+        await t.page.getByRole("button",{name:"시작",exact:true}).click();
+        const prep = await t.open("environmentPrepare");
+        await t.scope({project:"p2"});
+        await t.settle();
+        await t.answer(prep.number,{});
+        await t.settle();
+        assert.ok((await t.said()).some(s => String(s).includes("/work/shop-a")),"start() with default checkout must include first checkout path in notification");
+        assert.equal((await t.said()).some(s => String(s).includes("프로젝트 폴더")),false,"start() must not fall back to generic 프로젝트 폴더 when project has checkouts");
+    },
 };

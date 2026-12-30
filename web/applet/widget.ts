@@ -158,7 +158,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     }
     const going = (title: string, detail = "") => h("div",{class:"applet-going"},(() => { const made = ring(.28,{}); made.classList.add("applet-turning"); return made; })(),h("div",{},h("strong",{},title),detail && h("span",{class:"ui-quiet"},detail)));
     const notices = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!n.session && !!chosenRun()?.sessions.some(s => s.session === n.session),key:() => { const s = chosenRun()?.sessions; return s?.length ? JSON.stringify(s) : undefined; },
-        names:() => ({title:applet.name,detail:chosenRun()?.subject?.key ?? ""}),count(number) { askedCount = number; body.toggleAttribute("data-asked",!(sending || awaitingStart()) && number > 0); }});
+        names:() => ({title:applet.name,detail:chosenRun()?.subject?.key ?? ""}),count(number) { askedCount = number; body.toggleAttribute("data-asked",!(sending || awaitingStart()) && number > 0); },left:() => restFocus(now.checkVisibility?.() !== false ? now : heading)});
     const syncCovered = () => {
         const r = chosenRun();
         covers(r && !over(r) ? r.sessions.map(s => s.session) : []);

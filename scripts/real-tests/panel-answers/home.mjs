@@ -1656,4 +1656,26 @@ export const parts = {
         await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "dashboardSelect" && c.params.id === "one"));
         assert.equal(await t.page.locator("dialog[open]").count(),0,"matched pendingSent document must not open conflict dialog");
     },
+    async "Pass 11 home: answering last question in applet tile restores focus to applet tile instead of dropping to BODY (Pass 11 home #1)"(t) {
+        const runningRun = {id:"run-q",createdAt:10,status:"running",sessions:[{project:"p",session:"s-app"}]};
+        const askNotice = {id:"n-app",revision:1,kind:"question",state:"open",title:"질문",text:"진행할까요?",at:10,feature:"session",session:"s-app",attention:true,answerable:true,reply:false,choices:[{id:"yes",label:"예"}],read:false};
+        await begin(t,{
+            applets:[applet],
+            answers:{
+                automationRuns:{runs:[runningRun]},
+                inboxList:{notices:[askNotice]},
+                inboxAnswer:{},
+            },
+        });
+        const askBtn = t.page.locator(".applet-asks").getByRole("button",{name:"예",exact:true});
+        await askBtn.waitFor();
+        await askBtn.focus();
+        await t.on("inboxList",{answer:{notices:[]}});
+        await t.page.keyboard.press("Enter");
+        await t.page.locator(".applet-asks").waitFor({state:"hidden"});
+        await t.settle();
+        const active = await t.page.evaluate(() => ({tag:document.activeElement?.tagName,cls:document.activeElement?.className,inApplet:!!document.activeElement?.closest(".applet")}));
+        assert.notEqual(active.tag,"BODY","answering last question inside applet tile must not drop focus to document.body");
+        assert.equal(active.inApplet,true,"focus must stay inside the applet tile");
+    },
 };

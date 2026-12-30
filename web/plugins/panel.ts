@@ -385,7 +385,7 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
         h("header",{class:"plugin-head"},h("h3",{},builtinNames[id] ?? id),h("span",{class:"ui-quiet"},version),h("span",{class:"plugin-states"},badge("기본 기능"))),settings(id,items));
 
     /** A part that opens. Its label can change with what is in it. */
-    const partName = (part: HTMLElement) => part.dataset.part ?? part.parentElement!.className + part.querySelector("summary")!.textContent!.replace(/\d+/g,"");
+    const partName = (part: HTMLElement) => part.dataset.part ?? (part.parentElement?.className ?? "") + (part.querySelector("summary")?.textContent ?? "").replace(/\d+/g,"");
     /** By its name, or a button by what it acts on. The label only names a button that is the only one of its kind. */
     const focusName = (element: HTMLElement) => (element as HTMLInputElement).name || element.dataset.acts || (element.matches("summary") ? partName(element.parentElement!) : element.textContent);
     /** What the user opened and where they type survives a new card. */

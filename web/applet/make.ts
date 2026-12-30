@@ -40,7 +40,8 @@ function creator() {
         }
         if (has !== now) {
             const updated = await saving!(send,draft);
-            made = {...made,...draft,...updated,enabled:updated.enabled ?? made.enabled};
+            const {action:_oldAction,...base} = made;
+            made = {...base,...draft,...updated,enabled:updated.enabled ?? made.enabled};
             has = now;
         }
         rememberApplet(made);

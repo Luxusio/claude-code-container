@@ -917,4 +917,50 @@ export const parts = {
         const savedAi = (await t.calls("automationSave")).at(-1).params.draft.steps.find(s => s.type === "session.delegate");
         assert.equal(savedAi.input.environment,"docker","deferred save must persist switched project's authoritative docker environment");
     },
+    async "Pass 11 automation: switching numeric condition away from one-of clears non-numeric list and rejects invalid or non-integer thresholds (Pass 11 automation #1)"(t) {
+        const numCat = {
+            ...catalog,
+            triggers:[...catalog.triggers,{id:"score.ready",title:"점수 도착",output:{type:"object",properties:{score:{type:"integer",title:"점수"}}}}],
+        };
+        const numRule = rule({
+            id:"r-num",name:"점수 조건",project:"p1",enabled:false,active:0,
+            definition:{
+                trigger:{type:"score.ready",settings:{}},limit:1,
+                steps:[{id:"w1",type:"delay",input:{minutes:5},when:[{value:"{{score}}",is:"one-of",to:["1","2"]}]}],
+            },
+        });
+        await begin(t,{
+            rules:[line({id:"r-num",name:"점수 조건",project:"p1",enabled:false,active:0})],
+            read:numRule,
+            scope:{automation:"r-num"},
+            answers:{
+                automationCatalog:numCat,
+                projectList:{projects:[{id:"p1",name:"가게"}]},
+                automationSave:{id:"r-num",revision:4,enabled:false,active:0,problems:[],unread:[]},
+            },
+        });
+        // Click grouped condition header to open condition dialog:
+        await t.page.locator(".auto-group-of .auto-face").first().click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        // Switch operator from "다음 중 하나" (one-of) to "이보다 크면" (above):
+        await dlg.getByRole("combobox",{name:"어떠하면"}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"이보다 크면"}).click();
+        const valInput = dlg.getByLabel("기준");
+        assert.equal(await valInput.inputValue(),"","switching integer one-of [1,2] to above must clear non-numeric value");
+        // Clicking 확인 without typing must reject (never silently save "1, 2")!
+        await dlg.getByRole("button",{name:"확인",exact:true}).click();
+        await dlg.getByText("비교할 기준을 적으세요.").waitFor();
+        // Typing decimal 1.5 on integer field must reject with integer message!
+        await valInput.fill("1.5");
+        await dlg.getByRole("button",{name:"확인",exact:true}).click();
+        await dlg.getByText("비교할 기준을 정수로 적으세요.").waitFor();
+        // Typing valid integer 5 closes dialog and saves numeric 5!
+        await valInput.fill("5");
+        await dlg.getByRole("button",{name:"확인",exact:true}).click();
+        await dlg.waitFor({state:"detached"});
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "automationSave"));
+        const saved = (await t.calls("automationSave")).at(-1).params;
+        assert.deepEqual((saved.draft ?? saved.definition).steps[0].when,[{value:"{{score}}",is:"above",to:5}]);
+    },
 };

@@ -741,4 +741,25 @@ export const parts = {
         await t.page.locator("h2",{hasText:"삭제된 작업입니다"}).waitFor();
         assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"deleting task while menu is open must close the popover");
     },
+    async "Pass 11 tasks: mergedTask drops deleted result, evidence, and reason when taskChange succeeds and follow-up taskRead fails (Pass 11 tasks #1)"(t) {
+        const doneTask = task(1,{
+            revision:1,state:"done",shown:{state:"done"},
+            result:"이전 완료 결과",evidence:["npm test 통과"],
+            log:[{at:1,what:"done",by:{kind:"user"}}],
+        });
+        await begin(t,[doneTask]);
+        await t.panel("tasks",{task:id(1)});
+        await t.page.getByText("이전 완료 결과").waitFor();
+        await t.page.getByText("npm test 통과").waitFor();
+
+        // Reopen task: taskChange returns rev 2 WITHOUT result/evidence, while trailing taskRead fails offline!
+        const reopened = task(1,{revision:2,state:"todo",shown:{state:"todo"}});
+        await t.on("taskChange",{answer:{task:reopened}});
+        await t.on("taskRead",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"다시 열기"}).click();
+        await t.page.getByText(/할 일/).waitFor();
+        assert.equal(await t.page.getByText("이전 완료 결과").count(),0,"reopened task must not retain stale result from raw");
+        assert.equal(await t.page.getByText("npm test 통과").count(),0,"reopened task must not retain stale evidence from raw");
+    },
 };

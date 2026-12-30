@@ -595,6 +595,7 @@ describe("Pass-10 Wave P10-C regressions", () => {
         const {setPage} = await import("../../web/app/page.js");
         let failState = false;
         let releaseLogin!: () => void;
+        let releaseRestart!: () => void;
         const app: App = {
             request:vi.fn(async (action: string) => {
                 if (action === "systemState") {
@@ -602,6 +603,7 @@ describe("Pass-10 Wave P10-C regressions", () => {
                     return {id:"s1",release:"1.0.0",startedAt:1,now:1,pid:1,node:"24",system:"linux",owner:{state:"running",release:"1.0.0",protocol:1},sessions:[],ended:0,login:"off"};
                 }
                 if (action === "systemLogin") return new Promise(res => { releaseLogin = () => res({login:"on"}); });
+                if (action === "systemRestart") return new Promise(res => { releaseRestart = () => res({}); });
                 return {};
             }) as App["request"],
             change:(async c => ({value:await c.run(app.request as never),told:false})) as App["change"],
@@ -622,21 +624,28 @@ describe("Pass-10 Wave P10-C regressions", () => {
         box.click();
         await waitUntil(() => expect(releaseLogin).toBeDefined());
 
-        // system #2: while busy, aria-description is set and clicking shows .ui-tip with waiting text!
+        // Pass 11 system #2: own systemLogin uses aria-busy=true without self aria-disabled or waiting tip!
+        expect(box.getAttribute("aria-busy")).toBe("true");
+        expect(box.getAttribute("aria-disabled")).toBeNull();
+        expect(box.getAttribute("aria-description")).toBeNull();
+
+        // Pass 10 system #1: follow-up systemState fails -> server.know keeps {login:"on"} so box.checked stays true!
+        failState = true;
+        releaseLogin();
+        await waitUntil(() => expect(box.getAttribute("aria-busy")).toBeNull());
+        expect(box.checked).toBe(true);
+
+        // Pass 11 system #2: while another action (restart) runs, login switch sets aria-disabled + aria-description and shows tooltip on click!
+        failState = false;
+        const restartBtn = root.querySelectorAll("button").find(b => b.textContent === "다시 시작")! as unknown as {click(): void};
+        restartBtn.click();
+        await waitUntil(() => expect(releaseRestart).toBeDefined());
         expect(box.getAttribute("aria-disabled")).toBe("true");
         expect(box.getAttribute("aria-description")).toContain("앞선 작업이 끝나면");
         box.click();
         const tip = body.querySelector(".ui-tip");
         expect(tip?.matches(":popover-open")).toBe(true);
         expect(tip?.textContent).toContain("앞선 작업이 끝나면");
-
-        // system #1: follow-up systemState fails -> server.know keeps {login:"on"} so box.checked stays true & tip clears!
-        failState = true;
-        releaseLogin();
-        await waitUntil(() => expect(box.getAttribute("aria-disabled")).toBeNull());
-        expect(box.getAttribute("aria-description")).toBeNull();
-        expect(tip?.matches(":popover-open")).toBe(false);
-        expect(box.checked).toBe(true);
         panel.dispose();
     });
 

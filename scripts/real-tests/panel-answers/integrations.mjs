@@ -808,4 +808,50 @@ export const parts = {
         await t.settle();
         assert.equal((await t.calls("integrationIssues")).length,callsBefore,"switching to a watch on a token:false connection must not call integrationIssues");
     },
+    async "Pass 11 integrations: long connection name in .ig-base and long branch name in .ig-item stay within bounds without crushing inputs or title (Pass 11 plugins #1 & #2)"(t) {
+        const longConnName = "아주긴연결이름".repeat(25);
+        const longBranch = "origin/" + "아주긴브랜치이름".repeat(20);
+        const longState = state({
+            connections:[connection({id:"j",name:longConnName})],
+            mapping:mapping({fields:[{connection:"j",solutionField:"fixVersions",cycleField:"labels"}]}),
+            records:[record({
+                state:"waiting",reason:"mapping",text:"고르세요",main:undefined,session:undefined,
+                bases:{base:"develop",choices:["develop",longBranch]},
+            })],
+        });
+        await t.page.setViewportSize({width:640,height:800});
+        const {tab} = await begin(t,longState);
+
+        // plugins #2: above 480px, long branch button in .ig-item > .ui-actions must NOT overflow .ccc-integrations or crush .ig-title!
+        const itemMetrics = await t.page.evaluate(() => {
+            const box = document.querySelector(".ccc-integrations");
+            const title = box.querySelector(".ig-item .ig-title");
+            const actions = box.querySelector(".ig-item .ui-actions");
+            const br = box.getBoundingClientRect();
+            const out = [...actions.querySelectorAll("button")].filter(b => b.getBoundingClientRect().right > br.right + 1).length;
+            return {overflow:box.scrollWidth > box.clientWidth + 1,titleW:title.getBoundingClientRect().width,out};
+        });
+        assert.equal(itemMetrics.overflow,false,".ig-item with long branch name must not overflow above 480px");
+        assert.equal(itemMetrics.out,0,"all .ig-item action buttons stay inside container");
+        assert.ok(itemMetrics.titleW >= 150,`title must not be crushed above 480px, got ${itemMetrics.titleW}`);
+
+        // plugins #1: in 솔루션 매핑, long connection name in .ig-base must NOT overflow or crush inputs at BOTH 640px and 380px!
+        await tab("솔루션 매핑");
+        await t.page.locator(".ig-base").first().waitFor();
+        for (const width of [640,380]) {
+            await t.page.setViewportSize({width,height:800});
+            await t.settle();
+            const baseMetrics = await t.page.evaluate(() => {
+                const box = document.querySelector(".ccc-integrations");
+                const row = [...box.querySelectorAll(".ig-base")].find(r => r.querySelector("button")?.textContent?.includes("만의 필드 삭제"));
+                const br = box.getBoundingClientRect();
+                const inputs = [...row.querySelectorAll("input")].map(i => i.getBoundingClientRect().width);
+                const btn = row.querySelector("button").getBoundingClientRect();
+                return {overflow:box.scrollWidth > box.clientWidth + 1,inputs,btnRight:btn.right,boxRight:br.right};
+            });
+            assert.equal(baseMetrics.overflow,false,`.ig-base must not overflow at ${width}px`);
+            assert.ok(baseMetrics.btnRight <= baseMetrics.boxRight + 1,`.ig-base button must stay within ${width}px container`);
+            assert.ok(baseMetrics.inputs.every(w => w >= 100),`.ig-base inputs must not be crushed at ${width}px: ${JSON.stringify(baseMetrics.inputs)}`);
+        }
+    },
 };

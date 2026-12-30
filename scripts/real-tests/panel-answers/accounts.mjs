@@ -64,13 +64,14 @@ export const parts = {
         await begin(t,{real:[],accounts:[account],logins:[login("default")],profiles:[profile("default"),profile("claude-2",["a"])]},"docker");
         await t.on("environmentReady",{answer:{ready:false,reason:"unavailable",code:"engine-unavailable"}});
         await t.page.getByRole("button",{name:"계정 추가"}).click();
+        await t.page.getByText(/프로필 claude-3에 따로 저장합니다/).waitFor();
         const go = t.page.getByRole("button",{name:"로그인 화면 열기"});
         await go.click();
         await t.page.getByRole("button",{name:"이 컴퓨터에서 실행"}).click();
         assert.match(await t.page.evaluate(() => document.activeElement.textContent),/^Claude를 이 컴퓨터에서 엽니다/,"what happens now has the focus, no other button");
         await go.click();
         await go.waitFor({state:"hidden"});
-        assert.deepEqual((await t.calls("accountApply")).map(c => c.params.change),[{kind:"create",profile:"claude-3"}]);
+        assert.deepEqual(await t.calls("accountApply"),[],"unavailable Docker must not create an orphan claude-3 profile");
         assert.deepEqual((await t.calls("sessionStart")).map(c => c.params.environment),["local"]);
     },
     async "a profile without a login offers to sign in to it"(t) {
@@ -320,7 +321,8 @@ export const parts = {
         await t.on("systemLogin",{held:true});
         const loginSwitch = t.page.getByRole("switch");
         await loginSwitch.click();
-        assert.equal(await loginSwitch.isDisabled(),true,"login switch must be disabled while busy");
+        assert.equal(await loginSwitch.getAttribute("aria-busy"),"true","login switch must be aria-busy while its own systemLogin runs");
+        assert.equal(await loginSwitch.getAttribute("aria-disabled"),null,"login switch must not mark itself aria-disabled while running its own request");
         const loginCall = await t.open("systemLogin");
         await t.fail(loginCall.number,{code:"busy",kind:"state",text:"바쁨"});
         const closeNotice = t.page.locator(".sys-wrong").getByRole("button",{name:"닫기"});
@@ -557,7 +559,8 @@ export const parts = {
         await loginSwitch.focus();
         await loginSwitch.click();
         const loginCall = await t.open("systemLogin");
-        assert.equal(await loginSwitch.isDisabled(),true,"login switch exposes aria-disabled=true while busy");
+        assert.equal(await loginSwitch.getAttribute("aria-busy"),"true","login switch exposes aria-busy=true while its own systemLogin runs");
+        assert.equal(await loginSwitch.getAttribute("aria-disabled"),null,"login switch does not set aria-disabled=true on its own request");
         assert.equal(await loginSwitch.evaluate(el => el === document.activeElement),true,"focus must stay on login switch (never blur/jump to section)");
         // Clicking busy login switch must be blocked without flipping checked or sending a second systemLogin:
         assert.equal(await loginSwitch.isChecked(),true,"first click optimistically toggled login switch to on");
@@ -595,7 +598,7 @@ export const parts = {
         await t.visible(true);
         await t.page.getByText("서버를 다시 시작했습니다.").waitFor();
     },
-    async "Pass 10 system: systemLogin persists via server.know on failed refresh and busy login switch shows aria-description + tooltip (Pass 10 system #1 & #2)"(t) {
+    async "Pass 10+11 system: systemLogin persists via server.know without self-disabling, and restart blocks login toggle with hover/focus/click tooltip (Pass 10+11 system)"(t) {
         const now = Date.now();
         await t.on("systemState",{answer:{id:"s1",release:"1.0.0",startedAt:now,now,pid:1,node:"24",system:"linux",owner:{state:"running",release:"1.0.0",protocol:1},sessions:[],ended:0,login:"off"}});
         await t.panel("system",{});
@@ -603,16 +606,96 @@ export const parts = {
         const loginSwitch = t.page.getByRole("switch");
         await loginSwitch.click();
         const call = await t.open("systemLogin");
-        // system #2: busy login switch sets aria-description and clicking opens .ui-tip explaining the wait!
-        assert.match(await loginSwitch.getAttribute("aria-description") ?? "",/앞선 작업이 끝나면/);
+        // Pass 11 system #2: running its own systemLogin keeps aria-busy=true without aria-disabled/aria-description or misleading waiting tip!
+        assert.equal(await loginSwitch.getAttribute("aria-busy"),"true");
+        assert.equal(await loginSwitch.getAttribute("aria-disabled"),null);
+        assert.equal(await loginSwitch.getAttribute("aria-description"),null);
         await loginSwitch.click({force:true});
-        await t.page.locator(".ui-tip:popover-open").getByText(/앞선 작업이 끝나면/).waitFor();
-        // system #1: follow-up systemState fails -> server.know keeps {login:"on"} so switch stays checked and tip clears!
+        assert.equal(await t.page.locator(".ui-tip:popover-open").count(),0,"own systemLogin must not show 앞선 작업 waiting tip");
+        // Pass 10 system #1: follow-up systemState fails -> server.know keeps {login:"on"} so switch stays checked!
         await t.on("systemState",{failure:{code:"offline",kind:"outside",text:"끊김"}});
         await t.answer(call.number,{login:"on"});
-        await t.page.waitForFunction(() => document.querySelector('input[role="switch"]')?.getAttribute("aria-disabled") === null);
+        await t.page.waitForFunction(() => document.querySelector('input[role="switch"]')?.getAttribute("aria-busy") === null);
         assert.equal(await loginSwitch.isChecked(),true,"committed systemLogin must stay checked even if follow-up systemState fails");
-        assert.equal(await loginSwitch.getAttribute("aria-description"),null,"aria-description must clear once systemLogin settles");
-        assert.equal(await t.page.locator(".ui-tip:popover-open").count(),0,"busy tooltip must hide once systemLogin settles");
+
+        // Pass 11 system #2: while another action (systemRestart) runs, login switch sets aria-disabled + aria-description and shows tooltip on hover, focus-visible, and click!
+        await t.on("systemState",{answer:{id:"s1",release:"1.0.0",startedAt:now,now,pid:1,node:"24",system:"linux",owner:{state:"running",release:"1.0.0",protocol:1},sessions:[],ended:0,login:"on"}});
+        await t.on("systemRestart",{held:true});
+        await t.agrees(true);
+        await t.page.getByRole("button",{name:"다시 시작",exact:true}).click();
+        const restartCall = await t.open("systemRestart");
+        assert.equal(await loginSwitch.getAttribute("aria-disabled"),"true");
+        assert.match(await loginSwitch.getAttribute("aria-description") ?? "",/앞선 작업이 끝나면/);
+        // Hover shows tooltip:
+        await t.page.mouse.move(0,0);
+        await t.page.locator(".sys-panel .ui-toggle").hover();
+        await t.page.locator(".ui-tip:popover-open").getByText(/앞선 작업이 끝나면/).waitFor();
+        await t.page.mouse.move(0,0);
+        await t.page.locator(".ui-tip:popover-open").waitFor({state:"detached"});
+        // Keyboard focus-visible shows tooltip:
+        await loginSwitch.focus();
+        await t.page.keyboard.press("Shift+Tab");
+        await t.page.keyboard.press("Tab");
+        await t.page.locator(".ui-tip:popover-open").getByText(/앞선 작업이 끝나면/).waitFor();
+        await t.page.keyboard.press("Escape");
+        await t.page.locator(".ui-tip:popover-open").waitFor({state:"detached"});
+        // Click shows tooltip and clears on settle:
+        await loginSwitch.click({force:true});
+        await t.page.locator(".ui-tip:popover-open").getByText(/앞선 작업이 끝나면/).waitFor();
+        await t.fail(restartCall.number,{code:"busy",kind:"state",text:"바쁨"});
+        await t.page.waitForFunction(() => document.querySelector('input[role="switch"]')?.getAttribute("aria-disabled") === null);
+        assert.equal(await loginSwitch.getAttribute("aria-description"),null,"aria-description must clear once restart settles");
+        assert.equal(await t.page.locator(".ui-tip:popover-open").count(),0,"busy tooltip must hide once restart settles");
+    },
+    async "Pass 11 accounts: empty .acct-list hides during load/error and unavailable Docker add-account rechecks cleanly without orphan profile (Pass 11 accounts #1 & #3)"(t) {
+        // accounts #1: while initial accountList is held (empty .acct-list), .acct-list has display:none (no hollow border strip)!
+        await t.on("projectList",{answer:{projects}});
+        await t.on("settingsRead",{answer:{}});
+        await t.on("environmentList",{answer:{effective:{environment:"docker",profile:"default"}}});
+        await t.on("accountList",{held:true});
+        await t.panel("accounts",{});
+        const firstList = await t.open("accountList");
+        assert.equal(await t.page.locator(".acct-list").evaluate(el => getComputedStyle(el).display),"none",".acct-list:empty must be display:none while loading");
+        await t.fail(firstList.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        assert.equal(await t.page.locator(".acct-list").evaluate(el => getComputedStyle(el).display),"none",".acct-list:empty must stay display:none on initial failure");
+
+        // accounts #3: unavailable Docker probes default without calling accountApply, recovers on 다시 확인, then creates claude-2 and starts login!
+        const list = {real:[{key:"k",runtime:"claude",email:"me@example.com",places:["default"],identified:true}],accounts:[],logins:[login("default")],profiles:[profile("default")]};
+        await t.on("accountList",{answer:list});
+        await t.on("accountPreview",{answer:{stamp:"1",effects:[]}});
+        await t.on("accountApply",{answer:{}});
+        await t.on("sessionStart",{answer:{id:"s-ok"}});
+        await t.page.getByRole("button",{name:"다시 시도"}).click();
+        await t.page.getByRole("button",{name:"계정 추가"}).waitFor();
+        await t.on("environmentReady",{answer:{ready:false,reason:"unavailable",code:"engine-unavailable"}});
+        await t.page.getByRole("button",{name:"계정 추가"}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        const go = dlg.getByRole("button",{name:"로그인 화면 열기"});
+        await go.click();
+        await dlg.getByRole("button",{name:"다시 확인"}).waitFor();
+        await dlg.getByRole("button",{name:"Docker 문제를 AI에게 맡기기"}).waitFor();
+        assert.equal((await t.calls("accountApply")).length,0,"unavailable Docker must not create orphan claude-2 profile");
+        assert.equal((await t.said()).length,0,"unavailable Docker must not toast 적용했습니다");
+
+        // Recheck returning profile-missing must NOT falsely claim Docker is available, and tabbing to 취소 during 600ms check must NOT steal focus back!
+        await t.on("environmentReady",{answer:{ready:false,reason:"profile-missing"}});
+        await dlg.getByRole("button",{name:"다시 확인"}).click();
+        const cancelBtn = dlg.getByRole("button",{name:"취소"});
+        await cancelBtn.focus();
+        await dlg.getByText(/이 프로필이 없습니다/).waitFor();
+        assert.equal(await dlg.getByText("Docker를 사용할 수 있습니다.").count(),0,"profile-missing must not claim Docker is available");
+        assert.equal(await t.page.evaluate(() => document.activeElement?.textContent),"취소","recheck resolution must not steal focus away from 취소");
+
+        // Start Docker -> click 다시 확인 -> confirms Docker available, then clicking 로그인 화면 열기 creates claude-2 and starts login!
+        await t.on("environmentReady",{answer:{ready:true}});
+        await dlg.getByRole("button",{name:"다시 확인"}).click();
+        await dlg.getByText("Docker를 사용할 수 있습니다.").waitFor();
+        assert.equal((await t.calls("accountApply")).length,0,"recheck alone does not create profile yet");
+        await go.click();
+        await dlg.waitFor({state:"detached"});
+        assert.deepEqual((await t.calls("accountApply")).map(c => c.params.change),[{kind:"create",profile:"claude-2"}]);
+        assert.deepEqual((await t.calls("sessionStart")).map(c => c.params.profile),["claude-2"]);
     },
 };

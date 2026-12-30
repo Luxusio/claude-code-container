@@ -24,6 +24,19 @@ export interface ConditionPorts {
     signal?: AbortSignal;
 }
 const kindOf = (schema: Schema | undefined) => schema?.enum ? "choice" : Array.isArray(schema?.type) ? schema.type[0] : schema?.type;
+const numericKind = (schema: Schema | undefined) => {
+    const kind = kindOf(schema);
+    return kind === "number" || kind === "integer" ? kind : undefined;
+};
+const isRef = (to: Comparison["to"]) => typeof to === "string" && !!wholeReference(to);
+const numericOf = (to: Comparison["to"]): number | undefined => {
+    if (typeof to === "number") return Number.isFinite(to) ? (to === 0 ? 0 : to) : undefined;
+    if (typeof to === "string" && to.trim() !== "") {
+        const n = Number(to);
+        return Number.isFinite(n) ? (n === 0 ? 0 : n) : undefined;
+    }
+    return undefined;
+};
 const readable = (s: Source) => s.path !== "event.id" && s.path !== "project" && (["choice","string","number","integer","boolean"] as unknown[]).includes(kindOf(s.schema));
 /** Only what makes sense for this kind of value. */
 function waysOf(schema: Schema | undefined): Option[] {
@@ -57,7 +70,7 @@ export function askCondition(title: string, {judge,none = "아직 비교할 값�
         for (const test of tests) if (test.is === "not-equals" && typeof test.to === "boolean" && kindOf(sourceOf(test)?.schema) === "boolean") Object.assign(test,{is:"equals",to:!test.to});
         const phrase = input({value:left?.phrase ?? now?.phrase ?? "",max:180,placeholder:"예: 고칠 수 있으면"}), said = field("어떤 경우에 할까요?",phrase,
             {hint:`‘${judge}’ 블록의 AI가 일을 마칠 때 이 말에 맞는지 답합니다. AI도 모르면 나에게 물어봅니다.`});
-        const list = h("div",{class:"auto-conditions"}), problem = h("div");
+        const list = h("div",{class:"auto-conditions"}), problem = h("div"), entries = new Map<Comparison,HTMLInputElement>();
         const which = choice("정하는 방법",[{value:"ai",label:"AI가 판단"},{value:"value",label:byHand}],
             {name:newId(),value:judge && (left?.ai ?? (now?.phrase !== undefined || !now?.when.length)) ? "ai" : "value"});
         present = () => ({ai:which.value === "ai",phrase:phrase.value,tests});
@@ -73,18 +86,33 @@ export function askCondition(title: string, {judge,none = "아직 비교할 값�
                 if (kindOf(schema) === "boolean") Object.assign(test,{is:"equals",to:next === "true"});
                 else {
                     test.is = next as Comparison["is"];
-                    if (next === "exists" || next === "missing") delete test.to; else test.to = Array.isArray(test.to) ? basisOf(test.is,basis(test.to)) : test.to ?? "";
+                    if (next === "exists" || next === "missing") delete test.to;
+                    else if (next !== "one-of" && numericKind(schema)) test.to = isRef(test.to) ? test.to : (numericOf(test.to) ?? "");
+                    else test.to = Array.isArray(test.to) ? basisOf(test.is,basis(test.to)) : test.to ?? "";
                 }
                 draw();
             }});
-            const several = test.is === "one-of", none = yes || test.is === "exists" || test.is === "missing", numeric = !several && (kindOf(schema) === "number" || kindOf(schema) === "integer");
+            const several = test.is === "one-of", none = yes || test.is === "exists" || test.is === "missing";
+            const numKind = !several ? numericKind(schema) : undefined, numeric = !!numKind && !isRef(test.to);
             const to = !none && (schema?.enum && !several ? select(offered(schema.enum.map(v => ({value:written(v),label:written(v)})),written(test.to)),
                 {label:"기준",value:written(test.to),onchange(v) { test.to = schema.enum!.find(item => written(item) === v) ?? v; }})
-                : input({label:"기준",value:words.shown(basis(test.to)),...(numeric ? {type:"number"} : {}),oninput(v) { test.to = numeric && v !== "" ? Number(v) : basisOf(test.is,words.stored(v)); }}));
+                : (() => {
+                    const parsed = numeric ? numericOf(test.to) : undefined;
+                    const entry = input({label:"기준",value:numeric ? (parsed !== undefined ? String(parsed) : "") : words.shown(basis(test.to)),...(numeric ? {type:"number"} : {}),oninput(v) {
+                        if (numeric) {
+                            const n = numericOf(v);
+                            test.to = n ?? (v.trim() === "" ? "" : v);
+                        } else test.to = basisOf(test.is,words.stored(v));
+                    }});
+                    if (numeric) entry.step = "any";
+                    entries.set(test,entry);
+                    return entry;
+                })());
             return h("div",{class:"auto-test"},what,to,way,tests.length > 1 && leaving(iconButton("close",`조건 ${i + 1} 삭제`,() => { tests.splice(i,1); draw(); })));
         }
         function draw() {
             const ai = which.value === "ai", back = keepPlace(list);
+            entries.clear();
             problem.replaceChildren();
             said.root.hidden = !ai;
             list.hidden = ai;
@@ -104,10 +132,22 @@ export function askCondition(title: string, {judge,none = "아직 비교할 값�
                 return phrase.focus();
             }
             if (!tests.length) return lacks("비교할 값이 없습니다.");
-            if (tests.some(t => t.is !== "exists" && t.is !== "missing" && (t.to === undefined || t.to === ""))) return lacks("비교할 기준을 적으세요.");
+            for (const t of tests) {
+                if (t.is === "exists" || t.is === "missing") continue;
+                if (entries.get(t)?.validity.badInput) return lacks("비교할 기준을 숫자로 적으세요.");
+                if (t.to === undefined || t.to === "" || Array.isArray(t.to) && !t.to.length) return lacks("비교할 기준을 적으세요.");
+                const {schema} = sourceOf(t) ?? {schema:undefined};
+                const kind = t.is !== "one-of" ? numericKind(schema) : undefined;
+                if ((kind || t.is === "above" || t.is === "below") && !isRef(t.to)) {
+                    const n = numericOf(t.to);
+                    if (n === undefined) return lacks("비교할 기준을 숫자로 적으세요.");
+                    if (kind === "integer" && !Number.isInteger(n)) return lacks("비교할 기준을 정수로 적으세요.");
+                    t.to = n;
+                }
+            }
             close({when:tests});
         }
-        return [h("form",{method:"dialog",onsubmit(event: SubmitEvent) { event.preventDefault(); done(); }},h("div",{class:"ui-stack"},judge !== undefined && which.root,said.root,list),problem,
+        return [h("form",{method:"dialog",noValidate:true,onsubmit(event: SubmitEvent) { event.preventDefault(); done(); }},h("div",{class:"ui-stack"},judge !== undefined && which.root,said.root,list),problem,
             h("div",{class:"ui-actions end"},button("취소",() => close()),button("확인",undefined,{kind:"main",submit:true})))];
     },{wide:true,signal,draft:() => keep => { if (keep && present) kept.set(name,present()); }});
 }

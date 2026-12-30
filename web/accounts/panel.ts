@@ -7,10 +7,12 @@ import { failure } from "../app/failure";
 import { setText } from "../app/dom";
 import { page as screen } from "../app/page";
 import { looseFolder } from "../app/loose";
+import { repairable, repairLabel, repairs } from "../environments/repair";
 import { createContainer, said } from "../sessions/container";
+import { checking, containerOf, type Ready } from "../sessions/place";
 import { choose } from "../talk/choice";
 import { createReading } from "../app/reading";
-import { badge, button, details, effects, empty, field, form, h, iconButton, input, menu, notice, restFocus, section, select,
+import { badge, button, details, effects, empty, field, form, h, iconButton, input, leaveDialog, menu, notice, restFocus, section, select,
     type Child, type Field, type MenuItem } from "../ui";
 import { pressing } from "../ui/organisms/late";
 import type { Blocked } from "../../src/account/domain/index.js";
@@ -162,9 +164,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** The container of the profile in which the user signs in. The dialog around `root` prepares it, or says why that does not work.
      *  `local`: signing in on this computer would do as well. */
     function preparer(local?: () => void) {
-        const root = h("div");
-        let shown = "", container: ReturnType<typeof createContainer> | undefined;
-        function end() { container?.end(); container = undefined; shown = ""; root.replaceChildren(); }
+        const root = h("div"), repair = repairs(app);
+        let shown = "", container: ReturnType<typeof createContainer> | undefined, turn = 0;
+        function end() { turn++; container?.end(); container = undefined; shown = ""; root.replaceChildren(); }
         async function ready({id,name,checkouts}: Folder, profile: string) {
             const at = {project:id,checkout:checkouts[0].id,profile}, wanted = JSON.stringify(at);
             if (wanted === shown) { if (container!.state().state === "blocked") container!.look(); }
@@ -177,13 +179,70 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             }
             await container!.ensure();
         }
-        return {root,ready,end};
+        /** Verifies Docker engine reachability on an existing profile before creating a brand-new profile. */
+        async function probe({id,checkouts}: Folder, profile: string) {
+            const checkout = checkouts[0].id, at = {project:id,checkout,profile,environment:"docker"};
+            const mine = ++turn;
+            const answer = await app.request<Ready>("environmentReady",at);
+            if (mine !== turn) throw said;
+            if (answer.ready || answer.reason !== "unavailable") { end(); return; }
+            end();
+            const shownTurn = turn;
+            const status = h("span",{tabIndex:-1,attrs:{role:"status"}}), trouble = h("div",{class:"ui-stack"}), actions = h("div",{class:"ui-actions"});
+            const box = h("div",{class:"container-state"},status,trouble,actions);
+            const instead = () => local ? [button("이 컴퓨터에서 실행",() => { end(); local(); },{data:{action:"local"}})] : [];
+            const drawBlocked = (blocked?: Ready, failed?: HTMLElement, refocus = false) => {
+                const engine = !failed && blocked && !blocked.ready && blocked.reason === "unavailable" ? blocked.code ?? "engine-unavailable" : undefined;
+                status.textContent = failed ? "" : blocked ? containerOf(blocked).text : "";
+                trouble.replaceChildren(...(failed ? [failed] : []));
+                const offers = [
+                    button("다시 확인",() => void recheck(),{data:{action:"check"}}),
+                    ...(engine && repairable(engine) ? [button(repairLabel,({currentTarget}) => { if (leaveDialog(currentTarget as Element)) void repair(id,checkout); },{data:{action:"repair"}})] : []),
+                    ...instead(),
+                ];
+                actions.replaceChildren(...offers);
+                if (refocus) offers[0].focus();
+            };
+            const dockerReachable = (r: Ready) => r.ready || r.reason === "none" || r.reason === "stopped" || r.reason === "busy" || r.reason === "replace-needed";
+            async function recheck() {
+                const checkTurn = ++turn;
+                const keepFocus = () => box.contains(document.activeElement) || document.activeElement === document.body;
+                const fromBox = box.contains(document.activeElement);
+                status.textContent = checking.text;
+                trouble.replaceChildren();
+                actions.replaceChildren();
+                if (fromBox) restFocus(status);
+                try {
+                    const asked = app.request<Ready>("environmentReady",at);
+                    await Promise.allSettled([asked,new Promise(done => setTimeout(done,600))]);
+                    const next = await asked;
+                    if (checkTurn !== turn) return;
+                    if (dockerReachable(next)) {
+                        status.textContent = "Docker를 사용할 수 있습니다.";
+                        trouble.replaceChildren();
+                        actions.replaceChildren();
+                        if (keepFocus()) restFocus(status);
+                        return;
+                    }
+                    drawBlocked(next,undefined,keepFocus());
+                } catch (error) {
+                    if (checkTurn !== turn) return;
+                    drawBlocked(undefined,failure(app,error,{scope:{project:id,profile}}),keepFocus());
+                }
+            }
+            drawBlocked(answer);
+            if (shownTurn === turn) root.replaceChildren(box);
+            throw said;
+        }
+        return {root,ready,probe,end};
     }
+    const ensureFolder = (folder: ReturnType<typeof createStep<Folder>>, runtime: Runtime, known?: Folder) =>
+        known ? Promise.resolve(known) : app.change({about:names[runtime] + " 로그인",done:() => "로그인에 쓸 폴더를 만들었습니다.",run:send => folder("",() => looseFolder(send))}).then(r => r.value);
     /** Opens the CLI of the profile without choosing an account. Its own login screen does the rest. Pressing again goes on where it failed. */
-    function opener(prepared: ReturnType<typeof preparer>) {
-        const folder = createStep<Folder>(), starting = createIntent();
+    function opener(prepared: ReturnType<typeof preparer>, folder = createStep<Folder>()) {
+        const starting = createIntent();
         return async (profile: string, runtime: Runtime, here: boolean, known?: Folder) => {
-            const project = known ?? (await app.change({about:names[runtime] + " 로그인",done:() => "로그인에 쓸 폴더를 만들었습니다.",run:send => folder("",() => looseFolder(send))})).value;
+            const project = await ensureFolder(folder,runtime,known);
             if (!here) await prepared.ready(project,profile);
             const params = {project:project.id,...(here ? {environment:"local"} : {environment:"docker",profile,signIn:true}),runtime,client:screen().terminal.client,cols:100,rows:30};
             const {value:{id},told} = await app.change({about:names[runtime] + " 로그인",shown:() => visible,
@@ -238,12 +297,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }
         if (signal.aborted) return;
         let shownProfile = "", submitting = false;
+        const folder = createStep<Folder>();
         const prepared = preparer(apart ? undefined : () => {
             here = true;
             drawDialog();
             // The pressed button is gone. This says what happens now instead.
             restFocus(note);
-        }), openLogin = opener(prepared);
+        }), openLogin = opener(prepared,folder);
         const service = select(all.map(value => ({value,label:names[value]})),{value:wanted,onchange:() => { if (submitting) return; prepared.end(); drawDialog(); }});
         const note = h("p",{class:"ui-quiet"}), own = h("p",{class:"ui-quiet"});
         const chosen = () => service.value as Runtime;
@@ -260,17 +320,24 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             submitting = true;
             service.disabled = true;
             try {
-                const runtime = chosen(), {profile,made} = placeFor(accounts.value()?.data ?? data,runtime,apart);
+                const currentData = accounts.value()?.data ?? data;
+                const runtime = chosen(), {profile,made} = placeFor(currentData,runtime,apart);
                 if (!here && profile !== shownProfile) {
                     prepared.end();
                     drawDialog();
                     throw new RequestError("changed","그 사이 계정 목록이 바뀌어 저장할 프로필이 달라졌습니다. 새 프로필을 확인한 뒤 다시 누르세요.",undefined,{kind:"state"});
                 }
+                let target: Folder | undefined = project;
                 if (!here && made && profile !== "default") {
+                    const existing = currentData.profiles.some(p => p.name === "default") ? "default" : currentData.profiles[0]?.name;
+                    if (existing) {
+                        target = await ensureFolder(folder,runtime,target);
+                        await prepared.probe(target,existing);
+                    }
                     const change = {kind:"create",profile};
                     if (!await apply(change,await look(change),profile + " 프로필 만들기")) return;
                 }
-                await openLogin(profile,runtime,here,project);
+                await openLogin(profile,runtime,here,target);
             } finally {
                 submitting = false;
                 service.disabled = false;

@@ -6,7 +6,7 @@ import { RequestError, type PanelModule, type Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { createReading } from "../app/reading";
 import { button, h, notice, restFocus, row, section, setButton, toggle, type ButtonOptions, type Child, type NoticeContent } from "../ui";
-import { hideTip, showTip } from "../ui/atoms/tip";
+import { hideTip, resting, showTip } from "../ui/atoms/tip";
 import { pressing } from "../ui/organisms/late";
 
 interface Live { id: string; project: string; projectName: string; title: string }
@@ -63,7 +63,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
     const onVisibility = () => { if (!document.hidden && !visible) stopPolling(); };
     document.addEventListener("visibilitychange",onVisibility);
     /** `told`: the server that the messages are about. */
-    let told = "", active: HTMLButtonElement | undefined;
+    let told = "", active: HTMLElement | undefined;
 
     /** Entries stay the same elements, so the keyboard focus survives a new state. */
     function sessionList() {
@@ -111,13 +111,18 @@ export const mount: PanelModule["mount"] = (root, app) => {
     });
     const login = h("p",{class:"ui-quiet sys-login"}), start = toggle("컴퓨터에 로그인하면 CCC 서버도 시작",{onchange:setLogin});
     const box = start.querySelector("input")!;
+    const loginBlocked = () => busy && active !== box;
+    const explainLogin = () => { if (loginBlocked()) showTip(box,waiting); };
     box.addEventListener("click",event => {
-        if (!busy) return;
+        if (!loginBlocked()) return;
         event.preventDefault();
         showTip(box,waiting);
     });
+    start.addEventListener("pointerenter",event => { if (!resting(event)) explainLogin(); });
     start.addEventListener("pointerleave",() => hideTip(box));
+    box.addEventListener("focus",() => { if (box.matches(":focus-visible")) explainLogin(); });
     box.addEventListener("blur",() => hideTip(box));
+    box.addEventListener("keydown",event => { if (event.key === "Escape") hideTip(box); });
     const about = section("CCC 서버",[facts(["버전",version],["주소",h("span",{class:"sys-line"},location.origin,copy)],["실행 시간",uptime],["환경",environment]),
             h("div",{class:"ui-actions"},plain,h("span",{class:"ui-quiet"},"실행 중인 세션은 끝나지 않습니다."),off)]);
     const details = h("div",{hidden:true},about,
@@ -180,7 +185,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         const unknown = state.owner.state === "silent" || state.owner.state === "incompatible";
         put(count,unknown ? "확인할 수 없음" : state.sessions.length + "개");
         running.show(state.sessions);
-        if (busy) {
+        if (loginBlocked()) {
             box.setAttribute("aria-disabled","true");
             box.setAttribute("aria-description",waiting);
         } else {
@@ -199,7 +204,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
     async function setLogin(on: boolean) {
         if (busy) return false;
         busy = true;
-        active = undefined;
+        active = box;
         draw();
         try {
             await app.change({about:"로그인할 때 서버 시작",shown:onScreen,done:() => on ? "켰습니다." : "껐습니다.",

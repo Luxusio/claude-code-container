@@ -540,7 +540,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function start(kind: "prepare" | "keep") {
         const at = target();
         if (actionBusy.get(JSON.stringify([at,kind]))?.size) return;
-        const release = trackBusy(at,kind), check = here(load,at), folder = chosen()?.checkouts.find(c => c.id === at.checkout);
+        const folders = chosen()?.checkouts ?? [], folder = folders.find(c => c.id === at.checkout) ?? folders[0];
+        const release = trackBusy(at,kind), check = here(load,at);
         const about = named(folder?.path ?? "프로젝트 폴더",at.profile) + " 컨테이너 준비";
         draw();
         try {
