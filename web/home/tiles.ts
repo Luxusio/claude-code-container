@@ -3,7 +3,7 @@ import "./tiles.css";
 import "./icons";
 import { addWidget, updateWidget, type DashboardDocument, type WidgetEntry } from "../../src/dashboard/domain/index.js";
 import { RequestError, type App, type Panel, type PanelEntry, type PanelModule, type Send } from "../app/contract";
-import { appletKind, appletOf, applets as readApplets, createSave, shownApplets, widgetType, type Applet } from "../applet/model";
+import { appletKind, appletOf, applets as readApplets, createSave, forgetApplet, knownApplet, shownApplets, widgetType, type Applet } from "../applet/model";
 import type { Making } from "../applet/make";
 import { keepPut } from "../app/dom";
 import { createHost, type Host } from "../app/host";
@@ -45,6 +45,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     const covered = new Map<string,Set<string>>(), all = () => new Set([...covered.values()].flatMap(s => [...s]));
     const tiles = new Map<string,Shown>();
     let applets: Applet[] = [];
+    const appletFor = (entry: WidgetEntry) => { const id = appletOf(entry); return applets.find(a => a.id === id) ?? knownApplet(id); };
     let catalog: Catalog | undefined, talking = false, visible = false, disposed = false, inRenew = false, opened = "", draft: DashboardDocument | undefined, looked = "";
     let editingAbort: AbortController | undefined;
     const closed = new AbortController();
@@ -134,7 +135,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
 
     /** An app, one that is still being designed, or the place of one that is gone. */
     async function appletIn(entry: WidgetEntry, home: string | undefined): Promise<Mount> {
-        const id = widgetTile(entry.id), applet = applets.find(a => a.id === appletOf(entry)), {making} = (entry.settings ?? {}) as {making?: Making};
+        const id = widgetTile(entry.id), applet = appletFor(entry), {making} = (entry.settings ?? {}) as {making?: Making};
         const without = (doc: DashboardDocument) => withoutTile(doc,tilesOf(doc,partsOf(doc),sizeOf),id);
         async function take() { try { await app.change({about:"홈",done:() => undefined,run:send => homes.save(send,without,home)}); } catch (error) { app.failed(error); } draw(); }
         const replace = (send: Send, settings: object) => homes.save(send,doc => updateWidget(doc,entry.id,{settings}),home);
@@ -150,6 +151,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             if (!await app.confirm({title:"앱을 삭제할까요?",text:"‘" + applet!.name + "’ 앱을 모든 홈에서 삭제합니다. 되돌릴 수 없습니다. 홈에서만 빼려면 홈 편집에서 빼세요.",action:"삭제",danger:true,signal:closed.signal}) || disposed) return;
             try { await app.change({about:"앱 ‘" + applet!.name + "’",done:() => "삭제했습니다.",async run(send) { 
                 await send("appletRemove",{id:applet!.id});
+                forgetApplet(applet!.id);
                 for (const home of homes.all()) if (shownApplets(home.doc).has(applet!.id)) await homes.save(send,cleared,home.id);
             }}); }
             catch (error) { if (!disposed) app.failed(error); }
@@ -221,7 +223,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         return tilesOf(doc,partsOf(doc),sizeOf).filter(t => partKinds[t.id] || catalog);
     }
     function kindOf(entry: WidgetEntry): Kind {
-        const applet = entry.type === widgetType && applets.find(a => a.id === appletOf(entry));
+        const applet = entry.type === widgetType && appletFor(entry);
         if (applet) return appletKind(applet);
         const title = typeof entry.title === "string" && entry.title || catalog?.widgets.find(w => w.id === entry.type)?.title || "위젯";
         return {...widgetKind(entry.type),title};
@@ -258,7 +260,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             const autoKey = entry && typeof entry.automationId === "string"
                 ? (catalog!.automations.find(a => a.id === entry.automationId) ?? catalog!.automations.length > 0)
                 : false;
-            const key = entry ? JSON.stringify([homeId,{...entry,rect:0},info,autoKey,projectsKey,entry.type === widgetType && plain(applets.find(a => a.id === appletOf(entry)))]) : "";
+            const key = entry ? JSON.stringify([homeId,{...entry,rect:0},info,autoKey,projectsKey,entry.type === widgetType && plain(appletFor(entry))]) : "";
             let tile = tiles.get(id);
             let focused = false, at: string | undefined;
             if (tile && tile.key !== key && changed !== undefined && changed !== id && !draft && tile.home === homeId) {

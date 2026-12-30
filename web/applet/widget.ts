@@ -39,7 +39,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     const come = () => { const values = drafts.known(applet.id); if (values) fields.set(values); };
     shownFields.set(applet.id,come);
     /** The run on show. Without a choice the newest one. `fresh`: the user turned back to the inputs. */
-    let chosen: string | undefined, fresh = false, runs: Run[] = [], shown: Full | undefined, sending = false, disposed = false;
+    let chosen: string | undefined, fresh = false, runs: Run[] = [], shown: Full | undefined, sending = false, askedCount = 0, disposed = false;
     const starting = createIntent();
     const start = button(label,undefined,{kind:"main",submit:true,data:{key:"start"},blocked:applet.enabled ? "" : "꺼져 있는 앱입니다."}), last = bare({class:"applet-last",data:{key:"last"},onclick() { chosen = undefined; fresh = false; syncCovered(); void found.refresh(); draw(); }});
     const form = h("form",{class:"applet-form",onsubmit(event: SubmitEvent) { event.preventDefault(); void run(); }},fields.root,h("div",{class:"applet-foot"},fields.problem,last,start));
@@ -112,30 +112,31 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     function drawAll() {
         const r = chosenRun(), latest = newest(), running = sending || !!r && !over(r);
         body.dataset.view = running || r && !fresh ? "now" : "form";
+        body.toggleAttribute("data-asked",!sending && askedCount > 0);
         start.setAttribute("aria-busy",String(sending));
         last.hidden = !latest;
         last.textContent = latest ? "지난 결과 · " + timeText(latest.endedAt ?? latest.createdAt) : "";
         tell?.(undefined);
         list.replaceChildren(...(runs.length ? [h("h3",{},"지난 실행"),...[...runs].sort((a,b) => b.createdAt - a.createdAt).map(p =>
-            bare({attrs:{"aria-pressed":String(p.id === r?.id)},data:{run:p.id,key:"run:" + p.id},onclick() { chosen = p.id; fresh = false; syncCovered(); void found.refresh(); draw(); }},
+            bare({attrs:{"aria-pressed":String(!sending && p.id === r?.id)},data:{run:p.id,key:"run:" + p.id},onclick() { chosen = p.id; fresh = false; syncCovered(); void found.refresh(); draw(); }},
                 h("span",{},p.subject?.key || applet.name),h("small",{},[p.status === "done" ? "" : runText(p),timeText(p.createdAt)].filter(Boolean).join(" · "))))] : []));
-        if (!r) { state.replaceChildren(...(sending ? [going("시작하는 중")] : [])); answer.replaceChildren(); foot.replaceChildren(); return; }
+        if (sending || !r) { state.replaceChildren(...(sending ? [going("시작하는 중")] : [])); answer.replaceChildren(); answer.hidden = true; foot.replaceChildren(); return; }
         // What was asked is what tells one result from another.
         const about = r.subject?.key, full = shown?.id === r.id ? shown : undefined;
         const text = full?.steps.find(s => s.activity?.output?.answer !== undefined)?.activity?.output;
         const waits = r.wait && r.status !== "event" ? r.wait.question ?? "" : "";
-        if (running) state.replaceChildren(going(sending ? "시작하는 중" : r.wait?.cause === "job" ? "작업 중" : runText(r),[about,timeText(r.createdAt) + " 시작"].filter(Boolean).join(" · ")),...(waits ? [h("p",{class:"ui-quiet"},waits)] : []));
+        if (running) state.replaceChildren(going(r.wait?.cause === "job" ? "작업 중" : runText(r),[about,timeText(r.createdAt) + " 시작"].filter(Boolean).join(" · ")),...(waits ? [h("p",{class:"ui-quiet"},waits)] : []));
         else if (r.status !== "done") state.replaceChildren(notice({kind:"state",title:runText(r),text:full?.steps.find(s => s.activity?.error)?.activity?.error?.message ?? r.message ?? "세션에서 어떻게 됐는지 확인하세요."}));
         else state.replaceChildren(...(about ? [h("p",{class:"applet-about"},about)] : []));
         answer.replaceChildren(...(!running && text?.answer ? [...(text.shortened ? [h("p",{class:"ui-quiet"},"앞부분이 잘렸습니다. 전체는 세션에 있습니다.")] : []),...markdown(text.answer)] : []));
         answer.hidden = !answer.childElementCount;
         foot.replaceChildren(h("span",{class:"ui-quiet"},running ? "" : timeText(r.endedAt ?? r.createdAt)),
-            ...(sending ? [] : [r.sessions.length ? button(running ? "세션 보기" : "이어서 대화",session,{kind:"quiet",data:{key:"session"}}) : undefined,
-                running ? button("중지",() => cancel(r.id),{kind:"quiet",data:{key:"cancel:" + r.id}}) : button("다시",again,{data:{again:"",key:"again"}})]).filter(b => b !== undefined));
+            ...[r.sessions.length ? button(running ? "세션 보기" : "이어서 대화",session,{kind:"quiet",data:{key:"session"}}) : undefined,
+                running ? button("중지",() => cancel(r.id),{kind:"quiet",data:{key:"cancel:" + r.id}}) : button("다시",again,{data:{again:"",key:"again"}})].filter(b => b !== undefined));
     }
     const going = (title: string, detail = "") => h("div",{class:"applet-going"},(() => { const made = ring(.28,{}); made.classList.add("applet-turning"); return made; })(),h("div",{},h("strong",{},title),detail && h("span",{class:"ui-quiet"},detail)));
     const notices = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!n.session && !!chosenRun()?.sessions.some(s => s.session === n.session),key:() => { const s = chosenRun()?.sessions; return s?.length ? JSON.stringify(s) : undefined; },
-        names:() => ({title:applet.name,detail:chosenRun()?.subject?.key ?? ""}),count(number) { body.toggleAttribute("data-asked",number > 0); }});
+        names:() => ({title:applet.name,detail:chosenRun()?.subject?.key ?? ""}),count(number) { askedCount = number; body.toggleAttribute("data-asked",!sending && number > 0); }});
     const syncCovered = () => {
         const r = chosenRun();
         covers(r && !over(r) ? r.sessions.map(s => s.session) : []);

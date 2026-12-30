@@ -318,6 +318,25 @@ it("shows the second of two equal messages while it waits", () => {
     // Also in a window that wrote neither.
     expect(pending([],{entered:["a"],said:[{...said[0],reach:"waiting"}],entries}).map(o => o.id)).toEqual(["b"]);
 });
+it("never swallows a definitively failed message when an identical delivered message is in transcript (Pass 8 talk #2)", async () => {
+    const {deliveredIn,arrivedIn} = await import("../../web/talk/model.js");
+    const entries = [{id:"0",kind:"user" as const,at:5000,text:"계속",files:0}];
+    const defFailed = {id:"f1",text:"계속",at:5200,sent:false,failed:"연결이 끊겼습니다."};
+    // Definitively failed (!unsure, !left) must stay failed and never be treated as delivered/arrived:
+    expect(deliveredIn(defFailed,{entered:[],said:[],entries})).toBe(false);
+    expect(arrivedIn(defFailed,{entered:[],said:[],entries})).toBe(false);
+    expect(pending([defFailed],{entered:[],said:[],entries}).map(o => o.id + ":" + o.state)).toEqual(["f1:failed"]);
+    // And it must NOT consume the transcript entry meant for a subsequent unsure/sent message with identical text!
+    const realSent = {id:"u1",text:"계속",at:5300,sent:true,unsure:true as const};
+    expect(pending([defFailed,realSent],{entered:[],said:[],entries}).map(o => o.id + ":" + o.state)).toEqual(["f1:failed"]);
+    // Meanwhile, unsure failed and reloaded left messages still match transcript normally:
+    const unsureFailed = {id:"u2",text:"계속",at:5200,sent:false,failed:"확인 불가",unsure:true as const};
+    expect(deliveredIn(unsureFailed,{entered:[],said:[],entries})).toBe(true);
+    expect(pending([unsureFailed],{entered:[],said:[],entries})).toEqual([]);
+    const leftFailed = {id:"l1",text:"계속",at:5200,sent:false,failed:"이전 창",left:true as const};
+    expect(deliveredIn(leftFailed,{entered:[],said:[],entries})).toBe(true);
+    expect(pending([leftFailed],{entered:[],said:[],entries})).toEqual([]);
+});
 
 describe("files of the project after an @", () => {
     it("begin a word and end at the caret", () => {

@@ -60,11 +60,14 @@ export function cutOff(entries: readonly TalkEntry[], opened: number) {
 }
 /** Whether nothing since `at` is missing: the part of the conversation that is known begins before it. */
 const reachesTo = ({entries = [],more}: Pick<Answer,"entries" | "more">, at: number) => !more || entries.some(e => e.at < at);
+/** A send that failed definitively in this page (not unsure and not left behind by a closed page) never reached the server. */
+const isDefinitelyFailed = (o: Own) => o.failed !== undefined && !o.unsure && !o.left;
 /** Whether a session's conversation or server state confirms that this message was delivered (excluding taken-back-only messages). */
 export function deliveredIn(own: Own, now: Pick<Answer,"said" | "entered" | "entries" | "more">): boolean {
     const reach = now.said.find(s => s.id === own.id)?.reach;
     if (reach !== undefined) return reach === "entered" || reach === "waiting" || reach === "handed";
     if (now.entered.includes(own.id)) return true;
+    if (isDefinitelyFailed(own)) return false;
     const entries = now.entries ?? [];
     if (finder(entries)(own.text,own.at)) return true;
     return !!own.opens && !!now.more && !reachesTo(now,own.at) && entries.some(e => e.at >= own.at);
@@ -86,8 +89,8 @@ export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" 
     const all: Own[] = [...mine,...now.said.filter(s => !known.has(s.id)).map(({id,text,at}) => ({id,text,at,sent:true}))].sort((a,b) => a.at - b.at);
     for (const o of all) {
         const reach = now.said.find(s => s.id === o.id)?.reach;
-        // One that waits or was refused is not in the conversation. An equal one is another message.
-        const isThere = !isApart(reach) && (has(o.text,o.at) || !reach && o.opens && o.sent && begins(o.at));
+        // One that waits, was refused, or failed definitively before reaching the server is not in the conversation. An equal one is another message.
+        const isThere = !isApart(reach) && !(!reach && isDefinitelyFailed(o)) && (has(o.text,o.at) || !reach && o.opens && o.sent && begins(o.at));
         if (isThere || !reach && (now.entered.includes(o.id) || now.taken?.includes(o.id))) continue;
         out.push({...o,state:reach ?? (o.failed !== undefined ? "failed" : o.sent ? "unsure" : "sending")});
     }

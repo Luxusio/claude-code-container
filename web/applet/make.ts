@@ -10,7 +10,7 @@ import { homes } from "../home/homes";
 import { lasting } from "../home/lasting";
 import { button, dialog, draftOf, field, h, loading, notice, row, select, setButton, textarea } from "../ui";
 import { editApplet, picture } from "./edit";
-import { createSave, widgetType, type Applet, type AppletDraft } from "./model";
+import { createSave, rememberApplet, widgetType, type Applet, type AppletDraft } from "./model";
 
 /** An app that an agent is still designing. It has its place on 홈 already. */
 export interface Making { project: string; session: string; text: string }
@@ -31,14 +31,17 @@ function creator() {
         if (!made) {
             // The server may have it from an attempt whose answer was lost. Then it answers with that one.
             if (!making.open()) first = now;
-            made = await making.run("",requestId => send<Applet>("appletCreate",{requestId,draft}));
+            const created = await making.run("",requestId => send<Omit<Applet,"enabled"> & {enabled?: boolean}>("appletCreate",{requestId,draft}));
+            made = {...draft,...created,enabled:created.enabled ?? true};
             has = first;
             saving = createSave(made);
         }
         if (has !== now) {
-            await saving!(send,draft);
+            const updated = await saving!(send,draft);
+            made = {...made,...draft,...updated,enabled:updated.enabled ?? made.enabled};
             has = now;
         }
+        rememberApplet(made);
         return made.id;
     };
 }

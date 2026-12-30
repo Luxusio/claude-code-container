@@ -38,7 +38,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     /** How far the user had read when they came. It stays while they look, although CCC knows by then that they saw the rest. */
     let came: {seen?: string; text: string} | undefined;
     let found: Page | undefined, searchScroll: "top" | "end" | undefined, keepScroll = false;
-    const sending = new Map<string,{text: string; at: number; failed?: string; next?: Next; /** The server has taken it. */ arrived?: true}>(), cards = new Map<string,{key: string; element: HTMLElement}>(), written = createTexts("assistant-answer",(_,id) => { cards.delete(id); draw(); });
+    const sending = new Map<string,{text: string; at: number; failed?: string; next?: Next; /** The server has taken it. */ arrived?: true}>(), cards = new Map<string,{key: string; element: HTMLElement}>(), written = createTexts("assistant-answer",(_,id) => { cards.delete(id); cards.delete("found:" + id); draw(); });
     const title = h("h2",{}), status = h("span",{class:"talk-status",attrs:{role:"status"}}), missed = h("p",{class:"ui-quiet",hidden:true}), problem = h("div");
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"메인 에이전트와 나눈 대화"}});
     const older = button("이전 대화 보기",() => loadOlder(),{kind:"quiet"});
@@ -307,11 +307,13 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             const over = new Set(all.flatMap(e => e.kind === "report" && e.state !== "attention" ? [e.session] : []));
             const reported = (e: Entry) => e.kind === "work" && over.has(e.session) && work[e.session]?.state !== "doing" && work[e.session]?.state !== "attention";
             for (const [i,e] of all.entries()) {
-                const date = day(e.at);
-                if (date !== last) mark("day:" + e.id,date);
-                last = date;
-                const a = around(e,i === all.length - 1);
-                if (!reported(e)) put(e.id,JSON.stringify([e,a]),() => drawEntry(e,a,acts),isAsked(e));
+                if (!reported(e)) {
+                    const date = day(e.at);
+                    if (date !== last) mark("day:" + e.id,date);
+                    last = date;
+                    const a = around(e,i === all.length - 1);
+                    put(e.id,JSON.stringify([e,a]),() => drawEntry(e,a,acts),isAsked(e));
+                }
                 if (came?.seen === e.id && i < all.length - 1) mark("new","여기부터 새 소식");
             }
         }

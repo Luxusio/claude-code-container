@@ -92,6 +92,8 @@ type Moved = (from: string, to: string) => void;
 /** What the user wrote in each conversation, and what is known of it. One for all places of the page that show conversations: the same one can be the main one of its
  *  project, a thread beside that, and a session by itself. */
 function createRooms() {
+    let ended = false, checkSeq = 0;
+    const checking = new Map<string,number>();
     const marking = new WeakSet<PendingMark>();
     const views = new Set<Moved>(), store = createDrafts<Room>({fresh:() => ({draft:"",files:[],own:new Map<string,Own>()}),
         written:isLeft,
@@ -120,6 +122,8 @@ function createRooms() {
             // Words that an earlier page kept under a session can come in when its conversation is known already.
             const key = from === to ? keyOfSession(to) : to;
             if (key !== to) { store.move(to,key); return; }
+            const since = store.known(to)?.since ?? 0;
+            if (since) names.keep((_,name) => name.key !== to || name.since >= since);
             for (const moved of views) moved(from,to);
         }});
     const pins = createDrafts<Pin[]>({fresh:() => [],written:all => all.some(p => p.text.trim()),
@@ -143,26 +147,55 @@ function createRooms() {
             const name = names.known(session);
             if (from !== session || !name) return;
             name.key = laterKeys.get(name.key) ?? name.key;
-            if (keyOfSession(session) !== name.key) { names.forget(session); return; }
-            store.move(session,name.key);
-            for (const moved of views) moved(session,name.key);
+            const seq = ++checkSeq;
+            checking.set(session,seq);
+            void (async () => {
+                try {
+                    const seen = new Set<string>();
+                    for (let target = name.key;;) {
+                        if (seen.has(target)) { names.forget(session); return; }
+                        seen.add(target);
+                        await store.fetched(target);
+                        if (ended || checking.get(session) !== seq) return;
+                        const latest = names.known(session);
+                        if (!latest) return;
+                        latest.key = laterKeys.get(latest.key) ?? latest.key;
+                        if (latest.key !== target) { target = latest.key; continue; }
+                        checking.delete(session);
+                        if (keyOfSession(session) !== latest.key) { names.forget(session); return; }
+                        store.move(session,latest.key);
+                        for (const moved of views) moved(session,latest.key);
+                        return;
+                    }
+                } finally {
+                    if (checking.get(session) === seq) checking.delete(session);
+                }
+            })();
         }});
     /** A name can come from an earlier page or a closed window, and another session may show the conversation since then. */
     function keyOfSession(session: string) {
+        if (checking.has(session)) return session;
         const name = names.known(session);
-        return name && name.since >= (store.known(name.key)?.since ?? 0) ? name.key : session;
+        if (!name) return session;
+        if (name.since >= (store.known(name.key)?.since ?? 0)) return name.key;
+        names.forget(session);
+        return session;
     }
     const failedToasts = new Map<string,() => void>();
     const clearFailed = (id: string) => { failedToasts.get(id)?.(); failedToasts.delete(id); };
     return {rooms,pins,pinWishes,views,keyOfSession,failedToasts,clearFailed,marking,
         /** This session shows the conversation with that key now, and the one before it does no longer. */
         shows(session: string, key: string) {
-            if (keyOfSession(session) === key) return;
+            const current = keyOfSession(session);
+            checking.delete(session);
+            if (current === key) return;
             const its = store.of(key), since = its.since = Math.max(Date.now(),(its.since ?? 0) + 1);
-            names.keep((_,name) => name.key !== key);
+            let detached = false;
+            names.keep((_,name) => { if (name.key === key) { detached = true; return false; } return true; });
             names.set(session,{key,since});
             rooms.move(session,key);
             names.save();
+            if (detached) for (const moved of views) moved(key,key);
             // Whether its session is still listed says nothing about the conversation.
             delete rooms.known(key)?.project;
         },
@@ -173,7 +206,7 @@ function createRooms() {
             rooms.move(from,to);
             if (renamed) names.save();
         },
-        end() { for (const close of failedToasts.values()) close(); failedToasts.clear(); rooms.each(r => { r.files.forEach(release); }); rooms.end(); pins.end(); pinWishes.end(); names.end(); }};
+        end() { ended = true; checking.clear(); for (const close of failedToasts.values()) close(); failedToasts.clear(); rooms.each(r => { r.files.forEach(release); }); rooms.end(); pins.end(); pinWishes.end(); names.end(); }};
 }
 let shared: ReturnType<typeof createRooms> | undefined, talks = 0;
 function release(f: Given) { f.stop.abort(); if (f.url && !f.path) URL.revokeObjectURL(f.url); }
@@ -280,7 +313,13 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const moved: Moved = (from,to) => {
         if (opening?.key === from) opening = {...opening,key:to};
         if (here === from) here = to;
-        if (here !== to) return;
+        const actual = hereId(), detached = here !== actual && (here === from || here === to);
+        if (detached) {
+            here = actual;
+            if (showing) { mergedWhileShowing = true; return; }
+            if (session && actual === session.id) room().project = session.project;
+            if (followed && followed === session?.id) { followed = undefined; sync(); }
+        } else if (here !== to) return;
         if (showing) { mergedWhileShowing = true; return; }
         if (field.value !== room().draft) {
             if (composing) deferDraft(room().draft);
@@ -568,8 +607,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** The same ID is the same message, so sending it again never makes two of it. */
     async function say(id: string, text: string, {mine,of,open}: Target, mark?: Own["mark"]): Promise<boolean> {
         clearFailed(id);
-        const wasUnsure = mine().own.get(id)?.unsure;
-        const own: Own = {id,text,at:Date.now(),sent:false,...(wasUnsure ? {unsure:true as const} : {}),...(open ? {opens:true} : of.session !== undefined ? {session:of.session} : {}),...(mark ? {mark} : {})};
+        const prev = mine().own.get(id);
+        const own: Own = {id,text,at:prev?.unsure ? prev.at : Date.now(),sent:false,...(prev?.unsure ? {unsure:true as const} : {}),...(open ? {opens:true} : of.session !== undefined ? {session:of.session} : {}),...(mark ? {mark} : {})};
         mine().own.set(id,own);
         rooms.save();
         draw(room() === mine());
@@ -1226,7 +1265,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                     if (disposed) return;
                     if (error instanceof RequestError && error.code === "not-found") {
                         const roomNow = rooms.known(key);
-                        if (roomNow?.own.get(own.id) === own && sameConversation && roomNow.answer && finder(roomNow.answer.entries ?? [])(own.text,own.at)) {
+                        if (roomNow?.own.get(own.id) === own && !(own.failed !== undefined && !own.unsure && !own.left) && sameConversation && roomNow.answer && finder(roomNow.answer.entries ?? [])(own.text,own.at)) {
                             const markSession = roomNow.answerSession ?? sid;
                             const p = projectOf(markSession) ?? sProject;
                             flushMark(held,own,{project:p,session:markSession});

@@ -361,3 +361,104 @@ it("createRooms().move persists renamed talk-of mapping across reload (Pass 7 ta
         vi.unstubAllGlobals();
     }
 });
+
+it("drops stale closed-tab talk-of when talk key has newer since and resyncs here on live shows() detach (Pass 8 talk #3)", async () => {
+    const {standInPage,StandInElement:StandInEl} = await import("./helpers/page-elements.js");
+    standInPage();
+    vi.stubGlobal("HTMLElement",StandInEl);
+    vi.stubGlobal("HTMLInputElement",StandInEl);
+    vi.stubGlobal("HTMLTextAreaElement",StandInEl);
+    vi.stubGlobal("Node",StandInEl);
+    vi.stubGlobal("ResizeObserver",class { observe() {} disconnect() {} });
+    vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
+    const baseCreate = document.createElement;
+    vi.spyOn(document,"createElement").mockImplementation(((tag: string) => {
+        const el = baseCreate(tag) as unknown as StandInElement & {value?: string; scrollHeight?: number};
+        el.value = "";
+        el.scrollHeight = 20;
+        return el as unknown as HTMLElement;
+    }) as typeof document.createElement);
+    try {
+        // Seed closed tab rows: stale talk-of s1 (since: 100 -> "main P1"), newer talk main P1 (since: 200), and own talk s1 draft!
+        disk.set("k1",{key:"k1",client:"gone",at:1,text:JSON.stringify(["talk-of s1",JSON.stringify({key:"main P1",since:100})])});
+        disk.set("k2",{key:"k2",client:"gone",at:2,text:JSON.stringify(["talk main P1",JSON.stringify({draft:"P1 최신 초안",since:200})])});
+        disk.set("k3",{key:"k3",client:"gone",at:3,text:JSON.stringify(["talk s1",JSON.stringify({draft:"S1 원래 초안"})])});
+        await tab("fresh");
+        const {createTalk} = await import("../../web/talk/view.js");
+        const app = {request:vi.fn(() => new Promise(() => undefined)),onEvents:() => () => undefined,failed:vi.fn(),say:vi.fn(),open:vi.fn(),select:vi.fn()} as never;
+        const s1 = {id:"s1",project:"p",title:"이전 세션",state:"running",source:"ccc",refs:{runtime:"claude",environment:"local"}} as never;
+        const s2 = {id:"s2",project:"p",title:"새 세션",state:"running",source:"ccc",refs:{runtime:"claude",environment:"local"}} as never;
+
+        const viewS1 = createTalk(app,{terminal:vi.fn(),changed:vi.fn()});
+        viewS1.show(s1,true,false);
+        const boxS1 = (viewS1.root as unknown as StandInElement).all.find(e => e.tag === "textarea")! as StandInElement & {value: string; oninput?: (ev: Event) => void};
+        await vi.waitFor(() => expect(boxS1.value).toBe("S1 원래 초안"));
+        await new Promise(r => setTimeout(r,40));
+        // Stale talk-of s1 must NOT have merged S1 into "main P1" or shown "P1 최신 초안" in viewS1!
+        expect(boxS1.value).toBe("S1 원래 초안");
+
+        // Live shows() detach: viewA attaches s1 to "main P1" (joining S1 + P1 drafts), so viewB (showing s1 directly) sees "main P1".
+        const viewA = createTalk(app,{terminal:vi.fn(),changed:vi.fn()});
+        viewA.show(s1,true,false,{key:"main P1",project:"p",placeholder:"",empty:"",say:async () => "s1"});
+        const viewB = createTalk(app,{terminal:vi.fn(),changed:vi.fn()});
+        viewB.show(s1,true,false);
+        const boxB = (viewB.root as unknown as StandInElement).all.find(e => e.tag === "textarea")! as StandInElement & {value: string; oninput?: (ev: Event) => void};
+        expect(boxB.value).toBe("S1 원래 초안\n\nP1 최신 초안");
+        // Now viewA attaches s2 to "main P1" -> viewB (showing s1 directly) must detach back to s1's own room (empty) instead of staying stuck on "main P1"!
+        viewA.show(s2,true,false,{key:"main P1",project:"p",placeholder:"",empty:"",say:async () => "s2"});
+        await vi.waitFor(() => expect(boxB.value).toBe(""));
+        viewS1.dispose();
+        viewA.dispose();
+        viewB.dispose();
+    } finally {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    }
+});
+
+it("explicit shows() while closed-tab talk-of check is in-flight bumps since so later talk claim cannot evict it", async () => {
+    const {standInPage,StandInElement:StandInEl} = await import("./helpers/page-elements.js");
+    standInPage();
+    vi.stubGlobal("HTMLElement",StandInEl);
+    vi.stubGlobal("HTMLInputElement",StandInEl);
+    vi.stubGlobal("HTMLTextAreaElement",StandInEl);
+    vi.stubGlobal("Node",StandInEl);
+    vi.stubGlobal("ResizeObserver",class { observe() {} disconnect() {} });
+    vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
+    const baseCreate = document.createElement;
+    vi.spyOn(document,"createElement").mockImplementation(((tag: string) => {
+        const el = baseCreate(tag) as unknown as StandInElement & {value?: string; scrollHeight?: number};
+        el.value = "";
+        el.scrollHeight = 20;
+        return el as unknown as HTMLElement;
+    }) as typeof document.createElement);
+    try {
+        // Closed tab left talk-of s1 (since: 100 -> "main P1") and newer talk main P1 (since: 200).
+        disk.set("k1",{key:"k1",client:"gone",at:1,text:JSON.stringify(["talk-of s1",JSON.stringify({key:"main P1",since:100})])});
+        disk.set("k2",{key:"k2",client:"gone",at:2,text:JSON.stringify(["talk main P1",JSON.stringify({draft:"P1 초안",since:200})])});
+        await tab("fresh-race");
+        const {createTalk} = await import("../../web/talk/view.js");
+        const app = {request:vi.fn(() => new Promise(() => undefined)),onEvents:() => () => undefined,failed:vi.fn(),say:vi.fn(),open:vi.fn(),select:vi.fn()} as never;
+        const s1 = {id:"s1",project:"p",title:"세션",state:"running",source:"ccc",refs:{runtime:"claude",environment:"local"}} as never;
+
+        // Open viewA directly on s1 (starts claiming talk-of s1, putting s1 in `checking` while store.fetched("main P1") is pending).
+        // Immediately attach s1 to "main P1" explicitly via shows() while the check is still in flight!
+        const viewA = createTalk(app,{terminal:vi.fn(),changed:vi.fn()});
+        viewA.show(s1,true,false);
+        const viewB = createTalk(app,{terminal:vi.fn(),changed:vi.fn()});
+        // Wait just one tick so talk-of s1 has entered `checking`, while talk main P1 has not yet finished claiming, then call shows():
+        await Promise.resolve();
+        viewB.show(s1,true,false,{key:"main P1",project:"p",placeholder:"",empty:"",say:async () => "s1"});
+        // Wait for all IndexedDB claims (including talk main P1 with since: 200) to settle!
+        await settled();
+        await new Promise(r => setTimeout(r,40));
+        // Because shows() bumped since above 200, viewA (showing s1 directly) must stay attached to "main P1" and show "P1 초안"!
+        const boxA = (viewA.root as unknown as StandInElement).all.find(e => e.tag === "textarea")! as StandInElement & {value: string};
+        expect(boxA.value).toBe("P1 초안");
+        viewA.dispose();
+        viewB.dispose();
+    } finally {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    }
+});

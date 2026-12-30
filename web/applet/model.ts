@@ -8,8 +8,22 @@ import { addIcons } from "../ui/atoms/icon";
 
 export type { AppletDraft, AppletIcon, AppletInput };
 export type Applet = Saved & {enabled: boolean};
+type SavedApplet = Saved & {enabled?: boolean};
 export const widgetType = "ccc.app";
-export const applets = async (app: App, signal?: AbortSignal) => (await app.request<{applets: Applet[]}>("appletList",{},signal)).applets;
+let appletGen = 0;
+const recent = new Map<string,{applet: Applet; gen: number}>();
+/** Keeps a newly created app available immediately until a fresh `appletList` read started afterwards succeeds. */
+export function rememberApplet(applet: Applet) {
+    if (applet.id && applet.rule && Object.hasOwn(looks,applet.icon) && Array.isArray(applet.inputs)) recent.set(applet.id,{applet,gen:++appletGen});
+}
+export function forgetApplet(id: string) { recent.delete(id); }
+export function knownApplet(id: string) { return recent.get(id)?.applet; }
+export const applets = async (app: App, signal?: AbortSignal) => {
+    const started = ++appletGen;
+    const list = (await app.request<{applets: Applet[]}>("appletList",{},signal)).applets;
+    for (const [id,entry] of recent) if (entry.gen < started || list.some(a => a.id === id)) recent.delete(id);
+    return list;
+};
 /** The app that a widget shows. */
 export const appletOf = (entry: WidgetEntry) => { const {applet} = (entry.settings ?? {}) as {applet?: unknown}; return typeof applet === "string" ? applet : ""; };
 export const shownApplets = (doc: DashboardDocument | undefined) => new Set(doc?.widgets.filter(w => w.type === widgetType).map(appletOf));
@@ -45,8 +59,10 @@ export function createSave({id,revision}: Pick<Applet,"id" | "revision">) {
             const now = (await send<{applets: Applet[]}>("appletList")).applets.find(a => a.id === id);
             if (now && content(now) === content(sent)) ({revision} = now);
         }
-        try { ({revision} = await send<Applet>("appletSave",{id,revision,draft})); }
+        let saved: SavedApplet;
+        try { saved = await send<SavedApplet>("appletSave",{id,revision,draft}); ({revision} = saved); }
         catch (error) { sent = mayBeDone(error) ? draft : undefined; throw error; }
         sent = undefined;
+        return saved;
     };
 }

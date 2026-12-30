@@ -440,9 +440,15 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             const known = ownRead.get(of) ?? await ensureRead(of).catch(() => undefined);
             if (params.thread === undefined && seenMain !== undefined && known && !matchesMain(known.main,seenMain,seenSession))
                 throw new RequestError("main-changed","다른 창에서 메인 대화가 바뀌었습니다. 바뀐 대화를 확인한 뒤 다시 보내세요.",undefined,{kind:"state",action:"threadSay"});
+            if (params.thread === undefined && known?.main && (chosen === undefined || known.main.tool === chosen)) {
+                if (known.main.gone)
+                    throw new RequestError("conversation-gone","이 대화의 기록이 더 이상 없습니다. 새 대화를 시작하거나 다른 대화를 고르세요.",undefined,{kind:"state",action:"threadSay"});
+                if (known.main.open && !known.main.runs)
+                    throw new RequestError("conversation-open","이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요.",undefined,{kind:"state",action:"threadSay"});
+            }
             const thread = params.thread === undefined ? undefined : known?.threads.find(t => t.id === params.thread || t.session === params.thread);
             // With another tool a new main conversation begins, wherever the one so far works.
-            // A main session that exited before starting a conversation (or whose CLI file is gone) has nothing to continue, so it can move to this computer.
+            // A main session that exited before starting a conversation has nothing to continue, so it can move to this computer.
             const goesOn = params.thread === undefined && continuesMain(known?.main) && !known!.main!.gone && (chosen === undefined || known!.main!.tool === chosen) ? known!.main : undefined;
             const targetSession = sessionOf(thread?.session ?? goesOn?.session,of), refs = targetSession?.refs;
             const own = store.project(thread?.project ?? targetSession?.project ?? of);
@@ -500,8 +506,15 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                 copies.delete(copyKey);
                 if (!made) return;
                 copied.add(made.id);
-                await threads.refresh();
-                if (!told && place().thread === thread.id) { place().thread = made.id; draw(true); }
+                const refreshed = !disposed && project?.id === shownProject && visible ? await threads.refresh() : false;
+                if (disposed || told) return;
+                const onSource = project?.id === shownProject && place().thread === thread.id;
+                if (refreshed && onSource && read?.threads.some(t => t.id === made.id || t.session === made.id)) {
+                    place().thread = made.id;
+                    draw(true);
+                } else {
+                    app.say(onSource ? "사본을 새 스레드로 열었습니다. 목록을 새로 읽어 확인하세요." : "사본을 새 스레드로 열었습니다.");
+                }
             } catch (error) { if (!undecided(error)) copies.delete(copyKey); app.failed(error); }
         }},again];
     }
