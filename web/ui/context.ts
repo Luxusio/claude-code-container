@@ -3,7 +3,7 @@ import { onDismiss } from "./molecules/float";
 
 export type Items = () => MenuItem[] | Promise<MenuItem[]>;
 const isKey = (event: KeyboardEvent) => event.key === "ContextMenu" || event.key === "F10" && event.shiftKey;
-let asked = 0, pending = 0, stopDismiss: (() => void) | undefined;
+let asked = 0, pending = 0, stopPending: (() => void) | undefined;
 /** Windows asks for the menu of the browser when the menu key goes up. By then the own one is open. */
 function quiet() {
     const stop = new AbortController(), {signal} = stop;
@@ -31,7 +31,16 @@ export function contextMenu<T extends HTMLElement>(element: T, items: Items): T 
             const found = (scope ?? document).querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
             return shown(found) ? found : null;
         };
-        if (++pending === 1) stopDismiss = onDismiss(() => { asked++; });
+        if (++pending === 1) {
+            const stop = new AbortController(), {signal} = stop;
+            const cancel = () => { asked++; };
+            const offDismiss = onDismiss(cancel);
+            document.addEventListener("pointerdown",cancel,{capture:true,passive:true,signal});
+            document.addEventListener("keydown",e => {
+                if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) cancel();
+            },{capture:true,passive:true,signal});
+            stopPending = () => { offDismiss(); stop.abort(); };
+        }
         try {
             const [{rowMenu},all] = await Promise.all([import("./molecules/menu"),items()]);
             if (turn !== asked) return;
@@ -43,7 +52,7 @@ export function contextMenu<T extends HTMLElement>(element: T, items: Items): T 
             const anchor = at ? place : (shown(held) ? held : findReplacement() ?? live).getBoundingClientRect();
             rowMenu().open(anchor,all,() => shown(held) ? held : findReplacement(),live);
         } finally {
-            if (--pending === 0) { stopDismiss?.(); stopDismiss = undefined; }
+            if (--pending === 0) { stopPending?.(); stopPending = undefined; }
         }
     }
     element.addEventListener("contextmenu",event => void show(event,{x:event.clientX,y:event.clientY}));

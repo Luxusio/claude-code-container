@@ -1,14 +1,16 @@
 import { h, mark } from "../element";
 
-let tip: HTMLElement | undefined, owner: Element | undefined, watch: MutationObserver | undefined, following = false;
+let tip: HTMLElement | undefined, owner: Element | undefined, watch: MutationObserver | undefined, following = false, auto = false;
 /** One line of explanation beside an element, above everything else. For the eye only: the element itself has to carry
  *  the same words for screen readers. */
 const visible = (at: Element) => at.isConnected && at.checkVisibility?.({visibilityProperty:true}) !== false;
+const showAuto = (at: Element, text: string) => { showTip(at,text); if (owner === at) auto = true; };
 export function showTip(at: Element, text: string) {
     if (!visible(at)) { if (owner) hideTip(owner); return; }
     tip ??= h("div",{class:"ui-tip",popover:"manual",attrs:{"aria-hidden":"true"}});
     if (!tip.isConnected) document.body.append(tip);
     owner = at;
+    auto = false;
     tip.textContent = text;
     // Opened again so that it lies above a dialog that came later.
     if (tip.matches(":popover-open")) tip.hidePopover();
@@ -50,6 +52,11 @@ export function hideTip(at?: Element) {
     if (tip?.matches(":popover-open")) tip.hidePopover();
     watch?.disconnect();
     owner = undefined;
+    auto = false;
+}
+/** Hides the tip when it is anchored inside `container` and currently shows `text`. */
+export function hideTipIf(container: Element, text: string) {
+    if (owner && container.contains(owner) && tip?.textContent === text) hideTip(owner);
 }
 
 /** What a screen reader says after the name: the words of the tip, unless they are the name. */
@@ -65,7 +72,7 @@ export function setTip(element: HTMLElement, text = "") {
     if (text) element.dataset.tip = text; else delete element.dataset.tip;
     // Its own words stay, such as the reason of a blocked button.
     if (said === null || said === before) mark(element,"aria-description",described(element));
-    if (owner === element && over === element) { if (text) showTip(element,text); else hideTip(element); }
+    if (owner === element && over === element && auto) { if (text) showAuto(element,text); else hideTip(element); }
     if (!listening) listen();
 }
 
@@ -91,11 +98,11 @@ const behindMenu = (element: Element) => [...document.querySelectorAll(".ui-menu
 /** `silent`: without a word about it. */
 function turnTo(next: HTMLElement | undefined, silent = false) {
     if (next === over) return;
-    if (over && owner === over) { hideTip(over); last = Date.now(); }
+    if (over && owner === over && auto) { hideTip(over); last = Date.now(); }
     clearTimeout(timer);
     over = next;
     // Whoever goes along a row of buttons waits only for the first.
-    if (next && !silent) timer = window.setTimeout(() => { if (over === next && next.isConnected && next.checkVisibility?.() !== false && next.dataset.tip && !(next.getAttribute("aria-disabled") === "true" && next.hasAttribute("aria-description")) && !behindMenu(next)) showTip(next,next.dataset.tip); },Date.now() - last < 400 ? 60 : 550);
+    if (next && !silent) timer = window.setTimeout(() => { if (over === next && next.isConnected && next.checkVisibility?.() !== false && next.dataset.tip && !(next.getAttribute("aria-disabled") === "true" && next.hasAttribute("aria-description")) && !behindMenu(next)) showAuto(next,next.dataset.tip); },Date.now() - last < 400 ? 60 : 550);
 }
 function listen() {
     listening = true;
@@ -109,7 +116,11 @@ function listen() {
     // With the keyboard only what has no words of its own.
     document.addEventListener("focusin",event => {
         const at = event.target as HTMLElement;
-        if (at.dataset?.tip && !at.textContent.trim() && at.matches("button:focus-visible")) turnTo(tipped(at));
+        if (at.dataset?.tip && !at.textContent.trim() && at.matches("button:focus-visible")) {
+            const next = tipped(at);
+            if (next) turnTo(next);
+            else { clearTimeout(timer); if (over && (over === at || owner !== over)) over = undefined; }
+        }
     });
     document.addEventListener("focusout",event => { if (event.target === over) turnTo(undefined); });
     for (const end of ["pointerdown","keydown","wheel"]) document.addEventListener(end,quiet,{capture:true,passive:true});

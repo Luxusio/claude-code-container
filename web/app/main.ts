@@ -193,15 +193,46 @@ let task: ReturnType<typeof import("./screen").createTaskPlace> | undefined;
 let showChanges: ((scope: Scope, visible: boolean) => void) | undefined;
 let external: PanelEntry[] = [];
 /** Plugins are on per project, so another project has other panels. */
-let externalOf: string | undefined, externalTurn = 0;
-async function loadExternal() {
-    const {project} = store.scope(), mine = ++externalTurn;
-    const found = await load(() => import("./screen")).then(m => m.pluginPanels(app,project));
-    if (mine !== externalTurn || store.scope().project !== project) return;
-    externalOf = project;
-    external = found;
+let externalOf: string | undefined, externalTurn = 0, externalInFlight: string | undefined;
+let externalFailed: {project: string | undefined; until: number} | undefined;
+const externalBackoffMs = 30_000;
+function setExternal(entries: PanelEntry[]) {
+    external = entries;
     toolbar?.plugins(external);
     dock?.setEntries([...tools,...external]);
+}
+function resetExternal() {
+    externalFailed = undefined;
+    externalInFlight = undefined;
+}
+async function loadExternal(force = false) {
+    const {project} = store.scope();
+    if (!force) {
+        if (externalInFlight !== undefined && externalInFlight === project) return;
+        if (externalFailed && externalFailed.project === project && Date.now() < externalFailed.until) return;
+    }
+    if (externalOf !== project && external.length) {
+        externalOf = undefined;
+        setExternal([]);
+    }
+    const mine = ++externalTurn;
+    externalInFlight = project;
+    try {
+        const found = await load(() => import("./screen")).then(m => m.pluginPanels(app,project));
+        if (mine !== externalTurn || store.scope().project !== project) return;
+        externalOf = project;
+        externalFailed = undefined;
+        setExternal(found);
+    } catch (error) {
+        if (mine === externalTurn && store.scope().project === project) {
+            externalOf = undefined;
+            externalFailed = {project,until:Date.now() + externalBackoffMs};
+            if (external.length) setExternal([]);
+        }
+        throw error;
+    } finally {
+        if (mine === externalTurn) externalInFlight = undefined;
+    }
 }
 const pageRoot = h("div",{class:"pages"}), dockRoot = h("div",{id:"docks",hidden:true}),
     dockWait = h("div",{class:"dock-wait",hidden:true},loading("화면을 여는 중"));
@@ -221,7 +252,10 @@ document.body.append(sidebar.root,h("main",{},header,
     h("div",{class:"alerts"},gone,alert),h("div",{class:"content"},welcome,startRoot,pageRoot,dockWait,dockRoot)),footer);
 
 const pages = new Map<string,{root: HTMLElement; host: Host}>();
-const settings: Pick<PanelEntry,"id" | "load"> = {id:"settings",load:() => import("./settings")};
+let settingsAsked = false;
+const settings: Pick<PanelEntry,"id" | "load"> = {id:"settings",load:() => import("./settings").then(m => ({
+    mount:(root,own,first) => m.mount(root,own,first,() => { const was = settingsAsked; settingsAsked = false; return was; }),
+}))};
 let chosen = "", dock: Dock | undefined, loadingDock: Promise<void> | undefined, visits = 0;
 const pending = createPendingTools();
 /** In a narrow window the side bar covers what the user has just chosen. */
@@ -272,8 +306,9 @@ events.on(["message.changed"],list => {
 let attention = 0, attentionNotices: {session?: string; attention: boolean}[] = [], started = false;
 /** Without an address the page opens where the user was. The list of that project tells whether the session is still there. */
 function openLast() {
-    const last = remembered(), state = last.project ? store.listed(last.project) : "read";
-    if (state === "loading" && store.project(last.project)) return;
+    const last = remembered(), rememberedProject = store.project(last.project);
+    const state = last.project ? store.listed(last.project) : "read";
+    if (state === "loading" && rememberedProject && !rememberedProject.archived) return;
     const found = firstPlace(last,store.projects(),lastSessions(last,state,id => store.sessions(id)));
     // In place of the empty address, so that going back leaves the page instead of coming here again.
     if (found) location.replace("#p/" + [found.project,found.session].filter(Boolean).join("/"));
@@ -353,8 +388,10 @@ function draw() {
     for (const [id,{root,host}] of pages) {
         const shown = id === shownPage;
         root.hidden = !shown;
+        if (id === "settings" && shown && ask) settingsAsked = true;
         if (shown) host.setScope(currentScope,ask);
         host.setVisible(shown && !document.hidden);
+        if (id === "settings" && !shown) settingsAsked = false;
     }
     // What led here is out of sight with the page it stood on. The keys go to what is shown now, if that did not take them itself.
     const front = shownPage === undefined ? undefined : pages.get(shownPage)?.root;
@@ -392,7 +429,7 @@ const readWaiting = () => void app.request("taskList").then(({tasks}) => {
 }).catch(() => undefined);
 events.on(["inbox.changed"],readAttention);
 events.on(["inbox.changed","task.changed","agent.activity","session.ended"],readWaiting);
-events.on(["plugin.changed"],() => { if (dock) void loadExternal().catch(() => undefined); });
+events.on(["plugin.changed"],() => { resetExternal(); if (dock && !dockRoot.hidden) void loadExternal(true).catch(() => undefined); else externalOf = undefined; });
 document.addEventListener("visibilitychange",draw);
 const reconnected = "CCC 서버에 다시 연결했습니다.";
 connection.onChange(({online,replaced,outdated,missing}) => {
@@ -407,14 +444,18 @@ connection.onChange(({online,replaced,outdated,missing}) => {
         if (message.textContent === reconnected) { clearTimeout(quiet.get(message)); setText(message,""); }
         return;
     }
+    resetExternal();
+    if (replaced) externalOf = undefined;
     if (!dock) draw(); // it could not be loaded without the server
+    else if (!dockRoot.hidden && store.scope().project !== externalOf) void loadExternal(replaced).catch(() => undefined);
     if (!store.ready() || replaced) { void store.load(); void store.loadOptions().catch(() => undefined); readAttention(); readWaiting(); }
     if (replaced) app.say(reconnected);
 });
 type Finder = typeof import("./commands");
-let finder: Finder | undefined;
+let finder: Finder | undefined, loadingFinder: Promise<Finder> | undefined, openingFinder = false, finderVisit = 0, finderBack: Element | null = null;
 /** Not part of the first screen, but there before the user can work in a session. */
-const loadFinder = () => load(() => import("./commands")).then(m => finder = m);
+const loadFinder = () => finder ? Promise.resolve(finder)
+    : loadingFinder ??= load(() => import("./commands")).then(m => finder = m).finally(() => { loadingFinder = undefined; });
 document.addEventListener("keydown",event => {
     if (document.querySelector("dialog[open]")) return;
     const typing = (event.target as Element).closest?.(".term-screen,.cm-editor,.live-keys");
@@ -422,16 +463,29 @@ document.addEventListener("keydown",event => {
     if (!event.altKey && (event.shiftKey ? !mac && event.ctrlKey && isLetter(event,"p") : (event.metaKey || event.ctrlKey && !typing) && isLetter(event,"k"))) {
         event.preventDefault();
         event.stopPropagation();
+        const visit = store.visits();
+        if (!finder && openingFinder && finderVisit === visit) return;
         leaveMenu();
         const back = document.activeElement;
         // What is typed before the list is there must not reach a terminal. This also completes an open syllable, which stays there.
         if (back instanceof HTMLElement) back.blur();
-        const inSession = !!toolbar && !toolbar.root.hidden, offered = tools.filter(t => toolbar?.offers(t.id));
-        const open = (m: Finder) => m.openCommands([...m.sessionCommands(store,(project,back) => newSession(project,undefined,back)),
-            ...m.pageCommands(app,{...(inSession ? {tools:offered,external} : {tools:[],external:[]}),openTool,newProject}),
-            ...m.archivedCommands(store)],back);
+        const open = (m: Finder, returnTo: Element | null) => {
+            const inSession = !!toolbar && !toolbar.root.hidden, offered = tools.filter(t => toolbar?.offers(t.id));
+            return m.openCommands([...m.sessionCommands(store,(project,from) => newSession(project,undefined,from)),
+                ...m.pageCommands(app,{...(inSession ? {tools:offered,external} : {tools:[],external:[]}),openTool,newProject}),
+                ...m.archivedCommands(store)],returnTo);
+        };
         // At once if it can be. Then the first letters are not lost.
-        if (finder) open(finder); else loadFinder().then(open).catch(failed);
+        if (finder) open(finder,back);
+        else {
+            finderVisit = visit;
+            finderBack = back;
+            if (openingFinder) return;
+            openingFinder = true;
+            void loadFinder().then(m => {
+                if (store.visits() === finderVisit && !document.querySelector("dialog[open]")) open(m,finderBack);
+            },failed).finally(() => { openingFinder = false; finderBack = null; });
+        }
     }
 },true);
 document.addEventListener("keydown",event => {

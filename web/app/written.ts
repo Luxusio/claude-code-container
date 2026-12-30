@@ -17,17 +17,23 @@ const mine = new Map<string,Kept>(), left = new Map<string,Kept[]>(), others = n
 /** Rows whose words were taken from `left`. They go once whoever took them keeps them or throws them away. */
 const taken = new Map<string,string[]>(), claimed = new Set<string>(), claims = new Map<string,Promise<void>>(), listeners = new Set<() => void>();
 
+function dropRows(target?: Rows) {
+    if (target && rows !== target) return;
+    const current = rows;
+    rows = undefined;
+    try { current?.close(); } catch { /* already closed */ }
+}
 async function writeAll() {
     // What is changed in one go is written in one go. Words that get another name would be nowhere in between.
     await Promise.resolve();
     while (rows && waiting.size) {
+        const current = rows;
         onTheWay = waiting;
         waiting = new Map();
-        try { await rows.put(own,[...onTheWay].map(([key,row]) => ({key,...row}))); }
+        try { await current.put(own,[...onTheWay].map(([key,row]) => ({key,...row}))); }
         catch { // The browser refuses. It is tried again when the window gets the focus.
             waiting = new Map([...onTheWay,...waiting]);
-            rows.close();
-            rows = undefined;
+            dropRows(current);
         }
         onTheWay = new Map();
         if (rows && waiting.size) await new Promise(done => setTimeout(done,pauseMs));
@@ -73,13 +79,14 @@ export function claim(name: string, as = name): Promise<void> {
     others.delete(name);
     // Also if it fails, so that nothing comes twice.
     for (const {key} of found) claimed.add(key);
-    const run = rows.claim(own,found).then(got => {
+    const current = rows;
+    const run = current.claim(own,found).then(got => {
         if (!got.length) return;
         const gained = found.filter(f => got.some(g => g.key === f.key)).map(({key,at,value}) => ({key,at,value}));
         left.set(as,[...left.get(as) ?? [],...gained]);
         if (as !== name) { for (const one of gained) put(as,one); void write(); }
         tell();
-    }).catch(() => undefined).finally(() => {
+    }).catch(() => { dropRows(current); }).finally(() => {
         if (claims.get(name) === run) claims.delete(name);
         if (as !== name && claims.get(as) === run) claims.delete(as);
     });
@@ -168,8 +175,17 @@ export async function lookForLeft(client: string, open: () => Promise<Rows>) {
     const run = async () => {
         do {
             lookAgain = false;
-            rows ??= await nextOpen!();
-            const all = await rows.all(), tabs = new Set(await openTabs());
+            if (!rows) {
+                const opened = await nextOpen!();
+                rows = opened;
+                opened.onClosed?.(() => dropRows(opened));
+            }
+            const current = rows;
+            if (!current) continue;
+            let all: Words[];
+            try { all = await current.all(); }
+            catch (error) { dropRows(current); throw error; }
+            const tabs = new Set(await openTabs());
             others.clear();
             for (const words of all) {
                 const found = knownKey(words.key) ? undefined : parsed(words.text);

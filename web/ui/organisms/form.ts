@@ -1,4 +1,5 @@
 import { button, setButton } from "../atoms/button";
+import { hideTipIf } from "../atoms/tip";
 import { h, mark, type Child } from "../element";
 import { dialog, firstFields, type DialogOptions } from "./dialog";
 import { draftOf } from "./draft";
@@ -36,6 +37,7 @@ export function form({title,about,action,danger = false,wide = false,body,submit
             // Also keeps Escape from closing it. Refusing the `cancel` event does not stop a second Escape.
             const box = accept.closest("dialog");
             if (box) mark(box,"closedby",on ? "none" : undefined);
+            if (!on && box) hideTipIf(box,sendingNow);
         };
         async function run() {
             if (prepare) {

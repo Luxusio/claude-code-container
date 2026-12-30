@@ -77,9 +77,11 @@ try {
     await name.fill("a b"); await page.keyboard.press("Enter");
     assert.equal(await dialog.getByRole("button",{name:"만들기"}).getAttribute("aria-busy"),"true");
     await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
+    assert.equal(await page.locator(".ui-tip:popover-open").count(),1,"Escape shows sendingNow tip while busy");
     await dialog.getByRole("button",{name:"취소"}).click({force:true});
     assert.equal(await dialog.count(),1,"it stays open while the change is being sent");
     await dialog.getByText("예시: 저장소가 잠겨 있습니다.").waitFor();
+    assert.equal(await page.locator(".ui-tip:popover-open").count(),0,"sendingNow tip clears after submit failure (Pass 9 ui #3)");
     assert.equal(await name.getAttribute("aria-invalid"),"true");
     await shot(page,"dialog-open");
     await page.keyboard.press("Escape");
@@ -98,8 +100,10 @@ try {
     assert.equal(await name.inputValue(),"feature/typed","what was typed is back after an accident");
     await name.fill("a b"); await page.keyboard.press("Enter");
     await page.mouse.click(...await beside());
+    assert.equal(await page.locator(".ui-tip:popover-open").count(),1,"backdrop click shows sendingNow tip while busy (Pass 9 ui #3)");
     assert.equal(await dialog.count(),1,"not while a change is being sent");
     await dialog.getByText("예시: 저장소가 잠겨 있습니다.").waitFor();
+    assert.equal(await page.locator(".ui-tip:popover-open").count(),0,"backdrop sendingNow tip clears after submit failure (Pass 9 ui #3)");
     await dialog.getByRole("button",{name:"취소"}).click(); await closed();
     await page.evaluate(() => { const b = [...document.querySelectorAll('[data-part="dialog"] button')][1]; b.addEventListener("click",() => {
         const box = document.querySelector("dialog[open]"), at = {bubbles:true,clientX:2,clientY:2,detail:2};
@@ -777,8 +781,248 @@ try {
     assert.equal(fcExtra.secColor,fcExtra.highlightText,"active settings section button must use HighlightText in forced-colors (Pass 8 app #4)");
     assert.equal(fcExtra.dvTabBg,fcExtra.highlight,"active dock tab must use Highlight in forced-colors (Pass 8 app #5)");
     assert.equal(fcExtra.dvTabColor,fcExtra.highlightText,"active dock tab must use HighlightText in forced-colors (Pass 8 app #5)");
+
+    // Pass 9 ui #1, #5, app #6, and cross-screen forced-colors assertions:
+    const fcP9 = await page.evaluate(async () => {
+        const host = document.createElement("div");
+        host.style.cssText = "position:fixed;top:0;left:0;z-index:9999;display:flex;flex-wrap:wrap;gap:4px";
+        const probe = color => {
+            const p = document.createElement("span");
+            p.style.cssText = `forced-color-adjust:none;color:${color};position:fixed;left:-9999px`;
+            document.body.append(p);
+            const c = getComputedStyle(p).color;
+            p.remove();
+            return c;
+        };
+        const disPressedBtn = document.createElement("button");
+        disPressedBtn.className = "ui-button";
+        disPressedBtn.setAttribute("aria-pressed","true");
+        disPressedBtn.setAttribute("aria-disabled","true");
+        disPressedBtn.textContent = "비활성 눌림";
+        const disCurRow = document.createElement("button");
+        disCurRow.className = "ui-row-main";
+        disCurRow.setAttribute("aria-current","page");
+        disCurRow.setAttribute("aria-disabled","true");
+        disCurRow.setAttribute("aria-expanded","false");
+        const disCurDot = document.createElement("span");
+        disCurDot.className = "ui-dot";
+        const disCurDotOff = document.createElement("span");
+        disCurDotOff.className = "ui-dot off";
+        disCurRow.append(disCurDot,disCurDotOff,document.createTextNode("비활성 현재"));
+        const plainBtn = document.createElement("button");
+        plainBtn.className = "ui-button";
+        plainBtn.textContent = "기본 버튼";
+        const plainSel = document.createElement("button");
+        plainSel.className = "ui-select";
+        plainSel.textContent = "선택";
+        const choiceWrap = document.createElement("div");
+        choiceWrap.className = "ui-choice";
+        const choiceLbl = document.createElement("label");
+        choiceLbl.textContent = "라디오";
+        choiceWrap.append(choiceLbl);
+        const badgeEl = document.createElement("span");
+        badgeEl.className = "ui-badge";
+        badgeEl.textContent = "배지";
+        const dotFail = document.createElement("i");
+        dotFail.className = "dot failed";
+        const treeWrap = document.createElement("div");
+        treeWrap.className = "tree";
+        const sessWait = document.createElement("div");
+        sessWait.className = "session";
+        const dotWait = document.createElement("i");
+        dotWait.className = "dot waiting";
+        sessWait.append(dotWait);
+        const sessCur = document.createElement("div");
+        sessCur.className = "session";
+        sessCur.setAttribute("aria-current","page");
+        const dotCurWait = document.createElement("i");
+        dotCurWait.className = "dot waiting";
+        sessCur.append(dotCurWait);
+        const sessCurDis = document.createElement("div");
+        sessCurDis.className = "session";
+        sessCurDis.setAttribute("aria-current","page");
+        sessCurDis.setAttribute("aria-disabled","true");
+        const dotCurDisWait = document.createElement("i");
+        dotCurDisWait.className = "dot waiting";
+        sessCurDis.append(dotCurDisWait);
+        treeWrap.append(sessWait,sessCur,sessCurDis);
+        const newsBtn = document.createElement("button");
+        newsBtn.className = "news";
+        const dashDrop = document.createElement("div");
+        dashDrop.className = "dash-group";
+        dashDrop.dataset.drop = "after";
+        const itemNeeds = document.createElement("div");
+        itemNeeds.className = "item-needs";
+        const itemLive = document.createElement("div");
+        itemLive.className = "item-live";
+        const itemWrite = document.createElement("div");
+        itemWrite.className = "item-write";
+        const itemSend = document.createElement("button");
+        itemSend.className = "item-send";
+        itemWrite.append(itemSend);
+        const talkWrite = document.createElement("div");
+        talkWrite.className = "talk-write";
+        const talkTa = document.createElement("textarea");
+        talkWrite.append(talkTa);
+        const talkNew = document.createElement("button");
+        talkNew.className = "talk-open";
+        talkNew.dataset.new = "1";
+        const autoAsk = document.createElement("div");
+        autoAsk.className = "auto-ask";
+        const autoSaid = document.createElement("div");
+        autoSaid.className = "auto-said";
+        const autoShared = document.createElement("div");
+        autoShared.className = "auto-shared";
+        const pluginCard = document.createElement("div");
+        pluginCard.className = "plugin-card";
+        const homeRing = document.createElement("div");
+        homeRing.className = "home-ring";
+        homeRing.style.setProperty("--part","40%");
+        const tileSizes = document.createElement("div");
+        tileSizes.className = "tile-sizes";
+        const tileBar = document.createElement("i");
+        tileSizes.append(tileBar);
+        // Collapsed sidebar waiting indicator (app #6):
+        document.body.classList.add("waiting","compact");
+        const fakeMain = document.createElement("main");
+        const fakeHeader = document.createElement("header");
+        const collapseBtn = document.createElement("button");
+        collapseBtn.dataset.tip = "사이드바 접기";
+        fakeHeader.append(collapseBtn);
+        fakeMain.append(fakeHeader);
+        host.append(disPressedBtn,disCurRow,plainBtn,plainSel,choiceWrap,badgeEl,dotFail,treeWrap,newsBtn,dashDrop,itemNeeds,itemLive,itemWrite,talkWrite,talkNew,autoAsk,autoSaid,autoShared,pluginCard,homeRing,tileSizes,fakeMain);
+        document.body.append(host);
+        talkTa.focus();
+        const out = {
+            grayText:probe("GrayText"),
+            highlight:probe("Highlight"),
+            highlightText:probe("HighlightText"),
+            buttonText:probe("ButtonText"),
+            canvasText:probe("CanvasText"),
+            canvas:probe("Canvas"),
+            disPressedColor:getComputedStyle(disPressedBtn).color,
+            disPressedBg:getComputedStyle(disPressedBtn).backgroundColor,
+            disCurColor:getComputedStyle(disCurRow).color,
+            disCurBg:getComputedStyle(disCurRow).backgroundColor,
+            disCurChevron:getComputedStyle(disCurRow,"::before").borderRightColor,
+            disCurDotBg:getComputedStyle(disCurDot).backgroundColor,
+            disCurDotOffBg:getComputedStyle(disCurDotOff).backgroundColor,
+            plainBtnBorderStyle:getComputedStyle(plainBtn).borderTopStyle,
+            plainBtnBorderColor:getComputedStyle(plainBtn).borderTopColor,
+            plainSelBorderColor:getComputedStyle(plainSel).borderTopColor,
+            choiceBorderColor:getComputedStyle(choiceLbl).borderTopColor,
+            badgeBorderStyle:getComputedStyle(badgeEl).borderTopStyle,
+            badgeBorderColor:getComputedStyle(badgeEl).borderTopColor,
+            dotFailBg:getComputedStyle(dotFail).backgroundColor,
+            dotWaitAfterColor:getComputedStyle(dotWait,"::after").color,
+            dotCurWaitBg:getComputedStyle(dotCurWait).backgroundColor,
+            dotCurDisWaitBg:getComputedStyle(dotCurDisWait).backgroundColor,
+            dotCurDisWaitAfterColor:getComputedStyle(dotCurDisWait,"::after").color,
+            newsAfterBg:getComputedStyle(newsBtn,"::after").backgroundColor,
+            collapseWaitBg:getComputedStyle(collapseBtn,"::after").backgroundColor,
+            dashDropAfterBg:getComputedStyle(dashDrop,"::after").backgroundColor,
+            itemNeedsBorderStyle:getComputedStyle(itemNeeds).borderTopStyle,
+            itemNeedsBorder:getComputedStyle(itemNeeds).borderTopColor,
+            itemLiveBorderStyle:getComputedStyle(itemLive).borderTopStyle,
+            itemLiveBorder:getComputedStyle(itemLive).borderTopColor,
+            itemSendBg:getComputedStyle(itemSend).backgroundColor,
+            itemSendColor:getComputedStyle(itemSend).color,
+            talkWriteOutline:getComputedStyle(talkWrite).outlineColor,
+            talkNewAfterBg:getComputedStyle(talkNew,"::after").backgroundColor,
+            autoAskBorderStyle:getComputedStyle(autoAsk).borderTopStyle,
+            autoAskBorder:getComputedStyle(autoAsk).borderTopColor,
+            autoSaidBorderStyle:getComputedStyle(autoSaid).borderTopStyle,
+            autoSaidBorder:getComputedStyle(autoSaid).borderTopColor,
+            autoSharedBorderStyle:getComputedStyle(autoShared).borderTopStyle,
+            autoSharedBorder:getComputedStyle(autoShared).borderTopColor,
+            pluginCardBorder:getComputedStyle(pluginCard).borderTopColor,
+            homeRingImg:getComputedStyle(homeRing,"::before").backgroundImage,
+            tileBarBg:getComputedStyle(tileBar).backgroundColor,
+        };
+        document.body.classList.remove("waiting","compact");
+        host.remove();
+        return out;
+    });
+    assert.equal(fcP9.disPressedColor,fcP9.grayText,"disabled pressed .ui-button must use GrayText (Pass 9 ui #1)");
+    assert.notEqual(fcP9.disPressedBg,fcP9.highlight,"disabled pressed .ui-button must not use Highlight background");
+    assert.equal(fcP9.disCurColor,fcP9.grayText,"disabled current .ui-row-main must use GrayText (Pass 9 ui #1)");
+    assert.notEqual(fcP9.disCurBg,fcP9.highlight,"disabled current .ui-row-main must not use Highlight background");
+    assert.equal(fcP9.disCurChevron,fcP9.grayText,"disabled current row chevron must use GrayText");
+    assert.equal(fcP9.disCurDotBg,fcP9.grayText,"disabled current row dot must use GrayText");
+    assert.equal(fcP9.disCurDotOffBg,fcP9.canvas,"disabled current row off dot must use Canvas");
+    assert.equal(fcP9.plainBtnBorderStyle,"solid","plain .ui-button keeps solid border in forced-colors (Pass 9 ui #5)");
+    assert.equal(fcP9.plainBtnBorderColor,fcP9.buttonText,"plain .ui-button border uses ButtonText");
+    assert.equal(fcP9.plainSelBorderColor,fcP9.buttonText,"non-quiet .ui-select border uses ButtonText");
+    assert.equal(fcP9.choiceBorderColor,fcP9.buttonText,"unchecked .ui-choice label border uses ButtonText");
+    assert.equal(fcP9.badgeBorderStyle,"solid",".ui-badge has solid border in forced-colors");
+    assert.equal(fcP9.badgeBorderColor,fcP9.canvasText,".ui-badge border uses CanvasText");
+    assert.equal(fcP9.dotFailBg,fcP9.highlight,".dot.failed uses Highlight background (Pass 9 app #6)");
+    assert.equal(fcP9.dotWaitAfterColor,fcP9.highlightText,".tree .session>.dot.waiting::after uses HighlightText");
+    assert.equal(fcP9.dotCurWaitBg,fcP9.highlightText,"[aria-current] .dot.waiting inverts to HighlightText");
+    assert.equal(fcP9.dotCurDisWaitBg,fcP9.grayText,"disabled [aria-current] .dot.waiting uses GrayText (not HighlightText)");
+    assert.equal(fcP9.dotCurDisWaitAfterColor,fcP9.canvas,"disabled [aria-current] .dot.waiting::after uses Canvas");
+    assert.equal(fcP9.newsAfterBg,fcP9.highlight,".news::after uses Highlight background");
+    assert.equal(fcP9.collapseWaitBg,fcP9.highlight,"collapsed sidebar waiting dot uses Highlight background");
+    assert.equal(fcP9.dashDropAfterBg,fcP9.highlight,".dash-group[data-drop]::after uses Highlight background (Pass 9 home #10)");
+    assert.equal(fcP9.itemNeedsBorderStyle,"solid",".item-needs has solid border in forced-colors (Pass 9 tasks #3)");
+    assert.equal(fcP9.itemNeedsBorder,fcP9.canvasText,".item-needs border uses CanvasText (Pass 9 tasks #3)");
+    assert.equal(fcP9.itemLiveBorderStyle,"solid",".item-live has solid border in forced-colors");
+    assert.equal(fcP9.itemLiveBorder,fcP9.canvasText,".item-live border uses CanvasText");
+    assert.equal(fcP9.itemSendBg,fcP9.highlight,"enabled .item-send uses Highlight background");
+    assert.equal(fcP9.itemSendColor,fcP9.highlightText,"enabled .item-send uses HighlightText color");
+    assert.equal(fcP9.talkWriteOutline,fcP9.highlight,".talk-write:focus-within outline uses Highlight (Pass 9 assistant #5)");
+    assert.equal(fcP9.talkNewAfterBg,fcP9.highlight,".talk-open[data-new]::after uses Highlight");
+    assert.equal(fcP9.autoAskBorderStyle,"solid",".auto-ask has solid border in forced-colors (Pass 9 automation #4)");
+    assert.equal(fcP9.autoAskBorder,fcP9.canvasText,".auto-ask border uses CanvasText (Pass 9 automation #4)");
+    assert.equal(fcP9.autoSaidBorderStyle,"solid",".auto-said has solid border in forced-colors");
+    assert.equal(fcP9.autoSaidBorder,fcP9.canvasText,".auto-said border uses CanvasText");
+    assert.equal(fcP9.autoSharedBorderStyle,"solid",".auto-shared has solid border in forced-colors");
+    assert.equal(fcP9.autoSharedBorder,fcP9.canvasText,".auto-shared border uses CanvasText");
+    assert.equal(fcP9.pluginCardBorder,fcP9.canvasText,".plugin-card border uses CanvasText (Pass 9 plugins #6)");
+    assert.match(fcP9.homeRingImg,/conic-gradient/,".home-ring::before keeps conic-gradient in forced-colors");
+    assert.equal(fcP9.tileBarBg,fcP9.buttonText,".tile-sizes i uses ButtonText");
+
+    // Hovering (without focusing) an aria-disabled menu button must keep GrayText (Pass 9 ui #1):
+    await page.evaluate(() => {
+        const m = document.createElement("div");
+        m.id = "p9-hover-menu";
+        m.className = "ui-menu";
+        m.popover = "manual";
+        m.style.cssText = "position:fixed;top:20px;left:20px";
+        const b = document.createElement("button");
+        b.id = "p9-hover-dis";
+        b.setAttribute("aria-disabled","true");
+        const sm = document.createElement("small");
+        sm.className = "ui-quiet";
+        sm.textContent = "사유";
+        b.append(document.createTextNode("호버 비활성"),sm);
+        m.append(b);
+        document.body.append(m);
+        m.showPopover();
+    });
+    await page.locator("#p9-hover-dis").hover();
+    const hoverDis = await page.evaluate(() => {
+        const b = document.querySelector("#p9-hover-dis");
+        const sm = b.querySelector("small");
+        const res = {color:getComputedStyle(b).color,bg:getComputedStyle(b).backgroundColor,smColor:getComputedStyle(sm).color};
+        document.querySelector("#p9-hover-menu").remove();
+        return res;
+    });
+    assert.equal(hoverDis.color,fcP9.grayText,"hovered unfocused aria-disabled menu button keeps GrayText");
+    assert.equal(hoverDis.smColor,fcP9.grayText,"hovered unfocused aria-disabled menu small keeps GrayText");
+    assert.notEqual(hoverDis.bg,fcP9.highlight,"hovered unfocused aria-disabled menu button must not use Highlight bg");
     await page.emulateMedia({forcedColors:"none"});
-    pass("tooltip hides with hidden target, movingMenu aligns in transformed dialogs, and forced-colors styles disabled/pressed/drop/current/apart/dock states");
+
+    // Pass 9 ui #6: prefers-reduced-motion: reduce eliminates transition duration on .ui-toggle input and ::after:
+    await page.emulateMedia({reducedMotion:"reduce"});
+    const toggleTrans = await page.evaluate(() => {
+        const inp = document.querySelector(".ui-toggle input");
+        return {input:getComputedStyle(inp).transitionDuration,after:getComputedStyle(inp,"::after").transitionDuration};
+    });
+    assert.equal(toggleTrans.input,"0s",".ui-toggle input must have 0s transition under prefers-reduced-motion: reduce (Pass 9 ui #6)");
+    assert.equal(toggleTrans.after,"0s",".ui-toggle input::after must have 0s transition under prefers-reduced-motion: reduce (Pass 9 ui #6)");
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    pass("tooltip hides with hidden target, movingMenu aligns in transformed dialogs, forced-colors styles disabled/pressed/drop/current/apart/dock/cross-screen states, and toggle honors reduced motion");
 
     // Pass 8 ui #1: active toast already on screen moves into a newly opened modal <dialog> (and back to body when it closes) without stealing focus.
     await part("toast").getByRole("button",{name:"input",exact:true}).click();

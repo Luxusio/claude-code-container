@@ -190,14 +190,15 @@ function general(root: HTMLElement, app: App): Panel {
 }
 
 /** Account and settings. Each section is a panel of its area and is loaded when it is opened. */
-export function mount(root: HTMLElement, app: App, scope: Scope): Panel {
+export function mount(root: HTMLElement, app: App, scope: Scope, takeAsked?: () => boolean): Panel {
     const sections = [{id:"general",title:"일반",load:async () => ({mount:general})} as Pick<PanelEntry,"id" | "title" | "load" | "advanced">,...panels.filter(p => p.entry === "settings")];
-    const hosts = new Map<string,{root: HTMLElement; host: Host; told: Scope}>();
+    const hosts = new Map<string,{root: HTMLElement; host: Host}>();
     const buttons = sections.map(s => bare({data:{section:s.id},onclick:() => store.show({page:s.id === "general" ? "settings" : s.id})},s.title));
     const rare = details("고급",buttons.filter((_,i) => sections[i].advanced));
     const nav = h("nav",{class:"sections",ariaLabel:"설정 구역"},...buttons.filter((_,i) => !sections[i].advanced),rare), stage = h("div",{class:"section"});
     root.append(h("div",{class:"settings"},nav,stage));
-    let chosen = "general", visible = false;
+    let chosen = "general", visible = false, askedScope = false;
+    takeAsked?.();
     const {store} = page();
     function draw() {
         const view = store.view();
@@ -209,18 +210,25 @@ export function mount(root: HTMLElement, app: App, scope: Scope): Panel {
             const entry = sections.find(s => s.id === chosen)!, place = h("div",{});
             const element = h("div",{class:"section-panel"},h("h2",{},entry.title),place);
             stage.append(element);
-            hosts.set(chosen,{root:element,host:createHost(entry,place,app,scope),told:scope});
+            hosts.set(chosen,{root:element,host:createHost(entry,place,app,scope)});
         }
         for (const [id,part] of hosts) {
             part.root.hidden = id !== chosen;
-            if (id === chosen) { part.host.setScope(scope,part.told !== scope); part.told = scope; }
+            if (id === chosen) {
+                part.host.setScope(scope,askedScope);
+                askedScope = false;
+            }
             part.host.setVisible(visible && id === chosen);
         }
     }
     const off = store.on(() => { if (visible) draw(); });
     return {
         /** Of the section that is shown next, for example the project whose environment the user wants to see. */
-        setScope(next) { scope = next; if (visible) draw(); },
+        setScope(next) {
+            if (takeAsked?.()) askedScope = true;
+            scope = next;
+            if (visible) draw();
+        },
         setVisible(next) { visible = next; if (next) draw(); else for (const {host} of hosts.values()) host.setVisible(false); },
         dirty: () => [...hosts.values()].some(({host}) => host.dirty()),
         dispose() { off(); for (const {host} of hosts.values()) host.dispose(); },

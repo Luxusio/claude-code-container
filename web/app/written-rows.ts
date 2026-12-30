@@ -9,6 +9,8 @@ export interface Rows {
     put(client: string, rows: readonly {key: string; at: number; text: string | undefined}[]): Promise<void>;
     /** Gives rows of a tab that is gone to this one, unless another one was faster. Tells which it got. */
     claim(client: string, rows: readonly Words[]): Promise<Words[]>;
+    /** Called once when the underlying database closes (e.g. versionchange or unexpected close). */
+    onClosed?(notify: () => void): void;
     close(): void;
 }
 const table = "words";
@@ -23,8 +25,17 @@ export async function openRows(key: string): Promise<Rows> {
     const asked = indexedDB.open("ccc-words",1);
     asked.onupgradeneeded = () => { asked.result.createObjectStore(table,{keyPath:"key"}); };
     const db = await done(asked), change = () => db.transaction(table,"readwrite",{durability:"strict"});
+    let closed = false;
+    const closedListeners = new Set<() => void>();
+    const markClosed = () => {
+        if (closed) return;
+        closed = true;
+        for (const fn of [...closedListeners]) fn();
+        closedListeners.clear();
+    };
     // Nothing may hold up a later version of CCC.
-    db.onversionchange = () => { db.close(); };
+    db.onversionchange = () => { db.close(); markClosed(); };
+    db.onclose = markClosed;
     return {
         async all() {
             const rows = await done(db.transaction(table).objectStore(table).getAll()) as Row[], old = rows.filter(r => Date.now() - r.at > longestMs);
@@ -57,6 +68,7 @@ export async function openRows(key: string): Promise<Rows> {
             await ended(work);
             return got;
         },
-        close() { db.close(); },
+        onClosed(fn) { if (closed) fn(); else closedListeners.add(fn); },
+        close() { db.close(); markClosed(); },
     };
 }
