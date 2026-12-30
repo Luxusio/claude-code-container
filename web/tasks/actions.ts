@@ -42,15 +42,18 @@ export function taskActions(app: App, {during,refresh}: {during<R>(run: () => Pr
     /** Whether this task is still what the user looks at. The page cannot tell, because the place of a task is not its project. */
     shown: (t: TaskRow) => boolean = () => true) {
     const about = (t: TaskRow) => "작업 ‘" + t.title + "’", at = (t: TaskRow) => ({project:t.project,id:t.id,revision:t.revision});
-    async function run(t: TaskRow, done: string, change: (send: Send) => Promise<unknown>) {
+    async function run<R>(t: TaskRow, done: string, change: (send: Send) => Promise<R>) {
         try {
-            const {told} = await app.change({about:about(t),of:{project:t.project},shown:() => shown(t),done:() => done,run:send => during(() => change(send))});
-            return {ok:true as const,shown:!told};
+            const {value,told} = await app.change<R>({about:about(t),of:{project:t.project},shown:() => shown(t),done:() => done,run:send => during(() => change(send))});
+            return {ok:true as const,shown:!told,value};
         }
-        catch (error) { app.failed(error,{check:refresh}); return {ok:false as const,shown:false}; }
+        catch (error) { app.failed(error,{check:refresh}); return {ok:false as const,shown:false,value:undefined}; }
     }
     return {
-        change:async (t: TaskRow, wanted: object, done: string) => (await run(t,done,send => send("taskChange",{...at(t),...wanted}))).ok,
+        change:async (t: TaskRow, wanted: object, done: string) => {
+            const result = await run<{task?: TaskRow}>(t,done,send => send("taskChange",{...at(t),...wanted}));
+            return result.ok ? result.value?.task ?? true : false;
+        },
         give:async (t: TaskRow) => (await run(t,"세션에 맡겼습니다.",send => send("taskGive",at(t)))).ok,
         async remove(t: TaskRow): Promise<"shown" | "left" | false> {
             if (!await app.confirm({title:"작업을 삭제할까요?",text:withParticle(t.title,"과","와","‘" + t.title + "’") + " 그 기록을 삭제합니다. 세션과 파일은 그대로 있습니다. 되돌릴 수 없습니다.",action:"삭제",danger:true})) return false;

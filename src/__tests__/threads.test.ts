@@ -1269,3 +1269,58 @@ it("skips enter() on running mode:'pipe' session when retrying threadSay with no
     expect(saidRead).not.toHaveBeenCalled();
     expect(saidSay).not.toHaveBeenCalled();
 });
+
+it("marks non-running main open externally and rejects same-tool threadSay with conversation-open while allowing tool switch (P5B-7)", async () => {
+    const pid = randomUUID();
+    let sessions: ListedSession[] = [
+        {id:"m-dead",title:"메인 대화",state:"exited",source:"ccc",createdAt:100,refs:{runtime:"codex",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession,
+    ];
+    let talksMap = new Map<string,string>([["m-dead","conv-open"]]);
+    let pastTalks: PastTalk[] = [{id:"conv-open",runtime:"codex",environment:"local",profile:"default",at:200,open:true}];
+    const started: unknown[] = [], saidIn: unknown[] = [];
+    threadStore(pid).update(state => { state.main = {session:"m-dead",tool:"codex",conversation:"conv-open",since:100}; });
+    const feat = createThreadFeature({
+        projects:{list:() => [{id:pid,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}],shown:() => [{id:pid,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}]},
+        report,
+        services:{
+            accounts:{conversationsOf:(ids: string[]) => new Map(ids.flatMap(id => talksMap.has(id) ? [[id,talksMap.get(id)!]] : []))},
+            tasks:{work:async (of: string, ids: string[]) => ids.map(id => ({session:id,project:of,runs:false,asks:false,tasks:[]}))},
+            environments:{standard:() => ({environment:"local",profile:"default"})},
+            delegation:{registry:() => ports().registry(pid),asks:() => undefined,said:() => ({read:() => ({listens:true}),say:(...args: unknown[]) => { saidIn.push(args); }})},
+        },
+        events:{publish() {},subscribe:() => () => undefined},
+        sessions:{
+            list:async () => ({sessions}),
+            pastFolders:async () => ({incomplete:false,folders:[{path:"/w/p",origin:"/w/p",inner:false,talks:pastTalks}]}),
+            start:async (req: unknown) => { started.push(req); return {id:"s-switched"}; },
+        },
+    } as unknown as FeatureContext);
+    const read1 = await feat.actions!.threadRead.run({project:pid} as never) as {main?: {open?: boolean; runs: boolean; tool: string}};
+    expect(read1.main).toMatchObject({open:true,runs:false,tool:"codex"});
+    await expect(feat.actions!.threadSay.run({project:pid,main:"conv-open",tool:"codex",text:"계속",requestId:randomUUID()} as never)).rejects.toMatchObject({code:"conversation-open"});
+    await expect(feat.actions!.threadSay.run({project:pid,main:"conv-open",text:"계속",requestId:randomUUID()} as never)).rejects.toMatchObject({code:"conversation-open"});
+    expect(started).toHaveLength(0);
+
+    // Past-talk-only main (session gone) with open:true also propagates open:true and blocks same-tool say:
+    sessions = [];
+    talksMap = new Map();
+    const read2 = await feat.actions!.threadRead.run({project:pid} as never) as {main?: {open?: boolean; runs: boolean; talk?: {id: string}}};
+    expect(read2.main).toMatchObject({open:true,runs:false,talk:{id:"conv-open"}});
+    await expect(feat.actions!.threadSay.run({project:pid,main:"conv-open",tool:"codex",text:"계속",requestId:randomUUID()} as never)).rejects.toMatchObject({code:"conversation-open"});
+    expect(started).toHaveLength(0);
+
+    // Switching to another tool (claude) is allowed and starts a fresh main session:
+    await expect(feat.actions!.threadSay.run({project:pid,main:"conv-open",tool:"claude",text:"클로드로 시작",requestId:randomUUID()} as never)).resolves.toMatchObject({session:"s-switched"});
+    expect(started).toHaveLength(1);
+    expect(started[0]).toMatchObject({runtime:"claude"});
+
+    // Running main session is NOT marked open even if past.talks still reports open:true, and accepts messages normally:
+    threadStore(pid).update(state => { state.main = {session:"m-live",tool:"codex",conversation:"conv-open",since:300}; });
+    sessions = [{id:"m-live",title:"메인 대화",state:"running",source:"ccc",createdAt:300,refs:{runtime:"codex",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession];
+    talksMap = new Map([["m-live","conv-open"]]);
+    const read3 = await feat.actions!.threadRead.run({project:pid} as never) as {main?: {open?: boolean; runs: boolean}};
+    expect(read3.main?.open).toBeUndefined();
+    expect(read3.main?.runs).toBe(true);
+    await expect(feat.actions!.threadSay.run({project:pid,main:"conv-open",tool:"codex",text:"안녕",requestId:randomUUID()} as never)).resolves.toMatchObject({session:"m-live"});
+    expect(saidIn).toHaveLength(1);
+});

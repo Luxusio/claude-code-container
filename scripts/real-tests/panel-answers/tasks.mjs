@@ -522,4 +522,49 @@ export const parts = {
         await t.settle();
         assert.equal((await t.opened()).length,openedBefore,"returning to list must clear item id so resolved taskRemove does not call back(true)");
     },
+    async "task queued steps advance revision on failed refresh, empty asks wrapper collapses gap, and dismissing last ask focuses heading (Step 4 P5B-10 & P5B-12)"(t) {
+        const running = {id:"s1",project:"p",title:"s1",source:"ccc",state:"running",refs:{runtime:"claude",environment:"docker",cwdRef:"c"}};
+        const t1 = task(1,{session:"s1",revision:1,steps:[{id:"s1",title:"하나",done:false},{id:"s2",title:"둘",done:false}]});
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/p",state:"ready"}]}],sessions:[running]});
+        await begin(t,[t1]);
+        await t.on("sessionList",{answer:{sessions:[running]}});
+        await t.on("gitStatus",{answer:{changes:[]}});
+        await t.on("liveList",{answer:{screens:[]}});
+        await t.on("taskRead",{answer:{task:t1}});
+        await t.on("inboxList",{answer:{notices:[{id:"n1",revision:1,kind:"question",state:"open",title:"질문",text:"확인?",at:1,project:"p",session:"s1",feature:"agent",attention:true,answerable:true,reply:true,read:false}]}});
+        await t.panel("tasks",{task:id(1)});
+        await t.page.getByRole("heading",{name:"작업 1"}).waitFor();
+
+        // P5B-10: Rapidly toggle step 1 & step 2 while intermediate taskRead refresh fails -> step 2 still uses revision 2 from taskChange response!
+        await t.on("taskChange",{held:true});
+        await t.page.getByLabel("하나").click();
+        const c1 = await t.open("taskChange",0);
+        await t.page.getByLabel("둘").click();
+        await t.on("taskRead",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        const rev2 = {...t1,revision:2,steps:[{id:"s1",title:"하나",done:true},{id:"s2",title:"둘",done:false}]};
+        await t.answer(c1.number,{task:rev2});
+        const c2 = await t.open("taskChange",0);
+        assert.equal(c2.params.revision,2,"queued step 2 must send revision 2 even when intermediate taskRead refresh fails");
+        const rev3 = {...t1,revision:3,steps:[{id:"s1",title:"하나",done:true},{id:"s2",title:"둘",done:true}]};
+        await t.on("taskRead",{answer:{task:rev3}});
+        await t.answer(c2.number,{task:rev3});
+        await t.settle();
+
+        // P5B-12: Dismissing the last ask collapses asks wrapper via CSS :has(...) (display:none) and focuses item heading h2!
+        const dismiss = t.page.getByRole("button",{name:"답변하지 않고 닫기"});
+        await dismiss.waitFor();
+        await dismiss.focus();
+        await t.on("inboxDismiss",{answer:{}});
+        await t.on("inboxList",{answer:{notices:[]}});
+        await dismiss.click();
+        await t.page.waitForFunction(() => document.querySelectorAll(".inbox-list > *").length === 0);
+        await t.settle();
+        const collapsed = await t.page.evaluate(() => {
+            const asks = document.querySelector(".item-body > :has(> .inbox-brief)");
+            return {display:asks ? getComputedStyle(asks).display : "",activeTag:document.activeElement?.tagName,activeText:document.activeElement?.textContent};
+        });
+        assert.equal(collapsed.display,"none","empty asks wrapper must collapse to display:none so gap does not double");
+        assert.equal(collapsed.activeTag,"H2","dismissing last ask must move focus to task heading");
+        assert.equal(collapsed.activeText,"작업 1");
+    },
 };

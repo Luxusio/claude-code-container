@@ -279,6 +279,8 @@ export const createThreadFeature: FeatureFactory = context => {
         }
         if (earlier?.gone && earlier.tool === chosen)
             throw new ServerError("conversation-gone","이 대화의 기록 파일이 없어 이어갈 수 없습니다. 새 메인 대화를 시작하세요.");
+        if (earlier?.open && !earlier.runs && earlier.tool === chosen)
+            throw new ServerError("conversation-open","이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요.");
         noCommand(chosen,text);
         if (earlier?.session && earlier.runs && earlier.tool === chosen) {
             const at = placeOf(project,earlier);

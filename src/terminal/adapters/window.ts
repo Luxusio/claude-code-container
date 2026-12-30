@@ -26,8 +26,10 @@ export async function inWindow(follow: (window: Window) => Followed, endings: (f
     const followed = follow({
         size:windowSize,
         write(output) {
-            tail = (tail + output).slice(-32768);
-            for (const [,state] of tail.matchAll(switches)) second = state === "h";
+            const text = tail + output;
+            for (const [,state] of text.matchAll(switches)) second = state === "h";
+            // Longest switch sequence is 8 chars (\x1b[?1049h), so a split prefix is at most 7 chars.
+            tail = text.slice(-7);
             if (gone || stdout.write(output)) return Promise.resolve();
             return new Promise(done => {
                 const go = () => { stdout.off("drain",go); stdout.off("error",go); done(); };

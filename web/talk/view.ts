@@ -833,7 +833,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const put = (id: string, key: string, build: () => HTMLElement, who?: string) => {
             if (cards.get(id)?.key !== key) {
                 const before = cards.get(id)?.element.querySelector("details"), isOpen = before?.open, element = h("article",{class:"talk-entry talk-turn",data:{entry:id},...(who ? {ariaLabel:who} : {})},build());
-                if (isOpen) element.querySelector("details")!.open = true;
+                const nextDetails = isOpen ? element.querySelector("details") : null;
+                if (nextDetails) nextDetails.open = true;
                 if (held && before?.firstElementChild === held) kept = element.querySelector("summary") ?? undefined;
                 cards.set(id,{key,element});
             }

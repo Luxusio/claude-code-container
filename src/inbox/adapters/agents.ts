@@ -28,6 +28,7 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[], runs: (
     const orphans = new Map<string,{key: string; project: string; session: string}>();
     const at = (project?: string) => agents().find(a => a.project === project)?.registry;
     const working = (project: string, session?: string) => at(project)?.list().some(s => s.id === session && (s.phase === "open" || s.phase === "running"));
+    const delivered = (state: string | undefined) => state === "received" || state === "processed" || state === "failed";
     const mine = () => inbox.list().filter(n => n.source.feature === feature);
     const kindOf = (kind: string) => kind === "question" ? "input" as const : kind as "conflict" | "limit";
 
@@ -113,12 +114,14 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[], runs: (
         if (!notice || !project || !session) return fail(new ServerError("gone","The question no longer exists."));
         const registry = at(project);
         if (!registry) return fail(new Error("The coordinator of this project is not available yet."));
+        if (delivered(registry.delivery(answer.id))) { confirm(); return done(); }
         if (!working(project,session)) return fail(new ServerError("gone","The session ended before it read the answer."));
+        let settled = false;
         try {
             // Known again after a restart. An open question is left as it is.
             registry.restore([{id:answer.id,session,kind:kindOf(notice.kind),text:"",at:notice.at}]);
-            registry.respond(answer.id,[answer.choice,answer.text].filter(Boolean).join("\n"),() => { confirm(); waiting.delete(answer.notice); done(); });
-            waiting.set(answer.notice,{project,session,id:answer.id,fail});
+            registry.respond(answer.id,[answer.choice,answer.text].filter(Boolean).join("\n"),() => { confirm(); settled = true; waiting.delete(answer.notice); done(); });
+            if (!settled) waiting.set(answer.notice,{project,session,id:answer.id,fail});
         } catch (error) { fail((error as {code?: string}).code === "ended" ? new ServerError("gone",(error as Error).message) : error as Error); }
     // A pickup is stored before it counts. The coordinator recognises an answer that it still holds.
     }),answer => {
@@ -127,7 +130,7 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[], runs: (
         const registry = at(project);
         if (!registry) throw new Error("The coordinator of this project is not available yet.");
         const state = registry.delivery(answer.id);
-        return state === "unconfirmed" ? undefined : state === "received" || state === "processed" || state === "failed" ? "done" : "not-done";
+        return state === "unconfirmed" ? undefined : delivered(state) ? "done" : "not-done";
     });
     return {
         /** Questions and ends of jobs are stored at once. This finds what was missed: other views, ended sessions, new projects. */

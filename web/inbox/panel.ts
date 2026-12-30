@@ -43,15 +43,54 @@ type Asking = ShownSession & TreeSession & {project: string; projectName?: strin
 export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel & {redraw(): void} {
     let notices: Notice[] = [], asking: Asking[] = [], projects = new Map<string,string>();
     /** Written but not sent. Kept while the list is redrawn. */
-    const drafts = createTexts("inbox",(_,id) => { cards.delete(id); drawNow(); }), answers = createIntents("inbox"), sending = new Set<string>(), expanded = new Set<string>(), ending = new AbortController();
+    const composing = new WeakMap<HTMLTextAreaElement,string>(), pendingDrafts = new Set<string>();
+    const drafts = createTexts("inbox",(_,id) => syncDraft(id)), answers = createIntents("inbox"), sending = new Set<string>(), expanded = new Set<string>(), ending = new AbortController();
     const written = (n: Notice) => drafts.known(n.id) !== undefined;
     const confirmable = (n: Notice) => !n.read && !n.answerable && n.state !== "unconfirmed";
-    const cards = new Map<string,{key: string; element: HTMLElement}>();
+    const cards = new Map<string,{key: string; element: HTMLElement; area?: HTMLTextAreaElement; send?: HTMLButtonElement}>();
     let touched = false, disposed = false;
+    function syncDraft(id: string) {
+        const shown = cards.get(id);
+        if (shown?.area && shown.area.isConnected && !shown.area.closest("[hidden]")) {
+            if (composing.has(shown.area)) { pendingDrafts.add(id); return; }
+            const next = drafts.known(id) ?? "";
+            if (shown.area.value !== next) shown.area.value = next;
+            if (shown.send) setButton(shown.send,{blocked:unsendable(next,8192,missing)});
+            return;
+        }
+        cards.delete(id);
+        if (list.isConnected) drawLater(); else drawNow();
+    }
     const show = select([{value:"attention",label:"확인 필요"},{value:"all",label:"전체"},...Object.entries(noticeKinds).map(([value,label]) => ({value,label}))],
         {value:"attention",label:"표시할 알림",onchange() { touched = true; drawNow(); }});
     const project = select([everyProject],{label:"프로젝트",onchange:() => drawNow()});
     const count = h("span",{class:"ui-quiet",attrs:{role:"status"}}), problem = h("div"), list = h("div",{class:"inbox-list",tabIndex:-1});
+    list.addEventListener("compositionstart",event => {
+        if (!(event.target instanceof HTMLTextAreaElement)) return;
+        const id = event.target.closest<HTMLElement>("[data-id]")?.dataset.id;
+        composing.set(event.target,id ? drafts.known(id) ?? "" : "");
+    });
+    list.addEventListener("compositionend",event => {
+        if (!(event.target instanceof HTMLTextAreaElement)) return;
+        const base = composing.get(event.target) ?? "";
+        composing.delete(event.target);
+        const id = event.target.closest<HTMLElement>("[data-id]")?.dataset.id;
+        if (!id) return;
+        const typed = event.target.value;
+        if (pendingDrafts.delete(id)) {
+            const before = drafts.known(id) ?? "";
+            const arrived = base.trim() && before.endsWith("\n\n" + base)
+                ? before.slice(0,before.length - base.length - 2)
+                : before === base ? "" : before;
+            const next = arrived && typed.trim() ? arrived + "\n\n" + typed : typed.trim() ? typed : arrived;
+            if (next.trim()) drafts.set(id,next); else drafts.forget(id);
+            syncDraft(id);
+        } else {
+            if (typed.trim()) drafts.set(id,typed); else drafts.forget(id);
+            const sendBtn = cards.get(id)?.send;
+            if (sendBtn) setButton(sendBtn,{blocked:unsendable(typed,8192,missing)});
+        }
+    });
     const all = button("모두 확인",() => act("","모두 확인",async send => {
         const ids = shown().filter(confirmable).map(n => n.id);
         for (let i = 0; i < ids.length; i += 1000) await send("inboxRead",{ids:ids.slice(i,i + 1000)});
@@ -71,6 +110,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
                 notices = [];
                 asking = [];
                 cards.clear();
+                pendingDrafts.clear();
                 list.replaceChildren();
                 all.hidden = true;
                 brief?.count(0,[],0);
@@ -112,6 +152,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
         const params = {id:n.id,revision:n.revision,...(choice === undefined ? {} : {choice}),...(text && n.reply ? {text} : {})};
         if (!await act(n.id,n.title,send => answers(n.id).run(params,requestId => send("inboxAnswer",{...params,requestId})))) return;
         const prevDraft = drafts.known(n.id);
+        pendingDrafts.delete(n.id);
         drafts.forget(n.id,d => (d.trim() || undefined) === text);
         const wasExpanded = expanded.delete(n.id);
         if (drafts.known(n.id) !== prevDraft || (wasExpanded && !written(n))) {
@@ -126,6 +167,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
     async function dismiss(n: Notice) {
         if (!await act(n.id,n.title,send => send("inboxDismiss",{id:n.id}))) return;
         const prevDraft = drafts.known(n.id);
+        pendingDrafts.delete(n.id);
         drafts.forget(n.id);
         const wasExpanded = expanded.delete(n.id);
         if (drafts.known(n.id) !== prevDraft || wasExpanded) {
@@ -161,6 +203,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
     function short(n: Notice, first: boolean) {
         const busy = sending.has(n.id), known = brief!.names?.(n), choices = n.answerable ? n.choices ?? [] : [], blocked = () => unsendable(drafts.known(n.id) ?? "",8192,missing);
         const send = button("답변 보내기",() => answer(n),{blocked:blocked(),busy,data:{key:n.id + ":send"}}), text = textarea({rows:2,label:n.title + " 답변",placeholder:"답변",value:drafts.known(n.id),oninput(value) {
+            if (composing.has(text)) return;
             if (value.trim()) drafts.set(n.id,value); else drafts.forget(n.id);
             setButton(send,{blocked:blocked()});
         }});
@@ -170,10 +213,11 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
         if (other) other.hidden = !own.hidden;
         const session = n.session && ((n.project && app.sessionName?.(n.project,n.session)) || undefined), detail = known?.detail ?? [n.project && projects.get(n.project),session].filter(Boolean).join(" · ");
         const answers = choices.map((c,i) => button(c.label,() => answer(n,c.id),{busy,kind:first && !i ? "main" : "plain",data:{key:n.id + ":choice:" + c.id}}));
-        return h("article",{class:"ui-group inbox-card",data:{id:n.id}},h("header",{class:"notice-head"},dot(noticeTone(n.kind,n.state)),h("h3",{},known?.title ?? kindText(n)),detail && h("span",{class:"ui-quiet ui-clip"},detail)),
+        const element = h("article",{class:"ui-group inbox-card",data:{id:n.id}},h("header",{class:"notice-head"},dot(noticeTone(n.kind,n.state)),h("h3",{},known?.title ?? kindText(n)),detail && h("span",{class:"ui-quiet ui-clip"},detail)),
             // With a name of its own above, the question itself is enough.
             h("p",{class:"inbox-text"},known && n.text || n.title),!known && n.text && n.text !== n.title && h("p",{class:"inbox-text ui-quiet"},n.text),noticeProgress(n.state),
             h("div",{class:"ui-actions"},...answers,other,...actions({...n,choices:undefined},undefined,h("pre"),true)),own);
+        return {element,area:free ? text : undefined,send:free ? send : undefined};
     }
     /** The question itself stands in the conversation, with everything that belongs to it. */
     const ofSession = (s: Asking) => h("article",{class:"ui-group inbox-card",data:{id:s.id}},
@@ -185,13 +229,15 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
         const text = n.reply && n.answerable && textarea({placeholder:n.choices ? "덧붙일 내용 (선택)" : "답변",label:n.title + " 답변",
             value:drafts.known(n.id),
             oninput(value) {
+                if (text && composing.has(text)) return;
                 if (value.trim()) drafts.set(n.id,value); else drafts.forget(n.id);
                 if (send) setButton(send,{blocked:blocked()});
             }});
         const session = n.session && ((n.project && app.sessionName?.(n.project,n.session)) || n.session.slice(0,7));
         const place = [n.project && projects.get(n.project),session].filter(Boolean).join(" · ");
-        return h("article",{class:"ui-group inbox-card" + (n.attention ? "" : " settled"),data:{id:n.id}},noticeHead(n),place && h("div",{class:"ui-quiet"},place),
+        const element = h("article",{class:"ui-group inbox-card" + (n.attention ? "" : " settled"),data:{id:n.id}},noticeHead(n),place && h("div",{class:"ui-quiet"},place),
             n.text && h("p",{class:"inbox-text"},n.text),noticeProgress(n.state),text,result,h("div",{class:"ui-actions"},...actions(n,send,result)));
+        return {element,area:text || undefined,send:send || undefined};
     }
     const none = (text: string) => brief ? h("p",{class:"ui-quiet"},text) : empty(text,show.value === "attention" && notices.length ? {action:{label:"지난 알림 보기",key:"show-all",
         run() { touched = true; show.value = "all"; drawNow(); }}} : {});
@@ -207,7 +253,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
         const allRows = shown(), rows = brief?.filter ? allRows.filter(n => brief.filter!(n)) : allRows, wanted: Node[] = [], active = document.activeElement as HTMLElement | null, held = [...cards].find(([,c]) => c.element.contains(active))?.[0], had = !!active && active !== list && (list.contains(active) || active === all);
         for (const [i,n] of rows.entries()) {
             const first = !i && !!brief?.lead, key = JSON.stringify([n,first,brief?.names?.(n),sending.has(n.id),n.project && projects.get(n.project)]), old = cards.get(n.id);
-            if (old?.key !== key) cards.set(n.id,{key,element:brief ? short(n,first) : card(n)});
+            if (old?.key !== key) { pendingDrafts.delete(n.id); cards.set(n.id,{key,...(brief ? short(n,first) : card(n))}); }
             wanted.push(cards.get(n.id)!.element);
         }
         // A session that also sent a notice is there already.
@@ -218,7 +264,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
             if (cards.get(s.id)?.key !== key) cards.set(s.id,{key,element:ofSession(s)});
             wanted.push(cards.get(s.id)!.element);
         }
-        for (const id of cards.keys()) if (![...rows,...sessions].some(n => n.id === id)) cards.delete(id);
+        for (const id of cards.keys()) if (![...rows,...sessions].some(n => n.id === id)) { cards.delete(id); pendingDrafts.delete(id); }
         if (!wanted.length && !brief?.silent) wanted.push(none(show.value === "attention" ? "확인할 알림이 없습니다." : "조건에 맞는 알림이 없습니다."));
         // First what is gone. Otherwise the cards after it would be taken out and put in again.
         for (const element of [...list.childNodes]) if (!wanted.includes(element)) element.remove();

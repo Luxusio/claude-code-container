@@ -38,7 +38,7 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
             m.state = state;
             m.changed = host.now();
             if (reason) m.reason = reason; else delete m.reason;
-            picked.delete(m.id);
+            if (state !== "unconfirmed") picked.delete(m.id);
         }
         if (leaving.length) clear(); else host.changed?.();
         for (const {id,from,to} of list) host.fact?.({kind:"message",id,from,to,state});
@@ -99,7 +99,11 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
             const before = records.slice(), found = earlier?.reason === "lost";
             if (earlier) records.splice(records.indexOf(earlier),1);
             records.push(message);
-            for (let i = 0; records.length > maximumRecords && i < records.length;) if (records[i].state === "queued") i++; else records.splice(i,1);
+            const evictedIds: string[] = [];
+            for (let i = 0; records.length > maximumRecords && i < records.length;) {
+                if (records[i].state === "queued") i++;
+                else { const [evicted] = records.splice(i,1); evictedIds.push(evicted.id); }
+            }
             if (found) lost(to,-1);
             // The text first, then its record: a text without a record is dropped by the next server.
             // CCC's own notice is made only once and nobody could send it again, so it waits in memory for the next save.
@@ -109,10 +113,14 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
                 try { keep(); } catch { /* Without a record the text is dropped later. */ }
                 throw new AgentError("unavailable","CCC could not store this message, so it was not sent.");
             }
+            for (const evictedId of evictedIds) picked.delete(evictedId);
             host.fact?.({kind:"message",id,from,to,state:"queued"});
             return message;
         },
-        onPicked(m: Message, notify: () => void) { if (m.state === "queued") picked.set(m.id,notify); else notify(); },
+        onPicked(m: Message, notify: () => void) {
+            if (open(m)) picked.set(m.id,notify);
+            else if (m.state === "received" || m.state === "processed" || m.state === "failed") notify();
+        },
         /** With `confirm` the messages stay queued until `received` names them. Without an answer they are handed over again, marked as repeated.
          *  What does not fit stays queued as well. The user's words come first, then the oldest. */
         take(to: string, confirm: boolean, fits: (messages: Delivered[]) => boolean) {
@@ -158,7 +166,7 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
         give: (reason: Undeliverable, match: (m: Message) => boolean) => give(waiting().filter(match),reason),
         expire,
         waiting,
-        forget(session: string) { for (let i = records.length; i--;) if (records[i].to === session) records.splice(i,1); },
+        forget(session: string) { for (let i = records.length; i--;) if (records[i].to === session) { picked.delete(records[i].id); records.splice(i,1); } },
         find: (id: string) => records.find(m => m.id === id),
         all: () => records.map(m => ({...m})),
         saved: (): SavedMessage[] => records.map(({text: _text,...m}) => m),

@@ -93,10 +93,31 @@ it("does not call everything arrived if a text was dropped while the last one wa
     const {input,doubt,problems} = await doubted();
     input.push("b");
     expect(input.settle(doubt,{lease:2,arrived:true})).toBe(false);
-    expect(problems()).toEqual(["unknown","offline","undelivered"]);
+    expect(problems()).toEqual(["unknown","unknown","undelivered"]);
     const quiet = await doubted();
     expect(quiet.input.settle(quiet.doubt,{lease:2,arrived:true})).toBe(true);
     expect(quiet.problems()).toEqual(["unknown"]);
+});
+it("reports offline when not ready without doubt, and unknown when typing during automatic-report doubt (P5B-2)", async () => {
+    const offlineProblems = vi.fn(), offlineAsk = vi.fn();
+    const offlineInput = createInput({problem:offlineProblems,ask:offlineAsk,send:async () => { throw Object.assign(new Error(),{code:"offline"}); },settle:async () => {},image:async () => ""});
+    offlineInput.claimed(1);
+    offlineInput.push("a");
+    await vi.waitFor(() => expect(offlineAsk).toHaveBeenCalled());
+    offlineInput.push("b");
+    expect(offlineProblems.mock.calls.map(([kind]) => kind)).toEqual(["offline","offline"]);
+
+    const autoProblems = vi.fn(), autoAsk = vi.fn();
+    const autoInput = createInput({problem:autoProblems,ask:autoAsk,send:async () => { throw Object.assign(new Error(),{code:"unconfirmed"}); },settle:async () => {},image:async () => ""});
+    autoInput.claimed(1);
+    autoInput.report("\x1b[O");
+    await vi.waitFor(() => expect(autoAsk).toHaveBeenCalled());
+    expect(autoProblems).not.toHaveBeenCalled();
+    autoInput.push("x");
+    expect(autoInput.doubt()?.dropped).toBe(true);
+    expect(autoProblems.mock.calls.map(([kind]) => kind)).toEqual(["unknown"]);
+    expect(autoInput.settle(autoInput.doubt()!,{lease:2,arrived:true})).toBe(false);
+    expect(autoProblems.mock.calls.map(([kind]) => kind)).toEqual(["unknown","undelivered"]);
 });
 it("says that nobody can tell what became of the last text if the terminal ends before it answered", async () => {
     const {input,problems} = await doubted();

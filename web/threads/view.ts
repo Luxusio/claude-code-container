@@ -230,7 +230,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             if (readSeq.get(of) === seq) {
                 readDone.set(of,(readDone.get(of) ?? 0) + 1);
                 applyRead(of,value);
-                if (project?.id === of) { read = value; draw(); }
+                if (project?.id === of) { read = value; threads.know(value); draw(); }
                 return value;
             }
             return undefined;
@@ -419,7 +419,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const run = (here = false) => send<{session: string; project: string}>("threadSay",{project:of,...sentParams,requestId,text,...(here ? {here} : {})});
         const {session,project:opened} = await run().catch(async (error: unknown) => {
             const code = (error as {code?: string}).code;
-            if (code === "main-changed" || params.thread === undefined && code === "conversation-gone") {
+            if (code === "main-changed" || code === "conversation-open" || params.thread === undefined && code === "conversation-gone") {
                 ownRead.delete(of);
                 await (project?.id === of && visible ? threads.refresh() : ensureRead(of,true).catch(() => undefined));
                 throw error;
@@ -789,6 +789,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const own = sessionOf(read?.main?.session);
         shownMain = own;
         const isGoneMain = !!read?.main?.gone && (now === undefined || now === read.main.tool);
+        const isOpenMain = !!read?.main?.open && !read.main.runs && (now === undefined || now === read.main.tool);
         const shownMainId = mainIdOf(read?.main), shownMainTool = read?.main?.tool;
         const resetMain = async () => {
             if (!shownMainId) return;
@@ -807,7 +808,11 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         talk.show(own,true,focus,{key,held:isHeld(key),project:of.id,placeholder:of.name + "에 말하기",tools:read ? tool : undefined,
             empty:"할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 스레드 목록에서 그대로 이어갈 수 있습니다." : ""),
             ...(isGoneMain ? {cannot:"이 메인 대화의 기록 파일이 없어 이어갈 수 없습니다. 새 대화를 시작하세요.",
-                ways:[{label:"새 대화 시작",run:resetMain},...(own ? [{label:"터미널로 보기",run:() => { inTerminal(read!.main!.session); }}] : [])]} : {}),
+                ways:[{label:"새 대화 시작",run:resetMain},...(own ? [{label:"터미널로 보기",run:() => { inTerminal(read!.main!.session); }}] : [])]}
+                : isOpenMain ? {cannot:read!.main!.tool === "codex"
+                    ? "Codex가 이 메인 대화를 아직 열어 두고 있습니다. 터미널에서 닫은 뒤에도 한동안 그럴 수 있습니다."
+                    : "다른 프로그램에서 열려 있는 메인 대화입니다. 그 프로그램에서 닫으면 여기서 이어갈 수 있습니다.",
+                ways:[{label:"다시 확인",run:() => threads.refresh()}]} : {}),
             ...(known ? {entries:known.entries,more:known.more,shown:known.shown} : read && (!read.main || (read.main.empty || read.main.gone) && !own) ? {entries:[]} : {}),
             say:(id,text,send) => say(send,of.id,{},id,text)});
     }

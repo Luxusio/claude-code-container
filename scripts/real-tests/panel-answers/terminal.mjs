@@ -656,4 +656,21 @@ export const parts = {
         assert.equal(info.overflowY,"auto",".note must scroll vertically when clamped");
         assert.ok(info.noteHeight <= info.stageHeight + 1,"clamped .note must fit inside short stage");
     },
+    async "terminal typing during held sessionFence shows checking copy instead of offline copy and updates to undelivered on arrived:true (Step 4 P5B-2)"(t) {
+        await t.on("sessionRead",{answer:once("$ ")});
+        await begin(t,shell("a"));
+        await t.page.locator(".term-screen:not(.fixed)").waitFor();
+        await t.on("sessionInput",{failure:{code:"unconfirmed",kind:"unsure",text:""}});
+        await t.on("sessionFence",{held:true});
+        await field(t).focus();
+        await t.page.keyboard.type("a");
+        const fence = await t.open("sessionFence");
+        // Type another key while fence is held in unconfirmed state -> must show checking copy, NEVER offline copy!
+        await t.page.keyboard.type("b");
+        await t.settle();
+        await t.page.getByText(/마지막 입력이 전달되었는지 확인하는 중입니다/).waitFor();
+        assert.equal(await t.page.getByText(/연결이 끊겨 입력을 보내지 않았습니다/).count(),0,"unconfirmed fence must not show offline copy");
+        await t.answer(fence.number,{lease:2,arrived:true});
+        await t.page.getByText(/마지막 입력이 전달되지 않았습니다/).waitFor();
+    },
 };

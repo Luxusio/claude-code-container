@@ -147,7 +147,7 @@ export function createInput(ports: InputPorts) {
         push(data: string | Blob) {
             if (disposed) return;
             if (!ready) {
-                if (doubt) doubt.dropped = true;
+                if (doubt) { doubt.dropped = true; return ports.problem("unknown"); }
                 return ports.problem("offline");
             }
             if (typeof data === "string" && !fits(data)) return ports.problem("too-large");

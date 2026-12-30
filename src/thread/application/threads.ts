@@ -88,7 +88,7 @@ const startedAs = (known: Note | undefined, title: string | undefined) => known?
 /** `work`: what its session has from the main one. */
 interface Found extends Thread { work?: Work; keys: string[]; from: {session?: ListedSession; talk?: PastTalk}; standing?: Standing; activity?: ListedSession["activity"] }
 /** `talk`: no session shows the main conversation any more, but it goes on from its record. */
-interface Look { main?: {tool: string} & ({session: ListedSession; conversation?: string; talk?: undefined; runs: boolean; empty?: true; gone?: true} | {session?: undefined; conversation?: undefined; talk: PastTalk; runs: false; empty?: undefined; gone?: undefined}); threads: Found[]; /** Every session, also those that are no threads. */ sessions: ListedSession[]; incomplete: boolean; older: boolean }
+interface Look { main?: {tool: string; open?: true} & ({session: ListedSession; conversation?: string; talk?: undefined; runs: boolean; empty?: true; gone?: true} | {session?: undefined; conversation?: undefined; talk: PastTalk; runs: false; empty?: undefined; gone?: undefined}); threads: Found[]; /** Every session, also those that are no threads. */ sessions: ListedSession[]; incomplete: boolean; older: boolean }
 
 export function createThreads(ports: Ports) {
     const {now,report} = ports, words = new Map<string,{at: number; words: Words}>(), looking = new Map<string,{again: boolean}>(), filling = new Set<string>();
@@ -188,12 +188,13 @@ export function createThreads(ports: Ports) {
         const mainArchived = mainConversation !== undefined && past.talks.some(t => t.id === mainConversation && t.archived);
         const mainGone = !state.main?.reset && !!main && !runs(main) && mainConversation !== undefined && !mainListed && !past.incomplete
             && await ports.kept.read(placeOf({session:main}),mainConversation).catch(() => ({entries:[],more:false})) === undefined;
+        const mainOpen = (!main || !runs(main)) && mainConversation !== undefined && held.has(mainConversation);
         const resolvedMain: Look["main"] = state.main?.reset ? undefined
             : main && !mainEmpty
-                ? {session:main,...(mainConversation ? {conversation:mainConversation} : {}),tool:main.refs.runtime,runs:runs(main),...(mainGone ? {gone:true as const} : {})}
-            : kept ? {talk:kept,tool:kept.runtime,runs:false as const}
+                ? {session:main,...(mainConversation ? {conversation:mainConversation} : {}),tool:main.refs.runtime,runs:runs(main),...(mainGone ? {gone:true as const} : {}),...(mainOpen ? {open:true as const} : {})}
+            : kept ? {talk:kept,tool:kept.runtime,runs:false as const,...(kept.open ? {open:true as const} : {})}
             : main && mainConversation !== undefined && !mainArchived
-                ? {session:main,conversation:mainConversation,tool:main.refs.runtime,runs:false as const,...(mainGone ? {gone:true as const} : {})}
+                ? {session:main,conversation:mainConversation,tool:main.refs.runtime,runs:false as const,...(mainGone ? {gone:true as const} : {}),...(mainOpen ? {open:true as const} : {})}
             : main ? {session:main,tool:main.refs.runtime,runs:false as const,empty:true as const}
             : undefined;
         return {...(resolvedMain ? {main:resolvedMain} : {}),threads:threads.sort((a,b) => b.at - a.at),sessions:all,incomplete:past.incomplete,older:past.older === true};
@@ -355,7 +356,7 @@ export function createThreads(ports: Ports) {
             }
             const names = new Map(threads.flatMap(t => t.keys.map(k => [k,t.title] as const)));
             const asks = new Map(threads.flatMap(t => t.state === "waiting" && t.session !== undefined ? [[t.id,ports.asks(t.project ?? project,t.session)] as const] : []));
-            return {main:main && {...(main.session ? {session:main.session.id,...(main.conversation ? {conversation:main.conversation} : {}),...(main.empty ? {empty:true as const} : {}),...(main.gone ? {gone:true as const} : {})} : {talk:{id:main.talk.id,at:main.talk.at,runtime:main.talk.runtime,environment:main.talk.environment,profile:main.talk.profile,checkout:main.talk.checkout}}),tool:main.tool,runs:main.runs},had:state.main !== undefined,turns:state.turns,stopped:state.stopped === true,most:state.most,...(incomplete ? {incomplete:true} : {}),...(older ? {older:true} : {}),
+            return {main:main && {...(main.session ? {session:main.session.id,...(main.conversation ? {conversation:main.conversation} : {}),...(main.empty ? {empty:true as const} : {}),...(main.gone ? {gone:true as const} : {})} : {talk:{id:main.talk.id,at:main.talk.at,runtime:main.talk.runtime,environment:main.talk.environment,profile:main.talk.profile,checkout:main.talk.checkout}}),tool:main.tool,runs:main.runs,...(main.open ? {open:true as const} : {})},had:state.main !== undefined,turns:state.turns,stopped:state.stopped === true,most:state.most,...(incomplete ? {incomplete:true} : {}),...(older ? {older:true} : {}),
                 threads:threads.map(({keys:_keys,from:_from,standing,activity:_activity,work:_work,...t}) => ({...t,...(standing?.why ? {why:standing.why} : {}),...(asks.get(t.id)?.length ? {asks:asks.get(t.id)} : {})})),
                 decisions:state.decisions.filter(d => !d.over).reverse().map(({over:_over,inside:_inside,...d}) => ({...d,...(names.has(d.by) ? {thread:names.get(d.by)} : {})}))};
         },

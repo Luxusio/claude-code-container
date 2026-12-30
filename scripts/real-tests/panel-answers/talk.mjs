@@ -1185,4 +1185,17 @@ export const parts = {
         await t.answer(barCall.number,{files:["bar1.txt"]});
         await list.locator('[data-path="bar1.txt"]').waitFor();
     },
+    async "talk handles replacing an expanded wrapped entry by an answer entry with same id without error (Step 4 P5B-3)"(t) {
+        const {hear} = await begin(t);
+        await hear({entries:[{kind:"wrapped",id:"line:1",at:1,raw:"<task-notification><summary>알림</summary></task-notification>",proof:"given"}]});
+        const detailsEl = t.page.locator(".talk-log details");
+        await detailsEl.waitFor();
+        await detailsEl.locator("summary").click();
+        assert.equal(await detailsEl.evaluate(e => e.open),true);
+        // Replace line:1 with plain answer entry (no <details>) on next poll!
+        await hear({entries:[{kind:"answer",id:"line:1",at:2,text:"정상 답변으로 교체됨"}]});
+        await t.page.getByText("정상 답변으로 교체됨").waitFor();
+        assert.equal(await detailsEl.count(),0,"old details element must be replaced cleanly");
+        assert.equal((await t.failures()).length,0,"replacing wrapped with answer must cause zero errors");
+    },
 };

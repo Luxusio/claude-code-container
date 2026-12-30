@@ -37,7 +37,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     const closed = new AbortController();
     /** How far the user had read when they came. It stays while they look, although CCC knows by then that they saw the rest. */
     let came: {seen?: string; text: string} | undefined;
-    let found: Page | undefined, searchScroll: "top" | "end" | undefined;
+    let found: Page | undefined, searchScroll: "top" | "end" | undefined, keepScroll = false;
     const sending = new Map<string,{text: string; at: number; failed?: string; next?: Next; /** The server has taken it. */ arrived?: true}>(), cards = new Map<string,{key: string; element: HTMLElement}>(), written = createTexts("assistant-answer",(_,id) => { cards.delete(id); draw(); });
     const title = h("h2",{}), status = h("span",{class:"talk-status",attrs:{role:"status"}}), missed = h("p",{class:"ui-quiet",hidden:true}), problem = h("div");
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"메인 에이전트와 나눈 대화"}});
@@ -136,12 +136,18 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         keep("assistant",field.value.trim() || own.length ? {draft:field.value,own} : undefined);
     }
     function takeLeft() {
-        for (const value of take("assistant")) {
+        const left = take("assistant");
+        if (!left.length) return false;
+        for (const value of left) {
             const {draft = "",own = []} = (value ?? {}) as {draft?: string; own?: {id: string; text: string; at: number; failed?: string}[]};
-            field.value = joinTexts(draft,field.value);
-            for (const {id,...rest} of own) sending.set(id,{...rest,failed:rest.failed ?? "CCC가 닫혀 보내지 못했습니다."});
+            if (draft.trim()) field.value = joinTexts(draft,field.value);
+            for (const {id,...rest} of own) {
+                if (sending.has(id) || known.some(e => e.id === id) || found?.entries.some(e => e.id === id)) continue;
+                sending.set(id,{...rest,failed:rest.failed ?? "CCC가 닫혀 보내지 못했습니다."});
+            }
         }
         changed();
+        return true;
     }
     function syncSubmit() {
         const why = tooLong(field.value.trim(),8192);
@@ -208,9 +214,13 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             const first = known[0].id, page = await app.request<Page>("assistantRead",{before:first});
             if (disposed || known[0]?.id !== first) return;
             known = [...page.entries,...known];
+            let dropped = false;
+            for (const e of page.entries) dropped = sending.delete(e.id) || dropped;
+            if (dropped) save();
             work = {...page.work,...work};
             rules = {...page.rules,...rules};
             more = page.more;
+            keepScroll = true;
             draw();
         } catch (error) { if (!disposed) app.failed(error); }
         finally { loading = false; if (!disposed) setButton(older,{busy:false}); }
@@ -252,6 +262,9 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         const now = reader.value();
         // A card that is made anew under a press never gets its click.
         if (!now || pressed() && !toEnd) return;
+        const active = document.activeElement, hadInLog = !!active && log.contains(active);
+        const keep = !toEnd && keepScroll;
+        keepScroll = false;
         const state = now.status.state, line = statusText({...now,entries:known});
         setText(status,line);
         unlock.hidden = state !== "setup";
@@ -268,9 +281,9 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         setText(missed,came?.text ?? "");
         missed.hidden = !came?.text;
         // The page changes above what the user reads when earlier entries come, so the same line stays where it is.
-        const stick = toEnd || !log.childElementCount || isAtEnd(), below = log.scrollHeight - log.scrollTop, grew = !!all.length && !!told && all[0].id !== told;
+        const stick = toEnd || !log.childElementCount || !keep && isAtEnd(), below = log.scrollHeight - log.scrollTop, grew = keep || !!all.length && !!told && all[0].id !== told;
         told = all[0]?.id ?? "";
-        const wanted: HTMLElement[] = [], used = new Set<string>(), focused = document.activeElement;
+        const wanted: HTMLElement[] = [], used = new Set<string>(), focused = active;
         const put = (id: string, key: string, make: () => HTMLElement, keepTyping = false) => {
             const prev = cards.get(id);
             if (prev?.key !== key) {
@@ -303,10 +316,17 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             }
         }
         for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
-        const active = document.activeElement, had = log.contains(active) || active === stop && stop.hidden;
         arrange(log,wanted);
-        // The button that was pressed is gone with its question.
-        if (had && (document.activeElement !== active || active === stop)) log.focus({preventScroll:true});
+        const hidControl = active === stop && stop.hidden
+            || active === unlock && unlock.hidden
+            || active === terminal && terminal.hidden
+            || active === finder && finder.hidden
+            || !!active && begin.contains(active) && begin.hidden;
+        // The button that was pressed is gone with its question or state.
+        if (hadInLog && (document.activeElement !== active || !log.contains(active)) || hidControl) {
+            if (!behind && wanted.length) log.focus({preventScroll:true});
+            else field.focus({preventScroll:true});
+        }
         if (searchScroll) {
             log.scrollTop = searchScroll === "top" ? 0 : log.scrollHeight;
             searchScroll = undefined;
@@ -315,7 +335,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         }
         if (found) return;
         if (stick) log.scrollTop = log.scrollHeight;
-        else if (grew) log.scrollTop = log.scrollHeight - below;
+        else if (grew) log.scrollTop = Math.max(0,log.scrollHeight - below);
         saw();
     }
     let reported = "";
@@ -351,7 +371,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         back.hidden = on || !returns;
         draw(!on);
     }
-    const off = onLeft(() => { if (!disposed) { takeLeft(); draw(); } });
+    const off = onLeft(() => { if (!disposed && takeLeft()) draw(); });
     takeLeft();
     return {...reading.panel({
         setVisible(next) { visible = next; if (!next) came = undefined; },

@@ -1102,4 +1102,21 @@ export const parts = {
         await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "threadRead").length > n,readsBefore);
         assert.ok((await t.said()).some(s => s.includes("세션 정보를 찾을 수 없어 보관하지 못했습니다")),"missing session after reload must report error to user");
     },
+    async "open non-running main blocks compose with re-check button while keeping AI picker accessible to switch tools (Step 4 P5B-7)"(t) {
+        await begin(t,read([],{main:{conversation:"cv-open",tool:"claude",runs:false,open:true}}));
+        const main = t.page.locator(".thread-main");
+        await main.getByText(/다른 프로그램에서 열려 있는 메인 대화입니다/).waitFor();
+        const recheck = main.getByRole("button",{name:"다시 확인"});
+        await recheck.waitFor();
+        const readsBefore = (await t.calls("threadRead")).length;
+        await recheck.click();
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "threadRead").length > n,readsBefore);
+        // AI picker stays visible so switching to Codex unlocks composer!
+        const toolPicker = main.getByRole("combobox",{name:"메인 대화의 AI"});
+        await toolPicker.waitFor();
+        await toolPicker.click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"Codex"}).click();
+        await main.getByLabel("세션에 할 말").waitFor();
+        assert.equal(await main.getByLabel("세션에 할 말").isVisible(),true,"switching AI from open main unlocks composer");
+    },
 };

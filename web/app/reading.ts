@@ -36,6 +36,8 @@ export interface Reader<T> {
     /** For a write of the panel itself. While it runs, what is known about the thing it was started for stays, and nothing is
      *  read by itself. Something else is read as always. Ends when its effect was read as well. */
     during<R>(run: () => Promise<R>): Promise<R>;
+    /** Records a value read outside this reader for the current key so dedup and `value()` stay in sync. */
+    know(value: T): void;
 }
 interface Life { answered(): boolean; sync(): void; show(): void; hide(): void; listen(): () => void }
 
@@ -192,10 +194,16 @@ export function createReading(app: App) {
                 if (visible && (gap || !about || list.some(about))) later(gather);
             }),
         });
+        function know(answer: T) {
+            if (keyNow() !== key) return;
+            known = {value:answer,text:JSON.stringify(answer)};
+            failure = undefined;
+            tell();
+        }
         return {refresh,during,value,failure:() => failure?.error,says(error) {
             const own = failure && explain(failure.error), other = explain(error);
             return own !== undefined && other !== undefined && wordsOf(own) === wordsOf(other);
-        }};
+        },know};
     }
 
     return {

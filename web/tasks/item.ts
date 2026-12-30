@@ -98,7 +98,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
     const actions = taskActions(app,found,t => t.id === id);
     const isQuestion = (n: Pick<Notice,"kind" | "state" | "answerable">) => n.state === "open" && n.answerable && ["question","approval","conflict","limit"].includes(n.kind);
     const waiting = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!n.session && n.session === found.value()?.task?.session,key:() => found.value()?.task?.session || undefined,
-        names:n => n.kind === "question" && n.answerable ? {title:"답을 기다립니다",detail:""} : undefined,count(_number,_sessions,_visible,shown) { hasQuestion = !!shown?.some(isQuestion); drawNeeds(); }});
+        names:n => n.kind === "question" && n.answerable ? {title:"답을 기다립니다",detail:""} : undefined,count(_number,_sessions,_visible,shown) { hasQuestion = !!shown?.some(isQuestion); drawNeeds(); },left:() => restFocus(title)});
     menu(options,() => {
         const t = found.value()?.task;
         if (!t) return [];
@@ -193,23 +193,29 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
                         : "에이전트가 아직 정리한 내용이 없습니다. 자세한 과정은 세션에서 볼 수 있습니다.")] : []));
     }
     /** What was pressed and is not saved yet. One is saved after the other, each on top of what the one before left. */
-    const ticks = new Map<string,boolean>(), turns = new Map<string,Promise<unknown>>();
+    const ticks = new Map<string,boolean>(), turns = new Map<string,Promise<unknown>>(), latest = new Map<string,TaskRow>(), staleBelow = new Map<string,number>();
+    const newerOf = (a?: TaskRow, b?: TaskRow) => a && b ? (b.revision > a.revision ? b : a) : a ?? b;
     const tickKey = (taskId: string, stepId: string) => taskId + ":" + stepId;
     function tick(first: Opened, step: string, done: boolean) {
         const key = tickKey(first.id,step), previous = turns.get(first.id) ?? Promise.resolve();
         ticks.set(key,done);
         const mine = previous.then(async () => {
             if (disposed) return false;
-            const known = found.value()?.task;
-            const t = known?.id === first.id ? known : await app.request<{task?: Opened}>("taskRead",{project:first.project,id:first.id},ending.signal).then(r => r.task,() => undefined) ?? first;
+            const known = found.value()?.task, current = known?.id === first.id ? known : undefined;
+            const cached = newerOf(current,latest.get(first.id));
+            const needsRead = !cached || cached.revision <= (staleBelow.get(first.id) ?? 0);
+            const fetched = needsRead ? await app.request<{task?: Opened}>("taskRead",{project:first.project,id:first.id},ending.signal).then(r => r.task,() => undefined) : undefined;
+            const t = newerOf(cached,fetched) ?? first;
             if (disposed) return false;
             const saved = await actions.change(t,{steps:t.steps.map(({id,title,done:was}) => ({id,title,done:id === step ? done : was}))},"바꿨습니다.");
+            if (saved && typeof saved === "object") latest.set(first.id,saved);
+            else if (saved) staleBelow.set(first.id,t.revision);
             if (ticks.get(key) === done) ticks.delete(key);
             if (!disposed && id === first.id) draw(found.value());
-            return saved;
+            return saved !== false;
         });
         turns.set(first.id,mine);
-        const clean = () => { if (turns.get(first.id) === mine) turns.delete(first.id); };
+        const clean = () => { if (turns.get(first.id) === mine) { turns.delete(first.id); latest.delete(first.id); staleBelow.delete(first.id); } };
         mine.then(clean,clean);
         return mine;
     }
