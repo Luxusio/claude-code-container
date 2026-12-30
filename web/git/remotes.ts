@@ -155,7 +155,7 @@ export class Remotes {
         const {upstream} = status, ahead = () => upstream === where.value + "/" + target.value.trim() && status.ahead;
         let follow = !upstream || !!followed;
         const {message} = this.git, waits = `${remote}에 보내는 중… 원격이 답할 때까지 기다립니다.`, stop = new AbortController();
-        const quick = !!upstream && (upstream === remote + "/" + branch || status.pushRemote === remote && refs.remotes.some(known => known.name === remote + "/" + branch));
+        const quick = !followed && !!upstream && (upstream === remote + "/" + branch || status.pushRemote === remote && refs.remotes.some(known => known.name === remote + "/" + branch));
         let ran = false;
         const clearAsking = () => { if (this.asking.get(repoTarget.checkout) === stop) this.asking.delete(repoTarget.checkout); };
         if (quick) this.asking.set(repoTarget.checkout,stop);

@@ -8,7 +8,7 @@ beforeEach(() => {
     standInPage();
     const create = document.createElement.bind(document);
     // Not in a document, so the panel puts its content there with every drawing.
-    Object.assign(document,{activeElement:null,createElement:(tag: string) => Object.assign(create(tag),{isConnected:false,contains:() => false})});
+    Object.assign(document,{activeElement:null,removeEventListener:() => undefined,createElement:(tag: string) => Object.assign(create(tag),{isConnected:false,contains:() => false})});
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 const settle = () => new Promise(done => setTimeout(done));
@@ -121,4 +121,42 @@ it("shows the messages of the main conversation on the page of a project, and fo
     await vi.waitFor(() => expect(read.at(-1)).toEqual({project:"p",session:"second"}));
     panel.dispose();
     expect(heard.size).toBe(0);
+});
+
+it("does not show '아직 열린 대화가 없습니다.' while threadRead is loading or has failed (Pass 6 sessions #1)", async () => {
+    const {mount} = await import("../../web/messages/panel.js");
+    const {setPage} = await import("../../web/app/page.js");
+    const {RequestError} = await import("../../web/app/contract.js");
+    setPage({store:{on:() => () => undefined,session:() => undefined}} as unknown as Page);
+    let resolveRead!: (v: unknown) => void, rejectRead!: (e: unknown) => void;
+    let calls = 0;
+    const app = {
+        failed:vi.fn(),
+        onEvents:() => () => undefined,
+        request(action: string) {
+            if (action !== "threadRead") return Promise.resolve({});
+            calls++;
+            return new Promise((res,rej) => { resolveRead = res; rejectRead = rej; });
+        },
+    };
+    const root = inPage(document.createElement("div"));
+    const panel = mount(root as unknown as HTMLElement,app as unknown as App,{project:"p"});
+    panel.setVisible(true);
+    await settle();
+    expect(calls).toBe(1);
+    expect(root.textContent).not.toContain("아직 열린 대화가 없습니다.");
+    // Fail threadRead offline -> error notice shown, still must NOT show noTalk!
+    rejectRead(new RequestError("offline","offline",undefined,{kind:"outside"}));
+    await settle();
+    expect(root.textContent).not.toContain("아직 열린 대화가 없습니다.");
+    // Retry and resolve with no main conversation -> NOW show noTalk!
+    const retry = root.all.find(e => e.tag === "button" && e.textContent === "다시 시도");
+    expect(retry).toBeDefined();
+    retry!.press();
+    await settle();
+    expect(calls).toBe(2);
+    resolveRead({main:undefined,threads:[]});
+    await settle();
+    expect(root.textContent).toContain("아직 열린 대화가 없습니다.");
+    panel.dispose();
 });

@@ -183,7 +183,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (pressed()) return;
         const view = conversation.value(), self = view && store.session(scope.project,key());
         // Before the first answer `problem` says what happens. A session that was removed has nothing to say.
-        if (!view || !self) return showBelow(!scope.session ? given.project && !given.session ? noTalk : noSession : view !== undefined ? noSession : undefined);
+        if (!view || !self) return showBelow(!scope.session ? (given.project && !given.session ? main.value() && noTalk : noSession) : view !== undefined ? noSession : undefined);
         // Each of the two answers may be the newer one. Nothing reaches a program that has ended.
         const receives = (known: Known, listed: Session) => known.receives && sessionState(listed).life === "running";
         const s = {...view.session,receives:receives(view.session,self)}, tool = self.refs.runtime;
@@ -260,7 +260,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         enable();
     }
     const reading = createReading(app);
-    reading.reader<string,{session?: string}>({
+    const main = reading.reader<string,{session?: string}>({
         place:problem,
         of:() => given.session ? undefined : given.project,
         read:async (project,signal) => ({session:(await app.request<{main?: {session?: string}}>("threadRead",{project},signal)).main?.session}),

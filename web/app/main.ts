@@ -229,10 +229,7 @@ const uncover = () => { document.body.classList.remove("menu"); };
 function openTool(id: string, scope?: Scope) {
     if ("page" in store.view()) return;
     uncover();
-    const here = store.scope();
-    if (scope?.project && here.project && scope.project !== here.project) return;
-    if (dock) dock.open(id,scope && {...here,...scope});
-    else pending.queue(id,scope,store.visits());
+    pending.open(dock,!dockRoot.hidden,id,scope,store.scope(),store.visits());
 }
 function loadDock() {
     // Known before the saved arrangement is read. Without them the page works as usual.

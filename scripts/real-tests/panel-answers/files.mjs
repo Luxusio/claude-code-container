@@ -556,4 +556,32 @@ export const parts = {
         await t.page.locator(".editor .file-bar strong").getByText("a.txt").waitFor();
         await status(t).getByRole("button",{name:"다시 만들기"}).waitFor();
     },
+    async "concurrent 상태 확인 confirming save while pre-write check is in flight does not overwrite confirmed save with offline notice (Step 4 P6A files #1)"(t) {
+        await begin(t);
+        await open(t,"a.txt");
+        await text(t).click();
+        await t.page.keyboard.type("z");
+        // First save fails unconfirmed so "상태 확인" button appears while d.sent holds the written text!
+        await t.on("fileWrite",{failure:{code:"unconfirmed",kind:"unsure",text:"확인 불가"}});
+        await t.page.locator("[data-action=save]").click();
+        const checkBtn = status(t).getByRole("button",{name:"상태 확인"});
+        await checkBtn.waitFor();
+        // Now user clicks Save again -> save() runs pre-write check(d, false, send) first (held!)
+        await t.on("fileRead",{held:true});
+        await t.page.locator("[data-action=save]").click();
+        const preWriteRead = await t.open("fileRead",0);
+        // While pre-write check is in flight, user clicks "상태 확인" -> confirms disk matches sent text!
+        await checkBtn.click();
+        const confirmRead = await t.open("fileRead",1);
+        const writtenText = (await t.calls("fileWrite")).at(-1).params.text;
+        await t.answer(confirmRead.number,{mode:420,revision:"r-saved",text:writtenText});
+        await status(t).getByText("저장하고 디스크 내용을 확인했습니다.").waitFor();
+        // Now pre-write check fails offline -> must exit cleanly without overwriting confirmed state or sending fileWrite!
+        const writesBefore = (await t.calls("fileWrite")).length;
+        await t.fail(preWriteRead.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        await status(t).getByText("저장하고 디스크 내용을 확인했습니다.").waitFor();
+        assert.equal(await status(t).locator(".ui-notice").count(),0,"stale pre-write failure must not overwrite confirmed save");
+        assert.equal((await t.calls("fileWrite")).length,writesBefore,"stale pre-write must not send another fileWrite");
+    },
 };

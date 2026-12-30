@@ -673,4 +673,16 @@ export const parts = {
         await t.answer(fence.number,{lease:2,arrived:true});
         await t.page.getByText(/마지막 입력이 전달되지 않았습니다/).waitFor();
     },
+    async "exited session offline read shows output-read failure copy without running or output-visible contradictions, then restores on reconnect (Step 4 P6A terminal #1)"(t) {
+        await t.on("sessionRead",{failure:{code:"offline",kind:"outside",text:""}});
+        await t.surface({...shell("a"),state:"exited"});
+        await t.page.getByText(/출력을 읽지 못했습니다\. 다시 연결되면 자동으로 확인하니 기다리세요\./).waitFor();
+        const offlineText = await t.page.locator(".term").innerText();
+        assert.doesNotMatch(offlineText,/아직 실행 중일 수 있습니다/,"exited offline terminal must not claim program may still be running");
+        assert.doesNotMatch(offlineText,/출력은 그대로 볼 수 있습니다/,"exited offline terminal must not claim output is visible while unreadable");
+        await t.on("sessionRead",{held:true});
+        await t.page.getByRole("button",{name:"다시 연결"}).click();
+        await t.answer((await t.open("sessionRead")).number,output("완료 출력\r\n",{exited:true,state:"exited",owner:false}));
+        await t.page.getByText(/출력은 그대로 볼 수 있습니다\./).waitFor();
+    },
 };

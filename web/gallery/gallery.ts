@@ -63,7 +63,11 @@ const atoms = [
     part("meter",wide(meter(72,{label:"5시간 잔여량"}),meter(12,{label:"주간 잔여량",low:true}))),
     part("bare",bare({class:"ui-group",onclick() { /* example */ }},"통째로 누르는 카드")),
     part("toggle",line(toggle("꺼짐"),toggle("켜짐",{checked:true}),toggle("적용하는 데 시간이 걸림",{onchange:() => wait()}))),
-    part("choice",line(choice("도구",[{value:"claude",label:"Claude",logo:"claude"},{value:"codex",label:"Codex",logo:"codex"}],{name:"gallery-tool",value:"claude"}).root)),
+    part("choice",line((() => {
+        const picked = choice("도구",[{value:"claude",label:"Claude",logo:"claude"},{value:"codex",label:"Codex",logo:"codex"},{value:"antigravity",label:"Antigravity",logo:"antigravity"}],{name:"gallery-tool",value:"claude"});
+        picked.dim("antigravity","설치되어 있지 않습니다.");
+        return picked.root;
+    })())),
     part("checkbox",line(checkbox("월"),checkbox("화",{checked:true}),mixed)),
     part("badge",line(...tones.map(([tone,name]) => badge(name,tone)))),
     part("dot",line(...tones.map(([tone,name]) => h("span",{class:"gallery-line"},dot(tone,name),name)))),

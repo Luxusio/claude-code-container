@@ -51,6 +51,26 @@ it("createPendingTools drops stale visits and cross-project mismatches while mer
     expect(q.drain(3,{project:"B"})).toEqual([]);
 });
 
+it("createPendingTools.open queues while dock is mounted but hidden, and opens immediately only when visible (Step 4 P6A app #1)", () => {
+    const q = createPendingTools();
+    const opened: {id: string; scope?: unknown}[] = [];
+    const dock = {open:(id: string, scope?: unknown) => { opened.push({id,scope}); }};
+
+    // Dock already mounted from a previous project, but hidden while the newly selected project's session list loads:
+    q.open(dock,false,"git",{project:"B",checkout:"c2"},{project:"B",session:"s2"},4);
+    // Cross-project mismatch is dropped immediately and never queued:
+    q.open(dock,false,"files",{project:"A",checkout:"c1"},{project:"B",session:"s2"},4);
+    expect(opened).toEqual([]);
+
+    // Once the dock becomes visible on visit 4, draining hands the merged scope to dock.open:
+    expect(q.drain(4,{project:"B",session:"s2"})).toEqual([{id:"git",scope:{project:"B",session:"s2",checkout:"c2"}}]);
+
+    // When visible, open() forwards straight to dock.open with merged scope without queueing:
+    q.open(dock,true,"files",{project:"B",checkout:"c2"},{project:"B",session:"s2"},4);
+    expect(opened).toEqual([{id:"files",scope:{project:"B",session:"s2",checkout:"c2"}}]);
+    expect(q.drain(4,{project:"B",session:"s2"})).toEqual([]);
+});
+
 it("createProject without folder reuses created project on retry after store.load() failure instead of creating a duplicate (Step 4 P2B-4)", async () => {
     const created = {id:"p1",name:"demo",checkouts:[{id:"c1",path:"/demo",state:"ready"}]};
     const projectCreateCalls: unknown[] = [];

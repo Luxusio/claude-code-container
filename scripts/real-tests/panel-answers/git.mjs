@@ -1794,4 +1794,27 @@ export const parts = {
         await t.tell("git.changed",{project,data:{repository:"one"}});
         await returned.waitFor({state:"hidden"});
     },
+    async "pushing a branch tracking a differently-named upstream on the same pushRemote opens the choice dialog instead of quick-pushing (Step 4 P6A git #1)"(t) {
+        const refs = {
+            branches:[{name:"feature",ref:"refs/heads/feature",sha:"1".repeat(40),current:true}],
+            remotes:[
+                {name:"origin/main",ref:"refs/remotes/origin/main",sha:"1".repeat(40)},
+                {name:"origin/feature",ref:"refs/remotes/origin/feature",sha:"1".repeat(40)},
+            ],
+            tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false,
+        };
+        const {now} = await begin(t,{one:status("one",{branch:"feature",upstream:"origin/main",pushRemote:"origin",ahead:1,behind:0})});
+        await t.on("gitReferences",{answer:refs});
+        await now({one:status("one",{refs:"r2",branch:"feature",upstream:"origin/main",pushRemote:"origin",ahead:1,behind:0})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+        await t.on("gitPreview",{answer:{ids:{head:"1".repeat(40),branch:"feature"},warnings:[],facts:{branch:"feature",target:"origin/feature"}}});
+        await t.page.getByRole("button",{name:"Push",exact:true}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        assert.equal((await t.calls("gitRun")).length,0,"differently-named upstream must open choice dialog without auto-running gitRun");
+        assert.match(await dlg.innerText(),/origin\/feature.*같은 이름/);
+        await t.page.keyboard.press("Escape");
+        await dlg.waitFor({state:"detached"});
+    },
 };

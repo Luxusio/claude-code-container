@@ -32,7 +32,7 @@ const nameOf = (s: Screen) => s.title || s.address || (s.kind === "x11" ? "리�
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
     let scope = first, visible = false, disposed = false, chosen = "", view: View | undefined, shown = "", over = "";
-    let pointing = false, canInspect = false, spot: {at: Place; found: Spot | null} | undefined;
+    let pointing = false, canInspect = false, pickEpoch = 0, spot: {at: Place; found: Spot | null} | undefined;
     const sending = new Set<string>();
     let failedOffline = false, closeFailed: (() => void) | undefined, dueList: {value: List | undefined} | undefined;
     const clearFailed = () => { failedOffline = false; closeFailed?.(); closeFailed = undefined; };
@@ -131,6 +131,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                     surface.classList.add("ready");
                     drawState();
                 },
+                resized() { if (view === opened && spot) pick(undefined); },
                 question:q => { if (view === opened && ask(q) && visible) restFocus(ground); },
                 ended:reason => { if (view === opened) finish(endings[reason] ?? "앱 화면과 연결이 끊겼습니다."); },
                 failed(error) {
@@ -183,13 +184,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         drawWrite();
     }
     function sizeButton(name: keyof typeof sizes, label: string) {
-        return button(label,() => { view?.send({type:"resize",...sizes[name]}); drawSize(name); },{kind:"quiet",pressed:false});
+        return button(label,() => {
+            if (spot) pick(undefined);
+            view?.send({type:"resize",...sizes[name]});
+            drawSize(name);
+        },{kind:"quiet",pressed:false});
     }
     function drawSize(name: keyof typeof sizes) {
         setButton(computer,{pressed:name === "computer"});
         setButton(phone,{pressed:name === "phone"});
     }
-    function turn(on: boolean) { pointing = on; pick(undefined); drawState(); }
+    function turn(on: boolean) { pickEpoch++; pointing = on; pick(undefined); drawState(); }
     function pick(next: typeof spot) {
         spot = next;
         mark.hidden = chip.hidden = !next;
@@ -235,6 +240,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         },
         picks(at) {
             if (!pointing) return false;
+            pickEpoch++;
             const place: typeof spot = {at,found:null}, asked = view;
             pointing = false;
             pick(place);
@@ -248,7 +254,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function say() {
         const {project,session} = scope, screen = list.value()?.screens.find(s => s.id === chosen);
         if (!project || !session || sending.has(session) || !words.value.trim()) return;
-        const typed = words.value.trim(), at = spot?.at, found = spot?.found, quoted = (text: string) => JSON.stringify(text.slice(0,300));
+        const epoch = pickEpoch, typed = words.value.trim(), at = spot?.at, found = spot?.found, quoted = (text: string) => JSON.stringify(text.slice(0,300));
         const facts = [found?.name && "요소 " + [found.role,quoted(found.name)].filter(Boolean).join(" "),at && `위치 (${at.x}, ${at.y}), 화면 크기 ${canvas.width}x${canvas.height}`,
             !at && screen?.title && "제목 " + quoted(screen.title),
             (found?.address || screen?.address) && "주소 " + quoted(found?.address || screen!.address)].filter(Boolean).join(", ");
@@ -262,7 +268,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const said = left?.session === session && left.text.startsWith(typed + "\n\n[") ? left : {project,session,text};
             const {told} = await app.change({about:"앱 화면에서 한 말",of:{project,session},done:() => "전달했습니다.",run:run => intent.run(said,requestId => run("messageSend",{...said,requestId}))});
             drafts.forget(session,draft => draft.trim() === typed);
-            if (!disposed && scope.session === session) { words.value = drafts.known(session) ?? ""; turn(false); }
+            if (!disposed && scope.session === session) {
+                const next = drafts.known(session) ?? "";
+                if (words.value !== next) words.value = next;
+                if (pickEpoch === epoch) turn(false);
+            }
             if (!told) app.say("AI에게 전달했습니다.");
         } catch (error) { app.failed(error); }
         finally { sending.delete(session); if (!disposed) drawWrite(); }
@@ -280,6 +290,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             dueList = undefined;
             scope = next;
             chosen = over = "";
+            pickEpoch++;
             pointing = false;
             words.value = next.session ? drafts.known(next.session) ?? "" : "";
             look();

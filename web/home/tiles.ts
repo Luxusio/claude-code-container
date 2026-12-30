@@ -360,9 +360,10 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     }
     let shownHome = homes.current()?.id;
     const stop = homes.on(() => {
-        if (homes.current()?.id !== shownHome) { talking = false; assistant?.setAside(true,true); opened = ""; }
+        const switched = homes.current()?.id !== shownHome;
+        if (switched) { talking = false; assistant?.setAside(true,true); opened = ""; }
         shownHome = homes.current()?.id;
-        draw();
+        draw(switched ? undefined : "");
     });
     async function edit() {
         if (draft || disposed || editingAbort) return;

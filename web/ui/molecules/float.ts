@@ -53,8 +53,9 @@ export function beside(list: HTMLElement, opener: Element | Place, {wide = false
     list.style.left = "0px";
     list.style.top = "0px";
     list.style.maxHeight = "";
-    const width = list.offsetWidth, below = innerHeight - place.bottom - 12, above = place.top - 12, under = list.offsetHeight <= below || below >= above;
+    const below = innerHeight - place.bottom - 12, above = place.top - 12, under = list.offsetHeight <= below || below >= above;
     if (list.offsetHeight > (under ? below : above)) list.style.maxHeight = Math.max(80,under ? below : above) + "px";
+    const width = list.offsetWidth;
     list.style.left = Math.max(8,Math.min(place.left,innerWidth - width - 8)) + "px";
     list.style.top = Math.max(8,under ? place.bottom + 4 : place.top - list.offsetHeight - 4) + "px";
     list.style.transformOrigin = place.left + place.width / 2 - list.offsetLeft + "px " + (under ? "0" : "100%");

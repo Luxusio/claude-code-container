@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { button, choice, clock, field, iconButton, input, notice, row, select, setButton, tabs, toggle, type NoticeKind } from "../../web/ui/index.js";
+import { beside } from "../../web/ui/molecules/float.js";
 import { focusKeeper } from "../../web/ui/atoms/rest.js";
 import { contextMenu } from "../../web/ui/context.js";
 import { lateDrawing } from "../../web/ui/organisms/late.js";
@@ -430,4 +431,86 @@ it("clock does not emit premature oninput for mid-typing Korean minutes (Step 4 
     expect(emitted).toEqual(["15:20","15:02"]);
     box.dispatchEvent(new Event("change"));
     expect(emitted).toEqual(["15:20","15:02","09:03"]);
+});
+
+it("notice copy failure reveals selectable fallback output with next step and cleans up on retry (Pass 6 ui #1)", async () => {
+    let failCopy = true;
+    vi.stubGlobal("navigator",{clipboard:{writeText:vi.fn(() => failCopy ? Promise.reject(new Error("denied")) : Promise.resolve())}});
+    const selectAllChildren = vi.fn();
+    vi.stubGlobal("getSelection",() => ({selectAllChildren}));
+    const box = notice({kind:"defect",title:"오류",text:"실패했습니다.",copy:"번호: 4821-0937"});
+    document.body.append(box as unknown as Node);
+    const root = inPage(box);
+    const btn = root.all.find(e => e.tag === "button" && e.textContent === "오류 정보 복사")!;
+    btn.press();
+    await new Promise(r => setTimeout(r));
+    expect(root.textContent).toMatch(/복사하지 못했습니다\. .*직접 복사하세요\./);
+    const code = root.all.find(e => e.tag === "code" && e.textContent === "번호: 4821-0937");
+    expect(code).toBeDefined();
+    expect(selectAllChildren).toHaveBeenCalledWith(code);
+    // Successful retry clears fallback output and reports copied.
+    failCopy = false;
+    btn.press();
+    await new Promise(r => setTimeout(r));
+    expect(root.textContent).toContain("복사했습니다.");
+    expect(root.all.find(e => e.tag === "code" && e.textContent === "번호: 4821-0937")).toBeUndefined();
+});
+
+it("dimmed choice option shows, updates, and hides tooltip on keyboard focus, Escape, blur, and undim (Pass 6 ui #2)", async () => {
+    vi.resetModules();
+    standInPage();
+    vi.stubGlobal("HTMLElement",StandInElement);
+    vi.stubGlobal("innerWidth",1000);
+    vi.stubGlobal("innerHeight",800);
+    vi.stubGlobal("addEventListener",vi.fn());
+    const baseCreate = document.createElement;
+    vi.spyOn(document,"createElement").mockImplementation(((tag: string) => {
+        const node = baseCreate(tag) as unknown as StandInElement;
+        let open = false;
+        Object.defineProperty(node,"isConnected",{get:() => inPage(document.body).contains(node),configurable:true});
+        node.showPopover = () => { open = true; };
+        node.hidePopover = () => { open = false; };
+        node.matches = (sel?: string) => sel === ":popover-open" && open;
+        node.getBoundingClientRect = () => ({left:40,top:40,right:140,bottom:64,width:100,height:24});
+        return node as unknown as HTMLElement;
+    }) as typeof document.createElement);
+    const {choice: makeChoice} = await import("../../web/ui/atoms/choice.js");
+    const picked = makeChoice("ai",[{value:"a",label:"A"},{value:"b",label:"B"}],{name:"ai",value:"a"});
+    document.body.append(picked.root as unknown as Node);
+    picked.dim("b","설치되지 않음");
+    const radioB = inPage(picked.root).all.find(e => e.tag === "input" && (e as unknown as {value: string}).value === "b")!;
+    radioB.matches = (sel?: string) => sel === ":focus-visible";
+    radioB.dispatchEvent(new Event("focus"));
+    const tipEl = () => inPage(document.body).all.find(e => e.className === "ui-tip");
+    expect(tipEl()?.matches(":popover-open")).toBe(true);
+    expect(tipEl()?.textContent).toBe("설치되지 않음");
+    // Updating dim reason renews the open tip.
+    picked.dim("b","업데이트 필요");
+    expect(tipEl()?.textContent).toBe("업데이트 필요");
+    // Escape hides it.
+    radioB.dispatchEvent(Object.assign(new Event("keydown"),{key:"Escape"}));
+    expect(tipEl()?.matches(":popover-open")).toBe(false);
+    // Focus again then blur hides it.
+    radioB.dispatchEvent(new Event("focus"));
+    expect(tipEl()?.matches(":popover-open")).toBe(true);
+    radioB.dispatchEvent(new Event("blur"));
+    expect(tipEl()?.matches(":popover-open")).toBe(false);
+    // Focus again then clearing dim hides it.
+    radioB.dispatchEvent(new Event("focus"));
+    expect(tipEl()?.matches(":popover-open")).toBe(true);
+    picked.dim("b","");
+    expect(tipEl()?.matches(":popover-open")).toBe(false);
+});
+
+it("float beside() measures list.offsetWidth after maxHeight scrollbar widens the list (Pass 6 ui #3)", () => {
+    vi.stubGlobal("innerWidth",400);
+    vi.stubGlobal("innerHeight",300);
+    const list = new StandInElement("div");
+    Object.defineProperty(list,"offsetHeight",{get:() => list.style.maxHeight ? parseInt(list.style.maxHeight,10) : 400,configurable:true});
+    // Classic Windows scrollbar adds 17px width once maxHeight clamps the tall popup.
+    Object.defineProperty(list,"offsetWidth",{get:() => list.style.maxHeight ? 217 : 200,configurable:true});
+    beside(list as unknown as HTMLElement,{left:350,top:20,bottom:50,right:390,width:40,height:30} as DOMRect);
+    const left = parseInt(list.style.left,10);
+    expect(left).toBe(175);
+    expect(left + 217).toBeLessThanOrEqual(400 - 8);
 });

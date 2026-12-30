@@ -26,3 +26,18 @@ it("says what helps when a tool of this computer ends with an error, and only th
 it("says that the program may go on, also if the connection found the server away before it knew what was asked", () => {
     for (const code of ["offline","unconfirmed"]) expect(readProblem(new RequestError(code,"",undefined,{kind:"outside"}))?.text).toContain("아직 실행 중일 수 있습니다");
 });
+
+it("does not claim an already-exited offline session may still run or that its output is visible (Pass 6 terminal #1)", () => {
+    for (const code of ["offline","unconfirmed"]) {
+        const text = readProblem(new RequestError(code,"",undefined,{kind:"outside"}),true)?.text ?? "";
+        expect(text).toContain("출력을 읽지 못했습니다");
+        expect(text).not.toContain("아직 실행 중일 수 있습니다");
+    }
+    const offlineExited = standing({state:"exited",connected:false} as TerminalStatus,{exitCode:0,refs:{runtime:"shell",environment:"local"},state:"exited",mode:"pty"} as Session)?.text ?? "";
+    expect(offlineExited).toContain("종료됨.");
+    expect(offlineExited).not.toContain("출력은 그대로 볼 수 있습니다");
+    const offlineFailed = standing({state:"exited",connected:false} as TerminalStatus,{exitCode:1,refs:{runtime:"claude",environment:"local"},state:"exited",mode:"pty"} as Session)?.text ?? "";
+    expect(offlineFailed).not.toContain("출력은 그대로 볼 수 있습니다");
+    expect(offlineFailed).not.toContain("출력의 오류 내용");
+    expect(offlineFailed).toContain("계정 및 설정 > AI 도구");
+});

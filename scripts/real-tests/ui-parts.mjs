@@ -693,6 +693,53 @@ try {
     await page.emulateMedia({forcedColors:"none"});
     pass("tooltip hides with hidden target, movingMenu aligns in transformed dialogs, and forced-colors styles disabled/pressed/drop states");
 
+    // Step 4 P6A ui #1: notice copy failure shows selectable fallback code block, selects it, and removes it once retry succeeds.
+    const defectNotice = part("notice").locator(".ui-notice.defect").first();
+    await page.evaluate(() => {
+        window.__origWriteText = navigator.clipboard.writeText.bind(navigator.clipboard);
+        navigator.clipboard.writeText = () => Promise.reject(new DOMException("blocked","NotAllowedError"));
+    });
+    await defectNotice.getByRole("button",{name:"오류 정보 복사"}).click();
+    await defectNotice.getByText("복사하지 못했습니다. 골라 둔 오류 정보를 직접 복사하세요.").waitFor();
+    const fallbackCode = defectNotice.locator("pre.ui-output code");
+    await fallbackCode.waitFor();
+    assert.equal(await fallbackCode.textContent(),"번호: 4821-0937");
+    assert.equal(await page.evaluate(() => window.getSelection()?.toString()),"번호: 4821-0937","copy failure selects fallback error text for direct copy");
+    await page.evaluate(() => { navigator.clipboard.writeText = window.__origWriteText; });
+    await defectNotice.getByRole("button",{name:"오류 정보 복사"}).click();
+    await defectNotice.getByText("복사했습니다.").waitFor();
+    assert.equal(await fallbackCode.count(),0,"successful retry removes fallback pre block");
+
+    // Step 4 P6A ui #2: dimmed choice option shows tooltip on keyboard ArrowRight, hides on Escape and blur.
+    const choiceGroup = part("choice").getByRole("radiogroup").first();
+    await choiceGroup.getByRole("radio",{name:"Claude"}).focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await shownTip.waitFor();
+    assert.equal(await shownTip.textContent(),"설치되어 있지 않습니다.");
+    await page.keyboard.press("Escape");
+    await shownTip.waitFor({state:"hidden"});
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowRight");
+    await shownTip.waitFor();
+    await page.evaluate(() => { document.activeElement?.blur(); });
+    await shownTip.waitFor({state:"hidden"});
+
+    // Step 4 P6A ui #3: short viewport right-edge scrollable select fits inside viewport after scrollbar widens it.
+    await page.setViewportSize({width:500,height:200});
+    const clockOpener = part("field").getByRole("combobox",{name:"시각"});
+    await clockOpener.evaluate(el => { el.style.cssText = "position:fixed;right:8px;top:8px;width:90px;z-index:9"; });
+    await clockOpener.click();
+    const tallList = page.locator(".ui-menu:popover-open");
+    await tallList.waitFor();
+    const tallBox = await tallList.boundingBox();
+    assert.ok(tallBox.x >= 7 && tallBox.x + tallBox.width <= 500 - 7,`scrollable right-edge popup must stay within viewport: ${JSON.stringify(tallBox)}`);
+    await page.keyboard.press("Escape");
+    await tallList.waitFor({state:"hidden"});
+    await clockOpener.evaluate(el => { el.style.cssText = ""; });
+    await page.setViewportSize({width:1440,height:900});
+    pass("Pass 6 ui #1-#3: notice copy fallback, dimmed choice keyboard tooltip, and scrollable right-edge popup bounds");
+
     assert.deepEqual(problems,[]);
     pass("nothing is wider than a phone");
 } finally {

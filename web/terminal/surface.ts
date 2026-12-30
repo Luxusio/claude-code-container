@@ -15,9 +15,10 @@ export function standing(s: TerminalStatus, session: Session): NoticeContent | u
     if (s.state === "exited" || s.state === "lost" || s.state === "unknown") {
         const {label,text,mark} = sessionState({...session,state:s.state}), {environment,runtime} = session.refs;
         // An old or damaged tool ends with words of its own, and a new session would end the same way.
+        const noOutput = !!s.empty || s.connected === false;
         const tool = mark === "failed" && environment === "local" && runtime !== "shell"
-            ? (s.empty ? "" : " 먼저 위 출력의 오류 내용을 확인하세요.") + " 시작하자마자 끝났다면 계정 및 설정 > AI 도구에서 실행 파일과 버전을 확인하고, 필요하면 해당 도구를 직접 업데이트하거나 다시 설치하세요." : "";
-        if (s.state === "exited") return {kind:"info",text:label + (s.empty ? "." : ". 출력은 그대로 볼 수 있습니다.") + tool};
+            ? (noOutput ? "" : " 먼저 위 출력의 오류 내용을 확인하세요.") + " 시작하자마자 끝났다면 계정 및 설정 > AI 도구에서 실행 파일과 버전을 확인하고, 필요하면 해당 도구를 직접 업데이트하거나 다시 설치하세요." : "";
+        if (s.state === "exited") return {kind:"info",text:label + (noOutput ? "." : ". 출력은 그대로 볼 수 있습니다.") + tool};
         return {kind:"state",title:label,text};
     }
     if (s.state === "running" && s.connected && s.answered && (session.mode === "pipe" || !s.owner)) return {kind:"info",text:readOnly[session.mode === "pipe" ? "pipe" : "pty"]};

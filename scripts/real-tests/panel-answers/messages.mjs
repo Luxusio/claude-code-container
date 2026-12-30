@@ -95,4 +95,20 @@ export const parts = {
         await t.settle();
         assert.equal((await t.calls("delegateCancel")).length,0);
     },
+    async "project messages hides empty-talk notice while threadRead is loading or failed, and shows it once resolved empty (Step 4 P6A sessions #1)"(t) {
+        await t.state({projects:[{id:"p",name:"p",checkouts:[]}],sessions:[]});
+        await t.on("threadRead",{held:true});
+        await t.panel("messages",{project:"p"});
+        const req1 = await t.open("threadRead");
+        await t.settle();
+        assert.equal(await t.page.getByText("아직 열린 대화가 없습니다.").count(),0,"must not claim no open talk while threadRead is loading");
+        await t.on("threadRead",{held:true});
+        await t.fail(req1.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        assert.equal(await t.page.getByText("아직 열린 대화가 없습니다.").count(),0,"must not claim no open talk when threadRead failed");
+        await t.page.getByRole("button",{name:"다시 시도"}).click();
+        const req2 = await t.open("threadRead");
+        await t.answer(req2.number,{threads:[],turns:0,stopped:false,most:3,decisions:[]});
+        await t.page.getByText("아직 열린 대화가 없습니다.").waitFor();
+    },
 };

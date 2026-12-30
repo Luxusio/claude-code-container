@@ -9,6 +9,7 @@ interface Picture { x: number; y: number; width: number; height: number; screen:
 interface Answer { items: ({number: number} & ({event: LiveEvent; picture?: undefined} | {picture: Picture; event?: undefined}))[] }
 interface Shows {
     ready(screen: Ready): void;
+    resized?(): void;
     question(question: Question | null): void;
     ended(reason: string): void;
     failed(error: unknown): void;
@@ -29,6 +30,7 @@ export function openView(app: App, of: {project: string; session: string}, scree
             canvas.width = screen.width;
             canvas.height = screen.height;
             canvas.style.setProperty("--shape",screen.width + "/" + screen.height);
+            shows.resized?.();
         }
         context.drawImage(image,x,y,width,height);
         image.close();

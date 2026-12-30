@@ -481,4 +481,35 @@ describe("files given to a terminal",() => {
             expect(evictedView.status().empty).not.toBe(true);
         } finally { evictedView.dispose(); }
     });
+
+    it("uses ended-session offline copy when sessionRead fails offline on an exited session or when known('exited') arrives while offline (Pass 6 terminal #1)", async () => {
+        const {RequestError} = await import("../../web/app/contract.js");
+        const view1 = openTerminal({project:"p",id:"s-exited-off"},{request:(async (name: string) => {
+            if (name === "sessionRead") throw new RequestError("offline","offline",undefined,{kind:"outside"});
+            return {};
+        }) as never,image:vi.fn(),client:"c",ended:vi.fn()},true);
+        try {
+            Object.assign(view1.root,{clientHeight:100,clientWidth:100});
+            view1.known("exited");
+            view1.setVisible(true);
+            await vi.waitFor(() => expect(view1.status().trouble).toBeDefined());
+            expect(view1.status().trouble!.text).toContain("출력을 읽지 못했습니다");
+            expect(view1.status().trouble!.text).not.toContain("아직 실행 중일 수 있습니다");
+        } finally { view1.dispose(); }
+
+        // Connecting terminal fails offline first, then known("exited") arrives -> trouble immediately swaps to ended copy!
+        const view2 = openTerminal({project:"p",id:"s-swap-off"},{request:(async (name: string) => {
+            if (name === "sessionRead") throw new RequestError("unconfirmed","unconfirmed",undefined,{kind:"outside"});
+            return {};
+        }) as never,image:vi.fn(),client:"c",ended:vi.fn()},true);
+        try {
+            Object.assign(view2.root,{clientHeight:100,clientWidth:100});
+            view2.setVisible(true);
+            await vi.waitFor(() => expect(view2.status().trouble?.text).toContain("아직 실행 중일 수 있습니다"));
+            view2.known("exited");
+            expect(view2.status().state).toBe("exited");
+            expect(view2.status().trouble!.text).toContain("출력을 읽지 못했습니다");
+            expect(view2.status().trouble!.text).not.toContain("아직 실행 중일 수 있습니다");
+        } finally { view2.dispose(); }
+    });
 });

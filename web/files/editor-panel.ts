@@ -527,6 +527,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             // An earlier save may be on the disk after all. Then this one goes on from there.
             if (d.sent.size && !decided) {
                 const ok = await check(d,false,send);
+                if (d.turn !== turn && !d.sent.size) return;
                 if (!ok) {
                     if (!d.gone && d.outside === undefined && !d.unread && !d.refused) {
                         d.refused = reasonOf(new RequestError("offline","",undefined,{kind:"outside",action:"fileRead",about:address(d.target)}));

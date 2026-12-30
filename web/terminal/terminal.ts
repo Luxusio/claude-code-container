@@ -73,7 +73,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     const listeners = new Set<() => void>(), sent = new Set<() => void>(), printed = new Set<() => void>();
     let status: TerminalStatus = {state:"connecting",owner:false,connected:true,answered:false};
     /** Code of the failure that is shown. The same one again brings no news. */
-    let failure = "";
+    let failure = "", lastError: unknown;
     /** The note that the last input is being checked, or that input was blocked while offline. */
     let checking: NoticeContent | undefined, offlineNote: NoticeContent | undefined;
     /** The user chose this terminal before the page had room for it. It takes the keyboard then, if they are still where they were. */
@@ -342,8 +342,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     function unread(error: unknown) {
         forgo();
         // The server may answer although the process that holds the terminal does not.
-        const known = isAway(error) ? "offline" : (error as RequestError).code;
-        if (status.connected || known !== failure) tell({connected:false,trouble:readProblem(error)});
+        const ended = status.state === "exited" || listed === "exited";
+        const known = (isAway(error) ? "offline" : (error as RequestError).code) + (ended ? ":ended" : "");
+        lastError = error;
+        if (status.connected || known !== failure) tell({connected:false,trouble:readProblem(error,ended)});
         failure = known;
     }
     async function read() {
@@ -375,6 +377,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             else if (status.answered) input.revoke(mark);
             const dropOffline = !!offlineNote && status.note === offlineNote;
             if (dropOffline) offlineNote = undefined;
+            failure = "";
+            lastError = undefined;
             tell({connected:true,trouble:undefined,...(dropOffline ? {note:inputProblem("undelivered")} : {}),...(current ? {owner:interactive && output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
             if (waits(status)) input.awaiting();
             const {picture,sizes = [],end,console:build} = output;
@@ -445,6 +449,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 if (dropOffline) offlineNote = undefined;
                 const isEmpty = code === "owner-absent" && !cursor;
                 const note: NoticeContent | undefined = dropOffline ? inputProblem("undelivered") : isEmpty ? {kind:"info",text:outputGone + "."} : undefined;
+                failure = "";
+                lastError = undefined;
                 tell({state:code === "not-found" ? "gone" : listed && listed !== "running" ? listed : "lost",owner:false,connected:true,trouble:undefined,...(note ? {note} : {}),...(isEmpty ? {empty:true} : {})});
                 // What became of the last input says more than the missing output.
                 input.revoke(input.mark());
@@ -548,7 +554,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             // A session that has ended never runs again, and a removed one never comes back. So the list is older than the read.
             const older = drained && (state === "running" || status.state === "gone");
             if (older) return;
-            if (status.state === "connecting" || drained || state === "lost" || state === "unknown") tell({state});
+            const swap = state === "exited" && !status.connected && isAway(lastError) && failure === "offline";
+            if (swap) failure = "offline:ended";
+            const move = status.state === "connecting" || drained || state === "lost" || state === "unknown";
+            if (move || swap) tell({...(move ? {state} : {}),...(swap ? {trouble:readProblem(lastError,true)} : {})});
         },
         /** Input or images that still have to be sent. */
         busy: () => input.busy(),

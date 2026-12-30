@@ -1369,4 +1369,55 @@ export const parts = {
         }));
         assert.deepEqual(leftover,{moving:0,translated:0},"teardown during drag must clear home-moving and inline translate");
     },
+    async "same-home dashboard.changed defers tile renew while typing or inside modal dialog, while home switch redraws immediately (Step 4 P6A home #1)"(t) {
+        await t.page.evaluate(() => { delete document.documentElement.dataset.automation; });
+        const home1 = home("one",{revision:1,doc:doc("one",{widgets:[{id:"w",type:"ccc.app",rect:[0,0,6,3],settings:{applet:"app"}}]})});
+        const home2 = home("two",{revision:1,doc:doc("two",{widgets:[]})});
+        await begin(t,{homes:[home1,home2],applets:[applet]});
+        const tile = t.page.locator('.tile[data-part="widget:w"]');
+        const field = tile.locator(".applet-inputs textarea");
+        await field.waitFor();
+        await field.focus();
+        await field.fill("작성 중");
+        await field.evaluate(el => { el.dataset.sameNode = "1"; });
+        // Same-home dashboard.changed updates tile w's entry -> MUST defer tile renew while user is typing!
+        const home1Updated = home("one",{revision:2,doc:doc("one",{widgets:[
+            {id:"w",type:"ccc.app",title:"바뀐 요약",rect:[0,0,6,3],settings:{applet:"app"}},
+        ]})});
+        await t.on("dashboardList",{answer:{items:[home1Updated,home2],selected:"one"}});
+        await t.tell("dashboard.changed",{});
+        await t.page.waitForTimeout(350);
+        await t.settle();
+        assert.equal(await tile.locator('.applet-inputs textarea[data-same-node="1"]').count(),1,"same-home update must defer tile renew while typing");
+        assert.equal(await field.inputValue(),"작성 중","typed input must survive same-home dashboard.changed");
+        // Blur textarea -> deferred renew remounts tile w!
+        await t.page.getByRole("button",{name:"할 일 추가"}).focus();
+        await t.page.waitForFunction(() => !document.querySelector('.tile[data-part="widget:w"] textarea[data-same-node="1"]'));
+        await tile.locator(".applet-inputs textarea").waitFor();
+
+        // Now open modal dialog ("앱 설정") on the same home -> same-home update defers renew while modal dialog is open!
+        await tile.locator(".applet-inputs textarea").evaluate(el => { el.dataset.beforeDlg = "1"; });
+        await t.page.getByRole("button",{name:"요약 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"앱 설정"}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        const home1Third = home("one",{revision:3,doc:doc("one",{widgets:[
+            {id:"w",type:"ccc.app",title:"셋째 요약",rect:[0,0,6,3],settings:{applet:"app"}},
+        ]})});
+        await t.on("dashboardList",{answer:{items:[home1Third,home2],selected:"one"}});
+        await t.tell("dashboard.changed",{});
+        await t.page.waitForTimeout(350);
+        await t.settle();
+        assert.equal(await tile.locator('.applet-inputs textarea[data-before-dlg="1"]').count(),1,"same-home update must defer tile renew while modal dialog is open");
+        await t.page.keyboard.press("Escape");
+        await dlg.waitFor({state:"detached"});
+        await t.page.waitForFunction(() => !document.querySelector('.tile[data-part="widget:w"] textarea[data-before-dlg="1"]'));
+        await tile.locator(".applet-inputs textarea").waitFor();
+
+        // Switching to home2 redraws immediately even if focus is in textarea!
+        await tile.locator(".applet-inputs textarea").focus();
+        await t.on("dashboardList",{answer:{items:[home1Third,home2],selected:"two"}});
+        await t.tell("dashboard.changed",{});
+        await tile.waitFor({state:"detached"});
+    },
 };

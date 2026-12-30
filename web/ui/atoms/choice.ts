@@ -1,6 +1,6 @@
 import { h, mark } from "../element";
 import { toolIcon } from "./icon";
-import { setTip } from "./tip";
+import { hideTip, renewTip, setTip, showTip } from "./tip";
 import "./choice.css";
 
 export interface ChoiceOption { value: string; label: string; /** The tool whose mark stands there. */ logo?: string }
@@ -8,7 +8,11 @@ export interface ChoiceOption { value: string; label: string; /** The tool whose
 export function choice(label: string, options: ChoiceOption[], {name,value}: {name: string; value?: string}) {
     const made = options.map(o => {
         const box = h("input",{type:"radio",name,value:o.value,checked:o.value === value});
-        return {box,root:h("label",{},box,o.logo && toolIcon(o.logo),h("span",{},o.label))};
+        const root = h("label",{},box,o.logo && toolIcon(o.logo),h("span",{},o.label));
+        box.addEventListener("focus",() => { if (box.matches(":focus-visible") && root.dataset.tip) showTip(root,root.dataset.tip); });
+        box.addEventListener("blur",() => hideTip(root));
+        box.addEventListener("keydown",event => { if (event.key === "Escape") hideTip(root); });
+        return {box,root};
     });
     return {
         root:h("div",{class:"ui-choice",ariaLabel:label,attrs:{role:"radiogroup"}},...made.map(m => m.root)),
@@ -21,6 +25,8 @@ export function choice(label: string, options: ChoiceOption[], {name,value}: {na
             if (one) {
                 setTip(one.root,why);
                 mark(one.box,"aria-description",why || undefined);
+                if (!why) hideTip(one.root);
+                else renewTip(one.root,why);
             }
         },
         focus() { (made.find(m => m.box.checked) ?? made[0])?.box.focus(); },

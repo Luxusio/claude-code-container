@@ -8,6 +8,7 @@ import { Drag } from "../../web/git/drag.js";
 import { ConflictView, blocks } from "../../web/git/conflict.js";
 import { requestText } from "../../web/git/review.js";
 import { agreedTo, isAgreed } from "../../web/git/agreed.js";
+import { Remotes } from "../../web/git/remotes.js";
 import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -315,5 +316,52 @@ describe("ConflictView focus and drawLabels deferred overflow guard (Batch 7)",(
         vi.advanceTimersByTime(300);
         expect(locate).toHaveBeenCalledWith("b".repeat(40));
         branches.dispose();
+    });
+});
+
+describe("Remotes.push() differently-named upstream quick-push guard (Pass 6 git #1)",() => {
+    it("opens the choice dialog (quick: false) when pushing a branch tracking a differently-named upstream even if pushRemote matches and origin/<branch> exists", async () => {
+        standInPage();
+        vi.stubGlobal("HTMLElement",StandInElement);
+        const asked: {quick?: boolean; req?: unknown}[] = [];
+        const makeGit = (st: Partial<Status>, remotes: string[]) => {
+            const cur = status("feature","a".repeat(40),{upstream:"origin/main",pushRemote:"origin",...st});
+            return {
+                folder:{
+                    locked:() => false,
+                    isBusy:() => false,
+                    waits:() => false,
+                    status:cur,
+                    refs:{branches:[],remotes:remotes.map(name => ({name,ref:"refs/remotes/" + name,sha:"b".repeat(40)})),tags:[],stashes:[],worktrees:[],remoteNames:["origin","fork"],truncated:false} as unknown as References,
+                    target:() => ({project:"p",checkout:"c"}),
+                    repositories:[],
+                    hasRepo:() => true,
+                    isShown:() => true,
+                    hold:<T>(fn: () => Promise<T>) => fn(),
+                    now:async () => cur,
+                },
+                choices:{now:() => () => true},
+                message:{progress:() => () => undefined},
+                app:{say:vi.fn()},
+                failed:vi.fn(),
+                tell:vi.fn(),
+                held:() => undefined,
+                ask:vi.fn(async (opts: {quick?: boolean; req?: () => unknown}) => {
+                    asked.push({quick:opts.quick,req:opts.req?.()});
+                }),
+            };
+        };
+        // Same-remote differently-named upstream (`origin/main`) with `pushRemote: "origin"` and `origin/feature` present -> MUST NOT quick-push!
+        const g1 = makeGit({upstream:"origin/main",pushRemote:"origin"},["origin/main","origin/feature"]);
+        await (new Remotes(g1 as never) as unknown as {push(): Promise<void>}).push();
+        expect(asked).toHaveLength(1);
+        expect(asked[0].quick).toBe(false);
+
+        // Triangular workflow (`upstream: "upstream/main"`, `pushRemote: "fork"`, `fork/feature` exists) -> STILL quick-pushes!
+        asked.length = 0;
+        const g2 = makeGit({upstream:"upstream/main",pushRemote:"fork"},["upstream/main","fork/feature"]);
+        await (new Remotes(g2 as never) as unknown as {push(): Promise<void>}).push();
+        expect(asked).toHaveLength(1);
+        expect(asked[0].quick).toBe(true);
     });
 });

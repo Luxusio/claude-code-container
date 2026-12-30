@@ -295,4 +295,45 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.evaluate(() => document.activeElement?.className),"live-ground","screen swap while .live-keys focused must rest focus on .live-ground");
     },
+    async "late messageSend keeps edited input, caret, and follow-up spot intact, and size/dimension changes clear stale spot (Step 4 P6A app #2 & #3)"(t) {
+        const png1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+        await begin(t);
+        await t.answer((await t.open("liveOpen")).number,{view:"v"});
+        await t.on("liveInput",{answer:{}});
+        await t.answer((await t.open("liveRead")).number,{items:[{number:1,event:{type:"ready",kind:"web",width:1280,height:800,resize:true,inspect:true}}]});
+        await t.settle();
+        const words = t.page.getByLabel("고칠 점 말하기");
+        const chip = t.page.locator(".live-chip");
+        await t.on("messageSend",{held:true});
+        await words.fill("첫째 수정");
+        await words.press("Enter");
+        const sent = await t.open("messageSend");
+        // While messageSend is in flight, user starts editing a follow-up message and picks a new spot, then places caret in the middle!
+        await words.fill("둘째 수정 중");
+        await t.page.getByRole("button",{name:"화면에서 고칠 곳 고르기"}).click();
+        await t.page.locator(".live-screen canvas").click({position:{x:25,y:25}});
+        await t.answer((await t.open("liveRead")).number,{items:[{number:2,event:{type:"spot",id:1,spot:{role:"button",name:"결제 버튼",address:"http://x"}}}]});
+        await chip.getByText("결제 버튼").waitFor();
+        await words.evaluate(el => { el.focus(); el.setSelectionRange(2,2); });
+        // Now earlier messageSend resolves -> must NOT wipe edited words, caret, or follow-up spot!
+        await t.answer(sent.number,{});
+        await t.settle();
+        assert.equal(await words.inputValue(),"둘째 수정 중","late messageSend must not overwrite edited follow-up text");
+        assert.equal(await words.evaluate(el => el.selectionStart),2,"late messageSend must preserve caret position");
+        assert.equal(await chip.isVisible(),true,"late messageSend must not clear newly picked follow-up spot");
+
+        // P6A app #3: Switching 컴퓨터 -> 휴대폰 clears stale spot immediately!
+        await t.page.getByRole("button",{name:"휴대폰"}).click();
+        await t.settle();
+        assert.equal(await chip.isHidden(),true,"switching viewport preset must clear stale spot");
+
+        // Pick another spot, then server sends a frame with different dimensions -> clears stale spot via resized callback!
+        await t.page.getByRole("button",{name:"화면에서 고칠 곳 고르기"}).click();
+        await t.page.locator(".live-screen canvas").click({position:{x:20,y:20}});
+        await t.answer((await t.open("liveRead")).number,{items:[{number:3,event:{type:"spot",id:2,spot:{role:"link",name:"홈 링크",address:"http://x"}}}]});
+        await chip.getByText("홈 링크").waitFor();
+        await t.answer((await t.open("liveRead")).number,{items:[{number:4,picture:{x:0,y:0,width:1,height:1,screen:{width:800,height:600},mime:"image/png",data:png1x1}}]});
+        await t.settle();
+        assert.equal(await chip.isHidden(),true,"canvas dimension change must clear stale spot");
+    },
 };

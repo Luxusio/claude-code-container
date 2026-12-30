@@ -36,19 +36,32 @@ async function copyText(text: string) {
 export function notice(content: NoticeContent, {again,check,next,close}: NoticeActions = {}, {strip = false}: {strip?: boolean} = {}) {
     const {kind,title,text,output,incident,copy,useless,retryable} = content;
     const copied = h("span",{class:"ui-quiet",attrs:{role:"status"}});
+    let fallback: {box: HTMLElement; code: HTMLElement} | undefined;
     const actions: Child[] = [
         ...[next ?? []].flat().map(({label,run,data}) => button(label,() => run(),{data})),
         again && !useless && (kind === "outside" || retryable) && button("다시 시도",again),
         check && (kind === "unsure" || kind === "defect") && button("상태 확인",check),
-        copy !== undefined && button("오류 정보 복사",() => copyText(copy).then(() => { copied.textContent = "복사했습니다."; },
-            () => { copied.textContent = "복사하지 못했습니다."; }),{kind:"quiet"}),
+        copy !== undefined && button("오류 정보 복사",() => copyText(copy).then(() => {
+            copied.textContent = "복사했습니다.";
+            fallback?.box.remove();
+            fallback = undefined;
+        },() => {
+            copied.textContent = "복사하지 못했습니다. 골라 둔 오류 정보를 직접 복사하세요.";
+            if (!fallback) {
+                const code = h("code",{},copy);
+                fallback = {box:h("pre",{class:"ui-output",tabIndex:0},code),code};
+                bar?.before(fallback.box);
+            }
+            if (fallback.code.isConnected && fallback.code.checkVisibility?.({visibilityProperty:true}) !== false) globalThis.getSelection?.()?.selectAllChildren(fallback.code);
+        }),{kind:"quiet"}),
         copy !== undefined && copied,
         close && button("닫기",close,{kind:"quiet"}),
     ];
+    const bar = actions.some(Boolean) ? h("div",{class:"ui-actions"},...actions) : undefined;
     // Only what the user cannot have expected interrupts a screen reader.
     return h("div",{class:"ui-notice " + kind + (strip ? " strip" : ""),attrs:{role:kind === "defect" ? "alert" : "status"}},
         title && h("strong",{},title,incident && h("code",{},incident)),
         h("p",{},text),
         output && h("pre",{class:"ui-output",tabIndex:0},h("code",{},output)),
-        actions.some(Boolean) && h("div",{class:"ui-actions"},...actions));
+        bar);
 }
