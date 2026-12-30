@@ -416,17 +416,26 @@ for (const moved of ["popstate","hashchange"]) window.addEventListener(moved,() 
     if (moved === "popstate" && pageScope.needsPopDraw()) draw();
     dismissOverlays();
 });
+let attentionTurn = 0, waitingTurn = 0;
 /** Notices that wait for the user. The list itself belongs to the Inbox. */
-const readAttention = () => void app.request("inboxList").then(answer => {
-    attentionNotices = answer.notices.filter(n => n.attention);
-    attention = attentionNotices.length;
-    syncAttention();
-    draw();
-}).catch(() => undefined);
+const readAttention = () => {
+    const mine = ++attentionTurn;
+    void app.request("inboxList").then(answer => {
+        if (mine !== attentionTurn) return;
+        attentionNotices = answer.notices.filter(n => n.attention);
+        attention = attentionNotices.length;
+        syncAttention();
+        draw();
+    }).catch(() => undefined);
+};
 /** An agent that cannot go on without an answer has ended its turn, so its session alone does not show it. */
-const readWaiting = () => void app.request("taskList").then(({tasks}) => {
-    sidebar.waiting(tasks.filter(t => t.shown.state === "attention" && t.shown.why !== "ended").map(t => t.project));
-}).catch(() => undefined);
+const readWaiting = () => {
+    const mine = ++waitingTurn;
+    void app.request("taskList").then(({tasks}) => {
+        if (mine !== waitingTurn) return;
+        sidebar.waiting(tasks.filter(t => t.shown.state === "attention" && t.shown.why !== "ended").map(t => t.project));
+    }).catch(() => undefined);
+};
 events.on(["inbox.changed"],readAttention);
 events.on(["inbox.changed","task.changed","agent.activity","session.ended"],readWaiting);
 events.on(["plugin.changed"],() => { resetExternal(); if (dock && !dockRoot.hidden) void loadExternal(true).catch(() => undefined); else externalOf = undefined; });

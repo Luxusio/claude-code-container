@@ -352,17 +352,22 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         });
     }
     const link = (other: string, enabled: boolean) => act("세션 연결","바꿨습니다.",(send,target) => send("messageLink",{...target,other,enabled}));
-    async function result(id: string) {
+    async function result(id: string, origin?: {project: string | undefined; owner: string}) {
         if (disposed) return;
+        const project = scope.project, owner = key();
+        if (origin && (origin.project !== project || origin.owner !== owner)) return;
         staleResults.delete(id);
         const question = {};
         asked.set(id,question);
         try {
-            const answer = await app.request<{result?: string; reading?: boolean}>("delegateResult",{project:scope.project,session:id});
-            if (disposed || asked.get(id) !== question) return;
+            const answer = await app.request<{result?: string; reading?: boolean}>("delegateResult",{project,session:id});
+            if (disposed || asked.get(id) !== question || scope.project !== project || key() !== owner) return;
             results.set(id,answer.result || (answer.reading ? "결과를 읽는 중입니다." : "남긴 내용이 없습니다."));
             draw();
-        } catch (error) { if (!disposed && asked.get(id) === question) app.failed(error,{again:() => result(id)}); }
+        } catch (error) {
+            if (!disposed && asked.get(id) === question && scope.project === project && key() === owner)
+                app.failed(error,{again:() => result(id,{project,owner})});
+        }
     }
     async function cancel(child: Other, cancelKey: string) {
         const id = key();

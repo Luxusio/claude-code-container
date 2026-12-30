@@ -132,7 +132,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         finally { if (asking === mine) asking = undefined; }
     }
     /** The shown refusal that passes by itself. */
-    let waiting: HTMLElement | undefined;
+    let waiting: HTMLElement | undefined, fieldBox: HTMLElement | undefined;
 
     function reason() {
         if (failure) return failure;
@@ -141,7 +141,10 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         if (preview.blocked || options.over?.(preview)) return "위에 적힌 이유로 지금은 실행할 수 없습니다.";
         return preview.confirm && !sure ? "위 내용을 읽고 먼저 확인 표시를 하세요." : "";
     }
-    const allow = () => setButton(go,{busy,blocked:busy ? "" : reason()});
+    const allow = () => {
+        if (fieldBox) fieldBox.inert = busy;
+        setButton(go,{busy,blocked:busy ? "" : reason()});
+    };
     function leave() {
         if (!busy) return close();
         const {far} = options;
@@ -261,6 +264,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         },2000);
     }
     function change() {
+        if (busy) return;
         clearTimeout(timer);
         // An answer to the earlier request says nothing about this one.
         generation++;
@@ -272,6 +276,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         timer = window.setTimeout(() => void look(),150);
     }
     async function look() {
+        if (busy) return;
         clearTimeout(timer);
         const mine = ++generation, request = options.request();
         preview = undefined;
@@ -354,12 +359,15 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             await host.after();
             if (missed && await options.lost?.().catch(() => false) && mine === generation) close();
         } finally {
+            busy = false;
+            if (fieldBox) fieldBox.inert = false;
             running = undefined;
             finish();
         }
     }
 
     const fields = options.fields?.(change) ?? [];
+    fieldBox = fields.length ? h("div",{class:"git-sheet-body"},...fields) : undefined;
     cancel.autofocus = !fields.length;
     void dialog(options.title,done => {
         close = () => { open = false; done(); };
@@ -367,7 +375,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             event.preventDefault();
             void run();
         },onkeydown(event: KeyboardEvent) { if (busy && event.key === "Escape") event.preventDefault(); }},
-        ...fields,body,message,h("div",{class:"ui-actions end"},cancel,go));
+        ...(fieldBox ? [fieldBox] : []),body,message,h("div",{class:"ui-actions end"},cancel,go));
         // Enter in a field presses the button too. While that is blocked, no press gets past it.
         form.addEventListener("click",event => { if (go.contains(event.target as Node) && !preview && !busy && !failure && options.request()) sent = true; },true);
         return [form];

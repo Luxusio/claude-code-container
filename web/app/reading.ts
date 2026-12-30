@@ -267,12 +267,16 @@ function createBoard(place: HTMLElement, app: App) {
             made.delete(key);
         }
         // It is read again all the time. The same notice stays, with the focus, and is not read out again.
+        let restored = false;
         for (const [key,told] of wanted) if (!made.has(key)) {
             const element = make(key,told);
             made.set(key,element);
             place.append(element);
             // A defect gets a new number each time. Its notice is new, but the user is still at the same button.
-            if (focused) [...element.querySelectorAll("button")].find(b => b.textContent === focused)?.focus();
+            if (focused && !used!.isConnected && !restored) {
+                const match = [...element.querySelectorAll("button")].find(b => b.textContent === focused);
+                if (match) { match.focus(); restored = true; }
+            }
         }
         place.hidden = !made.size;
         // It could be read, so the button that asked for that is gone. The keys go to the panel, whose content is there now.

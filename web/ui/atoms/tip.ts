@@ -106,7 +106,7 @@ function turnTo(next: HTMLElement | undefined, silent = false) {
 }
 function listen() {
     listening = true;
-    const quiet = () => { clearTimeout(timer); if (owner) hideTip(owner); };
+    const quiet = () => hideTip();
     document.addEventListener("pointerdown",event => { pressed = {x:event.clientX,y:event.clientY}; },{capture:true,passive:true});
     document.addEventListener("pointerover",event => {
         if (event.pointerType === "touch") return;

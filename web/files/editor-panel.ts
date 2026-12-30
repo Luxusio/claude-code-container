@@ -89,7 +89,7 @@ function pathLine(path: string): Child[] {
 
 /** One open file per checkout. An unsaved text stays with its checkout while the user works elsewhere. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
-    let scope: Scope = first, visible = false, timer: ReturnType<typeof setTimeout> | undefined, wanted = 0;
+    let scope: Scope = first, visible = false, adopting = false, timer: ReturnType<typeof setTimeout> | undefined, wanted = 0;
     let viewing: Document | undefined;
     let refusedOpen: {target: FileTarget; code: string; state?: string; path?: string} | undefined;
     const documents = new Map<string,Document>();
@@ -396,7 +396,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         clearReread(d);
         const next = decode(content.text!);
         // First, because the editor reports this like any other change and that sets a message of its own.
-        if (!d.gone && textOf(d) !== next.text) d.editor.replace(next.text);
+        if (!d.gone && textOf(d) !== next.text) {
+            adopting = true;
+            try { d.editor.replace(next.text); }
+            finally { adopting = false; }
+        }
         Object.assign(d,{revision:content.revision,mode:content.mode,bom:next.bom,newline:next.newline,saved:next.text,idle:idleOf(next.mixed),sent:new Set(),
             outside:undefined,lost:false,unverified:false,refused:undefined,reason:undefined,unread:undefined,unreadCode:undefined,message});
         d.turn++;
@@ -452,7 +456,6 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             // The disk may have lost the file since the last look.
             if (before && untouched(before)) await check(before);
             if (late()) return;
-            const saving = before?.saving !== undefined;
             if (before && unsettled(before)) {
                 const {path} = before.target, kind = copyState(before);
                 const title = kind === "missing" ? "디스크에 없는 파일입니다"
@@ -481,6 +484,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                 sent:new Set(),turn:0,knownProject:!!page().store.project(target.project),folderPath:checkoutOf(target)?.path,
                 message:idle,idle,
                 editor:module.edit(element,target.path,next.text,() => {
+                    if (adopting) return;
                     clearReread(made);
                     made.message = dirty(made) ? "저장하지 않은 변경" : made.idle;
                     if (!dirty(made)) { made.refused = undefined; made.reason = undefined; }

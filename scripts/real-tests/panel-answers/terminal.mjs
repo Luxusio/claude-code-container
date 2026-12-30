@@ -771,4 +771,51 @@ export const parts = {
         await paste();
         await watchMsg.waitFor();
     },
+    async "Pass 10 terminal: transient unknown/lost recovers to running while exited stays final, and narrow bar wraps .next actions (Pass 10 terminal #1 & #2)"(t) {
+        await t.page.setViewportSize({width:260,height:520});
+        await t.on("sessionRead",{held:true});
+        await begin(t,shell("a"));
+        const r1 = await t.open("sessionRead");
+        await t.answer(r1.number,output("$ ",{owner:true}));
+        await t.page.locator(".term-screen:not(.fixed)").waitFor({timeout:2000});
+
+        // terminal #2: narrow 260px .term .bar>.next wraps multiple actions cleanly without horizontal overflow:
+        const barCheck = await t.page.locator(".term .bar").evaluate(bar => {
+            const next = document.createElement("div");
+            next.className = "next";
+            for (const label of ["작업 메뉴","터미널 열기","다시 시작","닫기"]) {
+                const b = document.createElement("button");
+                b.textContent = label;
+                next.append(b);
+            }
+            bar.append(next);
+            const res = {wrap:getComputedStyle(next).flexWrap,overflow:bar.scrollWidth > bar.clientWidth + 1};
+            next.remove();
+            return res;
+        });
+        assert.equal(barCheck.wrap,"wrap",".term .bar>.next must allow flex-wrap on narrow panels");
+        assert.equal(barCheck.overflow,false,".term .bar must not overflow horizontally at 260px");
+
+        // terminal #1: transient "unknown" in session list recovers back to writable "running" when sessionRead confirms !exited!
+        await t.page.setViewportSize({width:800,height:600});
+        await t.state({sessions:[{...shell("a"),state:"unknown"}]});
+        await t.changed();
+        await t.settle();
+        const r2 = await t.open("sessionRead");
+        await t.answer(r2.number,output("ok\r\n",{owner:true,cursor:2,end:6,exited:false,state:"running"}));
+        await t.page.locator(".term-screen:not(.fixed)").waitFor({timeout:2000});
+        await t.on("sessionInput",{answer:{}});
+        await field(t).focus();
+        await t.page.keyboard.type("z");
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "sessionInput" && c.params.data === "z"));
+
+        // Once drained (exited: true), store claiming "running" must NOT unlock the exited terminal!
+        const r3 = await t.open("sessionRead");
+        await t.answer(r3.number,output("",{owner:false,cursor:6,end:6,exited:true,state:"exited"}));
+        await t.page.locator(".term-screen.fixed").waitFor({timeout:2000});
+        await t.state({sessions:[{...shell("a"),state:"running"}]});
+        await t.changed();
+        await t.settle();
+        assert.equal(await t.page.locator(".term-screen.fixed").count(),1,"drained exited terminal must remain read-only even if store reports running");
+    },
 };

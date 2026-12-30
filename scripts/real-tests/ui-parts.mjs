@@ -719,7 +719,13 @@ try {
         await Promise.allSettled(menuDisabled.getAnimations({subtree:true}).map(a => a.finished));
         const menuDisabledFocusBg = getComputedStyle(menuDisabled).backgroundColor;
         const menuDisabledFocusColor = getComputedStyle(menuDisabled).color;
+        const menuDisabledFocusOutlineStyle = getComputedStyle(menuDisabled).outlineStyle;
+        const menuDisabledFocusOutlineColor = getComputedStyle(menuDisabled).outlineColor;
         const menuSmallFocusColor = getComputedStyle(menuSmall).color;
+        menuEnabled.focus();
+        await Promise.allSettled(menuEnabled.getAnimations({subtree:true}).map(a => a.finished));
+        const menuEnabledFocusBg = getComputedStyle(menuEnabled).backgroundColor;
+        const menuEnabledFocusColor = getComputedStyle(menuEnabled).color;
         const out = {
             grayText:probe("GrayText"),
             highlight:probe("Highlight"),
@@ -735,7 +741,7 @@ try {
             tileBg:getComputedStyle(tileBtn).backgroundColor,
             graphStroke:getComputedStyle(rect).stroke,
             dropBg:getComputedStyle(dropBlock,"::after").backgroundColor,
-            menuDisabledRest,menuSmallRest,menuEnabledRest,menuDisabledFocusBg,menuDisabledFocusColor,menuSmallFocusColor,
+            menuDisabledRest,menuSmallRest,menuEnabledRest,menuDisabledFocusBg,menuDisabledFocusColor,menuDisabledFocusOutlineStyle,menuDisabledFocusOutlineColor,menuSmallFocusColor,menuEnabledFocusBg,menuEnabledFocusColor,
             apartBorderTopStyle:getComputedStyle(menuApart,"::before").borderTopStyle,
             apartBorderTopWidth:getComputedStyle(menuApart,"::before").borderTopWidth,
             curRowChevronBorder:getComputedStyle(curRow,"::before").borderRightColor,
@@ -766,9 +772,13 @@ try {
     assert.equal(fcExtra.menuDisabledRest,fcExtra.grayText,"aria-disabled .ui-menu button must use GrayText at rest (Pass 7 ui #1)");
     assert.equal(fcExtra.menuSmallRest,fcExtra.grayText,"aria-disabled .ui-menu button small must use GrayText at rest (Pass 7 ui #1)");
     assert.notEqual(fcExtra.menuDisabledRest,fcExtra.menuEnabledRest,"disabled menu item must differ from enabled menu item in forced-colors");
-    assert.equal(fcExtra.menuDisabledFocusBg,fcExtra.highlight,"focused aria-disabled .ui-menu button must use Highlight background");
-    assert.equal(fcExtra.menuDisabledFocusColor,fcExtra.highlightText,"focused aria-disabled .ui-menu button must use HighlightText color");
-    assert.equal(fcExtra.menuSmallFocusColor,fcExtra.highlightText,"focused aria-disabled .ui-menu button small must use HighlightText color");
+    assert.notEqual(fcExtra.menuDisabledFocusBg,fcExtra.highlight,"focused aria-disabled .ui-menu button must not use Highlight background (Pass 10 ui #3)");
+    assert.equal(fcExtra.menuDisabledFocusColor,fcExtra.grayText,"focused aria-disabled .ui-menu button must keep GrayText color (Pass 10 ui #3)");
+    assert.equal(fcExtra.menuSmallFocusColor,fcExtra.grayText,"focused aria-disabled .ui-menu button small must keep GrayText color (Pass 10 ui #3)");
+    assert.equal(fcExtra.menuDisabledFocusOutlineStyle,"solid","focused aria-disabled .ui-menu button must keep solid focus outline (Pass 10 ui #3)");
+    assert.equal(fcExtra.menuDisabledFocusOutlineColor,fcExtra.highlight,"focused aria-disabled .ui-menu button outline must use Highlight (Pass 10 ui #3)");
+    assert.equal(fcExtra.menuEnabledFocusBg,fcExtra.highlight,"focused enabled .ui-menu button must use Highlight background (Pass 10 ui #3)");
+    assert.equal(fcExtra.menuEnabledFocusColor,fcExtra.highlightText,"focused enabled .ui-menu button must use HighlightText color (Pass 10 ui #3)");
     assert.equal(fcExtra.apartBorderTopStyle,"solid",".ui-menu button.apart::before must use border-top so divider survives forced-colors (Pass 8 ui #3)");
     assert.equal(fcExtra.apartBorderTopWidth,"1px",".ui-menu button.apart::before must have 1px border-top width");
     assert.equal(fcExtra.curRowChevronBorder,fcExtra.highlightText,"current row chevron must use HighlightText in forced-colors (Pass 8 ui #2)");
@@ -1011,7 +1021,79 @@ try {
     assert.equal(hoverDis.color,fcP9.grayText,"hovered unfocused aria-disabled menu button keeps GrayText");
     assert.equal(hoverDis.smColor,fcP9.grayText,"hovered unfocused aria-disabled menu small keeps GrayText");
     assert.notEqual(hoverDis.bg,fcP9.highlight,"hovered unfocused aria-disabled menu button must not use Highlight bg");
+
+    // Pass 10 home #1 & accounts #2: forced-colors for .applet-past>button[aria-pressed=true] and .ui-toggle input[aria-disabled=true]:
+    const fcP10 = await page.evaluate(() => {
+        const host = document.createElement("div");
+        host.style.cssText = "position:fixed;top:0;left:0;z-index:9999";
+        const past = document.createElement("div");
+        past.className = "applet-past";
+        const pastBtn = document.createElement("button");
+        pastBtn.setAttribute("aria-pressed","true");
+        pastBtn.textContent = "지난 실행";
+        past.append(pastBtn);
+        const disTog = document.createElement("label");
+        disTog.className = "ui-toggle";
+        const disInp = document.createElement("input");
+        disInp.type = "checkbox";
+        disInp.setAttribute("aria-disabled","true");
+        disTog.append(disInp,document.createTextNode("비활성 꺼짐"));
+        const disTogOn = document.createElement("label");
+        disTogOn.className = "ui-toggle";
+        const disInpOn = document.createElement("input");
+        disInpOn.type = "checkbox";
+        disInpOn.checked = true;
+        disInpOn.setAttribute("aria-disabled","true");
+        disTogOn.append(disInpOn,document.createTextNode("비활성 켜짐"));
+        host.append(past,disTog,disTogOn);
+        document.body.append(host);
+        const res = {
+            pastBg:getComputedStyle(pastBtn).backgroundColor,
+            pastColor:getComputedStyle(pastBtn).color,
+            disTogColor:getComputedStyle(disTog).color,
+            disInpOutline:getComputedStyle(disInp).outlineColor,
+            disInpOpacity:getComputedStyle(disInp).opacity,
+            disInpKnob:getComputedStyle(disInp,"::after").backgroundColor,
+            disInpOnBg:getComputedStyle(disInpOn).backgroundColor,
+            disInpOnKnob:getComputedStyle(disInpOn,"::after").backgroundColor,
+        };
+        host.remove();
+        return res;
+    });
+    assert.equal(fcP10.pastBg,fcP9.highlight,".applet-past>button[aria-pressed=true] uses Highlight bg (Pass 10 home #1)");
+    assert.equal(fcP10.pastColor,fcP9.highlightText,".applet-past>button[aria-pressed=true] uses HighlightText color (Pass 10 home #1)");
+    assert.equal(fcP10.disTogColor,fcP9.grayText,"aria-disabled .ui-toggle label uses GrayText (Pass 10 accounts #2)");
+    assert.equal(fcP10.disInpOutline,fcP9.grayText,"aria-disabled .ui-toggle input uses GrayText outline (Pass 10 accounts #2)");
+    assert.equal(fcP10.disInpOpacity,"1","aria-disabled .ui-toggle input does not double-dim in forced-colors");
+    assert.equal(fcP10.disInpKnob,fcP9.grayText,"aria-disabled unchecked .ui-toggle knob uses GrayText");
+    assert.equal(fcP10.disInpOnBg,fcP9.grayText,"aria-disabled checked .ui-toggle track uses GrayText");
+    assert.equal(fcP10.disInpOnKnob,fcP9.canvas,"aria-disabled checked .ui-toggle knob uses Canvas");
     await page.emulateMedia({forcedColors:"none"});
+
+    // Pass 10 accounts #2 (normal mode): aria-disabled .ui-toggle input dims to opacity 0.5:
+    const normDisTogOpacity = await page.evaluate(() => {
+        const lbl = document.createElement("label");
+        lbl.className = "ui-toggle";
+        const inp = document.createElement("input");
+        inp.type = "checkbox";
+        inp.setAttribute("aria-disabled","true");
+        lbl.append(inp,document.createTextNode("비활성"));
+        document.body.append(lbl);
+        const op = getComputedStyle(inp).opacity;
+        lbl.remove();
+        return op;
+    });
+    assert.equal(normDisTogOpacity,"0.5","aria-disabled .ui-toggle input uses opacity 0.5 in normal mode (Pass 10 accounts #2)");
+
+    // Pass 10 ui #2: keyboard Tab onto iconButton -> Escape clears `over` so subsequent pointer hover still opens tooltip:
+    const tipIconBtn = part("iconButton").locator("button.icon[data-tip]:not([aria-disabled=true]):not([aria-busy=true])").first();
+    await page.mouse.move(1,1);
+    await tipIconBtn.focus();
+    await page.keyboard.press("Escape");
+    await tipIconBtn.hover();
+    await page.locator(".ui-tip:popover-open").waitFor({timeout:2000});
+    assert.equal(await page.locator(".ui-tip:popover-open").count(),1,"hovering iconButton after focus + Escape must still open tooltip (Pass 10 ui #2)");
+    await page.mouse.move(1,1);
 
     // Pass 9 ui #6: prefers-reduced-motion: reduce eliminates transition duration on .ui-toggle input and ::after:
     await page.emulateMedia({reducedMotion:"reduce"});

@@ -1887,4 +1887,32 @@ export const parts = {
         await t.answer(nextGraph.number,{graph:"g-small",total:1,capped:false,from:0,rows:[cappedRows[0]]});
         await t.settle();
     },
+    async "Pass 10 git: push sheet makes fields inert while gitRun is busy and completion uses preview.facts.target (Pass 10 git #1)"(t) {
+        const refs = {
+            branches:[{name:"feat",ref:"refs/heads/feat",sha:"1".repeat(40),current:true}],
+            remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin","upstream"],truncated:false,
+        };
+        const {now} = await begin(t,{one:status("one",{branch:"feat",upstream:undefined,ahead:1,behind:0})});
+        await t.on("gitReferences",{answer:refs});
+        await now({one:status("one",{refs:"r2",branch:"feat",upstream:undefined,ahead:1,behind:0})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+
+        await t.on("gitPreview",{answer:{ids:{head:"1".repeat(40),branch:"feat"},warnings:[],facts:{branch:"feat",target:"upstream/confirmed-target",commitCount:2}}});
+        await t.on("gitRun",{held:true});
+        await t.page.getByRole("button",{name:"Push",exact:true}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await t.settle();
+        const previewsBeforeRun = (await t.calls("gitPreview")).length;
+        await dlg.getByRole("button",{name:"Push",exact:true}).click();
+        const runCall = await t.open("gitRun");
+        assert.equal(await dlg.locator(".git-sheet-body").first().evaluate(el => el.inert),true,"sheet fields wrapper must be inert while gitRun is in flight");
+        assert.equal((await t.calls("gitPreview")).length,previewsBeforeRun,"busy sheet must not fire extra gitPreview");
+
+        await now({one:status("one",{head:"1".repeat(40),branch:"feat",upstream:"upstream/confirmed-target",ahead:0,behind:0})});
+        await t.answer(runCall.number,done);
+        await dlg.waitFor({state:"detached"});
+        await t.page.getByText("커밋 2개를 upstream/confirmed-target에 보냈습니다.").waitFor();
+    },
 };

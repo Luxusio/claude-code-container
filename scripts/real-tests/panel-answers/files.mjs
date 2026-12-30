@@ -728,4 +728,38 @@ export const parts = {
         assert.equal(await status(t).getByText("다른 프로그램이 이 파일을 바꿨습니다.").count(),0,"must not raise false external conflict for a snapshot whose fileWrite succeeded");
         assert.equal(await t.dirty(),true,"newer v4 typing after committed snapshot stays dirty");
     },
+    async "Pass 10 files: clean external disk update via adopt() preserves focus on another checkout's left banner button (Pass 10 files #1)"(t) {
+        const copies = [{id:"c",path:"/home/me/shop"},{id:"d",path:"/home/me/shop--two"},{id:"e",path:"/home/me/shop--three"}];
+        await begin(t);
+        await t.state({projects:[{id:"p",name:"가게",checkouts:copies}]});
+        await t.projects();
+        // Make b.txt dirty in checkout d, then switch to checkout c and open clean a.txt:
+        await t.page.locator(".files .ui-select").click();
+        await t.page.getByRole("option",{name:"shop--two"}).click();
+        await open(t,"b.txt");
+        await text(t).click();
+        await t.page.keyboard.type("dirty ");
+        await t.page.locator(".files .ui-select").click();
+        await t.page.getByRole("option",{name:"shop",exact:true}).click();
+        await row(t,"a.txt").click();
+        await t.page.locator(".editor .file-bar strong").getByText("a.txt").waitFor();
+        await t.page.locator(".cm-content:visible").waitFor();
+
+        // Switch to checkout e while c/a.txt's leave() fileRead is held -> c/a.txt is now a non-current doc while d/b.txt sits in `left`!
+        await t.on("fileRead",{held:true});
+        await t.scope({project:"p",checkout:"e"});
+        const leaveRead = await t.open("fileRead");
+        assert.equal(leaveRead.params.checkout,"c");
+        const openLeft = t.page.locator(".editor").getByRole("button",{name:"열기",exact:true});
+        await openLeft.waitFor();
+        await openLeft.evaluate(el => { el.dataset.sameLeftBtn = "1"; });
+        await openLeft.focus();
+        assert.equal(await openLeft.evaluate(el => el === document.activeElement),true);
+
+        // External disk update on non-current clean c/a.txt -> adopt() replaces editor text WITHOUT transiently putting c/a.txt in `left` or stealing focus!
+        await t.answer(leaveRead.number,{mode:420,revision:"ext-v2",text:"external-v2\n"});
+        await t.settle();
+        assert.equal(await t.page.locator('.editor button[data-same-left-btn="1"]').count(),1,"adopt() on non-current clean doc must not rebuild left banner");
+        assert.equal(await t.page.evaluate(() => document.activeElement?.dataset?.sameLeftBtn),"1","adopt() must preserve focus on left banner button");
+    },
 };

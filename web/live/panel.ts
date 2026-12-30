@@ -115,6 +115,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         view = undefined;
         shown = wanted;
         canvas.getContext("2d")?.clearRect(0,0,canvas.width,canvas.height);
+        pointing = false;
+        pickEpoch++;
         pick(undefined);
         const droppedQuestion = ask(null);
         canInspect = false;
@@ -158,6 +160,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         over = text;
         // Nothing can be pointed at any more, and the button for that is blocked.
         pointing = false;
+        pickEpoch++;
         pick(undefined);
         size.hidden = true;
         surface.classList.remove("ready");
@@ -208,7 +211,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function drawWrite() { setButton(send,{busy:!!scope.session && sending.has(scope.session),blocked:unsendable(words.value,6000,"고칠 점을 입력하세요.")}); }
 
     function ask(q: Question | null): boolean {
-        const answered = !q && question.contains(document.activeElement);
+        const active = document.activeElement;
+        const answered = !q && question.contains(active);
+        const hadFocus = !!q && (surface.contains(active) || question.contains(active));
         question.hidden = !q;
         syncInert();
         if (!q) {
@@ -229,7 +234,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const yes = button(q.kind === "beforeunload" ? "나가기" : "확인",() => answer(true),{kind:"main"});
         question.replaceChildren(h("div",{},h("strong",{},q.kind === "beforeunload" ? "앱이 이 페이지에서 나갈지 묻습니다" : "앱이 묻습니다"),q.message && h("p",{},q.message),text),
             h("div",{class:"ui-actions"},q.kind !== "alert" && button("취소",() => answer(false)),yes));
-        (text ?? yes).focus();
+        if (hadFocus && visible) (text ?? yes).focus();
         return false;
     }
     takeInput(surface,field,{send:(...inputs) => view?.send(...inputs),

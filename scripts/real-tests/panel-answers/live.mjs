@@ -380,4 +380,55 @@ export const parts = {
         await t.page.getByText("AI가 브라우저나 리눅스 앱을 켜면 여기에서 같은 화면을 보고 직접 누를 수 있습니다.").waitFor();
         assert.equal(await t.page.locator(".ui-toast").count(),0,"removing failed screen from liveList must dismiss stale offline toast");
     },
+    async "Pass 10 live: focus ring uses inset outline, narrow chip fits, question does not steal composer focus, and screen switch resets pointing mode (Pass 10 live #1-#3)"(t) {
+        await t.page.setViewportSize({width:320,height:520});
+        const words = await begin(t);
+        await t.answer((await t.open("liveOpen")).number,{view:"v"});
+        await t.on("liveInput",{answer:{}});
+        await t.answer((await t.open("liveRead")).number,{items:[{number:1,event:{type:"ready",kind:"web",width:1280,height:800,resize:true,inspect:true}}]});
+        await t.settle();
+
+        // live #1: focus rings use inset outline (not clipped box-shadow), and picked chip stays within 320px without overflowing send button!
+        await t.page.locator(".live-keys").focus();
+        const canvasRing = await t.page.locator(".live-screen canvas").evaluate(el => {
+            const cs = getComputedStyle(el);
+            return {outlineStyle:cs.outlineStyle,outlineOffset:cs.outlineOffset,boxShadow:cs.boxShadow};
+        });
+        assert.equal(canvasRing.outlineStyle,"solid","focused .live-screen canvas must use solid outline");
+        assert.equal(canvasRing.outlineOffset,"-2px","focused .live-screen canvas outline must be inset -2px");
+        assert.equal(canvasRing.boxShadow,"none","focused .live-screen canvas must not rely on clipped box-shadow");
+
+        await words.focus();
+        const writeRing = await t.page.locator(".live-write>div").evaluate(el => {
+            const cs = getComputedStyle(el);
+            return {outlineStyle:cs.outlineStyle,outlineOffset:cs.outlineOffset,boxShadow:cs.boxShadow};
+        });
+        assert.equal(writeRing.outlineStyle,"solid","focused .live-write>div must use solid outline");
+        assert.equal(writeRing.outlineOffset,"-2px","focused .live-write>div outline must be inset -2px");
+
+        // live #2: incoming app question while typing in composer MUST NOT steal focus!
+        await t.answer((await t.open("liveRead")).number,{items:[{number:2,event:{type:"question",question:{kind:"confirm",message:"계속할까요?",value:""}}}]});
+        await t.page.getByRole("button",{name:"확인"}).waitFor();
+        assert.equal(await words.evaluate(el => el === document.activeElement),true,"incoming app question must not steal focus from words composer");
+        await t.answer((await t.open("liveRead")).number,{items:[{number:3,event:{type:"question",question:null}}]});
+        await t.settle();
+
+        // live #1 + #3: pick a long spot at 320px width, verify send button stays inside viewport, then re-enable pointing and swap screens -> pointing resets!
+        const pointBtn = t.page.getByRole("button",{name:"화면에서 고칠 곳 고르기"});
+        await pointBtn.click();
+        await t.page.locator(".live-screen canvas").click({position:{x:20,y:20}});
+        await t.answer((await t.open("liveRead")).number,{items:[{number:4,event:{type:"spot",id:1,spot:{role:"button",name:"아주긴버튼이름".repeat(20),address:"http://x"}}}]});
+        await t.page.locator(".live-chip").waitFor();
+        const sendRight = await t.page.locator(".live-send").evaluate(el => el.getBoundingClientRect().right);
+        assert.ok(sendRight <= 320.5,"narrow 320px .live-chip must shrink so send button stays within viewport: " + sendRight);
+
+        await pointBtn.click();
+        assert.equal(await pointBtn.getAttribute("aria-pressed"),"true");
+        await t.on("liveList",{answer:{screens:[{id:"2",kind:"web",title:"둘째 앱",address:"http://y"}]}});
+        await t.on("liveOpen",{held:true});
+        await t.tell("session.changed",{project:"p",session:"a"});
+        await t.open("liveOpen");
+        await t.settle();
+        assert.equal(await pointBtn.getAttribute("aria-pressed"),"false","switching screens via look() must reset pointing mode");
+    },
 };

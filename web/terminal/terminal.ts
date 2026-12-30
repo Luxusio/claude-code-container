@@ -403,7 +403,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (dropOffline) offlineNote = undefined;
             failure = "";
             lastError = undefined;
-            tell({connected:true,trouble:undefined,...(dropOffline ? {note:inputProblem("undelivered")} : {}),...(current ? {owner:interactive && output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
+            tell({connected:true,trouble:undefined,...(dropOffline ? {note:inputProblem("undelivered")} : {}),...(current ? {owner:interactive && output.owner} : {}),...(status.state === "connecting" || status.state === "unknown" || status.state === "lost" ? {state:output.exited && output.state === "running" ? "exited" : output.state} : {})});
             if (waits(status)) input.awaiting();
             const {picture,sizes = [],end,console:build} = output;
             if (build !== undefined && term.options.windowsPty?.buildNumber !== build) term.options.windowsPty = {backend:"conpty",buildNumber:build};
@@ -584,7 +584,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (older) return;
             const swap = state === "exited" && !status.connected && isAway(lastError) && failure === "offline";
             if (swap) failure = "offline:ended";
-            const move = status.state === "connecting" || drained || state === "lost" || state === "unknown";
+            const move = status.state === "connecting" || drained || state === "lost" || state === "unknown" || state === "running" && (status.state === "unknown" || status.state === "lost");
             if (move || swap) tell({...(move ? {state} : {}),...(swap ? {trouble:readProblem(lastError,true)} : {})});
         },
         /** Input or images that still have to be sent. */

@@ -463,3 +463,9 @@ it("uses outline instead of box-shadow on .item-write>div:focus-within for force
     const css = files.get("tasks/item.css")!;
     expect(css).toContain(".item-write>div:focus-within{outline:2px solid var(--focus)");
 });
+
+it("uses inset outline instead of clipped box-shadow on live focus rings (Pass 10 live #4)", () => {
+    const css = files.get("live/panel.css")!;
+    expect(css).toContain(".live-screen:focus-within canvas{outline:2px solid var(--focus);outline-offset:-2px}");
+    expect(css).toContain(".live-write>div:focus-within{outline:2px solid var(--focus);outline-offset:-2px}");
+});

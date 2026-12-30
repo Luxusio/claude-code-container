@@ -84,8 +84,9 @@ export function menu(
         stopDismiss?.(); stopDismiss = undefined;
         still = whenMoved(watch?.() ?? opener,() => list.hidePopover(),{self:watchSelf});
         stopDismiss = onDismiss(() => {
-            beforeDismiss?.();
             still?.(); still = undefined;
+            stopDismiss?.(); stopDismiss = undefined;
+            beforeDismiss?.();
             closePopoverSilently(list);
         });
         beside(list,place?.() ?? opener,{wide:choice});

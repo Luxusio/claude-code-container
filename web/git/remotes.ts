@@ -170,7 +170,7 @@ export class Remotes {
             // A branch that is new there gets its name from the user.
             quick,
             says:(_outcome,preview) => {
-                const count = preview?.facts.commitCount, place = `${where.value}/${target.value.trim()}`;
+                const count = preview?.facts.commitCount, place = preview?.facts.target ?? `${where.value}/${target.value.trim()}`;
                 return {text:count ? `커밋 ${count}개를 ${place}에 보냈습니다.` : `${place}에 보냈습니다.`};
             },
             title:"Push",
