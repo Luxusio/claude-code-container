@@ -855,4 +855,66 @@ export const parts = {
         await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"p2-main"}).waitFor();
         assert.equal(await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"p1-main"}).count(),0,"opened step must list only p2 choices");
     },
+    async "Pass 10 automation: issue->manual strips issuePart and first AI block waits for switched project choices before saving environment (Pass 10 automation #1 & #4)"(t) {
+        const issueCat = {
+            ...catalog,
+            triggers:[...catalog.triggers,{id:"issue.assigned",title:"이슈 배정",output:{type:"object",properties:{issue:{type:"object",title:"이슈",properties:{key:{type:"string",title:"키"},title:{type:"string",title:"제목"},url:{type:"string",title:"주소"}}}}}}],
+        };
+        const issuePart = "\n\n이슈 {{issue.key}}: {{issue.title}}\n{{issue.url}}";
+        const r1 = rule({
+            id:"r-strip",name:"이슈 정리",project:"p1",enabled:false,active:0,
+            definition:{trigger:{type:"issue.assigned",settings:{}},limit:1,steps:[{id:"ai1",type:"session.delegate",input:{runtime:"claude",environment:"local",prompt:"수정해 줘" + issuePart}}]},
+        });
+        await begin(t,{
+            rules:[line({id:"r-strip",name:"이슈 정리",project:"p1",enabled:false,active:0})],
+            read:r1,
+            scope:{automation:"r-strip"},
+            answers:{
+                automationCatalog:issueCat,
+                projectList:{projects:[{id:"p1",name:"가게"},{id:"p2",name:"창고"}]},
+                automationSave:{id:"r-strip",revision:2,enabled:false,active:0,problems:[],unread:[]},
+            },
+        });
+        await t.page.locator('[data-block="when"] .auto-face').click();
+        await t.page.locator('[data-block="when"]').getByRole("combobox",{name:"시작 조건"}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"직접",exact:true}).click();
+        await t.page.locator('[data-block="when"] .auto-face').click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "automationSave"));
+        const stripped = (await t.calls("automationSave")).at(-1).params.draft.steps[0].input.prompt;
+        assert.equal(stripped,"수정해 줘","switching issue.assigned -> manual must strip default issuePart from AI step prompt");
+
+        // automation #4: rule with delay only -> switch project p1 -> p2 while automationChoices + environmentList are held -> add first AI block -> must defer automationSave until p2's docker environment arrives!
+        await t.close();
+        const delayRule = rule({
+            id:"r-env",name:"환경 대기",project:"p1",enabled:false,active:0,
+            definition:{trigger:{type:"manual",settings:{}},limit:1,steps:[{id:"d1",type:"delay",input:{minutes:5}}]},
+        });
+        await begin(t,{
+            rules:[line({id:"r-env",name:"환경 대기",project:"p1",enabled:false,active:0})],
+            read:delayRule,
+            scope:{automation:"r-env"},
+            answers:{
+                automationCatalog:issueCat,
+                projectList:{projects:[{id:"p1",name:"가게"},{id:"p2",name:"창고"}]},
+                environmentList:{effective:{environment:"local",profile:"default"}},
+                automationChoices:{checkouts:[],repositories:[],profiles:[],accounts:[]},
+                automationSave:{id:"r-env",revision:2,enabled:false,active:0,problems:[],unread:[]},
+            },
+        });
+        await t.page.locator('[data-block="crew"] .auto-face').click();
+        await t.on("automationChoices",{held:true});
+        await t.on("environmentList",{answer:{effective:{environment:"docker",profile:"default"}}});
+        await t.page.locator('[data-block="crew"]').getByRole("combobox",{name:"프로젝트"}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"창고"}).click();
+        const p2Ch = await t.open("automationChoices");
+        const savesBeforeAdd = (await t.calls("automationSave")).length;
+        await t.page.locator('[data-key="add-steps"]').click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("menuitem",{name:"AI에게 맡기기"}).click();
+        await t.settle();
+        assert.equal((await t.calls("automationSave")).length,savesBeforeAdd,"adding first AI block while switched project choices are loading must defer saving provisional environment");
+        await t.answer(p2Ch.number,{checkouts:[],repositories:[],profiles:[],accounts:[]});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "automationSave").length > n,savesBeforeAdd);
+        const savedAi = (await t.calls("automationSave")).at(-1).params.draft.steps.find(s => s.type === "session.delegate");
+        assert.equal(savedAi.input.environment,"docker","deferred save must persist switched project's authoritative docker environment");
+    },
 };

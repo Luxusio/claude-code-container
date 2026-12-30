@@ -693,4 +693,52 @@ export const parts = {
         assert.equal(focusInfo.tag,"H2","focus after deleting task must land on list heading, not BODY");
         assert.equal(focusInfo.text,"작업");
     },
+    async "Pass 10 tasks: queued edit rebases over tick, failed refresh keeps saved state via mergedTask, and deleting task closes open menu popover (Pass 10 tasks #2, #3 & #4)"(t) {
+        const t1 = task(1,{title:"원래 제목",revision:1,steps:[{id:"s1",title:"하나",done:false},{id:"s2",title:"둘",done:false}]});
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[]}],sessions:[]});
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        await t.on("taskList",{answer:{tasks:[t1]}});
+        await t.on("taskRead",{answer:{task:t1}});
+        await t.on("inboxList",{answer:{notices:[]}});
+        await t.panel("tasks",{task:id(1)});
+        await t.page.getByLabel("하나").waitFor();
+
+        // tasks #2: hold step tick (rev 1 -> 2, s1.done = true), open 수정 & save new title -> rebases to rev 2 preserving s1.done = true!
+        await t.on("taskChange",{held:true});
+        await t.page.getByLabel("하나").click();
+        const tickCall = await t.open("taskChange",0);
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"수정"}).click();
+        const editDlg = t.page.locator("dialog[open]");
+        await editDlg.waitFor();
+        await editDlg.getByLabel("제목").fill("고친 제목");
+        await editDlg.getByRole("button",{name:"저장",exact:true}).click();
+        const rev2 = {...t1,revision:2,steps:[{id:"s1",title:"하나",done:true},{id:"s2",title:"둘",done:false}]};
+        await t.on("taskRead",{answer:{task:rev2}});
+        await t.answer(tickCall.number,{task:rev2});
+        const editCall = await t.open("taskChange",0);
+        assert.equal(editCall.params.revision,2,"queued edit must rebase to updated revision 2");
+        assert.equal(editCall.params.steps[0].done,true,"queued edit must preserve concurrent step tick");
+        const rev3 = {...rev2,revision:3,title:"고친 제목"};
+        await t.on("taskRead",{answer:{task:rev3}});
+        await t.answer(editCall.number,{task:rev3});
+        await editDlg.waitFor({state:"detached"});
+        await t.page.locator("h2",{hasText:"고친 제목"}).waitFor();
+
+        // tasks #3: 완료로 표시 succeeds with rev 4 while follow-up taskRead fails offline -> meta immediately shows 완료 via mergedTask!
+        const rev4 = {...rev3,revision:4,state:"done",shown:{state:"done"}};
+        await t.on("taskChange",{answer:{task:rev4}});
+        await t.on("taskRead",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"완료로 표시"}).click();
+        await t.page.getByText(/가게 · 완료/).waitFor();
+
+        // tasks #4: open 작업 메뉴 popover, then delete task via task.changed -> popover closes automatically!
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await t.on("taskRead",{answer:{}});
+        await t.tell("task.changed",{});
+        await t.page.locator("h2",{hasText:"삭제된 작업입니다"}).waitFor();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"deleting task while menu is open must close the popover");
+    },
 };

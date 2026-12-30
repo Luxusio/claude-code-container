@@ -595,4 +595,24 @@ export const parts = {
         await t.visible(true);
         await t.page.getByText("서버를 다시 시작했습니다.").waitFor();
     },
+    async "Pass 10 system: systemLogin persists via server.know on failed refresh and busy login switch shows aria-description + tooltip (Pass 10 system #1 & #2)"(t) {
+        const now = Date.now();
+        await t.on("systemState",{answer:{id:"s1",release:"1.0.0",startedAt:now,now,pid:1,node:"24",system:"linux",owner:{state:"running",release:"1.0.0",protocol:1},sessions:[],ended:0,login:"off"}});
+        await t.panel("system",{});
+        await t.on("systemLogin",{held:true});
+        const loginSwitch = t.page.getByRole("switch");
+        await loginSwitch.click();
+        const call = await t.open("systemLogin");
+        // system #2: busy login switch sets aria-description and clicking opens .ui-tip explaining the wait!
+        assert.match(await loginSwitch.getAttribute("aria-description") ?? "",/앞선 작업이 끝나면/);
+        await loginSwitch.click({force:true});
+        await t.page.locator(".ui-tip:popover-open").getByText(/앞선 작업이 끝나면/).waitFor();
+        // system #1: follow-up systemState fails -> server.know keeps {login:"on"} so switch stays checked and tip clears!
+        await t.on("systemState",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.answer(call.number,{login:"on"});
+        await t.page.waitForFunction(() => document.querySelector('input[role="switch"]')?.getAttribute("aria-disabled") === null);
+        assert.equal(await loginSwitch.isChecked(),true,"committed systemLogin must stay checked even if follow-up systemState fails");
+        assert.equal(await loginSwitch.getAttribute("aria-description"),null,"aria-description must clear once systemLogin settles");
+        assert.equal(await t.page.locator(".ui-tip:popover-open").count(),0,"busy tooltip must hide once systemLogin settles");
+    },
 };

@@ -6,6 +6,7 @@ import { RequestError, type PanelModule, type Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { createReading } from "../app/reading";
 import { button, h, notice, restFocus, row, section, setButton, toggle, type ButtonOptions, type Child, type NoticeContent } from "../ui";
+import { hideTip, showTip } from "../ui/atoms/tip";
 import { pressing } from "../ui/organisms/late";
 
 interface Live { id: string; project: string; projectName: string; title: string }
@@ -110,7 +111,13 @@ export const mount: PanelModule["mount"] = (root, app) => {
     });
     const login = h("p",{class:"ui-quiet sys-login"}), start = toggle("컴퓨터에 로그인하면 CCC 서버도 시작",{onchange:setLogin});
     const box = start.querySelector("input")!;
-    box.addEventListener("click",event => { if (busy) event.preventDefault(); });
+    box.addEventListener("click",event => {
+        if (!busy) return;
+        event.preventDefault();
+        showTip(box,waiting);
+    });
+    start.addEventListener("pointerleave",() => hideTip(box));
+    box.addEventListener("blur",() => hideTip(box));
     const about = section("CCC 서버",[facts(["버전",version],["주소",h("span",{class:"sys-line"},location.origin,copy)],["실행 시간",uptime],["환경",environment]),
             h("div",{class:"ui-actions"},plain,h("span",{class:"ui-quiet"},"실행 중인 세션은 끝나지 않습니다."),off)]);
     const details = h("div",{hidden:true},about,
@@ -173,7 +180,14 @@ export const mount: PanelModule["mount"] = (root, app) => {
         const unknown = state.owner.state === "silent" || state.owner.state === "incompatible";
         put(count,unknown ? "확인할 수 없음" : state.sessions.length + "개");
         running.show(state.sessions);
-        if (busy) box.setAttribute("aria-disabled","true"); else box.removeAttribute("aria-disabled");
+        if (busy) {
+            box.setAttribute("aria-disabled","true");
+            box.setAttribute("aria-description",waiting);
+        } else {
+            box.removeAttribute("aria-disabled");
+            box.removeAttribute("aria-description");
+            hideTip(box);
+        }
         if (!busy) box.checked = !["off","unknown","unsupported"].includes(state.login);
         // Where it cannot be changed, the text alone says why.
         start.hidden = state.login === "unsupported" || state.login === "unknown";
@@ -189,7 +203,12 @@ export const mount: PanelModule["mount"] = (root, app) => {
         draw();
         try {
             await app.change({about:"로그인할 때 서버 시작",shown:onScreen,done:() => on ? "켰습니다." : "껐습니다.",
-                run:send => server.during(() => send("systemLogin",{on}))});
+                run:send => server.during(async () => {
+                    const answer = await send<{login?: State["login"]}>("systemLogin",{on});
+                    const current = server.value();
+                    if (current && answer?.login) server.know({...current,login:answer.login});
+                    return answer;
+                })});
             clear();
         } catch (error) {
             once(error);
@@ -260,6 +279,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
             visible = false;
             document.removeEventListener("visibilitychange",onVisibility);
             stopPolling();
+            hideTip(box);
             question.dispose();
             root.replaceChildren();
         },

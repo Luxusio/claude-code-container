@@ -457,4 +457,31 @@ export const parts = {
         await t.settle();
         assert.equal((await t.opened()).filter(o => o[0] === "select").length,selBefore2,"switching project in-panel while repair is in flight must not hijack navigation");
     },
+    async "Pass 10 environments: leaving-folder stop button mirrors operation block and project fallback syncs history.state.scope (Pass 10 projects #1 & #2)"(t) {
+        await t.on("projectList",{answer:{projects:[
+            {id:"p1",name:"가게",checkouts:[{id:"c1",path:"/p1",state:"ready"}]},
+            {id:"p2",name:"창고",checkouts:[{id:"c2",path:"/p2",state:"ready"}]},
+        ]}});
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:{
+            container:{state:"running",id:"ct1",kept:false},sessions:[],mise:null,newSocket:false,socketAlways:false,
+            folders:[{path:"/extra",readonly:false,leaving:true}],
+            operation:{id:"op-1",action:"prepare",state:"running",phase:"build"},
+        }});
+        await t.on("environmentOperation",{held:true});
+        await t.page.evaluate(() => { history.replaceState({scope:{project:"p1",checkout:"c1"}},""); });
+        await t.panel("environments",{project:"p1",checkout:"c1"});
+
+        // projects #1: leaving folder "컨테이너 중지" button must be disabled while operation is running!
+        const folderStop = t.page.getByRole("button",{name:"컨테이너 중지"});
+        await folderStop.waitFor();
+        assert.equal(await folderStop.getAttribute("aria-disabled"),"true","leaving-folder 컨테이너 중지 must mirror main stopBlocked while operation runs");
+
+        // projects #2: removing active project p1 falls back to p2 and updates history.state.scope via syncScope!
+        await t.on("environmentState",{answer:{container:{state:"running",id:"ct2",kept:false},sessions:[],mise:null,newSocket:false,socketAlways:false,folders:[],operation:null}});
+        await t.on("projectList",{answer:{projects:[{id:"p2",name:"창고",checkouts:[{id:"c2",path:"/p2",state:"ready"}]}]}});
+        await t.tell("project.changed",{});
+        await t.page.waitForFunction(() => history.state?.scope?.project === "p2" && history.state?.scope?.checkout === undefined);
+    },
 };

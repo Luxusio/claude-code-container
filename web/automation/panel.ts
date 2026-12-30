@@ -34,7 +34,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     const ending = new AbortController();
     let rules: RuleSummary[] = [], listed = false, projects: {id: string; name: string}[] = [], catalog: Catalog | undefined;
     /** What the fields offer, and the project it belongs to. */
-    let choices = noChoices, choicesOf: string | undefined;
+    let choices = noChoices, choicesOf: string | undefined, choicesTurn = 0, choicesSettled = 0;
     let work: Work | undefined, view: View = "runs", run: string | undefined, importing = false;
     /** The rule that the user chose, until it was read. What finishes meanwhile must not take its place. */
     let opening: {id: string} | undefined;
@@ -437,7 +437,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         editor?.follow?.();
         void loadChoices().then(() => {
             calm(() => {
-                if (!onScreen(w) || w.project !== choicesOf) return;
+                if (!onScreen(w) || w.project !== choicesOf || choicesSettled !== choicesTurn) return;
                 if (view === "edit") void draw(); else if (view === "blocks") editor?.renew?.();
             });
         });
@@ -470,7 +470,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (view === "preview") return body.replaceChildren(...previewView(w,app,{title,ready:() => !actions.refused(w),failed}));
         const form = h("div"), webhook = hook = webhookPart(w,actions);
         if (view === "blocks" && catalog) {
-            const shown = editor = flowView(w,head.bar,{catalog,choices:() => choices,choicesReady:() => w.project === choicesOf,projects,title:startedBy,calm,crew:() => ({runtime:ground.tool,environment:ground.environment ?? "docker"}),
+            const shown = editor = flowView(w,head.bar,{catalog,choices:() => choices,choicesReady:() => w.project === choicesOf && choicesSettled === choicesTurn,projects,title:startedBy,calm,crew:() => ({runtime:ground.tool,environment:ground.environment ?? "docker"}),
                 lacks:() => w.draft.trigger.type.startsWith("issue.") && ground.connections === 0 ? "연결 필요: 설정의 연동에서 이슈 서비스를 연결하세요" : undefined,
                 ran:() => rules.find(r => r.id === w.rule?.id)?.last !== undefined,skills:async project => (await app.request<{skills: Skill[]}>("pluginSkills",project ? {project} : {})).skills,
                 moved,open:panel => app.open(panel),advanced:() => { void turnTo("edit"); },history:() => choose("runs"),preview:() => { void turnTo("preview"); },
@@ -482,13 +482,14 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         body.scrollTop = scroll;
     }
     async function loadChoices() {
-        const place = work?.project;
+        const mine = ++choicesTurn, place = work?.project;
         const [found,standard] = await Promise.all([offers.of(place),place && app.request("environmentList",{project:place}).catch(() => undefined)]);
         // Another project was chosen meanwhile, and its own answer comes.
-        if (disposed || place !== work?.project) return;
+        if (disposed || place !== work?.project || mine !== choicesTurn) return;
         choices = found;
         ground.environment = standard ? (standard.effective.environment === "docker" ? "docker" : "local") : undefined;
         choicesOf = place;
+        choicesSettled = mine;
     }
     const renewal = lateDrawing(main,() => { if (!disposed) editor?.renew?.(); });
     async function loadAccounts() {

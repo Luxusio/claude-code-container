@@ -245,11 +245,11 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         // What it was before has to be known first, or the first failure looks like a change.
         await looked;
         const now = await installed().catch(() => undefined);
-        if (now === undefined) return;
+        if (now === undefined || disposed || !visible) return;
         if (version === undefined) { version = now; return; }
         if (now === version) return;
         version = now;
-        if (!disposed && visible) void load();
+        void load();
     }
     async function load() {
         // Something changed during a request, so its answer may be old already.

@@ -59,7 +59,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     const life = new AbortController();
     const askSignal = () => ports.ask ? AbortSignal.any([life.signal,ports.ask()]) : life.signal;
     /** `when`, `crew` or the ID of a step. */
-    let open: string | undefined, pendingOpen: string | undefined, form: {dispose(): void} | undefined, before = "", problems = w.problems, skills: Skill[] = [], gone = false, held: string | undefined;
+    let open: string | undefined, pendingOpen: string | undefined, pendingEnv = false, pendingKeep = false, form: {dispose(): void} | undefined, before = "", problems = w.problems, skills: Skill[] = [], gone = false, held: string | undefined;
     const choicesReady = () => ports.choicesReady ? ports.choicesReady() : true;
     /** A condition that has no block yet. The engine knows none without one. */
     let waiting: {title: string; when: Group["when"]} | undefined;
@@ -111,6 +111,8 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     }
     function kept() {
         if (!waiting) blocks.forget(d());
+        if (pendingEnv) { pendingKeep = true; return; }
+        pendingKeep = false;
         ports.keep(w);
     }
     /** A change of the order, or a block that came or went. */
@@ -127,7 +129,8 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         const next = last && place === "steps" ? steps[steps.indexOf(last) + 1] : undefined, from = blocks.known(d(),next,place,catalog);
         const info = catalog.operations.find(o => o.id === type)!, input: JsonObject = blocks.filled(info.input,from);
         if (type === job) {
-            const {runtime,environment} = blocks.crew(d()) ?? ports.crew(), about = place === "failed" ? "\n\n실패한 이유:\n{{failure.message}}" : blocks.material(d(),earlier,from);
+            const existing = blocks.crew(d()), {runtime,environment} = existing ?? ports.crew(), about = place === "failed" ? "\n\n실패한 이유:\n{{failure.message}}" : blocks.material(d(),earlier,from);
+            if (!existing && !choicesReady()) pendingEnv = true;
             Object.assign(input,{runtime,environment});
             // A skill always gets some words along, and it may have been made for none.
             if (about || skill) input.prompt = skill ? about.trim() || "이 스킬대로 진행해 주세요." : about;
@@ -191,7 +194,9 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
             if (text !== undefined) oldFormats.set(allOld[i],text);
         });
         if (dropped) waiting = undefined;
+        const hadPendingEnv = pendingEnv;
         blocks.remove(d(),steps);
+        if (!blocks.crew(d())) pendingEnv = false;
         for (const s of steps) w.formats.delete(s);
         changed();
         const formatState = () => JSON.stringify([...w.formats].map(([s,text]) => [s.id,text]));
@@ -207,6 +212,15 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
             if (now() !== after || JSON.stringify(waiting) !== afterWaiting || formatState() !== afterFormats)
                 return ports.failed(new RequestError("changed","그 사이 자동화를 고쳐서 되돌리지 못했습니다.",undefined,{kind:"state",original:"그 사이 자동화를 고쳐서 되돌리지 못했습니다."}));
             w.draft = old;
+            if (hadPendingEnv && blocks.crew(d())) {
+                if (choicesReady()) {
+                    const current = blocks.crew(d()), wanted = ports.crew().environment;
+                    if (current && current.environment !== wanted) {
+                        blocks.setCrew(d(),{environment:wanted});
+                        if (wanted !== "docker") delete d().profile;
+                    }
+                } else pendingEnv = true;
+            }
             w.formats.clear();
             for (const [step,text] of oldFormats) w.formats.set(step,text);
             if (dropped) waiting = structuredClone(dropped);
@@ -349,12 +363,17 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         const shown = (note: string) => { const [title,detail] = whenText(d(),ports.title,catalog); return face(startPicture(d().trigger.type),title,[!note && detail,only].filter(Boolean).join(" · "),note); };
         return h("div",{},card("when",shown(note),() => {
             const host = h("div"), about = () => blocks.material(d(),[],blocks.known(d(),d().steps[0],"steps",catalog));
-            let old = about();
+            let old = about(), oldType = d().trigger.type;
             form = visualEditor(host,d(),{catalog,choices:ports.choices(),problems:[],formats:w.formats,only:"trigger",ask:askSignal,changed() {
-                const next = about();
+                const curType = d().trigger.type, next = curType === "manual" && oldType !== "manual" ? "" : about();
                 w.unclear = undefined;
-                if (next !== old) blocks.followStart(d(),old,next,blocks.crew(d()) ?? ports.crew());
+                if (next !== old) {
+                    const hadCrew = !!blocks.crew(d());
+                    blocks.followStart(d(),old,next,blocks.crew(d()) ?? ports.crew());
+                    if (!hadCrew && !choicesReady() && blocks.crew(d())) pendingEnv = true;
+                }
                 old = next;
+                oldType = curType;
                 root.querySelector('[data-block="when"] .auto-face')?.replaceChildren(...shown(ports.lacks() ?? ""));
                 const crewFace = root.querySelector<HTMLElement>('[data-block="crew"] .auto-face');
                 if (crewFace) {
@@ -387,7 +406,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
             const {profiles} = ports.choices();
             return [tool?.root,h("div",{class:"auto-fields"},
                 field("프로젝트",select(placeOptions(ports.projects,w.project),{value:w.project ?? "",onchange(v) { w.project = v || undefined; ports.moved(w); }})).root,
-                using && field("실행할 곳",select([{value:"local",label:"이 컴퓨터"},{value:"docker",label:"Docker 컨테이너"}],{value:using.environment,onchange(v) { blocks.setCrew(d(),{environment:v}); if (v !== "docker") delete d().profile; draw(); }}),
+                using && field("실행할 곳",select([{value:"local",label:"이 컴퓨터"},{value:"docker",label:"Docker 컨테이너"}],{value:using.environment,onchange(v) { pendingEnv = false; blocks.setCrew(d(),{environment:v}); if (v !== "docker") delete d().profile; if (pendingKeep) kept(); draw(); }}),
                     {hint:using.environment === "docker" ? undefined : "내 권한 전체로 실행합니다."}).root,
                 using?.environment === "docker" && (profiles.length > 1 || !!d().profile && !profiles.some(p => p.id === d().profile))
                     && field("계정(프로필)",select(offered([{value:"",label:"기본값"},...profiles.map(p => ({value:p.id,label:p.label}))],d().profile ?? ""),{value:d().profile ?? "",
@@ -428,7 +447,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     /** Follows every answer of the server. The blocks stay, because somebody may be typing in them. */
     function actions() {
         const {rule} = w, on = !!rule?.enabled, changed = edited(w) || !!rule?.draft, {type} = d().trigger, byHand = type === "manual" || type === "schedule";
-        const applyBlocked = !d().steps.length ? "먼저 블록을 추가하세요." : missingPlace() ? "프로젝트를 고르세요." : "";
+        const applyBlocked = !d().steps.length ? "먼저 블록을 추가하세요." : pendingEnv && !choicesReady() ? "프로젝트 설정을 불러오는 중입니다." : missingPlace() ? "프로젝트를 고르세요." : "";
         const tryBlocked = applyBlocked || (type === "manual" && !w.project && needsPlace()
             ? "프로젝트가 정해지지 않아 여기서 바로 실행할 수 없습니다. 프로젝트를 고르거나 고급의 ‘직접 시작’에서 시작할 프로젝트를 골라 실행하세요." : "");
         const state = JSON.stringify([on,changed,byHand,ports.ran(),applyBlocked,tryBlocked]);
@@ -451,6 +470,19 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         follow:actions,
         /** For new values to choose from. */
         renew() {
+            let envUpdated = false, envSettled = false;
+            if (pendingEnv && choicesReady()) {
+                pendingEnv = false;
+                envSettled = true;
+                const current = blocks.crew(d()), wanted = ports.crew().environment;
+                if (current && current.environment !== wanted) {
+                    blocks.setCrew(d(),{environment:wanted});
+                    if (wanted !== "docker") delete d().profile;
+                    envUpdated = true;
+                    pendingKeep = true;
+                }
+                if (pendingKeep) kept();
+            }
             if (pendingOpen && choicesReady()) {
                 const next = pendingOpen;
                 pendingOpen = undefined;
@@ -458,6 +490,17 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
             }
             // The card with the project offers what belongs to it. Nothing is typed there.
             if (!open || open === "crew" && !root.querySelector(".ui-menu:popover-open")) draw();
+            else if (envSettled) {
+                if (envUpdated) {
+                    const crewFace = root.querySelector<HTMLElement>('[data-block="crew"] .auto-face');
+                    if (crewFace) {
+                        const {said,lack} = crewSummary();
+                        crewFace.setAttribute("aria-label","맡길 AI와 프로젝트: " + said);
+                        crewFace.replaceChildren(h("span",{class:lack ? "auto-lack" : "ui-quiet"},said));
+                    }
+                }
+                actions();
+            }
         },
         dispose() { gone = true; if (waiting) { waiting = undefined; blocks.forget(d()); } life.abort(); form?.dispose(); },
     };

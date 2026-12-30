@@ -128,7 +128,7 @@ export function issuesView(host: Host): View {
             choose(state!.watches.find(w => w.id === id));
             drawForm();
             drawList();
-            if (draft?.id) void search();
+            if (draft?.id && usable(state)) void search();
         }});
         const connection = select(withValue(trackers().map(c => ({value:c.id,label:c.name})),d.connection),{value:d.connection,onchange(id) {
             d.connection = id;

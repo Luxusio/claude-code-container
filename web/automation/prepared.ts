@@ -54,10 +54,12 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
     try {
         if (item.missing.length) return await lacking(item,ports);
         const {app,projects,names} = ports, {blanks} = item, values: Record<string,string> = {}, place = needsPlace(blanks);
-        let project = ports.project ?? (projects.length === 1 ? projects[0].id : undefined), offered: Choices | undefined, connections: Option[] = [];
+        const listed = ports.project && projects.some(p => p.id === ports.project) ? ports.project : undefined;
+        let project = listed ?? (projects.length === 1 ? projects[0].id : undefined), offered: Choices | undefined, connections: Option[] = [];
         let main: (state: {blocked?: string}) => void = () => undefined;
         const fields = h("div",{class:"ui-stack"}), making = createIntent();
         const blocked = () => {
+            if (fields.inert) return "선택 항목을 불러오는 중입니다.";
             if (place && !project) return "프로젝트를 고르세요.";
             const empty = blanks.find(b => !b.optional && !values[b.id]?.trim());
             return empty ? "먼저 채우세요: " + empty.title : "";
@@ -110,7 +112,7 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
             return field(label,select([{value:"",label:optional ? "기본값" : "선택"},...options],{value,onchange:v => set(id,v)}),{hint}).root;
         }
         function draw() {
-            const where = select([{value:"",label:place ? "선택" : "모든 프로젝트"},...projects.map(p => ({value:p.id,label:p.name}))],{value:project ?? "",onchange:v => { void move(v || undefined); }});
+            const where = select([{value:"",label:place ? "선택" : "모든 프로젝트"},...projects.map(p => ({value:p.id,label:p.name}))],{value:project ?? "",onchange:v => { void move(v || undefined).catch(() => undefined); }});
             where.dataset.key = "project";
             const back = keepPlace(fields);
             fields.replaceChildren(field("프로젝트",where).root,...blanks.map(control));
@@ -119,16 +121,31 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
         }
         /** Folders and repositories belong to a project. */
         async function move(next: string | undefined) {
-            const before = snapDeps();
+            const before = snapDeps(), back = keepPlace(fields);
             project = next;
+            offered = undefined;
             for (const {id,type} of blanks) if (ofProject.includes(type)) delete values[id];
-            const found = await ports.choices(next);
+            clearDependents(before);
+            fields.inert = true;
+            update();
+            let found: Choices;
+            try { found = await ports.choices(next); }
+            catch (error) {
+                if (project === next) {
+                    fields.inert = false;
+                    if (!ports.signal?.aborted) { draw(); back(); }
+                }
+                throw error;
+            }
             if (project !== next || ports.signal?.aborted) return;
+            fields.inert = false;
             offered = found;
+            const after = snapDeps();
             // A single one needs no question.
             for (const {id,type} of blanks) if (ofProject.includes(type) && found[type as keyof Choices].length === 1) values[id] = found[type as keyof Choices][0].id;
-            clearDependents(before);
+            clearDependents(after);
             draw();
+            back();
         }
         if (blanks.some(b => b.type === "connection")) connections = await connectionsOf(app).catch(() => []);
         if (ports.signal?.aborted) return false;

@@ -145,13 +145,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const docker = toggle("컨테이너에서 Docker 사용",{onchange:allowSocket}), access = h("div",{class:"env-access"},docker,
         h("small",{class:"ui-quiet"},"켜면 컨테이너 안의 AI와 프로그램이 이 컴퓨터의 Docker를 쓸 수 있고, Docker를 거쳐 모든 파일에 닿을 수 있습니다."));
     const opened = h("div",{class:"env-opened"});
-    function openedFolder({path,readonly,leaving}: NonNullable<State["folders"]>[number]) {
+    function openedFolder({path,readonly,leaving}: NonNullable<State["folders"]>[number], stopBlocked: string, stopBusy: boolean) {
         const at = target(), scopeKey = JSON.stringify(at), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
         return h("div",{class:"env-left"},h("span",{},path),leaving ? h("span",{class:"ui-quiet"},"컨테이너에서 아직 쓰고 있을 수 있습니다. 컨테이너를 중지하면 끝납니다.") : !!readonly && h("span",{class:"ui-quiet"},"읽기만"),button(leaving ? "다시 거두기" : "거두기",async () => {
             try { await app.change({about:name + " 폴더 거두기",of:at,shown:() => onScreen() && shows(at),done:() => "폴더를 거뒀습니다.",run:request => request("environmentFolderClose",{...at,path})}); }
             catch (error) { app.failed(error,{check:here(load,at)}); }
             finally { if (!disposed && shows(at)) await load(); }
-        },{data:{key:"folder-" + scopeKey + "-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => ask("stop",at),{data:{key:"folder-stop-" + scopeKey + "-" + path}}));
+        },{data:{key:"folder-" + scopeKey + "-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => void ask("stop",at),{blocked:stopBlocked,busy:stopBusy,data:{key:"folder-stop-" + scopeKey + "-" + path}}));
     }
     async function allowSocket(allowed: boolean) {
         const at = target(), atKey = JSON.stringify(at), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => onScreen() && shows(at),done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
@@ -338,8 +338,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         update(notes,[state?.mise,folders.length > 1,!!state],() => notes.replaceChildren(...state ? further(state,folders.length > 1) : []));
         prepare.hidden = !(now?.state === "none" || (now?.empty || now?.state === "stopped") && !refused(state!));
         access.hidden = !state;
+        const at = target(), work = running(), blocked = work ? "컨테이너 " + containerActions[work.action] + " 작업이 끝난 뒤 누를 수 있습니다." : "";
+        const stopBusy = !!actionBusy.get(JSON.stringify([at,"stop"]))?.size;
         const openedNow = state?.folders ?? [];
-        update(opened,[openedNow,target(),now?.state === "running"],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(openedFolder)] : []));
+        update(opened,[openedNow,at,now?.state === "running",blocked,stopBusy],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(f => openedFolder(f,blocked,stopBusy))] : []));
         const choice = docker.querySelector("input")!;
         if (state && choice.getAttribute("aria-busy") !== "true") {
             choice.checked = state.newSocket;
@@ -348,7 +350,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         keep.hidden = !(now?.state === "running" && !now.kept && !now.empty && !refused(state!));
         stop.hidden = now?.state !== "running";
         replace.hidden = !now?.id;
-        const at = target(), work = running(), blocked = work ? "컨테이너 " + containerActions[work.action] + " 작업이 끝난 뒤 누를 수 있습니다." : "";
         for (const [b,kind] of [[prepare,"prepare"],[keep,"keep"],[replace,"replace"],[stop,"stop"]] as const)
             setButton(b,{blocked,busy:!!actionBusy.get(JSON.stringify([at,kind]))?.size});
         setButton(prepare,{label:now?.state === "stopped" ? "시작" : "준비"});
@@ -445,13 +446,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         },
         draw(now) {
             if (now) {
-                const turned = project !== now.project, moved = !profile && offered && usual(offered) !== usual(now.list);
+                const turned = project !== now.project, hadProject = project !== undefined, moved = !profile && offered && usual(offered) !== usual(now.list);
                 // It was about a container that is not shown any more. One without a project stays.
                 if (turned || moved) { resetSocket(); looks = 0; endingRefresh = undefined; }
                 if (asked && (turned || moved)) endQuestion();
                 if (turned) {
                     project = now.project;
                     checkout = profile = undefined;
+                    if (hadProject) syncScope();
                 }
                 projects = now.projects;
                 offered = now.list;

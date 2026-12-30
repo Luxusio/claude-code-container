@@ -491,4 +491,25 @@ export const parts = {
         await t.page.waitForTimeout(800);
         assert.equal((await t.calls("pluginOutcome")).length,outcomesBeforeDispose,"disposing pluginView must abort outcome polling immediately");
     },
+    async "Pass 10 plugins: hiding pluginView during pluginList reload does not consume new version so showing again opens v2 (Pass 10 plugins #1)"(t) {
+        await t.on("pluginList",{answer:list([plugin({versions:[version("1.0.0")]})])});
+        await t.on("pluginOpen",{failure:{code:"crashed",kind:"state",text:"중단됨"}});
+        await t.pluginView("notes",{project:"p0"});
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "pluginOpen"));
+        await t.settle();
+        const opensBefore = (await t.calls("pluginOpen")).length;
+
+        // plugin.changed triggers pluginList(2.0.0), hide BEFORE it resolves, then resolve, then re-show -> MUST call pluginOpen for 2.0.0!
+        await t.on("pluginList",{held:true});
+        await t.tell("plugin.changed",{});
+        const listCall = await t.open("pluginList");
+        await t.visible(false);
+        await t.on("pluginList",{answer:list([plugin({versions:[version("2.0.0")]})])});
+        await t.on("pluginOpen",{answer:{html:"<p>v2</p>",tool:{name:"open"},result:{},state:[],reading:[],revision:"2",title:"화면",address:"http://localhost/p10-v2"}});
+        await t.answer(listCall.number,list([plugin({versions:[version("2.0.0")]})]));
+        await t.settle();
+        assert.equal((await t.calls("pluginOpen")).length,opensBefore,"hidden pluginView must not open while hidden");
+        await t.visible(true);
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "pluginOpen").length > n,opensBefore);
+    },
 };

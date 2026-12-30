@@ -789,4 +789,23 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.getByText("늦게 온 낡은 미리보기").count(),0,"sample() must bump previewTurn and drop late preview response");
     },
+    async "Pass 10 integrations: switching condition dropdown to watch on tokenless connection skips integrationIssues (Pass 10 integrations #1)"(t) {
+        await t.on("integrationIssues",{answer:{issues:[],complete:true}});
+        await begin(t,state({
+            connections:[
+                connection({id:"c-ok",name:"Jira OK",token:true}),
+                connection({id:"c-no",name:"Jira NoTok",token:false}),
+            ],
+            watches:[
+                watch("w-ok",{connection:"c-ok",query:"project = OK"}),
+                watch("w-no",{connection:"c-no",query:"project = NO"}),
+            ],
+        }));
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "integrationIssues"));
+        const callsBefore = (await t.calls("integrationIssues")).length;
+        await t.page.getByRole("combobox",{name:"조건"}).click();
+        await t.page.getByRole("option",{name:/Jira NoTok/}).click();
+        await t.settle();
+        assert.equal((await t.calls("integrationIssues")).length,callsBefore,"switching to a watch on a token:false connection must not call integrationIssues");
+    },
 };
