@@ -253,7 +253,10 @@ export class Review {
     /** The user turned to another session or folder. */
     follow() {
         // A line of the earlier folder. What was typed for it stays there.
-        if (this.place && this.of !== this.folder) { this.keep(false); this.leave(false); }
+        if (this.place && this.of !== this.folder) {
+            this.keep(false);
+            if (this.place && this.of !== this.folder) this.leave(false);
+        }
         this.receivers = undefined;
         this.loadFailed = false;
         this.pendingReceivers = false;

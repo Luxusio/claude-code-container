@@ -456,13 +456,13 @@ export const parts = {
         await picker.click();
         const openMenu = t.page.locator(".ui-menu:popover-open");
         await openMenu.waitFor();
-        // Remove c3 while popover stays open (c1 and c2 remain -> picker stays visible).
+        // Remove c3 while popover is open (c1 and c2 remain -> picker stays visible).
+        // Pass-9 files #2: stale open copies popover must close immediately and restore focus to picker.
         await t.state({projects:[{id:"p",name:"가게",checkouts:[three[0],three[1]]}]});
         await t.projects();
         await t.settle();
-        // Clicking stale c3 option in the still-open menu must NOT issue fileList for c3 or desync picker!
-        await openMenu.locator('[data-value="c3"]').click();
-        await t.settle();
+        assert.equal(await openMenu.count(),0,"stale open copies popover must close immediately when checkout options change");
+        assert.equal(await picker.evaluate(e => e === document.activeElement),true,"focus returns to picker when stale copies popover closes");
         assert.equal((await t.calls("fileList")).some(c => c.params.checkout === "c3"),false,"removed checkout must never trigger fileList");
         await t.page.getByText("from-c1.txt").waitFor();
         assert.equal(await picker.evaluate(e => e.value),"c1","picker stays on c1");
@@ -684,5 +684,48 @@ export const parts = {
         await t.settle();
         assert.equal((await t.failures()).length,failsBefore,"late reread() failure after detachment must not trigger a spurious error toast");
         assert.equal(await status(t).getByText("폴더 연결이 해제되었습니다").isVisible(),true,"detached read-only status must stay intact");
+    },
+    async "definite file-readonly refusal does not leave text in d.sent so reverting and adopting external matching disk text stays clean (Pass 9 files #1)"(t) {
+        await begin(t);
+        await open(t,"a.txt");
+        await text(t).click();
+        await t.page.keyboard.type("v2");
+        await t.on("fileWrite",{failure:{code:"file-readonly",kind:"state",text:"읽기 전용입니다."}});
+        await t.on("fileRead",{answer:{mode:420,revision:"one\n",text:"one\n"}});
+        await t.page.locator("[data-action=save]").click();
+        await status(t).locator(".ui-notice").waitFor();
+        // Revert buffer back to disk text "one\n" so editor is clean:
+        await text(t).click();
+        await t.page.keyboard.press("Control+a");
+        await t.page.keyboard.type("one");
+        await t.page.keyboard.press("Enter");
+        await t.page.waitForFunction(() => document.querySelector("[data-action=save]")?.getAttribute("aria-disabled") === "true");
+        assert.equal(await t.dirty(),false,"reverted buffer must be clean");
+        // Now external disk change writes the exact text previously refused -> clean editor MUST adopt it without staying dirty!
+        const refusedText = (await t.calls("fileWrite")).at(-1).params.text;
+        await t.on("fileRead",{answer:{mode:420,revision:"r2",text:refusedText}});
+        await looks(t);
+        await t.page.waitForFunction(() => document.querySelector(".cm-content")?.textContent?.includes("v2"));
+        await t.settle();
+        assert.equal(await t.dirty(),false,"clean editor must adopt external disk write even when it matches an earlier definitely-refused snapshot");
+
+        // Cold-Eyes P9-B #1: if fileWrite succeeds and post-write verification fileRead fails with a definite error, d.sent MUST keep the committed snapshot (!wrote guard)!
+        await text(t).click();
+        await t.page.keyboard.type("v3");
+        await t.on("fileWrite",{answer:{mode:420,revision:"r3",text:refusedText + "v3"}});
+        await t.on("fileRead",{failure:{code:"file-unreadable",kind:"state",text:"읽을 수 없습니다."}});
+        await t.page.locator("[data-action=save]").click();
+        await status(t).locator(".ui-notice").first().waitFor();
+        const committedText = (await t.calls("fileWrite")).at(-1).params.text;
+        assert.ok(committedText.includes("v3"));
+        // Type additional text ("v4") so textOf(d) !== committedText (must match d.sent at check() line 595, not line 593!):
+        await text(t).click();
+        await t.page.keyboard.type("v4");
+        // Next check sees disk has committedText (r3) -> because d.sent retained it, stored() recognizes the committed write and keeps v4 with ZERO conflict banner!
+        await t.on("fileRead",{answer:{mode:420,revision:"r3",text:committedText}});
+        await looks(t);
+        await status(t).getByText("저장 후 추가 변경이 있습니다.").waitFor();
+        assert.equal(await status(t).getByText("다른 프로그램이 이 파일을 바꿨습니다.").count(),0,"must not raise false external conflict for a snapshot whose fileWrite succeeded");
+        assert.equal(await t.dirty(),true,"newer v4 typing after committed snapshot stays dirty");
     },
 };

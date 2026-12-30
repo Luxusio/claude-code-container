@@ -105,8 +105,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (disposed) return;
         const next = {...status,...change};
         const earlyPipePaste = next.note === pipePaste && status.note === pipePaste && awaited(status);
+        const staleWatchPaste = next.note === watchPaste && (next.owner || status.note === watchPaste && next.state !== status.state && next.state !== "running");
         if ((next.note === early || next.note === earlyPaste) && (!awaited(next) || !next.connected)
-            || (next.note === pipeOnly || earlyPipePaste) && !awaited(next)) next.note = undefined;
+            || (next.note === pipeOnly || earlyPipePaste) && !awaited(next)
+            || staleWatchPaste) next.note = undefined;
         if (JSON.stringify(next) === JSON.stringify(status)) return;
         status = next;
         // Switching this off would drop a syllable that is still being composed, so change it only when needed.
@@ -350,8 +352,17 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (from < data.length) await write(data.slice(from));
     }
     const write = (data: string) => new Promise<void>(done => term.write(data,done));
+    function clearUnsent() {
+        if (!unsent) return;
+        unsent = false;
+        for (const listener of [...sent]) listener();
+    }
     /** What was typed before the first answer may not arrive at a time when nobody expects it any more. */
-    function forgo() { if (awaited(status) && input.busy()) input.revoke(input.mark()); }
+    function forgo() {
+        if (!awaited(status) || !input.busy()) return;
+        input.revoke(input.mark());
+        clearUnsent();
+    }
     function unread(error: unknown) {
         forgo();
         // The server may answer although the process that holds the terminal does not.
@@ -439,6 +450,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 drained = true;
                 input.revoke(input.mark());
                 tell({state:output.state === "running" ? "exited" : output.state,...(!hasOutput ? {empty:true} : {})});
+                clearUnsent();
                 settle();
                 ports.ended();
                 return;
@@ -447,8 +459,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (status.owner) tell({answered:true});
             else void inherit().then(settled => {
                 if (!settled || disposed || drained || asking || claiming > 0 || !status.connected) return;
-                if (!status.owner) input.revoke(input.mark());
+                const revoking = !status.owner;
+                if (revoking) input.revoke(input.mark());
                 tell({answered:true});
+                if (revoking) clearUnsent();
             });
             if (!output.data && !focused) delay = 1000;
             else if (!output.data) delay = 40;
@@ -467,6 +481,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 tell({state:code === "not-found" ? "gone" : listed && listed !== "running" ? listed : "lost",owner:false,connected:true,trouble:undefined,...(note ? {note} : {}),...(isEmpty ? {empty:true} : {})});
                 // What became of the last input says more than the missing output.
                 input.revoke(input.mark());
+                clearUnsent();
                 ports.ended();
                 return;
             }

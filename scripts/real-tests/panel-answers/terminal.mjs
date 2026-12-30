@@ -735,4 +735,40 @@ export const parts = {
         assert.equal((await t.calls("sessionClaim")).length,1,"returning immediately must claim without 4s cooldown");
         await t.page.evaluate(() => { if (window.__p7OrigLocks) navigator.locks.query = window.__p7OrigLocks; });
     },
+    async "watchPaste clears on ownership restore or terminal exit while fresh paste on exited terminal still shows guidance (Pass 9 terminal #2)"(t) {
+        const paste = () => t.page.evaluate(() => {
+            const screen = document.querySelector(".term-screen");
+            const clipboardData = new DataTransfer();
+            clipboardData.setData("text/plain","echo hi");
+            screen.dispatchEvent(new ClipboardEvent("paste",{clipboardData,bubbles:true,cancelable:true}));
+        });
+        await t.on("sessionClaim",{failure:{code:"not-owner"}});
+        await t.on("sessionRead",{held:true});
+        await begin(t,shell("a"));
+        const r1 = await t.open("sessionRead");
+        await t.answer(r1.number,output("$ ",{owner:false}));
+        const watchMsg = t.page.getByText(/이 창에서 입력하는 세션에만 붙여넣을 수 있습니다/);
+        await t.page.getByRole("button",{name:"여기서 입력하기"}).waitFor();
+        // Drain any read that started before inherit()'s revoke settled so the next read carries the fresh input.mark():
+        const rOverlap = await t.open("sessionRead");
+        await t.answer(rOverlap.number,output("",{owner:false,cursor:2,end:2}));
+        const r2 = await t.open("sessionRead");
+        await paste();
+        await watchMsg.waitFor();
+        // (a) sessionRead restores owner: true -> stale watchPaste must clear immediately!
+        await t.answer(r2.number,output("",{owner:true,cursor:2,end:2}));
+        await watchMsg.waitFor({state:"detached"});
+        // (b) lose ownership again, trigger watchPaste, then terminal exits -> stale watchPaste must clear!
+        const r3 = await t.open("sessionRead");
+        await t.answer(r3.number,output("",{owner:false,cursor:2,end:2}));
+        await t.page.getByRole("button",{name:"여기서 입력하기"}).waitFor();
+        await paste();
+        await watchMsg.waitFor();
+        const r4 = await t.open("sessionRead");
+        await t.answer(r4.number,output("",{owner:false,cursor:2,end:2,exited:true,state:"exited"}));
+        await watchMsg.waitFor({state:"detached"});
+        // (c) fresh paste on already-exited terminal must STILL show watchPaste guidance!
+        await paste();
+        await watchMsg.waitFor();
+    },
 };

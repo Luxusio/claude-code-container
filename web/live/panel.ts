@@ -83,7 +83,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const known = value?.screens ?? [];
         // An open screen stays, also while its page moves on to another address.
         // Another one that takes its place opens by itself.
-        if (!known.some(s => s.id === chosen)) { chosen = known[0]?.id ?? ""; over = ""; }
+        if (!known.some(s => s.id === chosen)) { clearFailed(); chosen = known[0]?.id ?? ""; over = ""; }
         if (!chosen && nothingHeld()) { dueList = {value}; return; }
         dueList = undefined;
         setOptions(screens,known.map(s => ({value:s.id,label:nameOf(s)})),chosen);

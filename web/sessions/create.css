@@ -10,4 +10,4 @@
 .project-name{position:relative}.project-name>svg{position:absolute;left:12px;top:50%;translate:0 -50%;color:var(--muted);pointer-events:none}.project-name .ui-input{width:100%;height:40px;padding-left:38px}
 .source-part h3{margin:6px 0 8px;font-size:var(--size-small);font-weight:500}.source{border-radius:var(--radius-group);background:var(--bg-group);padding:14px}
 .source-empty{display:grid;justify-items:center;gap:8px;padding:8px 0}.source-empty p{margin:0}.source-empty strong{font-weight:500}.source .folders{margin:0}.source .ui-actions{margin:10px 0 0;justify-content:flex-end}
-.source-folder{display:flex;align-items:center;gap:10px}.source-folder>div{flex:1;min-width:0;display:grid}.source-folder strong{font-weight:500}.source-folder small{overflow-wrap:anywhere}.source-folder>svg{flex:none;color:var(--folder)}
+.source-folder{display:flex;align-items:center;gap:10px}.source-folder>div{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr)}.source-folder strong{font-weight:500;overflow-wrap:anywhere}.source-folder small{overflow-wrap:anywhere}.source-folder>svg{flex:none;color:var(--folder)}

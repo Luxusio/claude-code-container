@@ -80,7 +80,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
         actions:[button("보관 해제",() => doing(s.id,() => complete(app,s,false,{})),{data:{key:"a:" + s.id}})]});
     const talkOf = (folder: TalkFolder, talk: FoundTalk) => row({lead:toolIcon(talk.runtime),title:talkName(talk),tip:talkName(talk) + "\n" + folder.path,data:{key:"t:" + talk.id,talk:talk.id},
         detail:h("span",{},[placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.unopenable && "이어갈 수 없음",talk.environment === "docker" && "Docker"].filter(Boolean).join(" · ") + " · ",time(talk.at)),
-        actions:[button("보관 해제",() => doing(talk.id,() => archiveTalk(app,talk,{},() => void doing("open",() => openTalk(app,folder,{...talk,archived:undefined})))),{data:{key:"a:" + talk.id}})]});
+        actions:[button("보관 해제",() => doing(talk.id,() => archiveTalk(app,talk,{},() => void doing("open:" + talk.id,() => openTalk(app,folder,{...talk,archived:undefined})))),{data:{key:"a:" + talk.id}})]});
     function groupOf(group: Group, all: boolean) {
         const shown = all || open.has(group.id) ? group.items : group.items.slice(0,first), left = group.items.length - shown.length;
         const made = section(group.name,[...shown.map(i => "session" in i ? sessionOf(i.session,i.at) : talkOf(i.folder,i.talk)),left > 0 && button("모두 보기 " + group.items.length,() => { open.add(group.id); draw(true); },{kind:"quiet",data:{key:"o:" + group.id}})],group.path ? {hint:group.path} : {});

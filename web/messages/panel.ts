@@ -42,8 +42,6 @@ const unsure: Record<string,string> = {ended:"확인하기 전에 세션이 끝�
 const tones: Partial<Record<State,Tone>> = {queued:"wait",unconfirmed:"wait",processed:"good",failed:"bad",undeliverable:"bad"};
 
 const lessSaved = "부모 세션에 없는 권한은 줄여서 저장했습니다. 더 허용하려면 부모 세션의 권한을 먼저 늘리세요.";
-/** Finds a button again after its list was drawn anew. */
-const keyed = (target: HTMLButtonElement, id: string) => { target.dataset.row = id; return target; };
 /** Written by CCC for the agent. IDs of other messages cannot start like this. */
 const ended = (m: Message) => m.id.startsWith("ended:");
 const stateBadge = (s: Session) => { const {label,tone} = sessionState(s); return badge(label,tone); };
@@ -70,7 +68,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const wishes = createIntents("messages");
     /** The last question about each result that is shown. An answer to an earlier one does not count. */
     const asked = new Map<string,object>();
-    const results = new Map<string,string>(), staleResults = new Set<string>(), working = new Set<string>();
+    const results = new Map<string,string>(), staleResults = new Set<string>(), working = new Set<string>(), pendingCancel = new Set<string>();
     const key = () => scope.session ?? "";
     const draft = () => drafts.of(key()), edited = () => !!drafts.known(key())?.permit;
 
@@ -133,7 +131,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         target.replaceChildren(...build().filter(c => !!c) as (Node | string)[]);
         if (!focused) return;
         // The same action of the same row, or this list.
-        restFocus([...target.querySelectorAll<HTMLElement>("[data-row]")].find(b => b.dataset.row === focused.dataset.row && b.textContent === focused.textContent) ?? target);
+        const focusedKey = focused.dataset.key;
+        restFocus((focusedKey !== undefined ? [...target.querySelectorAll<HTMLElement>("[data-key]")].find(b => b.dataset.key === focusedKey) : undefined) ?? target);
     }
     const chosen = (map: Map<string,HTMLElement>) => [...map].filter(([,row]) => boxOf(row).checked).map(([id]) => id);
     function touched() {
@@ -165,6 +164,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         setButton(start,{busy,blocked:once || unsendable(task.value,8192,"자식 세션이 할 일을 입력하세요.")});
         setButton(connect,{busy,blocked:peer.value ? "" : "연결할 세션을 고르세요."});
         setButton(save,{busy,blocked:!edited() ? "바꾼 권한이 없습니다." : numbers ? "" : "단계는 0~3, 개수는 0~8로 입력하세요."});
+        for (const b of [...children.querySelectorAll("button"),...links.querySelectorAll("button")])
+            if (b.dataset.work) setButton(b,{busy:busy || pendingCancel.has(b.dataset.key!)});
     }
     /** A session of any project, for a name. */
     function anywhere(id: string) {
@@ -217,14 +218,18 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const phase = listed.agent?.phase, active = phase === "running" || phase === "cancelling";
             return isJob(listed) && (running ? phase === "running" && sessionState(listed).life === "running" : !active);
         };
+        const id = key(), busy = working.has(id);
         const rows = own.map(c => [c.id,c.listed.title,c.listed.refs.runtime,sessionState(c.listed),job(c,true),job(c,false)]);
-        fill(children,[rows,[...results]],() => own.length ? own.map(c => h("div",{class:"msgs-item"},
-            h("div",{class:"msgs-row"},h("span",{class:"msgs-name"},c.listed.title + " · " + nameOf(c.listed.refs.runtime)),
-                stateBadge(c.listed),
-                keyed(button("열기",() => app.select({project:scope.project,session:c.id})),c.id),
-                job(c,false) && keyed(button("결과",() => result(c.id)),c.id),
-                job(c,true) && keyed(button("취소",() => { void cancel(c); }),c.id)),
-            results.has(c.id) && h("div",{class:"msgs-body"},results.get(c.id)!))) : [quiet("만든 세션이 없습니다.")]);
+        fill(children,[id,rows,[...results]],() => own.length ? own.map(c => {
+            const cancelKey = "cancel:" + id + ":" + c.id;
+            return h("div",{class:"msgs-item"},
+                h("div",{class:"msgs-row"},h("span",{class:"msgs-name"},c.listed.title + " · " + nameOf(c.listed.refs.runtime)),
+                    stateBadge(c.listed),
+                    button("열기",() => app.select({project:scope.project,session:c.id}),{data:{key:"open:" + id + ":" + c.id}}),
+                    job(c,false) && button("결과",() => result(c.id),{data:{key:"result:" + id + ":" + c.id}}),
+                    job(c,true) && button("취소",() => cancel(c,cancelKey),{busy:busy || pendingCancel.has(cancelKey),data:{key:cancelKey,work:"1"}})),
+                results.has(c.id) && h("div",{class:"msgs-body"},results.get(c.id)!));
+        }) : [quiet("만든 세션이 없습니다.")]);
         const runs = sessionWords({state:"running"}).label, busyChildren = own.filter(o => sessionState(o.listed).life === "running").length;
         setText(childNote,[own.length ? own.length + "개" : "",busyChildren ? busyChildren + "개 " + runs : ""].filter(Boolean).join(" · "));
         fill(helpers,s.subagents ?? [],() => s.subagents?.length ? [quiet("도구가 알린 내부 에이전트"),
@@ -237,9 +242,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const joined = [...connected.map(o => ({id:o.id,name:titled(o)})),...distant];
         setText(linkNote,joined.length ? joined.length + "개" : "");
         const none = s.receives ? "연결한 세션이 없습니다. 연결해야 세션끼리 메시지를 보낼 수 있습니다. 다른 프로젝트의 세션도 연결할 수 있습니다." : "이 세션은 연결할 수 없습니다.";
-        fill(links,[joined,s.receives],() => joined.length ? joined.map(o => h("div",{class:"msgs-row"},
+        fill(links,[id,joined,s.receives],() => joined.length ? joined.map(o => h("div",{class:"msgs-row"},
             h("span",{class:"msgs-name"},o.name),
-            keyed(button("해제",() => { void link(o.id,false); }),o.id))) : [quiet(none)]);
+            button("해제",() => link(o.id,false),{busy,data:{key:"unlink:" + id + ":" + o.id,work:"1"}}))) : [quiet(none)]);
         const candidates = others.filter(o => o.receives && !o.linked);
         linkForm.hidden = !s.receives;
         // An open list is left alone.
@@ -294,6 +299,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 results.clear();
                 asked.clear();
                 staleResults.clear();
+                peer.value = "";
+                drawn.delete(peer);
                 restore();
             }
             draw();
@@ -357,12 +364,18 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             draw();
         } catch (error) { if (!disposed && asked.get(id) === question) app.failed(error,{again:() => result(id)}); }
     }
-    async function cancel(child: Other) {
+    async function cancel(child: Other, cancelKey: string) {
         const id = key();
         if (working.has(id) || disposed) return;
-        if (!await app.confirm({signal:question.next(),title:"작업을 취소할까요?",text:child.listed.title + "의 프로세스를 끝냅니다. 이미 바꾼 파일은 되돌리지 않습니다.",action:"작업 취소",danger:true})) return;
-        if (disposed || id !== key()) return;
-        await act("작업 " + child.listed.title,"취소했습니다.",(send,{project}) => send("delegateCancel",{project,session:child.id}));
+        pendingCancel.add(cancelKey);
+        try {
+            if (!await app.confirm({signal:question.next(),title:"작업을 취소할까요?",text:child.listed.title + "의 프로세스를 끝냅니다. 이미 바꾼 파일은 되돌리지 않습니다.",action:"작업 취소",danger:true})) return;
+            if (disposed || id !== key()) return;
+            await act("작업 " + child.listed.title,"취소했습니다.",(send,{project}) => send("delegateCancel",{project,session:child.id}));
+        } finally {
+            pendingCancel.delete(cancelKey);
+            if (!disposed) enable();
+        }
     }
     async function permit() {
         const id = key();
@@ -422,6 +435,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             asked.clear();
             results.clear();
             staleResults.clear();
+            pendingCancel.clear();
             question.dispose();
             drafts.end();
             for (const stop of unwatch) stop();

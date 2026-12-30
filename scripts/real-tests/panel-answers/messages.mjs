@@ -130,4 +130,71 @@ export const parts = {
         await t.settle();
         assert.equal((await t.named()).at(-1),"‘메시지’:","failure on project overview must stay in act() catch rather than createChange away toast");
     },
+    async "peer resets across session switches with identical candidates and child/link buttons preserve aria-busy across redraws (Pass 9 sessions #1 & #3)"(t) {
+        const {turn} = await begin(t);
+        const child = (title = "자식") => ({...session("c"),title,agent:{phase:"running",job:true}});
+        const doneChild = (title = "완료 자식") => ({...session("d"),title,agent:{phase:"completed",job:true}});
+        await t.state({sessions:[session("a"),session("b"),session("x"),child(),doneChild()]});
+        const listOf = id => ({
+            ...view(id),
+            others:[
+                {id:"x",receives:true,linked:false},
+                {id:"b",receives:true,linked:true},
+                {id:"c",receives:true,linked:false,relation:"child"},
+                {id:"d",receives:true,linked:false,relation:"child"},
+            ],
+        });
+        await t.on("messageList",{answer:"=>(" + JSON.stringify(listOf("a")).replace('"id":"a"','"id":asked.session') + ")"});
+        await turn("b");
+        await turn("a");
+
+        // sessions #1: select peer x on session a, switch to session b with identical candidates -> peer resets to "" and connect disables!
+        await t.page.locator("summary",{hasText:"메시지 연결"}).click();
+        const peer = t.page.getByRole("combobox",{name:"연결할 세션"});
+        await peer.click();
+        await t.page.getByRole("option",{name:"x"}).click();
+        assert.equal(await peer.evaluate(e => e.value),"x");
+        assert.equal(await t.page.getByRole("button",{name:"연결",exact:true}).getAttribute("aria-disabled"),null);
+        await turn("b");
+        assert.equal(await peer.evaluate(e => e.value),"","switching to session b with identical candidates must clear stale peer selection");
+        assert.equal(await t.page.getByRole("button",{name:"연결",exact:true}).getAttribute("aria-disabled"),"true","connect button must be disabled after peer reset");
+        await turn("a");
+
+        // sessions #3: pending delegateResult keeps aria-busy ONLY on 결과 (not sibling 열기), isolates by session id across identical children, and pending messageLink unlink sets aria-busy on both 해제 and 취소!
+        await t.page.locator("summary",{hasText:"자식 세션"}).click();
+        await t.on("delegateResult",{held:true});
+        const resultBtn = t.page.getByRole("button",{name:"결과",exact:true});
+        await resultBtn.click();
+        const resCall = await t.open("delegateResult");
+        assert.equal(await resultBtn.getAttribute("aria-busy"),"true");
+        assert.equal(await resultBtn.getAttribute("data-key"),"result:a:d");
+        const doneOpenBtn = t.page.locator(".msgs-item",{hasText:"완료 자식"}).getByRole("button",{name:"열기",exact:true});
+        assert.equal(await doneOpenBtn.getAttribute("aria-busy"),null,"sibling 열기 button must not inherit aria-busy from 결과");
+        // Redraw children list by renaming child while delegateResult is in flight:
+        await t.state({sessions:[session("a"),session("b"),session("x"),child("바뀐 자식"),doneChild("바뀐 완료 자식")]});
+        await t.page.evaluate(() => { globalThis.t.changed(); });
+        await t.settle();
+        assert.equal(await t.page.getByRole("button",{name:"결과",exact:true}).getAttribute("aria-busy"),"true","result button must keep aria-busy across children list redraw");
+        assert.equal(await t.page.locator(".msgs-item",{hasText:"바뀐 완료 자식"}).getByRole("button",{name:"열기",exact:true}).getAttribute("aria-busy"),null,"sibling 열기 button stays non-busy after redraw");
+        // Switch to session b with identical children rows -> dedup key includes session id so session b's 결과 has fresh data-key and is NOT busy!
+        await turn("b");
+        assert.equal(await t.page.getByRole("button",{name:"결과",exact:true}).getAttribute("data-key"),"result:b:d","switching sessions with identical children must re-render session-scoped data-key");
+        assert.equal(await t.page.getByRole("button",{name:"결과",exact:true}).getAttribute("aria-busy"),null,"session b's 결과 must not inherit session a's busy state");
+        await turn("a");
+        assert.equal(await t.page.getByRole("button",{name:"결과",exact:true}).getAttribute("aria-busy"),"true");
+        await t.answer(resCall.number,{result:"끝"});
+        await t.settle();
+        assert.equal(await t.page.getByRole("button",{name:"결과",exact:true}).getAttribute("aria-busy"),null);
+
+        await t.on("messageLink",{held:true});
+        const unlinkBtn = t.page.getByRole("button",{name:"해제",exact:true});
+        const cancelBtn = t.page.getByRole("button",{name:"취소",exact:true});
+        await unlinkBtn.click();
+        const unlinkCall = await t.open("messageLink");
+        assert.equal(await unlinkBtn.getAttribute("aria-busy"),"true","해제 button must show aria-busy while messageLink is pending");
+        assert.equal(await cancelBtn.getAttribute("aria-busy"),"true","취소 button must also reflect working busy state");
+        await t.answer(unlinkCall.number,{});
+        await t.settle();
+        assert.equal(await cancelBtn.getAttribute("aria-busy"),null);
+    },
 };

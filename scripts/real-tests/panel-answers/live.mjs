@@ -368,4 +368,16 @@ export const parts = {
         await t.page.getByText("앱 화면을 열지 못했습니다.").waitFor();
         assert.equal((await t.failures()).length,1,"genuine active liveOpen failure must still report");
     },
+    async "removing failed screen from liveList dismisses offline error toast (Pass 9 live #3)"(t) {
+        await t.online(false);
+        await t.on("liveOpen",{failure:{code:"offline",kind:"outside",text:"연결 끊김"}});
+        await begin(t);
+        await t.page.getByText("앱 화면을 열지 못했습니다.").waitFor();
+        assert.equal(await t.page.locator(".ui-toast").count(),1,"offline liveOpen failure mounts an error toast");
+        // Screen disappears from liveList while offline -> must call clearFailed() and dismiss the stale toast!
+        await t.on("liveList",{answer:{screens:[]}});
+        await t.tell("session.changed",{project:"p",session:"a"});
+        await t.page.getByText("AI가 브라우저나 리눅스 앱을 켜면 여기에서 같은 화면을 보고 직접 누를 수 있습니다.").waitFor();
+        assert.equal(await t.page.locator(".ui-toast").count(),0,"removing failed screen from liveList must dismiss stale offline toast");
+    },
 };

@@ -199,20 +199,23 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const own = all.find(c => c.id === scope.checkout);
         known = own?.id;
         const hideCopies = all.length < 2;
+        const state = JSON.stringify(all), changed = state !== drawn;
         const menuEl = copiesMenu();
-        const chosen = copies.contains(document.activeElement) || Boolean(menuEl?.contains(document.activeElement));
-        if (hideCopies && copiesOpen()) {
+        const inMenu = Boolean(menuEl?.contains(document.activeElement));
+        const chosen = copies.contains(document.activeElement) || inMenu;
+        const closeCopies = (hideCopies || changed) && copiesOpen();
+        if (closeCopies) {
             if (menuEl) closePopoverSilently(menuEl);
             copies.setAttribute("aria-expanded","false");
         }
-        const state = JSON.stringify(all);
-        if (state !== drawn) {
+        if (changed) {
             drawn = state;
             setOptions(copies,all.map(c => ({value:c.id,label:copyName(all,c)})),own?.id);
         }
         copies.hidden = hideCopies;
         name.hidden = !copies.hidden;
         if (chosen && copies.hidden) restFocus(name);
+        else if (closeCopies && inMenu) restFocus(copies);
         name.textContent = own ? copyName(all,own) : "파일";
         copies.value = own?.id ?? "";
         setTip(name,own?.path); setTip(copies,own?.path);

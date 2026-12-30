@@ -30,14 +30,16 @@ export const stateOf = ({activity,external,...facts}: Pick<Session,"state" | "ph
 
 function edge({kind,from,to,silent}: Drawing["edges"][number]) {
     const w = node.width, y1 = from.y + node.height / 2, y2 = to.y + node.height / 2;
-    const beside = to.x > from.x + w;
-    const x1 = beside ? from.x + w : from.x, x2 = beside || to.x + w > from.x ? to.x : to.x + w;
+    const right = from.x + w <= to.x, left = to.x + w <= from.x, across = right || left;
+    const x1 = right ? from.x + w : from.x, x2 = left ? to.x + w : to.x;
     let d: string;
-    if (kind === "created" && beside) { const m = x2 - 18; d = `M${x1} ${y1}H${m}V${y2}H${x2}`; }
-    else {
+    if (kind === "created" && right) { const m = x2 - 18; d = `M${x1} ${y1}H${m}V${y2}H${x2}`; }
+    else if (across) {
         // A straight line would run behind the nodes of the same row.
-        const bend = beside ? (x2 - x1) / 2 : -edgeBend, bow = beside && Math.abs(y1 - y2) < w / 4 ? edgeBend : 0;
-        d = `M${x1} ${y1}C${x1 + bend} ${y1 + bow} ${x2 + (beside ? -bend : -edgeBend)} ${y2 + bow} ${x2} ${y2}`;
+        const bend = (x2 - x1) / 2, bow = Math.abs(y1 - y2) < w / 4 ? edgeBend : 0;
+        d = `M${x1} ${y1}C${x1 + bend} ${y1 + bow} ${x2 - bend} ${y2 + bow} ${x2} ${y2}`;
+    } else {
+        d = `M${x1} ${y1}C${x1 - edgeBend} ${y1} ${x2 - edgeBend} ${y2} ${x2} ${y2}`;
     }
     return s("path",{class:"edge " + kind + (silent ? " silent" : ""),d,"data-from":from.id,"data-to":to.id});
 }

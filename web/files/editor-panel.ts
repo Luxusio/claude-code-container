@@ -1,4 +1,5 @@
 import "./files.css";
+import { mayBeDone } from "../app/change";
 import { RequestError, type PanelModule, type Scope, type Send } from "../app/contract";
 import { explain, placeOfNext, type Explained, type Next } from "../app/errors";
 import { folderLabel, showFolder } from "../app/folder";
@@ -288,7 +289,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     /** Why the last save did not get through, for a user who does not see the file. Nothing if the page and the disk agree. */
     function report(d: Document): NoticeContent | undefined {
-        if (!d.sent.size) return undefined;
+        if (!d.sent.size && d.outside === undefined && !d.refused && !d.unread) return undefined;
         const content: NoticeContent = d.outside === null ? {kind:"state",text:"파일이 디스크에서 삭제되었거나 이름이 바뀌어 저장하지 않았습니다."}
             : d.outside !== undefined ? {kind:"state",text:"다른 프로그램이 이 파일을 먼저 바꿔서 저장하지 않았습니다. 디스크의 내용은 그대로입니다."}
                 : d.refused ?? d.unread ?? unknown;
@@ -522,7 +523,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     /** What becomes of it is kept with the file. */
     async function write(d: Document, snapshot: string, over: string | null | undefined, send: Send) {
         const decided = over !== undefined;
-        let turn = d.turn;
+        let turn = d.turn, hadSent = true, wrote = false;
         try {
             // An earlier save may be on the disk after all. Then this one goes on from there.
             if (d.sent.size && !decided) {
@@ -538,9 +539,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                 if (d.outside !== undefined || snapshot === d.saved || (!d.sent.size && !dirty(d))) return;
             }
             const wantedText = encode(d,snapshot);
+            hadSent = d.sent.has(snapshot);
             d.sent.add(snapshot);
             turn = d.turn;
             const {revision} = await send<Content>("fileWrite",{...address(d.target),text:wantedText,revision:decided ? over : d.revision,...(over === null ? {mode:d.mode} : {})});
+            wrote = true;
             if (d.turn !== turn && !d.sent.size) return;
             // Believe the disk, not the answer.
             const after = await read(d.target,undefined,send);
@@ -558,6 +561,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                 await check(d,decided,send);
                 if (d.sent.size && !d.unread && !d.refused && (d.outside === undefined || d.outside === before)) d.refused = reasonOf(error);
             }
+            if (!wrote && !hadSent && !mayBeDone(error) && code !== "offline") d.sent.delete(snapshot);
         }
     }
     /** Compares with the disk. Unsaved text is never replaced without a decision of the user. */

@@ -190,8 +190,13 @@ export class History {
             ...plugins.items("commit",commits),
         ]);
     }
+    private clearCap() {
+        this.capped = false;
+        setTip(this.search,"");
+    }
     /** Another folder is shown. */
     reset() {
+        this.clearCap();
         this.graph.clear();
         this.missed = false;
         this.wait(true);
@@ -200,6 +205,7 @@ export class History {
     }
     /** The folder is not a repository any more. Conversation points stay because they belong to the project and session. */
     clear() {
+        this.clearCap();
         this.reading = undefined;
         this.due = this.missed = false;
         this.graph.clear();

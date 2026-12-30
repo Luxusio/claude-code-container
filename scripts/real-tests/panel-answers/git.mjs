@@ -1844,4 +1844,47 @@ export const parts = {
         await t.answer(run2.number,done);
         await t.page.getByText("커밋 3개를 origin/main에 보냈습니다.").waitFor();
     },
+    async "double-clicking ref badge switches branch and leaving capped repo clears 30만 search tip before next gitGraph resolves (Pass 9 git #2 & #4)"(t) {
+        const refs = {
+            branches:[
+                {name:"main",ref:"refs/heads/main",sha:"1".repeat(40),current:true},
+                {name:"feat",ref:"refs/heads/feat",sha:"2".repeat(40),current:false},
+            ],
+            remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:[],truncated:false,
+        };
+        const commit = {author:"나",at:1,through:[],into:[],lane:0,out:[],parents:[]};
+        const cappedRows = [
+            {...commit,sha:"1".repeat(40),subject:"메인 커밋",refs:[{name:"main",kind:"head",current:true}]},
+            {...commit,sha:"2".repeat(40),subject:"기능 커밋",refs:[{name:"feat",kind:"head",current:false}]},
+        ];
+        const {now,turn} = await begin(t,{one:status("one",{changes:[row("a.txt","unstaged")]}),two:status("two",{changes:[row("a.txt","unstaged")]})});
+        await t.on("gitReferences",{answer:refs});
+        await t.on("gitGraph",{answer:{graph:"g-cap",total:2,capped:true,from:0,rows:cappedRows}});
+        await now({one:status("one",{changes:[row("a.txt","unstaged")],refs:"r-cap",stamp:"s-cap"})});
+        await t.tell("git.changed",{project});
+        await t.settle();
+
+        // git #4: capped repo sets "30만" tip on commit search; switching to folder "two" clears capped tip immediately BEFORE gitGraph answers!
+        const searchBox = t.page.getByRole("searchbox",{name:"커밋 찾기"});
+        await t.page.waitForFunction(() => (document.querySelector('input[aria-label="커밋 찾기"]')?.dataset?.tip ?? "").includes("30만"));
+        // git #2: single-clicking feat ref badge selects commit without switching; double-clicking switches branch via gitRun checkout!
+        await t.on("gitCommitDetail",{answer:{sha:"2".repeat(40),subject:"기능 커밋",author:"나",email:"n@x",at:1,committer:"나",committedAt:1,body:"",parents:[],files:[],truncated:false}});
+        await t.on("gitPreview",{answer:{ids:{head:"1".repeat(40),branch:"main"},warnings:[],facts:{target:"feat"}}});
+        await t.on("gitRun",{answer:done});
+        const featRef = t.page.locator(".git-graph .ref",{hasText:"feat"}).first();
+        await featRef.waitFor();
+        await featRef.click();
+        await t.settle();
+        assert.equal((await t.calls("gitRun")).length,0,"single click on ref badge must not switch branch");
+        await featRef.dblclick();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "gitRun" && c.params.request.kind === "switch" && c.params.request.branch === "refs/heads/feat"));
+
+        // git #4: hold gitGraph for folder "two" so capped:false has NOT arrived yet — History.reset() must already clear the 30만 tooltip!
+        await t.on("gitGraph",{held:true});
+        await turn("two");
+        const nextGraph = await t.open("gitGraph");
+        assert.equal(await searchBox.evaluate(e => e.dataset.tip ?? ""),"","switching out of capped repo must clear 30만 tooltip immediately before gitGraph answers");
+        await t.answer(nextGraph.number,{graph:"g-small",total:1,capped:false,from:0,rows:[cappedRows[0]]});
+        await t.settle();
+    },
 };
