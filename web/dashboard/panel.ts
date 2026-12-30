@@ -1,5 +1,6 @@
 import { addWidget, checkDashboard, checkLayout, difference, duplicate, formatDocument, movePanel, panelsOf, parseCode, sameDocument, updateWidget,
     type Change, type DashboardDocument, type Kind, type Known, type LayoutDocument, type Problem } from "../../src/dashboard/domain/index.js";
+import { mayBeDone } from "../app/change";
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { keepFocus } from "../app/dom";
 import { explain } from "../app/errors";
@@ -22,7 +23,7 @@ type Doc = DashboardDocument | LayoutDocument;
 interface Item { id: string; revision: number; builtin: boolean; doc: Doc }
 interface Listing { items: Item[]; selected: string; standard: Doc }
 /** One edit. Every step is a whole document, so undo also brings back what the code view changed. */
-interface Draft { item: Item; doc: Doc; past: Doc[]; future: Doc[]; view: "visual" | "code"; text: string; broken?: Problem[] }
+interface Draft { item: Item; doc: Doc; past: Doc[]; future: Doc[]; view: "visual" | "code"; text: string; broken?: Problem[]; pendingSent: Doc[] }
 const kinds: [Kind, string][] = [["dashboard","대시보드"],["layout","화면 배치"]], area = Object.fromEntries(kinds) as Record<Kind,string>;
 const missingText = "저장하기 전에 표시된 문제를 고치세요.";
 
@@ -191,7 +192,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     function edit(from: Item, view: Draft["view"] = "visual") {
         typing = false;
-        draft = {item:from,doc:from.doc,past:[],future:[],view,text:formatDocument(from.doc)};
+        draft = {item:from,doc:from.doc,past:[],future:[],view,text:formatDocument(from.doc),pendingSent:[]};
         clear();
         draw();
     }
@@ -232,11 +233,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     async function store(d: Draft, base: number): Promise<void> {
         const sent = d.doc, id = d.item.id, of = {kind,id};
+        let saveDone = false;
         saving = true;
         draw();
         try {
             const {told} = await app.change({about:area[kind] + " ‘" + title(sent) + "’",done:() => "저장했습니다.",async run(send) {
                 const {revision} = await send<{revision: number}>("dashboardSave",{...of,base,doc:sent});
+                saveDone = true;
+                d.pendingSent.length = 0;
                 // The editor stayed open while the server worked. What changed since then is a draft on top of what is saved now.
                 d.item = {id,revision,builtin:false,doc:sent};
                 await send("dashboardSelect",of);
@@ -254,12 +258,53 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             }
             if (!told) app.say("저장했습니다.");
         } catch (error) {
+            if (!saveDone && mayBeDone(error)) {
+                const dup = d.pendingSent.findIndex(s => sameDocument(s,sent));
+                if (dup >= 0) d.pendingSent.splice(dup,1);
+                d.pendingSent.push(sent);
+            }
             // The page has told it. The draft stays for when the user comes back.
             if (disposed || !explain(error)) return;
             const theirs = theirsOf(error);
             if (!theirs || draft !== d) {
                 const {problems = []} = ((error as {details?: unknown}).details ?? {}) as {problems?: Problem[]}, reasons = problems.filter(p => p.level === "error").map(p => p.message);
                 return reasons.length ? refuse(app,reasons.join(" ")) : app.failed(error,{check:lists.refresh});
+            }
+            const matchedIndex = theirs.doc && typeof theirs.revision === "number" && theirs.revision > 0
+                ? d.pendingSent.findIndex(s => sameDocument(s,theirs.doc))
+                : -1;
+            const matched = matchedIndex >= 0 ? d.pendingSent[matchedIndex] : undefined;
+            if (matched) {
+                d.pendingSent.splice(0,matchedIndex + 1);
+                d.item = {id,revision:theirs.revision!,builtin:false,doc:matched};
+                applyCode();
+                current = id;
+                if (d.broken || !sameDocument(sent,d.doc)) {
+                    saving = false;
+                    await lists.refresh();
+                    app.say(sameDocument(matched,sent)
+                        ? "저장했습니다. 저장하는 동안 바꾼 내용은 아직 저장하지 않았습니다."
+                        : "이전 저장은 적용됐습니다. 바꾼 내용은 다시 검토해 저장하세요.");
+                    return;
+                }
+                if (!sameDocument(matched,sent)) return await store(d,theirs.revision!);
+                try {
+                    const {told} = await app.change({about:area[kind] + " ‘" + title(matched) + "’",done:() => "저장했습니다.",run:send => send("dashboardSelect",of)});
+                    saving = false;
+                    if (draft === d) {
+                        applyCode();
+                        if (changed()) {
+                            await lists.refresh();
+                            app.say("저장했습니다. 저장하는 동안 바꾼 내용은 아직 저장하지 않았습니다.");
+                            return;
+                        }
+                        await leave(false);
+                    }
+                    if (!told) app.say("저장했습니다.");
+                } catch (selectError) {
+                    if (!disposed && explain(selectError)) app.failed(selectError,{check:lists.refresh});
+                }
+                return;
             }
             const choice = await askWhose(theirs,false,closed.signal);
             if (disposed || draft !== d) return;

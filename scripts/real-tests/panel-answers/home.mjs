@@ -1554,4 +1554,106 @@ export const parts = {
         assert.equal(handleHidden,true,".dash-narrow below 700px must hide .dash-handle in edit.ts");
         await t.page.setViewportSize({width:1280,height:800});
     },
+    async "Pass 10 home & assistant: tiles immediate applet reopen, todo double-click lock, dashboard lost-save recovery, and assistant hidden loadOlder abort (Pass 10 home #2,#3,#6 & assistant #3)"(t) {
+        // 1) assistant #3: hiding home panel while assistantRead(before) is in flight aborts it, clears aria-busy, and emits 0 failure toasts!
+        await t.page.evaluate(() => { delete document.documentElement.dataset.automation; });
+        const homeApp = home("one",{revision:1,doc:doc("one",{widgets:[{id:"w",type:"ccc.app",rect:[0,0,6,3],settings:{applet:"app"}}]})});
+        await begin(t,{homes:[homeApp],applets:[applet],answers:{
+            assistantRead:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[{id:"e1",kind:"answer",at:1,text:"현재 대화"}],more:true,work:{},rules:{}},
+            taskList:{held:true},
+            projectList:{projects:[{id:"p",name:"가게"}]},
+            appletSave:{id:"app",rule:"r",revision:2,enabled:true},
+        }});
+        await t.page.locator(".tiles-talk").getByRole("button",{name:"이전 대화 보기"}).or(t.page.getByRole("button",{name:"대화 보기"})).first().click().catch(() => undefined);
+        if (await t.page.getByRole("button",{name:"이전 대화 보기"}).count() === 0) {
+            await t.page.getByRole("button",{name:/대화|펼치기/}).first().click();
+        }
+        await t.page.getByRole("button",{name:"이전 대화 보기"}).waitFor();
+        await t.on("assistantRead",{held:true});
+        const failsBeforeOlder = (await t.failures()).length;
+        await t.page.getByRole("button",{name:"이전 대화 보기"}).click();
+        const olderCall = await t.open("assistantRead");
+        assert.equal(await t.page.getByRole("button",{name:"이전 대화 보기"}).getAttribute("aria-busy"),"true");
+        await t.visible(false);
+        await t.settle();
+        assert.equal((await t.calls("assistantRead")).find(c => c.number === olderCall.number)?.gone,true,"hiding panel must abort in-flight loadOlder request");
+        assert.equal((await t.failures()).length,failsBeforeOlder,"aborted loadOlder on hide must not emit failure toast");
+        await t.visible(true);
+        assert.equal(await t.page.getByRole("button",{name:"이전 대화 보기"}).getAttribute("aria-busy"),null,"older button busy state must clear after hide abort");
+        // Return from expanded assistant back to tiles board for todo & applet tests:
+        await t.page.getByRole("button",{name:"돌아가기"}).click();
+
+        // 2) home #6: double-clicking 할 일 추가 while projectList is held fires only 1 projectList and opens 1 dialog!
+        await t.on("projectList",{held:true});
+        const addTodoBtn = t.page.getByRole("button",{name:"할 일 추가"});
+        const projCallsBefore = (await t.calls("projectList")).length;
+        await addTodoBtn.dblclick();
+        const projCall = await t.open("projectList");
+        assert.equal(await addTodoBtn.getAttribute("aria-busy"),"true","할 일 추가 must show aria-busy while loading projects");
+        assert.equal((await t.calls("projectList")).length,projCallsBefore + 1,"double-clicking 할 일 추가 must not fire duplicate projectList");
+        await t.answer(projCall.number,{projects:[{id:"p",name:"가게"}]});
+        await t.page.locator("dialog[open]").waitFor();
+        assert.equal(await t.page.locator("dialog[open]").count(),1,"only one todo dialog may open");
+        await t.page.keyboard.press("Escape");
+        await t.page.locator("dialog[open]").waitFor({state:"detached"});
+
+        // 3) home #3: saving applet settings in tiles.ts updates local `current` so immediate reopen (without applet.changed) shows new name & saves with revision 2!
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        const menuBtn = t.page.getByRole("button",{name:"요약 메뉴"});
+        await menuBtn.click();
+        await t.page.getByRole("menuitem",{name:"앱 설정"}).click();
+        const editDlg = t.page.locator("dialog[open]");
+        await editDlg.waitFor();
+        await editDlg.getByLabel("이름",{exact:true}).fill("새 이름 요약");
+        await editDlg.getByRole("button",{name:"저장",exact:true}).click();
+        await editDlg.waitFor({state:"detached"});
+        const save1 = (await t.calls("appletSave")).at(-1);
+        assert.equal(save1.params.revision,1);
+        assert.equal(save1.params.draft.name,"새 이름 요약");
+        // Immediately reopen BEFORE any applet.changed arrives:
+        await t.on("appletSave",{answer:{id:"app",rule:"r",revision:3,enabled:true}});
+        await menuBtn.click();
+        await t.page.getByRole("menuitem",{name:"앱 설정"}).click();
+        await editDlg.waitFor();
+        assert.equal(await editDlg.getByLabel("이름",{exact:true}).inputValue(),"새 이름 요약","immediate reopen must reflect saved applet name without waiting for applet.changed");
+        await editDlg.getByLabel("이름",{exact:true}).fill("둘째 이름 요약");
+        await editDlg.getByRole("button",{name:"저장",exact:true}).click();
+        await editDlg.waitFor({state:"detached"});
+        const save2 = (await t.calls("appletSave")).at(-1);
+        assert.equal(save2.params.revision,2,"second immediate save must send incremented revision 2");
+
+        // 4) home #2: dashboard/panel.ts code-view lost-answer save (unconfirmed) recovers via pendingSent + sameDocument without false conflict dialog!
+        await t.close();
+        const baseDoc = {schemaVersion:1,id:"one",title:"대시보드 1",columns:12,widgets:[],home:{order:[],hidden:[]}};
+        const editedDoc = {schemaVersion:1,id:"one",title:"복구된 대시보드",columns:12,widgets:[],home:{order:[],hidden:[]}};
+        const cat = {widgets:[{id:"ccc.usage",title:"사용량",minimum:[3,2],settings:[],source:{query:"usage"},available:true}],automations:[],projects:[],panels:[]};
+        await t.on("dashboardList",{answer:{items:[{id:"one",revision:1,builtin:false,doc:baseDoc}],selected:"one",standard:baseDoc}});
+        await t.on("dashboardCatalog",{answer:cat});
+        await t.on("dashboardCheck",{answer:{problems:[]}});
+        await t.on("dashboardSelect",{answer:{}});
+        await t.panel("dashboard",{});
+        await t.page.getByRole("button",{name:"코드",exact:true}).click();
+        const codeArea = t.page.getByRole("textbox",{name:"대시보드 코드"});
+        await codeArea.waitFor();
+        await codeArea.fill(JSON.stringify(editedDoc,null,2));
+        await t.page.waitForFunction(() => document.querySelector("button.main")?.getAttribute("aria-disabled") === null);
+
+        await t.on("dashboardSave",{failure:{code:"unconfirmed",kind:"unsure",text:"응답 유실"}});
+        await t.page.getByRole("button",{name:"변경 검토"}).click();
+        const revDlg = t.page.locator("dialog[open]");
+        await revDlg.waitFor();
+        await revDlg.getByRole("button",{name:"저장",exact:true}).click();
+        await revDlg.waitFor({state:"detached"});
+        await t.settle();
+
+        // Retry save -> server returns changed with exact editedDoc -> must recover cleanly with 0 conflict dialog and call dashboardSelect!
+        await t.on("dashboardList",{answer:{items:[{id:"one",revision:2,builtin:false,doc:editedDoc}],selected:"one",standard:baseDoc}});
+        await t.on("dashboardSave",{failure:{code:"changed",kind:"state",details:{revision:2,doc:editedDoc,changes:[]}}});
+        await t.page.getByRole("button",{name:"변경 검토"}).click();
+        await revDlg.waitFor();
+        await revDlg.getByRole("button",{name:"저장",exact:true}).click();
+        await revDlg.waitFor({state:"detached"});
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "dashboardSelect" && c.params.id === "one"));
+        assert.equal(await t.page.locator("dialog[open]").count(),0,"matched pendingSent document must not open conflict dialog");
+    },
 };

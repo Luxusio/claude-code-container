@@ -147,25 +147,32 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             return (root,app) => mountMaking(root,app,making,{replace,remove:take});
         }
         if (!applet) return root => { root.replaceChildren(h("div",{class:"tile-invite"},h("p",{},"삭제된 앱입니다."),button("위젯 빼기",take))); return {setVisible() {},dispose() { root.replaceChildren(); }}; };
+        let current = applet;
         const {mountApplet} = await import("../applet/widget");
-        const cleared = (doc: DashboardDocument) => doc.widgets.filter(w => w.type === widgetType && appletOf(w) === applet.id)
+        const cleared = (doc: DashboardDocument) => doc.widgets.filter(w => w.type === widgetType && appletOf(w) === current.id)
             .reduce((left,w) => withoutTile(left,tilesOf(left,partsOf(left),sizeOf),widgetTile(w.id)),doc);
         async function remove() {
-            if (!await app.confirm({title:"앱을 삭제할까요?",text:"‘" + applet!.name + "’ 앱을 모든 홈에서 삭제합니다. 되돌릴 수 없습니다. 홈에서만 빼려면 홈 편집에서 빼세요.",action:"삭제",danger:true,signal:closed.signal}) || disposed) return;
-            try { await app.change({about:"앱 ‘" + applet!.name + "’",done:() => "삭제했습니다.",async run(send) { 
-                await send("appletRemove",{id:applet!.id});
-                forgetApplet(applet!.id);
-                for (const home of homes.all()) if (shownApplets(home.doc).has(applet!.id)) await homes.save(send,cleared,home.id);
+            if (!await app.confirm({title:"앱을 삭제할까요?",text:"‘" + current.name + "’ 앱을 모든 홈에서 삭제합니다. 되돌릴 수 없습니다. 홈에서만 빼려면 홈 편집에서 빼세요.",action:"삭제",danger:true,signal:closed.signal}) || disposed) return;
+            try { await app.change({about:"앱 ‘" + current.name + "’",done:() => "삭제했습니다.",async run(send) { 
+                await send("appletRemove",{id:current.id});
+                forgetApplet(current.id);
+                for (const home of homes.all()) if (shownApplets(home.doc).has(current.id)) await homes.save(send,cleared,home.id);
             }}); }
             catch (error) { if (!disposed) app.failed(error); }
             draw();
         }
         const edit = () => runChunk(() => import("../applet/edit"),({editApplet}) => {
-            const {name,icon,action,project,runtime,work,inputs,id,revision} = applet!, saving = createSave({id,revision});
+            const latest = appletFor(entry);
+            if (latest && latest.revision > current.revision) current = latest;
+            const {name,icon,action,project,runtime,work,inputs,id,revision} = current, saving = createSave({id,revision});
             return editApplet(app,{name,icon,...(action ? {action} : {}),project,runtime,work,inputs},{title:"앱 설정",about:id,action:"저장",open:true,
-                save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "저장했습니다.",run:send => saving(send,draft)})});
+                save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "저장했습니다.",async run(send) {
+                    const saved = await saving(send,draft);
+                    const {action:_oldAction,...base} = current;
+                    current = {...base,...draft,...saved,enabled:saved.enabled ?? current.enabled};
+                }})});
         });
-        return (root,app,_scope,tell) => mountApplet(root,app,applet,{open:() => open(id),covers:sessions => cover(id,sessions),edit:() => void edit(),remove:() => void remove(),tell});
+        return (root,app,_scope,tell) => mountApplet(root,app,current,{open:() => open(id),covers:sessions => cover(id,sessions),edit:() => void edit(),remove:() => void remove(),tell});
     }
 
     function make(id: string, key: string, kind: Kind, get: () => Promise<Mount>, entry?: WidgetEntry, home?: string): Shown {

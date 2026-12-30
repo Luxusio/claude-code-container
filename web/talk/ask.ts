@@ -24,7 +24,7 @@ interface Written { picked: string[]; own: string }
 /** The cards on the page, for answers that come in later. */
 const shown = new Map<string,{alive(): boolean; fill(): void}>();
 function pruneShown() { for (const [id,entry] of shown) if (!entry.alive()) shown.delete(id); }
-const drafts = createDrafts<Map<string,Written>>({moved:(_,id) => { const entry = shown.get(id); if (!entry) return; if (entry.alive()) entry.fill(); else shown.delete(id); },fresh:() => new Map(),written:all => [...all.values()].some(w => w.picked.length > 0 || !!w.own.trim()),join:(a,b) => new Map([...a,...b]),
+const drafts = createDrafts<Map<string,Written>>({moved:(_,id) => { const entry = shown.get(id); if (!entry) return; if (entry.alive()) entry.fill(); else shown.delete(id); },fresh:() => new Map(),written:all => [...all.values()].some(w => w.picked.length > 0 || !!w.own.trim()),join:(a,b) => new Map([...a,...[...b].filter(([,w]) => w.picked.length > 0 || !!w.own.trim())]),
     kept:{name:"ask",out:all => { const some = [...all].filter(([,w]) => w.picked.length > 0 || !!w.own.trim()); return some.length ? some : undefined; },in:value => new Map(value as [string,Written][])}});
 /** The argument that says most comes first, the longest last. What a tool gets is shown as it is, because the user decides about exactly this. */
 function given(about: Record<string,string>) {
@@ -79,8 +79,38 @@ export function askCard(ask: Ask, acts: Acts) {
     const ready = () => { setButton(send,{blocked:Object.entries(answers()).map(([question,a]) => unsendable(a,8000,missing(question))).find(Boolean) ?? ""}); };
     const parts = ask.choices.map(c => {
         /** What a press on an option pushed out. The same press again brings it back. */
-        let aside = "";
-        const mine = new Set<string>(), field = input({label:c.question + " 직접 쓰기",placeholder:"직접 쓰기",oninput() { aside = ""; if (!c.many && field.value.trim()) { mine.clear(); press(); } keep(); ready(); }});
+        let aside = "", composing = false, pendingFill = false;
+        const mine = new Set<string>(), field = input({label:c.question + " 직접 쓰기",placeholder:"직접 쓰기",oninput() {
+            aside = "";
+            if (!c.many && field.value.trim()) { mine.clear(); press(); }
+            if (!composing) keep();
+            ready();
+        }});
+        field.addEventListener("compositionstart",() => { composing = true; });
+        field.addEventListener("compositionend",() => {
+            composing = false;
+            if (!pendingFill) {
+                keep();
+                ready();
+                return;
+            }
+            pendingFill = false;
+            const before = drafts.of(ask.id).get(c.question);
+            if (field.value) {
+                if (!c.many && field.value.trim()) mine.clear();
+                else if (!mine.size && before?.picked.length) for (const label of before.picked) mine.add(label);
+                press();
+                keep();
+            } else {
+                const next = before?.own ?? "";
+                mine.clear();
+                for (const label of before?.picked ?? []) mine.add(label);
+                if (field.value !== next) field.value = next;
+                press();
+                keep();
+            }
+            ready();
+        });
         field.addEventListener("keydown",event => {
             if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
             event.preventDefault();
@@ -98,10 +128,11 @@ export function askCard(ask: Ask, acts: Acts) {
         }},h("span",{},o.label),!!o.description && h("small",{},o.description)));
         function press() { for (const one of options) one.setAttribute("aria-pressed",String(mine.has(one.dataset.option!))); }
         fills.push(() => {
-            const before = drafts.of(ask.id).get(c.question);
+            if (composing) { pendingFill = true; return; }
+            const before = drafts.of(ask.id).get(c.question), next = before?.own ?? "";
             mine.clear();
             for (const label of before?.picked ?? []) mine.add(label);
-            field.value = before?.own ?? "";
+            if (field.value !== next) field.value = next;
             press();
         });
         return h("div",{class:"talk-choice",attrs:{role:"group","aria-label":c.question}},h("strong",{},c.question),c.many && h("small",{class:"ui-quiet"},"여러 개를 고를 수 있습니다"),...options,field);

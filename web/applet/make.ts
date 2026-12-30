@@ -83,15 +83,16 @@ export async function makeApplet(app: App, first = "", signal?: AbortSignal): Pr
         const words = textarea({rows:3,max:4000,value:first,label:"어떤 앱을 만들까요?",placeholder:"AI에게 자주 부탁하는 일을 한 문장으로 적으세요.",oninput:() => check()});
         const check = () => setButton(go,{blocked:words.value.trim() ? "" : "먼저 한 문장으로 적으세요."});
         check();
+        let skillsSeq = 0;
         async function skills() {
-            const project = at.value;
+            const seq = ++skillsSeq, project = at.value;
             list.replaceChildren(loading());
             try {
                 const {skills} = await app.request<{skills: Skill[]}>("pluginSkills",{project},signal), usable = skills.filter(s => s.callable);
-                if (at.value !== project || signal?.aborted) return;
+                if (seq !== skillsSeq || at.value !== project || signal?.aborted) return;
                 list.replaceChildren(...(usable.length ? [h("h3",{},"있는 스킬로 만들기"),...usable.map(s => row({title:skillName(s,skills),detail:s.description,stacked:true,data:{skill:s.plugin + ":" + s.skill},open:() => { if (!submitting && isOpen()) close({skill:s,project}); }}))] : []));
             } catch (error) {
-                if (at.value !== project || signal?.aborted) return;
+                if (seq !== skillsSeq || at.value !== project || signal?.aborted) return;
                 const shown = failure(app,error);
                 list.replaceChildren(...(shown ? [shown] : []));
             }

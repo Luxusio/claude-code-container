@@ -1246,4 +1246,22 @@ export const parts = {
         await t.visible(true);
         await beside.getByText("복구된 스레드 기록").waitFor();
     },
+    async "Pass 10 threads: switching unrecorded running main session to resting conversation clears stale transcript immediately (Pass 10 threads #2)"(t) {
+        const s1 = {id:"s1",project:"p",source:"ccc",title:"메인 대화",state:"running",refs:{runtime:"claude"}};
+        await t.state({projects:[project("p")],sessions:[s1],options:{defaultTool:"claude",missing:[]}});
+        const {news} = await begin(t,read([],{main:{session:"s1",tool:"claude",runs:true}}));
+        const main = t.page.locator(".thread-main");
+        const r1 = await t.open("talkRead");
+        await t.answer(r1.number,{state:"s1-1",entries:[entry("e1","옛 세션 s1 응답")],listens:true,busy:false,said:[],entered:[]});
+        await main.getByText("옛 세션 s1 응답").waitFor();
+
+        // Main changes from running s1 (NO conversation ID) to resting conversation c2 -> MUST clear stale s1 transcript (NOT keep it as same conversation)!
+        await t.on("threadTalk",{held:true});
+        await news(read([],{main:{talk:{id:"c2",runtime:"claude",environment:"local",profile:"default",checkout:"c",at:2},tool:"claude",runs:false}}));
+        const c2Talk = await t.open("threadTalk");
+        await t.settle();
+        assert.equal(await main.getByText("옛 세션 s1 응답").count(),0,"stale s1 transcript must clear immediately when replaced by resting c2");
+        await t.answer(c2Talk.number,{entries:[entry("e2","새 휴면 대화 c2 응답")],more:false,readable:true});
+        await main.getByText("새 휴면 대화 c2 응답").waitFor();
+    },
 };

@@ -78,7 +78,8 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
     }
     function drawParts() {
         const waiting = issues.filter(i => i.progress?.state === "attention");
-        around.counts?.(known ? issues.filter(i => !i.progress).length : undefined,Math.max(waiting.length,asked));
+        const unasked = waiting.filter(i => !(i.progress!.session && answered.has(i.progress!.session.session))).length;
+        around.counts?.(known ? issues.filter(i => !i.progress).length : undefined,Math.max(waiting.length,asked + unasked));
         if (!known) { needs.hidden = true; return; }
         const query = queryOf(), found = issues.filter(i => matches(i,query));
         const line = (i: Issue) => issueRow(i,{label,blocked,start:again => start(i,again),open:() => { if (i.progress) open(i.progress); }},true);

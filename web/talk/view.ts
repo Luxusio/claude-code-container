@@ -420,6 +420,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
 
     /** The waits grow while the server is away. Once it is back, nothing is waited for. */
     function untilNext(ms: number, signal: AbortSignal) {
+        if (signal.aborted) return Promise.resolve();
         return new Promise<void>(done => {
             const end = () => { clearTimeout(timer); stop(); signal.removeEventListener("abort",end); done(); };
             const timer = setTimeout(end,ms), stop = page().connection.onChange(({online}) => { if (online) end(); });
@@ -465,7 +466,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 const same = [...mine.own.values()].filter(o => !isOtherSession(o,of));
                 for (const own of same) if (own.opens && beganOtherwise(own,mine.answer)) delete own.opens;
                 const left = new Set(pending(same,mine.answer).map(o => o.id));
-                for (const own of same) if ((own.sent || own.arrived || own.unsure && own.failed !== undefined && deliveredIn(own,mine.answer)) && !left.has(own.id)) {
+                for (const own of same) if ((own.sent || own.arrived || own.left || own.unsure && own.failed !== undefined && deliveredIn(own,mine.answer)) && !left.has(own.id)) {
                     if (deliveredIn(own,mine.answer)) flushMark(held,own,targetOf);
                     mine.own.delete(own.id);
                     clearFailed(own.id);
@@ -482,6 +483,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 const {store} = page();
                 // The list is older than the server. A new one leads to the session that goes on with this one, or says that it is gone.
                 if (error instanceof RequestError && error.code === "not-found") await store.loadSessions(of.project).catch(() => undefined);
+                if (signal.aborted) return;
                 if (first && !held().answer && store.session(of.project,of.id)) app.failed(error,{about:"대화를 읽지 못했습니다."});
                 await untilNext(pause = Math.min(pause * 2,30_000),signal);
             }
@@ -703,7 +705,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             } catch (error) { app.failed(error,{about:"‘보낸 말 지우기’:"}); return false; }
         } else if (of.session !== undefined) try {
             const {value:{taken}} = await app.change({about:"보낸 말 지우기",of,done:() => undefined,run:send => send<{taken: boolean}>("talkUnsay",{...of,requestId:own.id})});
-            const needsCheck = ended || own.state === "unsure" || (own.state === "failed" && !!own.unsure);
+            const needsCheck = ended || own.state === "unsure" || (own.state === "failed" && !isDefinitelyFailed(own));
             // One that nobody knows any more is only here.
             if (!taken && !needsCheck && own.state !== "failed") { app.say("그 사이에 전달되어 지울 수 없습니다."); return false; }
             // The page may not have read yet what the program entered or accepted.
@@ -745,7 +747,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         repeating.add(own.id);
         return (async () => {
             const other = isOtherSession(own,session) && !carriedIn(own,to.mine().answer);
-            if (own.state === "failed" && !(own.unsure && other)) { await say(own.id,own.text,to,own.mark); return; }
+            if (own.state === "failed" && !(!isDefinitelyFailed(own) && other)) { await say(own.id,own.text,to,own.mark); return; }
             const mark = own.mark;
             if (await takeBack(own,to,ended)) await sayNew(own.text,to,mark);
         })().finally(() => { repeating.delete(own.id); });

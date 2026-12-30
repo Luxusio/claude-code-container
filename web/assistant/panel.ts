@@ -33,6 +33,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
 
     let known: Entry[] = [], more = false, work: Record<string,Going> = {}, rules: Record<string,boolean> = {}, names = new Map<string,string>();
     let visible = false, disposed = false, busy = false, writing = false, agreedLocal = false, loading = false, calm = true, readFailed = false, told = "";
+    let olderAbort: AbortController | undefined, needDraw = false, pendingToEnd = false;
     let deferredCard: HTMLElement | undefined;
     let composing = false, pendingDraft = "";
     const cardComposing = new WeakMap<HTMLTextAreaElement,{id: string; base: string}>();
@@ -43,11 +44,41 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     let found: Page | undefined, searchScroll: "top" | "end" | undefined, keepScroll = false;
     const sending = new Map<string,{text: string; at: number; failed?: string; next?: Next; /** The server has taken it. */ arrived?: true}>(), cards = new Map<string,{key: string; element: HTMLElement}>(), written = createTexts("assistant-answer",(_,id) => {
         if (composingIds.has(id)) { deferredWritten.add(id); return; }
-        cards.delete(id); cards.delete("found:" + id); draw();
+        let needsDraw = false;
+        const active = document.activeElement, item = known.find(e => e.id === id) ?? found?.entries.find(e => e.id === id);
+        const next = written.known(id) ?? (item?.kind === "offer" ? item.text : "");
+        for (const cardKey of [id,"found:" + id]) {
+            const entry = cards.get(cardKey);
+            if (!entry) continue;
+            if (active && entry.element.contains(active)) {
+                if (active instanceof HTMLTextAreaElement) {
+                    const prevVal = active.value;
+                    if (prevVal !== next) {
+                        const start = active.selectionStart, end = active.selectionEnd;
+                        const delta = prevVal && next.endsWith(prevVal) ? next.length - prevVal.length : undefined;
+                        active.value = next;
+                        if (typeof active.setSelectionRange === "function") {
+                            if (delta !== undefined && start !== null && end !== null) active.setSelectionRange(start + delta,end + delta);
+                            else active.setSelectionRange(next.length,next.length);
+                        }
+                        active.dispatchEvent(new Event("input"));
+                    }
+                } else {
+                    const ta = entry.element.querySelector("textarea");
+                    if (ta && ta.value !== next) { ta.value = next; ta.dispatchEvent(new Event("input")); }
+                    entry.key = "";
+                    needsDraw = true;
+                }
+            } else {
+                cards.delete(cardKey);
+                needsDraw = true;
+            }
+        }
+        if (needsDraw) draw();
     });
     const title = h("h2",{}), status = h("span",{class:"talk-status",attrs:{role:"status"}}), missed = h("p",{class:"ui-quiet",hidden:true}), problem = h("div");
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"메인 에이전트와 나눈 대화"}});
-    const older = button("이전 대화 보기",() => loadOlder(),{kind:"quiet"});
+    const older = button("이전 대화 보기",() => { void loadOlder(); },{kind:"quiet"});
     older.classList.add("talk-older");
     const terminal = iconButton("terminal","터미널에서 보기",() => acts.terminal?.()), finder = iconButton("search","대화에서 찾기",() => find(search.hidden !== false));
     const stop = button("멈추기",() => act("멈추기",send => send("assistantStop")),{kind:"quiet"}), unlock = button("터미널 열기",() => acts.terminal?.(),{kind:"quiet"});
@@ -224,9 +255,11 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         if (loading || disposed || !more || !known.length || !visible) return;
         loading = true;
         setButton(older,{busy:true});
+        olderAbort?.abort();
+        const ac = olderAbort = new AbortController();
         try {
-            const first = known[0].id, page = await app.request<Page>("assistantRead",{before:first});
-            if (disposed || known[0]?.id !== first) return;
+            const first = known[0].id, page = await app.request<Page>("assistantRead",{before:first},ac.signal);
+            if (disposed || ac.signal.aborted || !visible || known[0]?.id !== first) return;
             known = [...page.entries,...known];
             let dropped = false;
             for (const e of page.entries) dropped = sending.delete(e.id) || dropped;
@@ -236,8 +269,14 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             more = page.more;
             keepScroll = true;
             draw();
-        } catch (error) { if (!disposed) app.failed(error); }
-        finally { loading = false; if (!disposed) setButton(older,{busy:false}); }
+        } catch (error) { if (!disposed && !ac.signal.aborted) app.failed(error); }
+        finally {
+            if (olderAbort === ac) {
+                olderAbort = undefined;
+                loading = false;
+                if (!disposed) setButton(older,{busy:false});
+            }
+        }
     }
     function find(open: boolean) {
         if (search.hidden !== open) return;
@@ -275,11 +314,15 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     /** What did not change stays in place, with the focus and with what was typed there. `toEnd`: the user did something at the end. */
     function draw(toEnd = false) {
         if (disposed) return;
+        if (!visible) { needDraw = true; pendingToEnd ||= toEnd; return; }
         const now = reader.value();
         // A card that is made anew under a press never gets its click.
         if (!now || pressed() && !toEnd) return;
+        const scrollToEnd = toEnd || pendingToEnd;
+        needDraw = false;
+        pendingToEnd = false;
         const active = document.activeElement, hadInLog = !!active && log.contains(active);
-        const keep = !toEnd && keepScroll;
+        const keep = !scrollToEnd && keepScroll;
         keepScroll = false;
         const state = now.status.state, line = statusText({...now,entries:known});
         setText(status,line);
@@ -297,7 +340,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         setText(missed,came?.text ?? "");
         missed.hidden = !came?.text;
         // The page changes above what the user reads when earlier entries come, so the same line stays where it is.
-        const stick = toEnd || !log.childElementCount || !keep && isAtEnd(), below = log.scrollHeight - log.scrollTop, grew = keep || !!all.length && !!told && all[0].id !== told;
+        const stick = scrollToEnd || !log.childElementCount || !keep && isAtEnd(), below = log.scrollHeight - log.scrollTop, grew = keep || !!all.length && !!told && all[0].id !== told;
         told = all[0]?.id ?? "";
         const wanted: HTMLElement[] = [], used = new Set<string>(), focused = active;
         const put = (id: string, key: string, make: () => HTMLElement, keepTyping = false) => {
@@ -426,13 +469,23 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         root.toggleAttribute("data-aside",on);
         talk.hidden = !on;
         back.hidden = on || !returns;
+        if (on) pendingToEnd = false;
         draw(!on);
     }
     const off = onLeft(() => { if (!disposed && takeLeft()) draw(); });
     takeLeft();
     return {...reading.panel({
-        setVisible(next) { visible = next; if (!next) came = undefined; },
+        setVisible(next) {
+            visible = next;
+            if (!next) {
+                came = undefined;
+                olderAbort?.abort();
+                olderAbort = undefined;
+                loading = false;
+                setButton(older,{busy:false});
+            } else if (needDraw) draw(pendingToEnd);
+        },
         dirty:() => !isSafe() && !!draftValue().trim() || written.written(id => ![...known,...found?.entries ?? []].some(e => e.id === id && !isAsked(e))) || !isSafe() && [...sending.values()].some(s => s.failed !== undefined),
-        dispose() { disposed = true; visible = false; closed.abort(); clearTimeout(typed); composingIds.clear(); deferredWritten.clear(); written.end(); off(); leave("assistant"); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
+        dispose() { disposed = true; visible = false; olderAbort?.abort(); olderAbort = undefined; closed.abort(); clearTimeout(typed); composingIds.clear(); deferredWritten.clear(); written.end(); off(); leave("assistant"); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
     }),setAside};
 }

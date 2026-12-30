@@ -55,7 +55,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const ownRead = new Map<string,Read>(), readingFor = new Map<string,Promise<Read | undefined>>(), ensureInflight = new Map<string,Promise<Read | undefined>>(), readSeq = new Map<string,number>(), readDone = new Map<string,number>();
     const nextSeq = (of: string) => { const n = (readSeq.get(of) ?? 0) + 1; readSeq.set(of,n); return n; };
     const closed = new AbortController(), activePrepares = new Set<() => void>(), pastMain = new Map<string,string>();
-    const lastMain = new Map<string,{session?: string; conversation?: string; tool?: string}>();
+    const lastMain = new Map<string,{session?: string; conversation?: string}>();
     let project: Project | undefined, visible = false, disposed = false, read: Read | undefined, drawnAbout = "", focusMain = false;
     let shownMain: Session | undefined, shownThread: Session | undefined, lastShown = "";
     const place = () => { const id = project?.id ?? "", found = places.get(id) ?? {tab:"threads",done:false,side:false}; places.set(id,found); return found; };
@@ -129,13 +129,12 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     resizer?.observe(root);
 
     function syncMainRoom(of: string, value: Read) {
-        const next = value.main ? {session:value.main.session,conversation:value.main.talk?.id ?? value.main.conversation,tool:value.main.tool} : undefined;
+        const next = value.main ? {session:value.main.session,conversation:value.main.talk?.id ?? value.main.conversation} : undefined;
         const prev = lastMain.get(of);
         const nextSession = next?.session, ownSession = sessionOf(nextSession,of);
         const sameConversation = !prev || (!!next && (
             (prev.session !== undefined && (prev.session === nextSession || ownSession?.restored === prev.session))
             || (prev.conversation !== undefined && prev.conversation === next.conversation)
-            || (nextSession === undefined && prev.tool === next.tool && (prev.conversation === undefined || next.conversation === undefined))
         ));
         if (next) lastMain.set(of,next); else lastMain.delete(of);
         talk.prune("main " + of,own => own.session === undefined
