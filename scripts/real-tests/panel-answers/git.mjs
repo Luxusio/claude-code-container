@@ -1684,4 +1684,114 @@ export const parts = {
         await t.page.locator(".ui-toast").getByText(/c\.txt/).waitFor();
         await t.page.locator(".ui-toast").getByText(/내 소중한 병합 편집/).waitFor();
     },
+    async "staging recovery notices survive open-panel outage polls and unconfirmed simple save dismisses on recall or manual retry (R6 M1)"(t) {
+        const stagedB = row("b.txt","staged","M"), unstagedB = row("b.txt","unstaged","M");
+        const unstagedA = row("a.txt","unstaged","M"), stagedA = row("a.txt","staged","M");
+        const head1 = "1".repeat(40), head2 = "2".repeat(40);
+
+        // (a) takeBack: outage right after unstage answers -> .git-returned keeps b.txt across offline poll + reconnect -> retry stages b.txt & dismisses!
+        const {now} = await begin(t,{one:status("one",{head:head1,changes:[stagedB,unstagedA]})});
+        await t.on("gitRun",{held:true});
+        await t.page.getByText("a.txt",{exact:true}).first().click({button:"right"});
+        await t.page.getByRole("menuitem",{name:/되돌리기/}).click();
+        const unstage1 = await t.open("gitRun");
+        assert.equal(unstage1.params.request.kind,"unstage");
+        await t.on("gitStatus",{failure:{code:"offline",kind:"outside"}});
+        await t.answer(unstage1.number,done);
+        const returned = t.page.locator(".git-returned");
+        await returned.getByText(/b\.txt/).waitFor();
+        // Simulate 3s poll failure then reconnect (clearing .git-notice):
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+        await now({one:status("one",{head:head1,changes:[unstagedB,unstagedA]})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.locator(".git-notice").waitFor({state:"hidden"});
+        assert.match(await returned.innerText(),/b\.txt/,"recovery notice must survive poll failure and reconnect");
+        await t.on("gitStatus",{failure:{code:"offline",kind:"outside"}});
+        await returned.getByRole("button",{name:"다시 스테이징"}).click();
+        await t.settle();
+        assert.equal(await returned.isVisible(),true,"failed offline retry must keep recovery notice");
+        await now({one:status("one",{head:head1,changes:[unstagedB,unstagedA]})});
+        await t.on("gitRun",{answer:done});
+        await returned.getByRole("button",{name:"다시 스테이징"}).click();
+        await returned.waitFor({state:"hidden"});
+        assert.equal((await t.calls("gitRun")).at(-1).params.request.kind,"stage");
+
+        // (b) takeBack: outage right after stash answers -> .git-returned shows b.txt, survives poll + reconnect, retry stages b.txt!
+        await t.close();
+        const {now:now2} = await begin(t,{one:status("one",{head:head1,changes:[stagedB,unstagedA]})});
+        await t.on("gitPreview",{answer:{ids:{},warnings:[],facts:{files:[unstagedA]}}});
+        await t.on("gitRun",{held:true});
+        await t.page.getByText("a.txt",{exact:true}).first().click({button:"right"});
+        await t.page.getByRole("menuitem",{name:/되돌리기/}).click();
+        const unstage2 = await t.open("gitRun");
+        assert.equal(unstage2.params.request.kind,"unstage");
+        await now2({one:status("one",{head:head1,changes:[unstagedB,unstagedA]})});
+        await t.answer(unstage2.number,done);
+        const stash2 = await t.open("gitRun");
+        assert.equal(stash2.params.request.kind,"stash");
+        await t.on("gitStatus",{failure:{code:"offline",kind:"outside"}});
+        await t.answer(stash2.number,done);
+        await returned.getByText(/b\.txt/).waitFor();
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+        await now2({one:status("one",{head:head1,changes:[unstagedB]})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.locator(".git-notice").waitFor({state:"hidden"});
+        assert.match(await returned.innerText(),/b\.txt/,"post-stash recovery notice must survive reconnect");
+        await t.on("gitRun",{answer:done});
+        await returned.getByRole("button",{name:"다시 스테이징"}).click();
+        await returned.waitFor({state:"hidden"});
+        assert.equal((await t.calls("gitRun")).at(-1).params.request.kind,"stage");
+
+        // (c) simple-view "변경 저장": unconfirmed commit leaves persistent notice with a.txt -> survives offline poll + reconnect -> retry unstages!
+        await t.close();
+        const runsBeforeC = (await t.calls("gitRun")).length;
+        const {now:now3} = await begin(t,{one:status("one",{head:head1,changes:[unstagedA]})});
+        await simple(t);
+        await t.page.locator(".git-commit textarea").fill("저장 확인 테스트");
+        await t.on("gitPreview",{answer:{ids:{index:"i",head:head1,branch:"main"},warnings:[],facts:{files:[stagedA]}}});
+        await t.on("gitRun",{held:true});
+        await t.page.getByRole("button",{name:"변경 저장",exact:true}).click();
+        const stage3 = await t.open("gitRun");
+        assert.equal(stage3.params.request.kind,"stage");
+        await now3({one:status("one",{head:head1,changes:[stagedA]})});
+        await t.answer(stage3.number,done);
+        const commit3 = await t.open("gitRun");
+        assert.equal(commit3.params.request.kind,"commit");
+        await t.on("gitStatus",{failure:{code:"offline",kind:"outside"}});
+        await t.fail(commit3.number,{code:"unconfirmed",kind:"unsure"});
+        await returned.getByText(/a\.txt/).waitFor();
+        assert.equal((await t.calls("gitRun")).slice(runsBeforeC).some(c => c.params.request.kind === "unstage"),false,"must not auto-unstage unconfirmed commit");
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+        await now3({one:status("one",{head:head1,changes:[stagedA]})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.locator(".git-notice").waitFor({state:"hidden"});
+        assert.match(await returned.innerText(),/a\.txt/);
+        await t.on("gitRun",{answer:done});
+        await returned.getByRole("button",{name:"스테이징 해제"}).click();
+        await returned.waitFor({state:"hidden"});
+        assert.equal((await t.calls("gitRun")).at(-1).params.request.kind,"unstage");
+
+        // (d) simple-view "변경 저장": unconfirmed commit that DID land on server (head2) auto-dismisses .git-returned on recall!
+        await t.close();
+        const {now:now4} = await begin(t,{one:status("one",{head:head1,changes:[unstagedA]})});
+        await simple(t);
+        await t.page.locator(".git-commit textarea").fill("이미 반영된 저장");
+        await t.on("gitPreview",{answer:{ids:{index:"i",head:head1,branch:"main"},warnings:[],facts:{files:[stagedA]}}});
+        await t.on("gitCommitDetail",{answer:"=>asked.commit === '" + head2 + "' ? {sha:'" + head2 + "',parents:['" + head1 + "'],subject:'이미 반영된 저장',body:'',author:'a',at:2,files:[]} : {sha:'" + head1 + "',parents:[],subject:'처음',body:'',author:'a',at:1,files:[]}"});
+        await t.on("gitRun",{held:true});
+        await t.page.getByRole("button",{name:"변경 저장",exact:true}).click();
+        const stage4 = await t.open("gitRun");
+        await now4({one:status("one",{head:head1,changes:[stagedA]})});
+        await t.answer(stage4.number,done);
+        const commit4 = await t.open("gitRun");
+        await t.on("gitStatus",{failure:{code:"offline",kind:"outside"}});
+        await t.fail(commit4.number,{code:"unconfirmed",kind:"unsure"});
+        await returned.getByText(/a\.txt/).waitFor();
+        await now4({one:status("one",{head:head2,changes:[]})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await returned.waitFor({state:"hidden"});
+    },
 };

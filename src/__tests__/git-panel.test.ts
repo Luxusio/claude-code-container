@@ -555,6 +555,9 @@ it("pull completes fetch + status + merge inside one change even after panel dis
         refs:{remoteNames:["origin"],remotes:[{name:"origin/main"}]},
         target:() => ({project:"p",checkout:"c"}),
         isShown:() => false,
+        locked:() => false,
+        isBusy:() => false,
+        waits:() => new Map(),
         change:async (_about: string, _done: unknown, run: (send: (action: string, params?: object) => Promise<unknown>, at: object) => Promise<unknown>) => {
             const send = async (action: string) => {
                 events.push(action);
@@ -1353,4 +1356,156 @@ it("Branches cancels narrow-mode delayed jump on filter focus/input, and stageAl
     await (changes as unknown as {stageAll(w: (r: Row) => boolean): Promise<void>}).stageAll(r => r.layer !== "staged" && !r.behind);
     expect(stagedCounts).toEqual([999,50]);
     changes.dispose();
+});
+
+it("keeps real GitPanel recovery notices across poll outages and handles unconfirmed simple-save commit + recall (R6 M1)", async () => {
+    vi.stubGlobal("HTMLElement",StandInElement);
+    vi.stubGlobal("ResizeObserver",class { observe() {} disconnect() {} });
+    vi.stubGlobal("cancelAnimationFrame",() => undefined);
+    vi.stubGlobal("window",{setTimeout:() => 0});
+    Object.assign(document,{removeEventListener:() => undefined});
+    Object.defineProperty(StandInElement.prototype,"removeEventListener",{value:() => undefined,configurable:true,writable:true});
+    const head1 = "1".repeat(40), head2 = "2".repeat(40);
+    const unstagedA = {id:"unstaged:a.txt",path:"a.txt",layer:"unstaged",code:"M",seen:"ua"} as Row;
+    const stagedA = {id:"staged:a.txt",path:"a.txt",layer:"staged",code:"M",seen:"sa"} as Row;
+    const stagedB = {id:"staged:b.txt",path:"b.txt",layer:"staged",code:"M",seen:"sb"} as Row;
+    const unstagedB = {id:"unstaged:b.txt",path:"b.txt",layer:"unstaged",code:"M",seen:"ub"} as Row;
+
+    let offline = false;
+    let currentStatus = state("s1",{common:"c",head:head1,index:"i",branch:"main",changes:[unstagedA]});
+    let commitFailsUnconfirmed = true;
+    const runs: {kind: string; files?: string[]}[] = [];
+    const req = async (action: string, params?: Record<string,unknown>) => {
+        if (action === "gitRepositories") return {repositories:[{checkout:"c",name:"app",path:"/app",common:"c",sessions:0}]};
+        if (action === "gitReferences") return {branches:[{name:"main",ref:"refs/heads/main",sha:currentStatus.head,current:true}],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:[],truncated:false};
+        if (action === "pluginContributed") return {contributions:{}};
+        if (action === "gitGraph") return {graph:"g",total:0,capped:true,from:0,rows:[]};
+        if (action === "gitPointList") return {points:[]};
+        if (action === "gitPreview") {
+            const reqKind = (params?.request as {kind?: string} | undefined)?.kind;
+            return {ids:{index:"i",head:currentStatus.head,branch:"main"},warnings:[],facts:{files:reqKind === "stash" ? [unstagedA] : currentStatus.changes}};
+        }
+        if (action === "gitCommitDetail") {
+            const c = String(params?.commit ?? "");
+            return c === head2
+                ? {sha:head2,parents:[head1],subject:"저장 메시지",body:"",author:"a",at:2,files:[]}
+                : {sha:head1,parents:[],subject:"처음",body:"",author:"a",at:1,files:[]};
+        }
+        if (action === "gitStatus") {
+            if (offline) throw new RequestError("offline","offline",undefined,{kind:"outside",action:"gitStatus"});
+            return structuredClone(currentStatus);
+        }
+        if (action === "gitRun") {
+            const r = params?.request as {kind: string; files?: string[]};
+            runs.push(r);
+            if (r.kind === "stage") {
+                currentStatus = state("s-staged-" + runs.length,{common:"c",head:currentStatus.head,index:"i",branch:"main",changes:currentStatus.changes.map(row => row.path === "a.txt" ? stagedA : row.path === "b.txt" ? stagedB : row)});
+                return {state:"done"};
+            }
+            if (r.kind === "unstage") {
+                currentStatus = state("s-unstaged-" + runs.length,{common:"c",head:currentStatus.head,index:"i",branch:"main",changes:currentStatus.changes.map(row => row.path === "a.txt" ? unstagedA : row.path === "b.txt" ? unstagedB : row)});
+                return {state:"done"};
+            }
+            if (r.kind === "stash") {
+                offline = true;
+                return {state:"done"};
+            }
+            if (r.kind === "commit") {
+                if (commitFailsUnconfirmed) {
+                    offline = true;
+                    throw new RequestError("unconfirmed","응답을 받지 못했습니다.",undefined,{kind:"unsure",action:"gitRun"});
+                }
+                return {state:"done",head:head2};
+            }
+        }
+        return {};
+    };
+    const isRead = (a: string) => a === "gitStatus" || a === "gitRepositories" || a === "gitReferences" || a === "gitPreview" || a === "gitCommitDetail" || a === "gitGraph" || a === "gitPointList" || a === "pluginContributed";
+    const app = {
+        request:req,
+        change:createChange({send:req as never,isRead,allow:async () => false,failed:vi.fn(),say:vi.fn(),tell:vi.fn(),projectName:() => undefined}),
+        onEvents:() => () => undefined,
+        failed:vi.fn(),
+        say:vi.fn(),
+        open:vi.fn(),
+    } as unknown as App;
+    const root = document.createElement("div");
+    Object.assign(root,{prepend:(...nodes: Node[]) => root.append(...nodes)});
+    const panel = mountGitPanel(root,app,{project:"p",checkout:"c"}) as unknown as {
+        full: boolean;
+        folder: Folder;
+        message: {root: StandInElement; returned: StandInElement};
+        commit: {save(): Promise<void>; root: StandInElement};
+        stashes: Stashes;
+        setVisible(v: boolean): void;
+        dispose(): void;
+    };
+    Object.assign(panel.message.returned,{prepend:(...nodes: (string | StandInElement)[]) => panel.message.returned.append(...nodes)});
+    Object.defineProperty(panel.message.returned,"childElementCount",{get:() => panel.message.returned.children.length,configurable:true});
+    panel.full = false;
+    panel.setVisible(true);
+    await vi.waitFor(() => expect(panel.folder.status?.head).toBe(head1));
+    const msgBox = inPage(panel.commit.root).all.find(e => e.tag === "textarea") as unknown as StandInElement & {value: string};
+    msgBox.value = "저장 메시지";
+
+    // Case 1: Simple-view save -> unconfirmed commit -> NO auto-unstage, persistent notice survives offline poll + reconnect, manual retry unstages & dismisses!
+    await (panel.commit as unknown as {save(): Promise<void>}).save();
+    expect(runs.map(r => r.kind)).toEqual(["stage","commit"]);
+    expect(panel.message.returned.hidden).toBe(false);
+    expect(panel.message.returned.textContent).toContain("a.txt");
+    expect(panel.message.returned.textContent).toContain("스테이징 해제");
+
+    // Offline poll failure + reconnect with same head (commit did NOT happen): notice stays in .git-returned even after .git-notice clears!
+    await panel.folder.poll();
+    expect(panel.message.returned.hidden).toBe(false);
+    offline = false;
+    currentStatus = state("s-same",{common:"c",head:head1,index:"i",branch:"main",changes:[stagedA]});
+    await panel.folder.poll();
+    expect(panel.message.root.hidden).toBe(true);
+    expect(panel.message.returned.hidden).toBe(false);
+    expect(panel.message.returned.textContent).toContain("a.txt");
+
+    // Retry while offline keeps notice visible; retry while online unstages & dismisses!
+    offline = true;
+    const unstageBtn = panel.message.returned.all.find(e => e.tag === "button" && e.textContent === "스테이징 해제")!;
+    unstageBtn.press();
+    await new Promise(done => setTimeout(done,20));
+    expect(panel.message.returned.hidden).toBe(false);
+    offline = false;
+    unstageBtn.press();
+    await vi.waitFor(() => expect(panel.message.returned.hidden).toBe(true));
+    expect(runs.at(-1)?.kind).toBe("unstage");
+
+    // Case 2: Simple-view save -> unconfirmed commit -> reconnect reveals commit DID succeed (head2) -> recall() auto-dismisses notice!
+    runs.length = 0;
+    currentStatus = state("s-c2",{common:"c",head:head1,index:"i",branch:"main",changes:[unstagedA]});
+    await panel.folder.poll();
+    msgBox.value = "저장 메시지";
+    await (panel.commit as unknown as {save(): Promise<void>}).save();
+    expect(panel.message.returned.hidden).toBe(false);
+    offline = false;
+    currentStatus = state("s-c2-done",{common:"c",head:head2,index:"i",branch:"main",changes:[]});
+    await panel.folder.poll();
+    await vi.waitFor(() => expect(panel.message.returned.hidden).toBe(true));
+
+    // Case 3: Real GitPanel takeBack post-stash outage -> .git-returned shows b.txt + 다시 스테이징, survives poll fail + reconnect, retry re-stages!
+    runs.length = 0;
+    commitFailsUnconfirmed = false;
+    currentStatus = state("s-c3",{common:"c",head:head2,index:"i",branch:"main",changes:[stagedB,unstagedA]});
+    await panel.folder.poll();
+    await panel.stashes.takeBack([unstagedA]);
+    expect(runs.map(r => r.kind)).toEqual(["unstage","stash"]);
+    expect(panel.message.returned.hidden).toBe(false);
+    expect(panel.message.returned.textContent).toContain("b.txt");
+    await panel.folder.poll();
+    offline = false;
+    currentStatus = state("s-c3-back",{common:"c",head:head2,index:"i",branch:"main",changes:[unstagedB]});
+    await panel.folder.poll();
+    expect(panel.message.root.hidden).toBe(true);
+    expect(panel.message.returned.hidden).toBe(false);
+    const restageBtn = panel.message.returned.all.find(e => e.tag === "button" && e.textContent === "다시 스테이징")!;
+    restageBtn.press();
+    await vi.waitFor(() => expect(panel.message.returned.hidden).toBe(true));
+    expect(runs.at(-1)?.kind).toBe("stage");
+    panel.dispose();
 });

@@ -29,7 +29,7 @@ export class CommitBox {
     /** The folder that the message is for, or the project as long as nobody knows which of its folders is shown. */
     private place = "";
     /** Commits whose answers were lost, by folder. */
-    private readonly unanswered = new Map<string,{message: string; amend: boolean; head: string}>();
+    private readonly unanswered = new Map<string,{message: string; amend: boolean; head: string; onDone?: () => void}>();
     /** Folders whose commit or look-and-commit flow is currently starting. */
     private readonly committing = new Map<string,"commit" | "look">();
     /** The last message as it was put into the box, which nobody has changed yet. */
@@ -195,12 +195,21 @@ export class CommitBox {
         },target);
         if (!current) return;
         const own = new Map(current.changes.filter(r => r.layer === "staged" && fresh.has(r.path)).map(r => [r.id,r.seen]));
-        let unsure = false;
+        let unsure = false, dismissLeft: (() => void) | undefined;
         // Something that was not in the list has to be read first.
         await this.commit(current.changes.some(r => r.layer === "staged" && !paths.has(r.path)),{
             asked,status:current,target,place,message,amend:false,full:false,
-            ended:lost => unsure || lost ? undefined : this.unstage(own,target,new Set(fresh)),
-            onDone:() => { own.clear(); },
+            ended:lost => {
+                if (!own.size) return;
+                if (unsure || lost) {
+                    const putBack = new Map(own);
+                    own.clear();
+                    dismissLeft = this.reportLeftStaged(target,new Set(fresh),true,() => this.unstageMatching(r => putBack.get(r.id) === r.seen,target,true));
+                    return;
+                }
+                return this.unstage(own,target,new Set(fresh));
+            },
+            onDone:() => { own.clear(); dismissLeft?.(); dismissLeft = undefined; },
             onLost:() => { unsure = true; },
         });
     }
@@ -215,6 +224,7 @@ export class CommitBox {
             try { if (await retry()) dismiss?.(); }
             finally { busy = false; }
         }}});
+        return dismiss;
     }
     /** Who does not see what is staged must not leave anything there. `own`: what was staged only for a save that did not happen. */
     private async unstage(own: Map<string,string>, target: Target, files: Set<string>) {
@@ -271,7 +281,7 @@ export class CommitBox {
             done:() => { ctx?.onDone(); this.forget(place,message); },
             lost:() => {
                 ctx?.onLost();
-                this.unanswered.set(place,{message,amend,head:status.head});
+                this.unanswered.set(place,{message,amend,head:status.head,onDone:ctx?.onDone});
                 return this.recall(place);
             },
         });
@@ -352,6 +362,7 @@ export class CommitBox {
         this.unanswered.delete(place);
         const follows = now.parents[0] === (wanted.amend ? old?.parents[0] : old?.sha);
         if (!follows || plain(messageOf(now)) !== plain(wanted.message)) return false;
+        wanted.onDone?.();
         this.forget(place,wanted.message);
         if (place === this.place) this.git.message.say("연결이 끊겼지만 커밋된 것을 확인했습니다: " + short(head));
         return true;
