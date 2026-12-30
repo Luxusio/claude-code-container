@@ -185,15 +185,16 @@ export const createThreadFeature: FeatureFactory = context => {
     /** The user writes in a thread. One that is not open goes on in its conversation. */
     async function inThread(project: string, id: string, words: string, requestId: string) {
         const found = await threads.thread(project,id);
-        if (!found.app && found.tool === "antigravity") {
+        if (found.app || found.tool !== "claude" && found.tool !== "codex" && found.tool !== "antigravity")
+            throw new ServerError("unsupported","이 스레드에는 여기서 말을 보낼 수 없습니다. 그 도구에서 이어가세요.");
+        if (found.empty) throw new ServerError("conversation-unknown","이 세션에서 대화가 시작되기 전에 종료되어 이어갈 수 없습니다. 새 스레드를 열어 다시 말하세요.");
+        if (found.gone) throw new ServerError("conversation-gone","이 대화의 기록 파일이 없어 이어갈 수 없습니다. 새 스레드를 열어 다시 말하세요.");
+        if (found.tool === "antigravity") {
             if (found.runs && !found.asked) throw new ServerError("in-terminal","이 대화는 터미널에서 열려 있습니다. 그 터미널에서 이어가거나 먼저 종료하세요.");
             if (found.runs) throw new ServerError("still-asked","Antigravity가 아직 앞의 말에 답하고 있습니다. 답이 온 뒤 다시 보내세요.");
             const at = placeOf(project,found.from);
             return {session:await asked(project,found.from,await handover(project,at,words),requestId),project:at.project};
         }
-        if (found.app || found.tool !== "claude" && found.tool !== "codex") throw new ServerError("unsupported","이 스레드에는 여기서 말을 보낼 수 없습니다. 그 도구에서 이어가세요.");
-        if (found.empty) throw new ServerError("conversation-unknown","이 세션에서 대화가 시작되기 전에 종료되어 이어갈 수 없습니다. 새 스레드를 열어 다시 말하세요.");
-        if (found.gone) throw new ServerError("conversation-gone","이 대화의 기록 파일이 없어 이어갈 수 없습니다. 새 스레드를 열어 다시 말하세요.");
         noCommand(found.tool,words);
         // Two programs would write to it, and the new one would take no words.
         if (found.open && !found.runs) throw new ServerError("conversation-open","이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요.");

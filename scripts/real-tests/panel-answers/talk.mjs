@@ -1,4 +1,22 @@
 import { strict as assert } from "node:assert";
+import { deflateSync } from "node:zlib";
+
+function makePng(width, height) {
+    const crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crcTable[n] = c >>> 0; }
+    const crc32 = buf => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+    const chunk = (type, data) => {
+        const len = Buffer.alloc(4), kind = Buffer.from(type), crc = Buffer.alloc(4);
+        len.writeUInt32BE(data.length,0);
+        crc.writeUInt32BE(crc32(Buffer.concat([kind,data])),0);
+        return Buffer.concat([len,kind,data,crc]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(width,0); ihdr.writeUInt32BE(height,4); ihdr[8] = 8; ihdr[9] = 2;
+    const raw = Buffer.alloc(height * (1 + width * 3),0x88);
+    for (let y = 0; y < height; y++) raw[y * (1 + width * 3)] = 0;
+    return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk("IHDR",ihdr),chunk("IDAT",deflateSync(raw)),chunk("IEND",Buffer.alloc(0))]).toString("base64");
+}
 
 const project = "p", session = id => ({id,project,source:"ccc",title:id,state:"running",activity:{state:"idle"},createdAt:1,refs:{runtime:"claude",cwdRef:"c"}});
 const answer = more => ({state:"s" + Math.random(),entries:[],listens:true,busy:false,said:[],entered:[],...more});
@@ -1197,5 +1215,62 @@ export const parts = {
         await t.page.getByText("정상 답변으로 교체됨").waitFor();
         assert.equal(await detailsEl.count(),0,"old details element must be replaced cleanly");
         assert.equal((await t.failures()).length,0,"replacing wrapped with answer must cause zero errors");
+    },
+    async "shown picture pins align accurately on single portrait, mixed portrait+landscape row, and narrow 380px wide pair (Step 4 P6B talk #2)"(t) {
+        const portrait = makePng(200,600), landscape = makePng(600,200), wide = makePng(600,300);
+        const byName = {portrait,landscape,wide1:wide,wide2:wide};
+        await t.on("talkPicture",{answer:"=>({data:" + JSON.stringify(byName) + "[asked.path.split('/').pop().replace('.png','')]})"});
+        const {hear} = await begin(t);
+        const pins = [{x:25,y:30,text:"위 핀"},{x:75,y:80,text:"아래 핀"}];
+        const checkGeometry = async (label, expectedCount) => {
+            await t.page.waitForFunction(n => {
+                const imgs = [...document.querySelectorAll(".talk-shown .talk-picture img")];
+                return imgs.length === n && imgs.every(i => i.complete && i.naturalWidth > 0);
+            },expectedCount);
+            await t.settle();
+            const report = await t.page.evaluate(expectedPins => {
+                const row = document.querySelector(".talk-shown .talk-row");
+                const overflow = row ? row.scrollWidth - row.clientWidth : 0;
+                const pics = [...document.querySelectorAll(".talk-shown .talk-picture")].map(pic => {
+                    const img = pic.querySelector("img");
+                    const pr = pic.getBoundingClientRect(), ir = img.getBoundingClientRect();
+                    const pinErrors = [...pic.querySelectorAll(".talk-pin")].map((pin,i) => {
+                        const r = pin.getBoundingClientRect();
+                        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+                        const ex = ir.left + ir.width * expectedPins[i].x / 100;
+                        const ey = ir.top + ir.height * expectedPins[i].y / 100;
+                        return {dx:Math.abs(cx - ex),dy:Math.abs(cy - ey)};
+                    });
+                    return {
+                        dw:Math.abs(pr.width - ir.width),
+                        dh:Math.abs(pr.height - ir.height),
+                        imgW:ir.width,imgH:ir.height,
+                        pinErrors,
+                    };
+                });
+                return {overflow,pics};
+            },pins);
+            assert.ok(report.overflow <= 1,`${label}: row must not overflow horizontally (${report.overflow}px)`);
+            assert.equal(report.pics.length,expectedCount);
+            for (const p of report.pics) {
+                assert.ok(p.dw <= 1 && p.dh <= 1,`${label}: .talk-picture must hug img tightly (dw=${p.dw}, dh=${p.dh})`);
+                for (const err of p.pinErrors) {
+                    assert.ok(err.dx <= 1.5 && err.dy <= 1.5,`${label}: pin center must match img coords (dx=${err.dx}, dy=${err.dy})`);
+                }
+            }
+        };
+
+        // 1) Single portrait 200x600 PNG
+        await hear({entries:[{kind:"answer",id:"p1",at:1,text:"세로 한 장"}],shown:[{id:"g1",at:2,files:[{id:"f1",name:"portrait.png",pins}]}]});
+        await checkGeometry("single portrait 200x600",1);
+
+        // 2) Mixed-height row: portrait 200x600 + landscape 600x200
+        await hear({entries:[{kind:"answer",id:"p2",at:3,text:"세로+가로"}],shown:[{id:"g2",at:4,files:[{id:"f2",name:"portrait.png",pins},{id:"f3",name:"landscape.png",pins}]}]});
+        await checkGeometry("mixed portrait+landscape",2);
+
+        // 3) Narrow 380px viewport: two wide 600x300 PNGs
+        await t.page.setViewportSize({width:380,height:700});
+        await hear({entries:[{kind:"answer",id:"p3",at:5,text:"좁은 화면 두 장"}],shown:[{id:"g3",at:6,files:[{id:"f4",name:"wide1.png",pins},{id:"f5",name:"wide2.png",pins}]}]});
+        await checkGeometry("narrow 380px two wide PNGs",2);
     },
 };

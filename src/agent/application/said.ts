@@ -19,7 +19,7 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
     const of = (id: string) => { const found = sessions.get(id) ?? {heard:0,busy:false,stop:false,said:[],before:new Map<string,string>(),entered:[],taken:[],stops:[]}; sessions.set(id,found); return found; };
     const listens = (one: Listener | undefined) => !!one && now() - one.heard < silence;
     /** What is left of these texts if their CLI is gone. */
-    const left = (said: Said[]) => said.map((s): Said => ({...s,reach:s.reach === "waiting" || s.reach === "kept" ? "kept" : s.reach === "refused" ? "refused" : "unsure"}));
+    const left = (said: Said[]) => said.filter(s => s.reach !== "entered").map((s): Said => ({...s,reach:s.reach === "waiting" || s.reach === "kept" ? "kept" : s.reach === "refused" ? "refused" : "unsure"}));
     // A CLI that listened before the restart asks again in a moment.
     for (const [id,{said,done,stops = []}] of Object.entries(store?.read() ?? {})) sessions.set(id,{heard:isOpen(id) ? now() : -Infinity,busy:false,stop:false,said:isOpen(id) ? said : left(said),before:new Map(said.map(s => [s.id,s.text])),entered:done,taken:[],stops});
     /** Before anything is answered, so that nothing the user sent is known only to this process. */
@@ -110,7 +110,8 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
         end(session: string) {
             const one = sessions.get(session);
             if (!one) return;
-            if (one.said.length || one.stops.length) Object.assign(one,{heard:-Infinity,busy:false,stop:false,said:left(one.said)});
+            const remaining = left(one.said);
+            if (remaining.length || one.stops.length || one.entered.length) Object.assign(one,{heard:-Infinity,busy:false,stop:false,said:remaining});
             else sessions.delete(session);
             keepSoon();
         },

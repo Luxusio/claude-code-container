@@ -43,8 +43,10 @@ import { files as fileInput } from "../ui/atoms/file";
 interface Given { id: string; name: string; /** Until it is there, so that it can be sent again. */ file?: File; path?: string; failed?: string; /** The same can work a moment later. */ again?: boolean; next?: Next; url?: string; stop: AbortController }
 /** Something waits in the message box. */
 const isWritten = ({draft,files}: Room) => !!draft.trim() || files.length > 0;
+/** Shown-picture pins awaiting `talkMark`, persisted across reload until sent or resolved. */
+interface PendingMark { of: Target["of"]; file: string; pins: Pin[]; /** Failed once in this session; waits for explicit retry or reload instead of looping. */ failed?: true }
 /** What one session has here. It stays while the user looks at another one. */
-interface Room { answer?: Answer; /** The session whose `talkRead` produced `answer`. */ answerSession?: string; listened?: boolean; draft: string; files: Given[]; own: Map<string,Own>; /** Where the user was reading: the entry at the upper edge, and how far below that edge it began. In pixels alone it would move with every picture that comes later. Missing: at the end. */ at?: {entry: string; below: number}; /** Of its session. */ project?: string;
+interface Room { answer?: Answer; /** The session whose `talkRead` produced `answer`. */ answerSession?: string; listened?: boolean; draft: string; files: Given[]; own: Map<string,Own>; marks?: PendingMark[]; /** Where the user was reading: the entry at the upper edge, and how far below that edge it began. In pixels alone it would move with every picture that comes later. Missing: at the end. */ at?: {entry: string; below: number}; /** Of its session. */ project?: string;
     /** When its present session began to show this conversation, if the page has another key for it. What an earlier session knew of it is older. */ since?: number }
 export interface Source { title: string; say(id: string, text: string): Promise<unknown> }
 /** Where something goes that the user says: the conversation in which they said it, whatever they look at when it is sent. */
@@ -74,19 +76,23 @@ const keyOf = (path: string) => path.split(/[/\\]/).slice(-2).join("/");
 /** The server finds its copy by the end of a path. */
 const pathOf = (f: ShownFile) => "/shown/" + f.id + "/" + f.name;
 /** What of a room outlives the page. For what the server has taken, the server answers, unless a session was only just opened for it. */
-function roomOut({draft,files,own,since}: Room) {
+function roomOut({draft,files,own,marks,since}: Room) {
     const given = files.flatMap(({name,path}) => path ? [{name,path}] : []), said = [...own.values()].filter(o => !(o.sent || o.arrived) || o.opens || o.session !== undefined || !!o.mark).map(({next:_,arrived,left:_left,detached:_detached,...o}) => ({...o,sent:o.sent || arrived === true}));
-    return draft.trim() || given.length || said.length ? {draft,files:given,own:said,since} : undefined;
+    const keptMarks = marks?.filter(m => m.pins.length > 0).map(({failed:_failed,...m}) => m) ?? [];
+    return draft.trim() || given.length || said.length || keptMarks.length ? {draft,files:given,own:said,...(keptMarks.length ? {marks:keptMarks} : {}),since} : undefined;
 }
 function roomIn(value: unknown): Room | undefined {
-    const {draft = "",files = [],own = [],since} = (value ?? {}) as Partial<{since: number; draft: string; files: {name: string; path: string}[]; own: (Own & {tool?: string})[]}>;
+    const {draft = "",files = [],own = [],marks,since} = (value ?? {}) as Partial<{since: number; draft: string; files: {name: string; path: string}[]; own: (Own & {tool?: string})[]; marks: PendingMark[]}>;
+    const validMarks = Array.isArray(marks) ? marks.filter(m => typeof m?.file === "string" && m.file && typeof m.of?.project === "string" && m.of.project && Array.isArray(m.pins) && m.pins.length > 0) : undefined;
     return {since,draft,files:files.map(f => ({...f,id:f.path,stop:new AbortController()})),
-        own:new Map(own.map(({tool:_tool,...o}) => [o.id,{...o,left:true,...(o.sent || o.failed !== undefined ? {} : {failed:"CCC가 닫혀 보내지 못했습니다."})}]))};
+        own:new Map(own.map(({tool:_tool,...o}) => [o.id,{...o,left:true,...(o.sent || o.failed !== undefined ? {} : {failed:"CCC가 닫혀 보내지 못했습니다."})}])),
+        ...(validMarks?.length ? {marks:validMarks} : {})};
 }
 type Moved = (from: string, to: string) => void;
 /** What the user wrote in each conversation, and what is known of it. One for all places of the page that show conversations: the same one can be the main one of its
  *  project, a thread beside that, and a session by itself. */
 function createRooms() {
+    const marking = new WeakSet<PendingMark>();
     const views = new Set<Moved>(), store = createDrafts<Room>({fresh:() => ({draft:"",files:[],own:new Map<string,Own>()}),
         written:isLeft,
         join(a,b) {
@@ -99,7 +105,15 @@ function createRooms() {
                 extraFiles.push(f);
             }
             b.files.unshift(...extraFiles);
-            return Object.assign(b,{...a,...b,answer:b.answer ?? a.answer,answerSession:b.answer ? b.answerSession : a.answerSession,listened:a.listened || b.listened,since:Math.max(a.since ?? 0,b.since ?? 0) || undefined,draft:joinTexts(a.draft,b.draft)});
+            // Prefer live in-flight (or failed) mark objects over deserialized copies so dropMark(mine, entry) still finds them by identity.
+            const markKey = (m: PendingMark) => JSON.stringify([m.of.project,m.of.session ?? "",m.file,m.pins]);
+            const byKey = new Map<string,PendingMark>();
+            for (const m of [...b.marks ?? [],...a.marks ?? []]) {
+                const k = markKey(m), prev = byKey.get(k);
+                if (!prev || marking.has(m) && !marking.has(prev) || !marking.has(prev) && m.failed && !prev.failed) byKey.set(k,m);
+            }
+            const joinedMarks = [...byKey.values()];
+            return Object.assign(b,{...a,...b,...(joinedMarks.length ? {marks:joinedMarks} : {}),answer:b.answer ?? a.answer,answerSession:b.answer ? b.answerSession : a.answerSession,listened:a.listened || b.listened,since:Math.max(a.since ?? 0,b.since ?? 0) || undefined,draft:joinTexts(a.draft,b.draft)});
         },
         kept:{name:"talk",out:roomOut,in:roomIn,unkept:r => r.files.some(f => !f.path)},
         moved(from,to) {
@@ -140,7 +154,7 @@ function createRooms() {
     }
     const failedToasts = new Map<string,() => void>();
     const clearFailed = (id: string) => { failedToasts.get(id)?.(); failedToasts.delete(id); };
-    return {rooms,pins,pinWishes,views,keyOfSession,failedToasts,clearFailed,
+    return {rooms,pins,pinWishes,views,keyOfSession,failedToasts,clearFailed,marking,
         /** This session shows the conversation with that key now, and the one before it does no longer. */
         shows(session: string, key: string) {
             if (keyOfSession(session) === key) return;
@@ -188,19 +202,58 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Shown below steps that did something elsewhere. `key` changes with what they say. */ cards?(steps: Extract<Part,{kind: "steps"}>["steps"]): {key: string; elements(): HTMLElement[]} | undefined;
     /** The conversation that a file shown here came from. What the user says about it goes there. */ source?(session: string): Source | undefined;
     /** Looks up a session by ID across the project family (including worktree projects). */ session?(id: string): Session | undefined}) {
-    const conversations = shared ??= createRooms(), {rooms,pins:drafts,pinWishes,keyOfSession,failedToasts,clearFailed} = conversations;
+    const conversations = shared ??= createRooms(), {rooms,pins:drafts,pinWishes,keyOfSession,failedToasts,clearFailed,marking} = conversations;
     const shownIds = new Set<string>(), inFlightChecks = new Set<string>(), checkedOnce = new Set<string>(), checkedExited = new Set<string>();
     const lookupSession = (id: string) => acts.session?.(id) ?? (session || opening ? page().store.session(about().project,id) : undefined);
-    async function sendMark(of: Target["of"], mark: {file: string; pins: Pin[]}) {
-        for (let i = 0; i < mark.pins.length; i += shownLimits.pins)
-            await app.change({about:"그림에 단 의견",of,done:() => undefined,run:send => send("talkMark",{project:of.project,file:mark.file,pins:mark.pins.slice(i,i + shownLimits.pins)})}).catch(() => undefined);
+    function dropMark(mine: () => Room, entry: PendingMark) {
+        const list = mine().marks;
+        if (!list) return;
+        const idx = list.indexOf(entry);
+        if (idx >= 0) list.splice(idx,1);
+        if (!list.length) delete mine().marks;
+        rooms.save();
     }
-    function flushMark(own: Own | undefined, of: Target["of"]) {
+    async function sendMark(mine: () => Room, entry: PendingMark) {
+        if (marking.has(entry)) return;
+        marking.add(entry);
+        delete entry.failed;
+        let next = 0;
+        try {
+            for (; next < entry.pins.length; next += shownLimits.pins)
+                await app.change({about:"그림에 단 의견",of:entry.of,done:() => undefined,
+                    run:send => send("talkMark",{project:entry.of.project,file:entry.file,pins:entry.pins.slice(next,next + shownLimits.pins)})});
+            dropMark(mine,entry);
+        } catch (error) {
+            if (next) entry.pins = entry.pins.slice(next);
+            if (error instanceof RequestError && error.code === "not-found") { dropMark(mine,entry); return; }
+            // `talkMark` appends on the server: if the request may have taken effect, do not auto-retry on reload.
+            if (mayBeDone(error)) dropMark(mine,entry);
+            else { entry.failed = true; rooms.save(); }
+            app.failed(error,{about:"그림에 의견 표시:",scope:entry.of,key:"talk-mark:" + entry.file,
+                again:mayBeDone(error) ? undefined : () => {
+                    if (disposed || shared !== conversations) return;
+                    for (const one of [...mine().marks ?? []]) if (one.file === entry.file && one.of.project === entry.of.project && one.failed) void sendMark(mine,one);
+                }});
+        } finally {
+            marking.delete(entry);
+        }
+    }
+    function enqueueMark(mine: () => Room, of: Target["of"], mark: {file: string; pins: Pin[]}) {
+        const entry: PendingMark = {of,file:mark.file,pins:[...mark.pins]};
+        (mine().marks ??= []).push(entry);
+        rooms.save();
+        return sendMark(mine,entry);
+    }
+    function flushMark(mine: () => Room, own: Own | undefined, of: Target["of"]) {
         const mark = own?.mark;
         if (!own || !mark) return;
         delete own.mark;
-        rooms.save();
-        void sendMark(of,mark);
+        void enqueueMark(mine,of,mark);
+    }
+    function flushMarks(mine: () => Room) {
+        const list = mine().marks;
+        if (!list?.length) return;
+        for (const entry of [...list]) if (!entry.failed && !marking.has(entry)) void sendMark(mine,entry);
     }
     /** The conversation that is drawn here. */
     let here = "", showing = false, mergedWhileShowing = false, composing = false, pendingDraft: {prefix: string; suffix: string} | undefined;
@@ -345,14 +398,14 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                     const own = mine.own.get(s.id);
                     if (own && isOtherSession(own,of)) { own.session = of.id; delete own.detached; }
                     clearFailed(s.id);
-                    if (isConfirmed(s.reach)) flushMark(own,targetOf);
+                    if (isConfirmed(s.reach)) flushMark(held,own,targetOf);
                     if (own) { own.sent = true; delete own.failed; delete own.unsure; }
                 }
                 for (const id of answer.entered) {
                     const own = mine.own.get(id);
                     if (own && isOtherSession(own,of)) { own.session = of.id; delete own.detached; }
                     clearFailed(id);
-                    flushMark(own,targetOf);
+                    flushMark(held,own,targetOf);
                     if (!answer.said.some(s => s.id === id)) mine.own.delete(id);
                 }
                 for (const id of answer.taken ?? []) {
@@ -367,6 +420,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 const left = new Set(pending(same,mine.answer).map(o => o.id));
                 for (const own of same) if ((own.sent || own.arrived) && !left.has(own.id)) mine.own.delete(own.id);
                 rooms.save();
+                flushMarks(held);
                 pause = 1000;
                 late(redraw);
                 drawOwn();
@@ -530,7 +584,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             ok = true;
             own.arrived = true;
             delete own.unsure;
-            flushMark(own,of);
+            flushMark(mine,own,of);
             if (open) own.session = value as string;
             const currentAnswer = mine().answer;
             if (currentAnswer && (!own.session || mine().answerSession === own.session) && !pending([own],currentAnswer).length) mine().own.delete(id);
@@ -577,7 +631,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 }
                 const prevDelivered = !!answer && deliveredIn(own,answer), carriedDelivered = !!carried && deliveredIn(own,carried);
                 if (prevDelivered || carriedDelivered) {
-                    flushMark(mine().own.get(own.id),carriedDelivered ? of : prevOf);
+                    flushMark(mine,mine().own.get(own.id),carriedDelivered ? of : prevOf);
                     mine().own.delete(own.id);
                     clearFailed(own.id);
                     rooms.save();
@@ -600,7 +654,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 const {entries = [],...now} = await app.request<Answer>("talkRead",{project:of.project,session:of.session,wait:0});
                 const latest = {...now,entries};
                 if (deliveredIn(own,latest)) {
-                    flushMark(mine().own.get(own.id),of);
+                    flushMark(mine,mine().own.get(own.id),of);
                     if (mine().answer === undefined || mine().answerSession === of.session) {
                         mine().answer = latest;
                         mine().answerSession = of.session;
@@ -666,7 +720,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 await source.say(id,text);
                 if (pinWishes.known(wishKey!) === current) pinWishes.forget(wishKey!);
                 app.say("‘" + source.title + "’ 스레드에 보냈습니다.");
-                if (mark) await sendMark(of,mark);
+                if (mark) await enqueueMark(to.mine,of,mark);
             } catch (error) {
                 const stays = mayBeDone(error) && (error as {code?: string}).code !== "uncertain";
                 const offline = error instanceof RequestError && error.code === "offline";
@@ -936,9 +990,10 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const same = [...mine.own.values()].filter(o => !isOtherSession(o,session) || carriedIn(o,now));
         const others = [...mine.own.values()].filter(o => isOtherSession(o,session) && !carriedIn(o,now)).map(otherOwnState);
         const otherIds = new Set(others.map(o => o.id));
-        const openSame = pending(same,now), isOpenSame = new Set(openSame.map(o => o.id)), arrived = same.filter(o => o.left && !isOpenSame.has(o.id)), targetOf = about();
-        for (const own of openSame) if (isConfirmed(own.state)) flushMark(mine.own.get(own.id),targetOf);
-        for (const own of same) if (!isOpenSame.has(own.id) && deliveredIn(own,now)) flushMark(own,targetOf);
+        const openSame = pending(same,now), isOpenSame = new Set(openSame.map(o => o.id)), arrived = same.filter(o => o.left && !isOpenSame.has(o.id)), targetOf = about(), heldRoom = rooms.hold(hereId());
+        for (const own of openSame) if (isConfirmed(own.state)) flushMark(heldRoom,mine.own.get(own.id),targetOf);
+        for (const own of same) if (!isOpenSame.has(own.id) && deliveredIn(own,now)) flushMark(heldRoom,own,targetOf);
+        flushMarks(heldRoom);
         // It had arrived before the earlier page ended.
         for (const own of arrived) { mine.own.delete(own.id); clearFailed(own.id); }
         if (arrived.length) rooms.save();
@@ -1093,6 +1148,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         prune(key: string, keep: (own: Own) => boolean, clearAnswer = false, lookupProject?: (sessionId: string) => string | undefined, sameConversation = false) {
             const mine = rooms.known(key);
             if (!mine) return;
+            const held = rooms.hold(key);
             const projectOf = (sid: string) => lookupSession(sid)?.project ?? lookupProject?.(sid) ?? mine.project ?? (session || opening ? about().project : undefined);
             let changed = false;
             const verify: Own[] = [];
@@ -1103,7 +1159,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                         if (deliveredIn(own,mine.answer)) {
                             const markSession = mine.answerSession ?? own.session;
                             const p = projectOf(markSession);
-                            if (p) flushMark(own,{project:p,session:markSession});
+                            if (p) flushMark(held,own,{project:p,session:markSession});
                         }
                         mine.own.delete(id);
                         clearFailed(id);
@@ -1143,7 +1199,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                     const roomNow = rooms.known(key);
                     if (!roomNow || roomNow.own.get(own.id) !== own) return;
                     if (arrivedIn(own,answer)) {
-                        if (deliveredIn(own,answer)) flushMark(own,{project:sProject,session:sid});
+                        if (deliveredIn(own,answer)) flushMark(held,own,{project:sProject,session:sid});
                         roomNow.own.delete(own.id);
                         clearFailed(own.id);
                         rooms.save();
@@ -1162,7 +1218,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                         if (roomNow?.own.get(own.id) === own && sameConversation && roomNow.answer && finder(roomNow.answer.entries ?? [])(own.text,own.at)) {
                             const markSession = roomNow.answerSession ?? sid;
                             const p = projectOf(markSession) ?? sProject;
-                            flushMark(own,{project:p,session:markSession});
+                            flushMark(held,own,{project:p,session:markSession});
                             roomNow.own.delete(own.id);
                             clearFailed(own.id);
                             rooms.save();

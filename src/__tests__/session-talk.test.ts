@@ -397,6 +397,55 @@ describe("what the user said to a session whose CLI is gone", () => {
         said.asked("s",false); said.end("s");
         expect(kept.read()).toEqual({});
     });
+    it("never downgrades a confirmed entered message to unsure on busy end, carry, or restart (Pass 6 talk #1)", () => {
+        // 1) Busy end with another message still waiting -> "1" dropped from said, kept in entered, unsay("1") refused!
+        const kept1 = store(), said1 = createSaid(() => 100_000,() => {},kept1);
+        said1.asked("s",false);
+        said1.say("s","1","a");
+        said1.say("s","2","b");
+        said1.asked("s",false); // hands "1"
+        said1.entered("s",["1"]); // still busy — NO asked("s", false)!
+        said1.end("s");
+        expect(said1.read("s")).toMatchObject({listens:false,busy:false,said:[{id:"2",reach:"kept"}],entered:["1"]});
+        expect(said1.unsay("s","1")).toBe(false);
+        expect(pending([{id:"1",text:"a",at:1,sent:true}],{entries:[],said:said1.read("s").said,entered:said1.read("s").entered}).map(m => ({id:m.id,state:m.state}))).toEqual([{id:"2",state:"kept"}]);
+        expect(deliveredIn({id:"1",text:"a",at:1,sent:true},{entries:[],said:said1.read("s").said,entered:said1.read("s").entered})).toBe(true);
+
+        // 2) Busy end when "1" was the ONLY message -> preserves entered:["1"] so client doesn't double-send, and prune still cleans up!
+        const kept2 = store(), said2 = createSaid(() => 100_000,() => {},kept2);
+        said2.asked("s",false);
+        said2.say("s","1","a");
+        said2.asked("s",false);
+        said2.entered("s",["1"]);
+        said2.end("s");
+        expect(said2.read("s")).toMatchObject({said:[],entered:["1"]});
+        expect(said2.unsay("s","1")).toBe(false);
+        said2.prune(() => false);
+        expect(kept2.read()).toEqual({});
+
+        // 3) Busy carry("s", "next") without idle asked(false) -> next has entered:["1"], NOT unsure!
+        const kept3 = store(), said3 = createSaid(() => 100_000,() => {},kept3);
+        said3.asked("s",false);
+        said3.say("s","1","a");
+        said3.asked("s",false);
+        said3.entered("s",["1"]);
+        said3.asked("next",false);
+        said3.carry("s","next");
+        expect(said3.read("next")).toMatchObject({said:[],entered:["1"]});
+        expect(said3.unsay("next","1")).toBe(false);
+        said3.say("next","1","a");
+        expect(said3.asked("next",false)).toBeUndefined();
+
+        // 4) Server restart with isOpen: () => false while "1" has reach:"entered" -> restored with entered:["1"], NOT unsure!
+        const kept4 = store(), before4 = createSaid(() => 100_000,() => {},kept4);
+        before4.asked("s",false);
+        before4.say("s","1","a");
+        before4.asked("s",false);
+        before4.entered("s",["1"]);
+        const after4 = createSaid(() => 101_000,() => {},kept4,() => false);
+        expect(after4.read("s")).toMatchObject({said:[],entered:["1"]});
+        expect(after4.unsay("s","1")).toBe(false);
+    });
 });
 
 describe("what a CLI asks", () => {

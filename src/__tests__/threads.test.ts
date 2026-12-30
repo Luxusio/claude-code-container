@@ -1492,3 +1492,42 @@ it("renames former main session via real sessionNames respecting nameFromPrompt,
     expect(await tClosing.makeRoom(pid,pid)).toBe(false);
     expect(restSpy).not.toHaveBeenCalled();
 });
+
+it("refuses empty and gone Antigravity threads before calling asked/sessions.start while healthy Antigravity still runs (Pass 6 threads #2)", async () => {
+    vi.stubEnv("USERPROFILE",home);
+    const pid = randomUUID();
+    const started: unknown[] = [];
+    const talksMap = new Map<string,string>([["s-gone","conv-gone"]]);
+    const listedSessions: ListedSession[] = [
+        {id:"s-empty",title:"빈 대화",source:"ccc",state:"exited",mode:"pty",createdAt:now - 3000,refs:{runtime:"antigravity",environment:"local",profile:"default",cwdRef:"c1"}},
+        {id:"s-gone",title:"사라진 대화",source:"ccc",state:"exited",mode:"pipe",createdAt:now - 2000,refs:{runtime:"antigravity",environment:"local",profile:"default",cwdRef:"c1"}},
+    ];
+    const pastTalks: PastTalk[] = [
+        {id:"conv-ok",at:now - 1000,title:"정상 대화",runtime:"antigravity",environment:"local",profile:"default",checkout:"c1"},
+    ];
+    const feat = createThreadFeature({
+        projects:{list:() => [{id:pid,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}],shown:() => [{id:pid,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}]},
+        report,
+        services:{
+            accounts:{conversationsOf:(ids: string[]) => new Map(ids.flatMap(id => talksMap.has(id) ? [[id,talksMap.get(id)!]] : []))},
+            tasks:{work:async (of: string, ids: string[]) => ids.map(id => ({session:id,project:of,runs:false,asks:false,tasks:[]}))},
+            environments:{standard:() => ({environment:"local",profile:"default"})},
+            delegation:{registry:() => ports().registry(pid),asks:() => undefined,said:() => ({read:() => ({listens:true}),say:() => undefined})},
+        },
+        events:{publish:() => undefined,subscribe:() => () => undefined},
+        sessions:{
+            list:async () => ({sessions:listedSessions}),
+            pastFolders:async () => ({incomplete:false,folders:[{project:pid,checkout:"c1",talks:pastTalks}]}),
+            start:async (req: unknown) => { started.push(req); return {id:"s-started"}; },
+        },
+    } as unknown as FeatureContext);
+
+    await expect(feat.actions!.threadSay.run({project:pid,thread:"s-empty",text:"안녕",requestId:randomUUID()} as never)).rejects.toMatchObject({code:"conversation-unknown"});
+    await expect(feat.actions!.threadSay.run({project:pid,thread:"conv-gone",text:"안녕",requestId:randomUUID()} as never)).rejects.toMatchObject({code:"conversation-gone"});
+    expect(started).toHaveLength(0);
+
+    // Counter-case: healthy resting Antigravity thread still starts cleanly:
+    await expect(feat.actions!.threadSay.run({project:pid,thread:"conv-ok",text:"계속해 줘",requestId:randomUUID()} as never)).resolves.toMatchObject({session:"s-started"});
+    expect(started).toHaveLength(1);
+    expect(started[0]).toMatchObject({runtime:"antigravity",conversation:"conv-ok",prompt:{mode:"job"}});
+});

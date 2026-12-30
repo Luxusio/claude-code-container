@@ -4,6 +4,7 @@ import type { Decision, Thread } from "../../src/thread/domain/index.js";
 import { talkRuntimes } from "../../src/agent/domain/conversation.js";
 import { relations, treeRows, type TreeSession } from "../app/tree";
 import { ownTool, type TalkEntry } from "../talk/model";
+import { toolName } from "../sessions/parts/state";
 
 export interface ShownThread extends Thread { /** Why it waits. */ why?: string; /** What its CLI wants to know now. */ asks?: Ask[] }
 export interface Read {
@@ -80,7 +81,7 @@ export function madeBy(steps: readonly (TalkEntry & {kind: "step"})[], threads: 
         }
         if (ownTool(tool) !== "thread_message") return [];
         const thread = threads.find(t => t.id === about || t.session === about);
-        return thread ? [{thread,title:thread.title,how:"sent"}] : [];
+        return thread ? [{thread,title:thread.title || toolName(thread.tool) + " 대화",how:"sent"}] : [];
     });
 }
 
