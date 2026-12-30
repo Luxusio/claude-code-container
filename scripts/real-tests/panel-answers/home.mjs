@@ -1064,4 +1064,27 @@ export const parts = {
         await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "dashboardRemove").length > n,remBefore);
         assert.equal((await t.calls("dashboardRemove")).at(-1).params.base,2,"edit.ts delete must send updated savedBase revision");
     },
+    async "collapsing expanded home tile rests focus on tile section when .tile-open is hidden (Step 4 P5C-2)"(t) {
+        await t.page.evaluate(() => { delete document.documentElement.dataset.automation; });
+        const noticesDoc = doc("one",{widgets:[],home:{order:["notices"],hidden:["work","todo","reviews","plan"],sizes:{notices:"small"}}});
+        await begin(t,{homes:[home("one",{revision:1,doc:noticesDoc})],applets:[]});
+        const tile = t.page.locator('.tile[data-part="notices"]');
+        const openBtn = tile.locator(".tile-open");
+        const closeBtn = tile.locator(".tile-close");
+        await openBtn.waitFor();
+        await openBtn.click();
+        await closeBtn.waitFor();
+        // Hide .tile-open via inline display:none to emulate a layout where .tile-open is not visible after collapsing:
+        await openBtn.evaluate(el => { el.style.display = "none"; });
+        await closeBtn.click();
+        await t.settle();
+        const focused = await t.page.evaluate(() => ({
+            tag:document.activeElement?.tagName,
+            part:document.activeElement?.dataset?.part,
+            tabIndex:document.activeElement?.tabIndex,
+        }));
+        assert.notEqual(focused.tag,"BODY","collapsing tile when .tile-open is hidden must not drop focus to BODY");
+        assert.equal(focused.part,"notices","focus must rest on the tile section itself");
+        assert.equal(focused.tabIndex,-1);
+    },
 };

@@ -431,4 +431,22 @@ export const parts = {
         await t.page.waitForTimeout(1000);
         assert.equal((await t.calls("systemState")).length,countAfterHide,"restart polling must stop once system panel is hidden");
     },
+    async "tools panel sends toolChoose via app.change so leaving panel mid-flight finishes cleanly without abort error (Step 4 P5C-8)"(t) {
+        await t.on("toolList",{answer:{tools:[{tool:"claude",looked:[{source:"chosen",where:"/custom/claude"}],found:{file:"/custom/claude",args:[],path:"/custom/claude",source:"chosen",version:"1.0.0"}}]}});
+        await t.on("toolChoose",{held:true});
+        await t.panel("tools",{});
+        const autoBtn = t.page.getByRole("button",{name:"자동으로 찾기"});
+        await autoBtn.waitFor();
+        const failuresBefore = (await t.failures()).length;
+        await autoBtn.click();
+        const chooseCall = await t.open("toolChoose");
+        // Close panel while toolChoose is in flight -> request must NOT abort and must settle with completion toast!
+        await t.close();
+        await t.settle();
+        assert.equal((await t.calls("toolChoose")).at(-1).gone,false,"toolChoose through app.change must not abort when tools panel closes");
+        await t.answer(chooseCall.number,{});
+        await t.settle();
+        assert.equal((await t.failures()).length,failuresBefore,"toolChoose through app.change must survive leaving tools panel without error");
+        assert.ok((await t.said()).some(s => s.includes("자동으로 찾도록 바꿨습니다")),"closing tools panel mid-flight must still report completion toast");
+    },
 };

@@ -23,8 +23,8 @@ const originOf = ({source}: Plugin) => source.type + (source.type === "folder" ?
 /** It waits to be turned on for the first time, so its projects are chosen with it. */
 const isNew = ({waiting}: Plugin) => !!waiting && waiting.from === undefined && !waiting.approved;
 
-export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
-    let list: List | undefined, visible = false, disposed = false, stopEvents: (() => void) | undefined, sequence = 0, writes = 0, reading: Promise<void> | undefined;
+export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
+    let scope = first, list: List | undefined, visible = false, disposed = false, stopEvents: (() => void) | undefined, sequence = 0, writes = 0, reading: Promise<void> | undefined;
     let composing = false, later: false | "now" | "late" = false, addingOpen = false;
     const ending = new AbortController();
     const busy = new Set<string>();
@@ -438,7 +438,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         if (!list || disposed) return;
         if (blocked()) { later = later === "now" || !late ? "now" : "late"; return; }
         later = false;
-        const {builtin,plugins} = list, wanted: Node[] = [];
+        const {builtin,plugins} = list, nodes: Node[] = [];
         const after: (() => void)[] = [];
         const add = (id: string, state: unknown, make: () => HTMLElement) => {
             const key = JSON.stringify([state,[...busy].filter(k => k === id || k.startsWith(id + "/")).sort()]), old = cards.get(id);
@@ -448,27 +448,27 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
                 if (shown && (bad || id !== target && cardWorking(shown,late || target !== undefined))) {
                     if (bad) syncBusy(shown,id);
                     later = later === "now" || !late && target === undefined && !bad ? "now" : "late";
-                    wanted.push(shown);
+                    nodes.push(shown);
                     return;
                 }
                 const element = make();
                 if (shown) after.push(takeOver(shown,element));
                 cards.set(id,{key,element});
             } else if (shown && hasBadInput(shown)) syncBusy(shown,id);
-            wanted.push(cards.get(id)!.element);
+            nodes.push(cards.get(id)!.element);
         };
-        for (const e of plugins) add(e.id,[e,list.projects],() => card(e));
+        for (const e of plugins) add(e.id,[e,list.projects,isNew(e) && !wanted.has(e.id) ? scope.project : undefined],() => card(e));
         for (const b of builtin) if (b.settings.length) add(b.id,b,() => builtinCard(b));
         const ids = new Set([...plugins,...builtin].map(({id}) => id));
         for (const id of cards.keys()) if (!ids.has(id)) cards.delete(id);
-        if (!plugins.length) wanted.unshift(empty((hasAutomation() ? "스킬, 도구, 화면, 자동화 단계를" : "스킬, 도구, 화면을") + " 플러그인으로 더할 수 있습니다.",{title:"추가한 플러그인이 없습니다."}));
+        if (!plugins.length) nodes.unshift(empty((hasAutomation() ? "스킬, 도구, 화면, 자동화 단계를" : "스킬, 도구, 화면을") + " 플러그인으로 더할 수 있습니다.",{title:"추가한 플러그인이 없습니다."}));
         // First out, then in: otherwise a card that stays would be moved, and lose the focus.
-        for (const child of [...cardList.childNodes]) if (!wanted.includes(child)) {
+        for (const child of [...cardList.childNodes]) if (!nodes.includes(child)) {
             // A new card for the same plugin takes the focus back below.
             if (child.contains(document.activeElement)) restFocus(cardList);
             child.remove();
         }
-        for (const [i,element] of wanted.entries()) if (cardList.childNodes[i] !== element) cardList.insertBefore(element,cardList.childNodes[i] ?? null);
+        for (const [i,element] of nodes.entries()) if (cardList.childNodes[i] !== element) cardList.insertBefore(element,cardList.childNodes[i] ?? null);
         for (const restore of after) restore();
     }
     return {
@@ -479,7 +479,13 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             stopEvents = undefined;
             if (!visible) return;
             stopEvents = app.onEvents(["plugin.changed"],() => void refresh(true));
+            if (list) draw(true);
             void refresh();
+        },
+        setScope(next) {
+            if (next.project === scope.project) { scope = next; return; }
+            scope = next;
+            if (visible && list && !disposed) draw(true);
         },
         dirty:() => drafts.written(),
         dispose() {

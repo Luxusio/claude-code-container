@@ -106,4 +106,24 @@ export const parts = {
         await t.page.mouse.up();
         await t.settle();
     },
+    async "column-0 talks edge curves inside SVG bounds without left-edge clipping (Step 4 P5C-1)"(t) {
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        await t.on("dashboardQuery",{answer:{
+            sessions:[session(one,"첫째"),session(two,"둘째")],
+            checkouts:[],
+            edges:[{kind:"talks",from:one,to:two}],
+            unread:[],
+        }});
+        await t.panel("graph",{});
+        const edgeEl = t.page.locator("svg path.edge").first();
+        await edgeEl.waitFor();
+        const bounds = await t.page.evaluate(() => {
+            const path = document.querySelector("svg path.edge");
+            const svg = path?.closest("svg");
+            const sr = svg.getBoundingClientRect(), pr = path.getBoundingClientRect();
+            return {svgLeft:sr.left,pathLeft:pr.left,pathRight:pr.right,svgRight:sr.right,bboxX:path.getBBox().x};
+        });
+        assert.ok(bounds.bboxX > 0,`col-0 talks curve must stay positive inside viewBox, got bbox.x=${bounds.bboxX}`);
+        assert.ok(bounds.pathLeft >= bounds.svgLeft - 1,"col-0 talks edge must not clip past left edge of SVG");
+    },
 };

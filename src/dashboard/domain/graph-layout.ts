@@ -5,6 +5,7 @@ export interface GraphView { kinds: ReadonlySet<EdgeKind>; hideEnded: boolean; s
 export interface Placed { id: string; x: number; y: number; session?: Session; checkout?: GraphCheckout; /** Shown only because a visible session came from it. */ faint: boolean }
 export interface Drawing { nodes: Placed[]; edges: {kind: EdgeKind; from: Placed; to: Placed; silent?: true}[]; headers: {text: string; x: number; y: number}[]; width: number; height: number; hidden: number }
 export const node = {width:176,height:48};
+export const edgeBend = 46;
 const gap = {x:40,y:12,tree:22,project:46,edge:16};
 
 /** Trees of the creation relation, packed into columns so that hundreds of sessions stay on a few screens. */
@@ -79,5 +80,18 @@ export function layoutGraph(graph: Graph, view: GraphView): Drawing {
         const from = nodes.get(e.from), to = nodes.get(e.to);
         return view.kinds.has(e.kind) && from && to ? [{...e,from,to}] : [];
     });
+    // Non-beside curved edges bow left of their endpoints; reserve room so column-0 curves never clip past x=0.
+    let minX = gap.edge;
+    for (const {from,to} of edges) {
+        if (to.x > from.x + node.width) continue;
+        const x2 = to.x + node.width > from.x ? to.x : to.x + node.width;
+        minX = Math.min(minX,Math.min(from.x,x2) - edgeBend * .75);
+    }
+    const shift = Math.ceil(Math.max(0,gap.edge - minX));
+    if (shift) {
+        for (const n of nodes.values()) n.x += shift;
+        for (const h of headers) h.x += shift;
+        width += shift;
+    }
     return {nodes:[...nodes.values()],edges,headers,width:width + gap.edge,height:Math.max(0,top - gap.project + gap.edge),hidden:graph.sessions.length - [...shown.values()].filter(Boolean).length};
 }

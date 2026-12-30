@@ -15,7 +15,7 @@ export function choicesFrom(app: App) {
             return {...found,accounts};
         },
         forgetAccounts() { known = false; },
-        /** Says whether there are accounts to offer that were not known before. */
+        /** Says whether the accounts to offer changed. */
         async loadAccounts() {
             if (known) return false;
             known = true;
@@ -23,9 +23,10 @@ export function choicesFrom(app: App) {
             if (!found) return false;
             // The account has to belong to the profile of the step, so the profiles are part of the name.
             const profiles = (id: string) => found.profiles.filter(p => p.accounts.includes(id)).map(p => p.name).join(", ");
+            const before = JSON.stringify(accounts);
             accounts.splice(0,accounts.length,...found.accounts.map(a => ({id:a.id,
                 label:[a.alias,runtimes[a.runtime] ?? a.runtime,profiles(a.id)].filter(Boolean).join(" · ")})));
-            return accounts.length > 0;
+            return JSON.stringify(accounts) !== before;
         },
     };
 }

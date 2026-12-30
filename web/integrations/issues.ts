@@ -44,8 +44,11 @@ export function issuesView(host: Host): View {
     let drafts = 0;
     function choose(watch?: Watch) {
         drafts++;
+        turn++;
+        problem.replaceChildren();
         const first = trackers()[0];
         found = undefined;
+        searched = undefined;
         searchFailed = false;
         if (!first) { draft = undefined; return; }
         const {status:_status,...rest} = watch
@@ -105,8 +108,6 @@ export function issuesView(host: Host): View {
         const conditions = [...watches.map(w => ({value:w.id,label:nameOf(w)})),{value:"",label:"새 조건"}];
         const condition = select(withValue(conditions,d.id ?? ""),{value:d.id ?? "",async onchange(id) {
             if (dirty() && (!await host.confirm({title:"저장하지 않은 변경",text:"고친 조건을 저장하지 않았습니다. 변경을 버리고 다른 조건을 볼까요?",action:"버리기",danger:true}) || !host.alive())) return host.alive() ? drawForm() : undefined;
-            turn++;
-            problem.replaceChildren();
             choose(state!.watches.find(w => w.id === id));
             drawForm();
             drawList();
@@ -300,13 +301,25 @@ export function issuesView(host: Host): View {
             const {checkout,connection,repository,source} = l;
             box.append(show(await host.carryOut(r.key + " 병합 요청","만들었습니다.",send => asking(to).run({title,body},requestId => send<MergeRequest>("integrationMergeCreate",
                 {id:r.id,checkout,connection,repository,source,target:to,title,body,requestId})))));
+            const hadFocus = fresh.contains(document.activeElement);
             fresh.remove();
+            if (hadFocus && box.isConnected) restFocus(box);
         }
         async function look() {
+            const wasInBox = box.contains(document.activeElement);
             const answer = await host.act(() => linksOf(r),{place,again:look});
             const now = answer?.repositories.find(x => x.checkout === l.checkout);
-            if (now?.requests?.some(m => m.state === "open")) box.replaceWith(linked(r,now,issue));
-            else if (now) host.say("열린 병합 요청이 아직 없습니다.");
+            const active = document.activeElement;
+            const lost = !active || active === document.body || !active.isConnected;
+            const keepFocus = wasInBox && lost || box.contains(active);
+            if (now?.requests?.some(m => m.state === "open")) {
+                const next = linked(r,now,issue);
+                box.replaceWith(next);
+                if (keepFocus && next.isConnected) restFocus(next);
+            } else {
+                if (now && box.isConnected) host.say("열린 병합 요청이 아직 없습니다.");
+                if (keepFocus && box.isConnected && lost) restFocus(box);
+            }
         }
         function make() {
             const to = target.trim();

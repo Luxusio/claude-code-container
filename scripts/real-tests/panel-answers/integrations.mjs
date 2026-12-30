@@ -585,4 +585,37 @@ export const parts = {
         assert.equal(await t.page.locator('[data-key="mapping"] [data-old]').count(),0,"deferred repository redraw ran on blur");
         assert.equal(await previewErr.count(),1,"deferred repository redraw must preserve previewProblem error notice");
     },
+    async "integrations MR create and 상태 확인 restore keyboard focus to .ig-card instead of dropping to BODY (Step 4 P5C-10)"(t) {
+        await begin(t,state({connections:[connection()],watches:[watch("one")],records:[record()]}));
+        await t.on("integrationMergeRequests",{answer:{repositories:[{checkout:"c",kind:"github",connection:"c1",repository:"org/repo",source:"feat",target:"main",requests:[]}]}});
+        await t.on("integrationMergeCreate",{answer:{id:"42",url:"https://github.com/org/repo/pull/42",state:"open",source:"feat",target:"main"}});
+        await t.page.getByRole("button",{name:"병합 요청"}).click();
+        const summary = t.page.locator(".ig-card details summary",{hasText:"새로 만들기"});
+        await summary.waitFor();
+        await summary.click();
+        const createBtn = t.page.getByRole("button",{name:"PR 만들기"});
+        await createBtn.focus();
+        await t.page.keyboard.press("Enter");
+        await t.page.getByText("PR #42").waitFor();
+        const afterCreate = await t.page.evaluate(() => ({tag:document.activeElement?.tagName,cls:document.activeElement?.className}));
+        assert.notEqual(afterCreate.tag,"BODY","MR create must not drop focus to BODY when details form is removed");
+        assert.match(afterCreate.cls ?? "",/ig-card/);
+
+        // Now test look() ("상태 확인") after unconfirmed create error replacing .ig-card -> focus lands on new .ig-card!
+        await t.page.getByRole("button",{name:"병합 요청"}).click();
+        await t.on("integrationMergeCreate",{failure:{code:"unconfirmed",kind:"unsure",text:"확인 불가"}});
+        await t.page.getByRole("button",{name:"병합 요청"}).click();
+        await summary.waitFor();
+        await summary.click();
+        await createBtn.click();
+        const checkBtn = t.page.locator(".ig-card").getByRole("button",{name:"상태 확인"});
+        await checkBtn.waitFor();
+        await t.on("integrationMergeRequests",{answer:{repositories:[{checkout:"c",kind:"github",connection:"c1",repository:"org/repo",source:"feat",target:"main",requests:[{id:"43",url:"https://github.com/org/repo/pull/43",state:"open",source:"feat",target:"main"}]}]}});
+        await checkBtn.focus();
+        await t.page.keyboard.press("Enter");
+        await t.page.getByText("PR #43").waitFor();
+        const afterLook = await t.page.evaluate(() => ({tag:document.activeElement?.tagName,cls:document.activeElement?.className}));
+        assert.notEqual(afterLook.tag,"BODY","MR 상태 확인 replacing .ig-card must not drop focus to BODY");
+        assert.match(afterLook.cls ?? "",/ig-card/);
+    },
 };

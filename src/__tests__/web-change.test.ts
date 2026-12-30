@@ -247,17 +247,20 @@ describe("App.request", () => {
         const {config} = ts.readConfigFile(join(web,"tsconfig.json"),ts.sys.readFile);
         const {fileNames,options} = ts.parseJsonConfigFileContent(config,ts.sys,web);
         const program = ts.createProgram(fileNames,options), checker = program.getTypeChecker(), found: string[] = [], followed = new Set<ts.Node>();
+        const webRoot = web.replace(/\\/g,"/");
         const contract = program.getSourceFile(join(web,"app/contract.ts"))!;
         const isRequest = (symbol?: ts.Symbol) => !!symbol?.declarations?.some(d => d.getSourceFile() === contract
-            && ts.isMethodSignature(d) && (d.parent as ts.InterfaceDeclaration).name.text === "App" && d.name.getText() === "request");
+            && (ts.isMethodSignature(d) || ts.isPropertySignature(d)) && ts.isInterfaceDeclaration(d.parent) && d.parent.name.text === "App" && d.name.getText() === "request");
         const readings = (node: ts.Expression) => {
             const type = checker.getTypeAtLocation(node);
             return (type.isUnion() ? type.types : [type]).every(t => t.isStringLiteral() && (kinds.get(t.value) === "reading" || lookups.has(t.value)));
         };
+        let checked = 0;
         for (const file of program.getSourceFiles()) {
-            const path = file.fileName.slice(web.length + 1);
+            const fileName = file.fileName.replace(/\\/g,"/");
+            const path = fileName.slice(webRoot.length + 1);
             // The host is what adds the end of the panel.
-            if (!file.fileName.startsWith(web) || path === "app/host.ts") continue;
+            if (!fileName.startsWith(webRoot + "/") || path === "app/host.ts") continue;
             const report = (node: ts.Node, why: string) => found.push(path + ":" + (file.getLineAndCharacterOfPosition(node.getStart()).line + 1) + " " + why);
             const calls = (use: ts.Expression) => {
                 const {parent} = use;
@@ -282,19 +285,21 @@ describe("App.request", () => {
                 visit(taken.parent);
             };
             const visit = (node: ts.Node) => {
-                if (ts.isPropertyAccessExpression(node) && isRequest(checker.getSymbolAtLocation(node.name))) calls(node);
+                if (ts.isPropertyAccessExpression(node) && isRequest(checker.getSymbolAtLocation(node.name))) { checked++; calls(node); }
                 else if (ts.isBindingElement(node) && (node.propertyName ?? node.name).getText() === "request"
-                    && isRequest(checker.getTypeAtLocation(node.parent).getProperty("request"))) report(node,"taken out");
+                    && isRequest(checker.getTypeAtLocation(node.parent).getProperty("request"))) { checked++; report(node,"taken out"); }
                 ts.forEachChild(node,visit);
             };
             visit(file);
         }
-        return found;
+        return {found,checked};
     }
     it("sends only what the server calls a reading, because the end of a panel cancels it", () => {
         expect(kinds.get("repositoryAdd")).toBe("action");
         expect(kinds.get("fileRead")).toBe("reading");
         for (const name of lookups) expect(kinds.get(name)).toBe("action");
-        expect(unproven()).toEqual([]);
+        const {found,checked} = unproven();
+        expect(checked).toBeGreaterThan(50);
+        expect(found).toEqual([]);
     });
 });

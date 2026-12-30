@@ -80,6 +80,7 @@ export function found(w: Work, rule: RuleDetail): "same" | "moved" | "newer" | "
     if (same(of(before),of(rule))) {
         w.rule = rule;
         w.problems = rule.problems;
+        w.theirs = undefined;
         return "moved";
     }
     // The answer to the own change was lost.

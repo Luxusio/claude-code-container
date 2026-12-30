@@ -44,7 +44,11 @@ export const mount: PanelModule["mount"] = (root,app) => {
         if (again) again.focus({preventScroll:true}); else restFocus(of[0] ?? list);
     }
 
-    const change = (tool: string, file: string | null) => tools.during(() => app.request("toolChoose",{tool,file}));
+    const change = (tool: string, file: string | null) => tools.during(() => app.change({
+        about:toolName(tool) + " 파일",
+        done:() => file === null ? "자동으로 찾도록 바꿨습니다." : "저장했습니다.",
+        run:send => send("toolChoose",{tool,file}),
+    }));
     async function pick({tool,found,looked}: Search) {
         const own = looked.find(l => l.source === "chosen")?.where, path = input({label:"파일 경로",value:own ?? found?.path ?? ""});
         await form({signal:question.next(),title:toolName(tool) + " 파일 고르기",about:tool,action:"이 파일 쓰기",wide:true,failed:error => failure(app,error),

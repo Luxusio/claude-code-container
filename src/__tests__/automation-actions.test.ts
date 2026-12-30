@@ -12,7 +12,7 @@ const created = (name: string) => begin({name,draft:blank()});
 
 interface Call { action: string; params: Record<string,any>; answer(value: unknown): void; refuse(error: unknown): void }
 let calls: Call[], onScreen: Work | undefined, used: number, listed: string[];
-const told = {tell:vi.fn(), wait:vi.fn(), draw:vi.fn()}, showProblems = vi.fn(), started = vi.fn(), renewed = vi.fn(), failed = vi.fn(), say = vi.fn(), confirm = vi.fn(async () => true);
+const told = {tell:vi.fn(), wait:vi.fn(), draw:vi.fn()}, showProblems = vi.fn(), started = vi.fn(), renewed = vi.fn(), replaced = vi.fn(), failed = vi.fn(), say = vi.fn(), confirm = vi.fn(async () => true);
 beforeEach(() => {
     calls = [];
     used = 0;
@@ -27,7 +27,7 @@ function setup() {
     return ruleActions({
         app:{request,change,say,confirm}, head:told, question:{next:() => new AbortController().signal},
         onScreen:(w: Work) => w === onScreen, used:() => used, listed:() => listed, stored:answered,
-        showProblems,started,renewed,moved:vi.fn(),removed:vi.fn(),list:async () => undefined,refresh:vi.fn(),failed,
+        showProblems,started,renewed,replaced,moved:vi.fn(),removed:vi.fn(),list:async () => undefined,refresh:vi.fn(),failed,
     } as unknown as ActionPorts);
 }
 const next = (action: string, at = 0) => vi.waitFor(() => {
@@ -263,4 +263,46 @@ it("passes question.next() AbortSignal to start, remove, and renew confirm dialo
     for (const [opts] of confirm.mock.calls as unknown as [{signal?: AbortSignal}][]) expect(opts.signal).toBeInstanceOf(AbortSignal);
     expect(calls).toHaveLength(0);
     confirm.mockResolvedValue(true);
+});
+
+it("syncs metadata on same-content enable and preserves OCC when another window changed content (P5C-4)", async () => {
+    const actions = setup();
+    // 1) Same content: replaces w.rule metadata (clears stopped & stale theirs, updates next & revision).
+    const w1 = onScreen = saved("a",{enabled:false,revision:1,stopped:"오류",next:100});
+    w1.theirs = rule("a",{revision:2,name:"옛 충돌"});
+    const r1 = actions.enable(w1,w1.rule!,true);
+    (await next("automationEnable")).answer(rule("a",{enabled:true,revision:2,next:200}));
+    await r1;
+    expect(w1.rule).toMatchObject({enabled:true,revision:2,next:200});
+    expect(w1.rule!.stopped).toBeUndefined();
+    expect(w1.theirs).toBeUndefined();
+    expect(replaced).not.toHaveBeenCalled();
+
+    // 2) Changed content + unsaved local edits: preserves old revision for OCC, sets w.theirs, updates enabled switch.
+    calls = [];
+    const w2 = onScreen = saved("a",{enabled:false,revision:1});
+    w2.name = "내 이름";
+    const r2 = actions.enable(w2,w2.rule!,true);
+    (await next("automationEnable")).answer(rule("a",{enabled:true,revision:3,name:"다른 이름"}));
+    await r2;
+    expect(w2.rule).toMatchObject({enabled:true,revision:1});
+    expect(w2.theirs).toMatchObject({revision:3,name:"다른 이름"});
+    expect(replaced).not.toHaveBeenCalled();
+    // Next save must still send old revision 1, not 3!
+    const saving = actions.save(w2);
+    const saveCall = await next("automationSave");
+    expect(saveCall.params.revision).toBe(1);
+    saveCall.refuse(new RequestError("changed",""));
+    await saving;
+
+    // 3) Changed content + clean local work: keeps old revision and invokes ports.replaced(rule.id, {work, rule}).
+    calls = [];
+    replaced.mockClear();
+    const w3 = onScreen = saved("a",{enabled:false,revision:1});
+    const r3 = actions.enable(w3,w3.rule!,true);
+    const newer = rule("a",{enabled:true,revision:3,name:"다른 이름"});
+    (await next("automationEnable")).answer(newer);
+    await r3;
+    expect(w3.rule).toMatchObject({enabled:true,revision:1});
+    expect(replaced).toHaveBeenCalledWith("a",{work:w3,rule:newer});
 });

@@ -20,8 +20,8 @@ export function clock({value = "",label,oninput}: {value?: string; label?: strin
     const made: HTMLInputElement = input({value,max:12,placeholder:"09:00",...(label ? {label} : {}),oninput(text) {
         const trimmed = text.trim(), next = timeOf(trimmed);
         mark(made,"aria-invalid",undefined);
-        // One digit after a colon or 시 (e.g. "12:3", "오후 3시 2"), a bare 오전/오후 hour (e.g. "오전 1", "오후 1"), or a short hour may still be mid-typing.
-        if (next !== undefined && trimmed.length > 3 && !/(?::|시)\s*\d$|^(?:오전|오후)\s*\d{1,2}$/.test(trimmed)) tell(next);
+        // One digit after a colon or 시 (e.g. "12:3", "오후 3시 2"), bare 오전/오후 1–3 digits (e.g. "오전 1", "오후 12", "오후 123"), or a short hour may still be mid-typing.
+        if (next !== undefined && trimmed.length > 3 && !/(?::|시)\s*\d$|^(?:오전|오후)\s*\d{1,3}$/.test(trimmed)) tell(next);
     }});
     made.classList.add("ui-clock");
     made.addEventListener("change",() => { tell(timeOf(made.value)); made.value = last; });

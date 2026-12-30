@@ -205,7 +205,9 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         });
         const tile = tiles.get(id || before)?.element;
         // An app has a button of its own that opens it.
-        [...tile?.querySelectorAll<HTMLElement>(id ? ".tile-close" : ".tile-open,[data-expand]") ?? []].find(e => e.checkVisibility())?.focus({preventScroll:true});
+        const target = [...tile?.querySelectorAll<HTMLElement>(id ? ".tile-close" : ".tile-open,[data-expand]") ?? []].find(e => e.checkVisibility());
+        if (target) target.focus({preventScroll:true});
+        else if (tile?.isConnected) restFocus(tile);
     }
     /** The way to the first list of issues ends where there is one. */
     const partsOf = (doc: DashboardDocument | undefined) => standard.filter(t => t.id !== "issues" || !doc?.widgets.some(w => w.type === "ccc.issues"));

@@ -43,12 +43,16 @@ function isStep(s: unknown) {
     return isTests(when) && (code === undefined || typeof code === "string") && (output === undefined || isObject(output))
         && (grants === undefined || Array.isArray(grants));
 }
+const isSetting = (s: unknown) => isObject(s) && typeof s.name === "string" && typeof s.title === "string"
+    && (typeof s.value === "string" || typeof s.value === "number" || typeof s.value === "boolean");
 /** Has the shape that the form can draw. The server checks everything else. Nothing for any other document. */
 export function parsed(source: string): Definition | undefined {
     let value: unknown;
     try { value = JSON.parse(source); } catch { return undefined; }
     if (!isObject(value) || !isObject(value.trigger) || !isObject(value.trigger.settings) || typeof value.trigger.type !== "string") return undefined;
-    const fits = Array.isArray(value.steps) && value.steps.every(isStep) && isTests(value.when) && (value.failed === undefined || Array.isArray(value.failed) && value.failed.every(isStep));
+    const fits = Array.isArray(value.steps) && value.steps.every(isStep) && isTests(value.when)
+        && (value.failed === undefined || Array.isArray(value.failed) && value.failed.every(isStep))
+        && (value.settings === undefined || Array.isArray(value.settings) && value.settings.every(isSetting));
     return fits ? value as unknown as Definition : undefined;
 }
 

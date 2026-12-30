@@ -85,6 +85,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             head.draw(answer);
             drawOrigin();
             editor?.follow?.();
+            hook?.show();
             back();
         };
         if (answer) calm(draw); else draw();
@@ -95,7 +96,19 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         back();
     });
     const actions = ruleActions({app,head:{...head,draw:drawHead},question,onScreen,used:() => used,listed:() => rules.map(r => r.id),stored,showProblems,started,
-        renewed,moved:w => { calm(() => { if (onScreen(w)) hook?.show(); }); },removed,replaced:rule => { void open(rule); },list,refresh,failed});
+        renewed,moved:w => { calm(() => { if (onScreen(w)) hook?.show(); }); },removed,replaced:(rule,incoming) => {
+            if (!incoming) { void open(rule); return; }
+            calm(() => {
+                const {work:w,rule:next} = incoming;
+                if (!onScreen(w) || !w.rule || next.revision < w.rule.revision) return;
+                const state = found(w,next);
+                if (state === "newer") replace(next);
+                else {
+                    if (state === "both") w.rule = {...w.rule,enabled:next.enabled};
+                    drawHead(true);
+                }
+            });
+        },list,refresh,failed});
     const history = runHistory(body,{app,title,startedBy,named:() => !!catalog,again:() => draw(false),open:id => choose("runs",id),released,failed,ask:question.next});
 
     function drawOrigin() {
@@ -375,7 +388,6 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         calm(() => {
             if (!onScreen(w)) return;
             drawHead(true);
-            hook?.show();
             if (view === "edit" || view === "blocks") editor?.show?.(w.problems);
             // Until now this was the list of all rules.
             if (first && view === "runs" && !run) void draw();

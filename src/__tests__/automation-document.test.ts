@@ -10,6 +10,7 @@ it("opens every document that the server keeps as a draft, also an unfinished on
     for (const value of [
         {trigger:{type:"schedule",settings:{time:"09:00",zone:"Asia/Seoul",missed:"once"}},steps:[],limit:3},
         {trigger,when:[{value:"{{a}}",is:"exists"}],steps:[{...step,when:[],code:"",grants:[],output:{}}],limit:1},
+        {trigger,steps:[],limit:3,settings:[{name:"limit",title:"한도",value:3},{name:"ok",title:"켜기",value:true},{name:"tag",title:"태그",value:"a"}]},
     ]) {
         expect(definition.safeParse(value).success).toBe(true);
         expect(open(value)).toEqual(value);
@@ -20,6 +21,7 @@ it("refuses shapes that the form cannot draw, which the server refuses too", () 
     for (const value of [
         null,[],{},{trigger,limit:3},{trigger:{type:"manual",settings:[]},steps:[],limit:3},{trigger:{settings:{}},steps:[],limit:3},
         {trigger,steps:[],limit:3,when:{}},{trigger,steps:[],limit:3,when:[null]},{trigger,steps:[null],limit:3},
+        ...[{},null,[null],[{}],[{name:"a",title:"A",value:null}],[{name:"a",title:"A",value:{}}],[{name:1,title:"A",value:"x"}]].map(settings => ({trigger,steps:[],limit:3,settings})),
         ...[{input:[]},{when:"x"},{code:5},{grants:"ask"},{output:null}].map(wrong => ({trigger,steps:[{...step,...wrong}],limit:3})),
     ]) {
         expect(definition.safeParse(value).success).toBe(false);

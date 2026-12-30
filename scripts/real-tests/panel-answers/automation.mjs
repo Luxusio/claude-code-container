@@ -675,4 +675,38 @@ export const parts = {
         await t.page.getByText("Authorization: Bearer sec-p4d5").waitFor();
         assert.equal((await t.said()).length,0,"secret must be displayed inline without leaking into a toast");
     },
+    async "schedule clock typing '오후 1230' never flashes '13:23', and external webhook update refreshes head in place (Step 4 P5C-3 & P5C-6)"(t) {
+        // P5C-3: Typing "오후 1230" keystroke-by-keystroke in schedule clock settles on 12:30 without corrupting to 13:23 on 3-digit "오후 123".
+        const schedRule = rule({definition:{trigger:{type:"schedule",settings:{zone:"UTC",time:"09:00",days:[1],missed:"once"}},limit:3,steps:[{id:"wait",type:"delay",title:"잠깐 쉬기",input:{minutes:5}}]}});
+        await begin(t,{read:schedRule});
+        const face = t.page.locator('[data-block="when"] .auto-face');
+        await face.click();
+        const clockInput = t.page.getByLabel("시각");
+        await clockInput.waitFor();
+        await clockInput.click();
+        await clockInput.fill("");
+        await t.page.keyboard.type("오후 123");
+        await t.settle();
+        assert.equal(await clockInput.inputValue(),"오후 123","3-digit '오후 123' must stay raw while typing");
+        const faceDuring = await face.innerText();
+        assert.doesNotMatch(faceDuring,/13:23|오후 1:23/,"3-digit '오후 123' must never flash 13:23 in the schedule block");
+        assert.match(faceDuring,/9:00/,"schedule block must keep previous 09:00 until 4th digit arrives");
+        await t.page.keyboard.type("0");
+        await t.settle();
+        assert.match(await face.innerText(),/12:30/,"typing 4th digit '0' must immediately update schedule block to 12:30");
+        await clockInput.blur();
+        await t.settle();
+        assert.match(await clockInput.inputValue(),/12:30/,"'오후 1230' must settle cleanly to 12:30, never 13:23");
+
+        // P5C-6: External webhook update triggers drawHead() and refreshes webhook URL + secret notice in place.
+        await t.close();
+        const whCatalog = {...catalog,triggers:[...catalog.triggers,{id:"webhook",title:"웹훅",output:{}}]};
+        const whRule = rule({definition:{trigger:{type:"webhook",settings:{}},limit:3,steps:[]},webhook:{url:"http://127.0.0.1:8888/hooks/automation/r",ready:false}});
+        await begin(t,{read:whRule,answers:{automationCatalog:whCatalog}});
+        await t.page.getByText("http://127.0.0.1:8888/hooks/automation/r").waitFor();
+        await t.on("automationRead",{answer:{...whRule,revision:4,webhook:{url:"http://127.0.0.1:9999/hooks/automation/r",ready:true,before:"http://127.0.0.1:8888/hooks/automation/r"}}});
+        await changed(t);
+        await t.page.getByText("http://127.0.0.1:9999/hooks/automation/r").waitFor();
+        await t.page.getByRole("button",{name:"비밀 값 다시 만들기"}).waitFor();
+    },
 };

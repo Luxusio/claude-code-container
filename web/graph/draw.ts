@@ -2,7 +2,7 @@ import "../ui/tokens/work-tokens.css";
 import "./draw.css";
 import { helpersText, sessionWords } from "../../src/agent/domain/index.js";
 import { runtimes } from "../sessions/parts/state";
-import { layoutGraph, node, type Drawing, type Graph, type GraphView, type Placed } from "../../src/dashboard/domain/index.js";
+import { edgeBend, layoutGraph, node, type Drawing, type Graph, type GraphView, type Placed } from "../../src/dashboard/domain/index.js";
 
 export { runtimes };
 const space = "http://www.w3.org/2000/svg";
@@ -36,8 +36,8 @@ function edge({kind,from,to,silent}: Drawing["edges"][number]) {
     if (kind === "created" && beside) { const m = x2 - 18; d = `M${x1} ${y1}H${m}V${y2}H${x2}`; }
     else {
         // A straight line would run behind the nodes of the same row.
-        const bend = beside ? (x2 - x1) / 2 : -46, bow = beside && Math.abs(y1 - y2) < w / 4 ? 46 : 0;
-        d = `M${x1} ${y1}C${x1 + bend} ${y1 + bow} ${x2 + (beside ? -bend : -46)} ${y2 + bow} ${x2} ${y2}`;
+        const bend = beside ? (x2 - x1) / 2 : -edgeBend, bow = beside && Math.abs(y1 - y2) < w / 4 ? edgeBend : 0;
+        d = `M${x1} ${y1}C${x1 + bend} ${y1 + bow} ${x2 + (beside ? -bend : -edgeBend)} ${y2 + bow} ${x2} ${y2}`;
     }
     return s("path",{class:"edge " + kind + (silent ? " silent" : ""),d,"data-from":from.id,"data-to":to.id});
 }

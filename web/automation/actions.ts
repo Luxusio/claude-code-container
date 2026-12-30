@@ -5,7 +5,7 @@ import { RequestError, type App, type Send } from "../app/contract";
 import type { workHead } from "./head";
 import { startedFrom, type Json, type Problem, type RuleDetail } from "./model";
 import { reviewing, sending } from "./review";
-import { content, example, renamed, snapshot, unreadIn, type Asked, type Snapshot, type Work } from "./work";
+import { content, example, found, renamed, snapshot, unreadIn, type Asked, type Snapshot, type Work } from "./work";
 
 export interface ActionPorts {
     app: App;
@@ -24,8 +24,8 @@ export interface ActionPorts {
     started(run: string, free: boolean): void;
     /** The Work has a new secret. */
     renewed(w: Work): void;
-    /** What is on screen is no longer what the server has. */
-    replaced(rule: string): void;
+    /** What is on screen is no longer what the server has. `incoming`: full rule already returned by the server for `work`. */
+    replaced(rule: string, incoming?: {work: Work; rule: RuleDetail}): void;
     /** The server knows that the sender has the new address. */
     moved(w: Work): void;
     removed(w: Work, rule: string, send: Send): Promise<void>;
@@ -195,14 +195,22 @@ export function ruleActions(ports: ActionPorts) {
     }
     /** `on` is what the user wants. The state that they saw may be out of date by now. */
     async function enable(w: Work, rule: RuleDetail, send: Send, on: boolean): Promise<End> {
+        let state: ReturnType<typeof found> | undefined, replacedWith: RuleDetail | undefined;
         try {
             const next = await send<RuleDetail>("automationEnable",{rule:rule.id,enabled:on});
-            Object.assign(rule,{enabled:next.enabled,revision:next.revision});
+            if (w.rule) {
+                state = found(w,next);
+                if (state === "newer") replacedWith = next;
+                if (state === "newer" || state === "both") w.rule = {...w.rule,enabled:next.enabled};
+            }
             await list(send);
             return {there:next.enabled ? "켰습니다." : "껐습니다."};
         } finally {
             // Also after a refusal: the switch shows what is true.
-            if (onScreen(w)) head.draw(true);
+            if (onScreen(w)) {
+                if (state === "newer" && replacedWith) ports.replaced(rule.id,{work:w,rule:replacedWith});
+                else head.draw(true);
+            }
         }
     }
     async function renew(w: Work, {id,webhook}: RuleDetail, send: Send) {

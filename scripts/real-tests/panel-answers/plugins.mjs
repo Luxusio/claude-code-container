@@ -421,4 +421,20 @@ export const parts = {
         await t.page.getByRole("button",{name:"플러그인 추가"}).focus();
         await card("notes").getByRole("button",{name:"켜기"}).waitFor();
     },
+    async "plugins updates default project pre-selection when cached panel reopens under a new project scope (Step 4 P5C-11)"(t) {
+        await t.on("pluginList",{answer:list([fresh()])});
+        await t.panel("plugins",{project:"p0"});
+        const cardEl = t.page.locator('.plugin-card[data-id="notes"]');
+        await cardEl.waitFor();
+        assert.equal(await cardEl.locator('[name="project/p0"]').isChecked(),true);
+        assert.equal(await cardEl.locator('[name="project/p1"]').isChecked(),false);
+
+        // Hide and reopen with scope {project: "p1"} -> default pre-selection must switch from p0 to p1!
+        await t.visible(false);
+        await t.scope({project:"p1"});
+        await t.visible(true);
+        await t.settle();
+        assert.equal(await cardEl.locator('[name="project/p0"]').isChecked(),false,"old default p0 must clear on scope switch");
+        assert.equal(await cardEl.locator('[name="project/p1"]').isChecked(),true,"new scope p1 must pre-select on reopen");
+    },
 };
