@@ -1242,6 +1242,7 @@ export async function main(): Promise<void> {
                         console.error(`Error: Profile "${name}" already exists.`);
                         process.exit(1);
                     }
+                    checkForgettable();
                     try { createProfile(name, BUILTIN_PROFILES[name]?.settings); }
                     catch (error) {
                         if ((error as NodeJS.ErrnoException)?.code === "EEXIST") {

@@ -48,27 +48,30 @@ function profileCatalog() {
             return existsSync(join(profilesDir(), name));
         },
         writeProfile(name, settings) {
-            const root = profilesDir();
-            mkdirSync(root, { recursive: true, mode: 0o700 });
-            const profileDir = join(root, name);
+            const profileDir = join(profilesDir(), name);
+            let exists = false;
+            try {
+                lstatSync(profileDir);
+                exists = true;
+            } catch (error) {
+                const code = (error as NodeJS.ErrnoException).code;
+                if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+            }
+            if (exists) {
+                throw Object.assign(new Error(`EEXIST: file already exists, mkdir '${profileDir}'`), { code: "EEXIST" });
+            }
             const claudeDir = join(profileDir, "claude");
 
-            mkdirSync(profileDir, { mode: 0o700 });
-            try {
-                mkdirSync(claudeDir, { mode: 0o700 });
-                mkdirSync(join(profileDir, "codex"), { mode: 0o700 });
-                writeFileSync(join(profileDir, "claude.json"), "{}", { flag: "wx", mode: 0o600 });
+            mkdirSync(claudeDir, { recursive: true, mode: 0o700 });
+            mkdirSync(join(profileDir, "codex"), { recursive: true, mode: 0o700 });
+            writeFileSync(join(profileDir, "claude.json"), "{}", { mode: 0o600 });
 
-                if (settings) {
-                    writeFileSync(
-                        join(claudeDir, "settings.json"),
-                        JSON.stringify(settings, null, 2),
-                        { flag: "wx", mode: 0o600 },
-                    );
-                }
-            } catch (error) {
-                rmSync(profileDir, { recursive: true, force: true });
-                throw error;
+            if (settings) {
+                writeFileSync(
+                    join(claudeDir, "settings.json"),
+                    JSON.stringify(settings, null, 2),
+                    { mode: 0o600 },
+                );
             }
         },
         removeProfileDirectory(name) {
@@ -126,6 +129,37 @@ export function isBuiltinProfile(name: string): boolean {
  */
 export function createProfile(name: string, settings?: ProfileSettings): void {
     profileCatalog().create(name, settings);
+}
+
+/**
+ * Create a new profile atomically — fails with EEXIST if it already exists
+ * and cleans up partial directories/files if skeleton creation fails.
+ */
+export function createProfileExclusive(name: string, settings?: ProfileSettings): void {
+    if (!validateCatalogProfileName(name)) throw new Error(`Invalid profile name "${name}".`);
+    if (name === DEFAULT_PROFILE_NAME || name === "mac") throw new Error(`Profile "${name}" is reserved.`);
+    const root = profilesDir();
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    const profileDir = join(root, name);
+    const claudeDir = join(profileDir, "claude");
+
+    mkdirSync(profileDir, { mode: 0o700 });
+    try {
+        mkdirSync(claudeDir, { mode: 0o700 });
+        mkdirSync(join(profileDir, "codex"), { mode: 0o700 });
+        writeFileSync(join(profileDir, "claude.json"), "{}", { flag: "wx", mode: 0o600 });
+
+        if (settings) {
+            writeFileSync(
+                join(claudeDir, "settings.json"),
+                JSON.stringify(settings, null, 2),
+                { flag: "wx", mode: 0o600 },
+            );
+        }
+    } catch (error) {
+        rmSync(profileDir, { recursive: true, force: true });
+        throw error;
+    }
 }
 
 /**

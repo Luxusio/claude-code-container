@@ -9,6 +9,7 @@ import { compileNativeRuntimeInvocation, captureNativeRuntimeInvocation } from "
 import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation, type NativeRuntimeSelectors } from "../runtime/ports/container-runtime-invocation.js";
 import { sanitizedGitRepositoryEnvironment } from "../workspace/adapters/repository-identity.js";
 import { createWorkspaceBranchValidation } from "../workspace/application/workspace-branch-validation.js";
+import { nativePlaces } from "../repository/adapters/places.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { createPageFeature } from "../web/presentation/feature.js";
 import { createEvents } from "../server/application/events.js";
@@ -35,12 +36,16 @@ describe("Batch 10B cross-cut Windows, validation, and API fixes", () => {
         }
     });
 
-    it("rejects .lock in any branch path segment case-insensitively", () => {
+    it("rejects trailing .lock case-insensitively in workspace validation and any .lock segment in repository branchName", () => {
         const validate = createWorkspaceBranchValidation({utf8ByteLength:s => Buffer.byteLength(s,"utf8")});
-        for (const bad of ["a/foo.lock/b","feature.LOCK","dir.Lock/sub"]) {
+        for (const bad of ["feature.lock","feature.LOCK","a/feature.Lock"]) {
             expect(() => validate(bad),bad).toThrow(/\.lock/);
         }
         expect(validate("feature/ok-lock")).toBe("feature/ok-lock");
+        expect(validate("foo.lock/bar")).toBe("foo.lock/bar");
+        for (const bad of ["a/foo.lock/b","feature.LOCK","dir.Lock/sub"]) {
+            expect(() => nativePlaces.branchName(bad),bad).toThrow();
+        }
     });
 
     it("strips case-insensitive env vars on Windows in container-runtime-invocation and repository-identity", () => {

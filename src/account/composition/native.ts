@@ -6,9 +6,9 @@ import { earlierLogins, returnEarlierLogin } from "../../credentials/adapters/ea
 import { antigravityLogin, claudeLogin, claudeWithoutLogin, codexLogin, codexLoginAt, codexSettings, computerLogin, profileIdentity, shownEmail, type OwnLogin } from "../../credentials/adapters/login.js";
 import { sharedTools } from "../../credentials/adapters/tool-folders.js";
 import { hasOtherModelProvider } from "../../mcp/domain/mcp-managed-toml.js";
-import { createProfile, listProfiles, removeProfile, validateProfileName } from "../../profile.js";
+import { createProfileExclusive, listProfiles, removeProfile, validateProfileName } from "../../profile.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import { dropUsage, forgetProfile } from "../adapters/forget.js";
+import { checkForgettable, dropUsage, forgetProfile } from "../adapters/forget.js";
 import { ownToolFolder } from "../../home-layout.js";
 import { dropHomeMcpServers, homeMcpServers, mcpServersOf, separateFolder } from "../adapters/profile-settings.js";
 import { bindingStore, connectionStore, conversationStore, reportedUsageStore } from "../adapters/store.js";
@@ -42,7 +42,8 @@ export function nativeAccountPorts(changed: () => void): AccountPorts {
     return {
         connections:connectionStore,bindings:bindingStore,conversations:conversationStore,
         profiles:{list:listProfiles,valid:validateProfileName,create(name) {
-            try { createProfile(name); }
+            checkForgettable();
+            try { createProfileExclusive(name); }
             catch (error) {
                 if ((error as NodeJS.ErrnoException)?.code === "EEXIST") {
                     throw new ServerError("name-taken","This profile name is already in use.");

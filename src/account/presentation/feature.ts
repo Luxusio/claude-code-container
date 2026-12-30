@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { runtimeFacts } from "../../agent/domain/index.js";
-import { validateProfileName } from "../../home/application/profile-catalog.js";
 import { nobodyCanTell } from "../../server/application/operations.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { createAccounts } from "../application/index.js";
@@ -10,21 +9,22 @@ import type { AccountPorts } from "../ports/index.js";
 
 // The page offers the profiles that exist. Only the name of a new one is typed.
 const profileRule = "소문자나 숫자로 시작해 소문자, 숫자, 점, 하이픈, 밑줄로 64자까지 쓸 수 있습니다. 점으로 끝나거나 Windows 예약어(con, prn, aux, nul, com0–9, lpt0–9)는 빼고 입력하세요.";
-const profile = z.string().refine(validateProfileName), newProfile = typed(profile,profileRule);
 const runtime = z.enum(["claude","codex","antigravity"]), account = z.uuid();
 const alias = typed(z.string().trim().min(1).max(60),"별칭은 1자부터 60자까지 쓸 수 있습니다.");
-const change: z.ZodType<Change> = z.discriminatedUnion("kind",[
-    z.strictObject({kind:z.literal("connect"),profile,runtime,alias}),
-    z.strictObject({kind:z.literal("disconnect"),profile,account}),
-    z.strictObject({kind:z.literal("rename"),account,alias}),
-    z.strictObject({kind:z.literal("separate"),profile,separate:z.boolean()}),
-    z.strictObject({kind:z.literal("create"),profile:newProfile}),
-]);
 const isRuntime = (value: string): value is Runtime => runtime.safeParse(value).success;
 
 /** `ports` is replaced only by tests with stand-in logins, `again` (time until earlier logins that could not go back yet are tried again) only by tests. */
 export const accountFeature = (ports?: (changed: () => void) => AccountPorts, again = 30_000): FeatureFactory => context => {
-    const accounts = createAccounts((ports ?? nativeAccountPorts)(() => context.events.publish({type:"account.changed"})));
+    const resolved = (ports ?? nativeAccountPorts)(() => context.events.publish({type:"account.changed"}));
+    const accounts = createAccounts(resolved);
+    const profile = z.string().refine(name => resolved.profiles.valid(name)), newProfile = typed(profile,profileRule);
+    const change: z.ZodType<Change> = z.discriminatedUnion("kind",[
+        z.strictObject({kind:z.literal("connect"),profile,runtime,alias}),
+        z.strictObject({kind:z.literal("disconnect"),profile,account}),
+        z.strictObject({kind:z.literal("rename"),account,alias}),
+        z.strictObject({kind:z.literal("separate"),profile,separate:z.boolean()}),
+        z.strictObject({kind:z.literal("create"),profile:newProfile}),
+    ]);
     context.services.accounts = {
         profiles:() => accounts.profiles().map(name => ({id:name,name})),
         accountOf(session) {
