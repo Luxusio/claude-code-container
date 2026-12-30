@@ -1,5 +1,6 @@
 import type { DashboardDocument } from "../../src/dashboard/domain/index.js";
-import type { App } from "../app/contract";
+import { mayBeDone } from "../app/change";
+import { RequestError, type App } from "../app/contract";
 import { failure } from "../app/failure";
 import { hasAutomation } from "../app/offered";
 import type { Catalog } from "../dashboard/widgets";
@@ -36,8 +37,21 @@ const silent = new Error("The field says it.");
 
 export async function newHome(app: App) {
     const homes = shared();
+    let pending: {id?: string; key: string} | undefined;
     await ask(app,{title:"",main:"assistant"},{title:"새 홈",action:"만들기",async submit({title,...settings}) {
-        await app.change({about:"홈 ‘" + title + "’",done:() => "만들었습니다.",run:send => homes.add(send,title,{main:"assistant",...settings})});
+        const homeSettings = {main:"assistant",...settings};
+        const key = JSON.stringify([title,homeSettings]);
+        const known = pending?.key === key ? pending : undefined;
+        const keep = known ?? {key};
+        pending = keep;
+        try {
+            await app.change({about:"홈 ‘" + title + "’",done:() => "만들었습니다.",run:send => homes.add(send,title,homeSettings,keep)});
+            if (pending === keep) pending = undefined;
+        } catch (error) {
+            const notSent = error instanceof RequestError && error.code === "offline";
+            if (!mayBeDone(error) && !(notSent && known)) { if (pending === keep) pending = undefined; }
+            throw error;
+        }
     }});
 }
 /** Applies chosen title and settings onto the current document without overwriting edits made while the form loaded. */

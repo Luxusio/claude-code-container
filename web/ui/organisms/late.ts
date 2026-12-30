@@ -10,12 +10,19 @@ function busyIn(box: Element): HTMLElement | null {
     if (all) for (const el of all) if (isBusyOwned(el)) return el;
     return null;
 }
+/** Focus key for a late redraw: the element's own `data-key`, or an enclosing read-only region marked `data-late-rest` within `box`. */
+export function lateKeyOf(box: Element, at: Element | null): string | undefined {
+    if (!(at instanceof HTMLElement) || !box.contains(at)) return undefined;
+    if (at.dataset.key !== undefined) return at.dataset.key;
+    const region = at.closest<HTMLElement>("[data-late-rest]");
+    return region && box.contains(region) ? region.dataset.key : undefined;
+}
 /** Something is being typed or chosen in the box, or the focus stands on what nobody would find again after a drawing. */
 const working = (box: Element) => {
     const at = document.activeElement;
     if (!(at instanceof HTMLElement) || !box.contains(at)) return false;
     if (at.matches("input:not([type=checkbox],[type=radio],[type=file]),textarea") || at.isContentEditable || at.ariaExpanded === "true" || !!at.closest?.(".ui-menu:popover-open")) return true;
-    return at !== box && (isControl(at) || at.tabIndex >= 0) && at.dataset.key === undefined;
+    return at !== box && (isControl(at) || at.tabIndex >= 0) && lateKeyOf(box,at) === undefined;
 };
 /** Whether a press began in the box and goes on. What is drawn anew meanwhile never gets the click. `ended`: called after the click of a press has come. */
 export function pressing(box: HTMLElement, ended: () => void) {
@@ -83,9 +90,12 @@ export function lateDrawing(box: HTMLElement, draw: () => void) {
         }
         if (working(box)) return;
         const wasInside = box.contains(document.activeElement);
-        const key = wasInside ? (document.activeElement as HTMLElement).dataset.key : undefined;
+        const key = wasInside ? lateKeyOf(box,document.activeElement) : undefined;
         now();
-        if (key !== undefined) box.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus({preventScroll:true});
+        if (key !== undefined) {
+            const target = box.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
+            if (target && !target.closest("[hidden]")) target.focus({preventScroll:true});
+        }
         if (wasInside && document.activeElement === document.body) restFocus(box);
     }
     const pressed = pressing(box,late);

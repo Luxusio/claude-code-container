@@ -109,7 +109,13 @@ export function createChange({send:request,isRead,allow,failed,say,tell,projectN
         const asUnconfirmed = (error: unknown, action?: string) => {
             if (!mutated || !(error instanceof RequestError) || error.code !== "offline") return error;
             const failedAction = action ?? error.action;
-            if (!failedAction || !isRead(failedAction)) return error;
+            if (!failedAction || !isRead(failedAction)) {
+                const prev = typeof error.details === "object" && error.details ? error.details as Record<string,unknown> : undefined;
+                if (prev?.partial) return error;
+                const details = {...prev,partial:true};
+                const text = "앞선 단계는 이미 처리됐지만, CCC 서버와 연결이 끊겨 다음 요청을 보내지 못했습니다. 현재 상태를 확인하세요.";
+                return new RequestError("offline",text,details,{kind:error.kind,action:failedAction,about:error.about ?? mutated.about ?? of,original:""});
+            }
             const text = "서버의 응답을 받지 못했습니다. 처리되었는지 확인하세요.";
             return new RequestError("unconfirmed",text,error.details,{kind:"unsure",action:mutated.action,about:error.about ?? mutated.about ?? of,original:text});
         };

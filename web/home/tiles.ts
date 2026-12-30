@@ -27,7 +27,7 @@ import { mount as mountTodo } from "./todo";
 import { mountWork } from "./work";
 import { bare } from "../ui/atoms/bare";
 import { restFocus } from "../ui/atoms/rest";
-import { lateDrawing } from "../ui/organisms/late";
+import { lateDrawing, lateKeyOf } from "../ui/organisms/late";
 
 type Mount = (root: HTMLElement, app: App, scope: Parameters<PanelModule["mount"]>[2], tell: Tell) => Panel;
 /** One tile on screen. `key` says what it was made from, so it is made anew only when that changed. */
@@ -265,7 +265,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             }
             else if (tile && tile.key !== key) {
                 const {activeElement} = document;
-                if (focused = tile.element.contains(activeElement)) at = (activeElement as HTMLElement).dataset.key;
+                if (focused = tile.element.contains(activeElement)) at = lateKeyOf(tile.element,activeElement);
                 remove(tile);
                 tile = undefined;
             }

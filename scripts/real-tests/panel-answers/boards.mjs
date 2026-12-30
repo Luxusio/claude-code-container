@@ -120,4 +120,50 @@ export const parts = {
         await finder.click();
         assert.equal(await finder.getAttribute("aria-expanded"),"false");
     },
+    async "dashboard grid defers live widget disposal while confirm dialog is open (R6 L6) and stage notices use live project names (R6 coverage)"(t) {
+        // R6 L6: On dashboard panel, an open modal dialog (such as "다시 시작" confirm) must prevent grid.ts from disposing/recreating the issue widget when its automation changes!
+        const finished = {key:"A-1",title:"이슈 1",status:"Done",url:"https://j.example/A-1",progress:{state:"done",over:true,run:"u"}};
+        await begin(t,{issues:[finished]});
+        const widget = t.page.locator('.dash-widget[data-id="w"]');
+        await widget.waitFor();
+        await widget.evaluate(el => { el.dataset.marker = "kept"; });
+        // Open a real modal dialog mimicking the "다시 시작" confirmation dialog:
+        await t.page.evaluate(() => {
+            const d = document.createElement("dialog");
+            d.id = "r6-l6-confirm";
+            d.textContent = "다시 시작 확인";
+            document.body.append(d);
+            d.showModal();
+        });
+        const catBeforeL6 = (await t.calls("dashboardCatalog")).length;
+        await t.on("dashboardCatalog",{answer:{automations:[{id:"r",title:"바뀐 개발 자동화",enabled:false}],projects:[{id:"p",name:"가게"}],widgets:[{id:"ccc.issues",title:"이슈",minimum:[4,2],settings:[],source:{query:"issues"},available:true}]}});
+        await t.tell("automation.rules",{});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "dashboardCatalog").length > n,catBeforeL6);
+        await t.settle();
+        assert.equal(await widget.getAttribute("data-marker"),"kept","dashboard grid must NOT dispose/replace live widget while dialog[open] is open");
+        // Closing the dialog lets the deferred renewal complete:
+        await t.page.evaluate(() => { const d = document.getElementById("r6-l6-confirm"); d?.close(); d?.remove(); });
+        await t.page.waitForFunction(() => document.querySelector('.dash-widget[data-id="w"]')?.dataset?.marker !== "kept");
+
+        // R6 stage.ts live project name coverage: renaming project updates notice detail without remounting the board tile!
+        await t.close();
+        const doing = {state:"attention",why:"waiting",session:{project:"p",session:"s"}};
+        const issue = {key:"A-1",title:"이슈 1",status:"To Do",url:"https://j.example/A-1",progress:doing};
+        const asked = {id:"n",revision:1,kind:"question",state:"open",title:"어디에?",text:"어디에?",at:1,feature:"session",project:"p",session:"s",attention:true,answerable:true,read:false,choices:[{id:"1",label:"시험"}]};
+        await tile(t,[asked],{issues:[issue],projects:[{id:"p",name:"가게"}]});
+        const head = t.page.locator(".board .inbox-card .notice-head");
+        await head.getByText("A-1 · 가게").waitFor();
+        const boardTile = t.page.locator('[data-part="widget:w"]');
+        await boardTile.evaluate(el => { el.dataset.marker = "kept"; });
+        const catBefore = (await t.calls("dashboardCatalog")).length;
+        await t.on("dashboardCatalog",{answer:{automations:[{id:"r",title:"개발",enabled:true}],projects:[{id:"p",name:"새가게"}],widgets:[{id:"ccc.issues",title:"이슈",minimum:[4,2],settings:[],source:{query:"issues"},available:true}]}});
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"새가게"}]}});
+        await t.tell("project.changed",{});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "dashboardCatalog").length > n,catBefore);
+        await t.settle();
+        assert.equal(await boardTile.getAttribute("data-marker"),"kept","renaming project must not remount the board tile");
+        await t.tell("inbox.changed",{});
+        await head.getByText("A-1 · 새가게").waitFor();
+        assert.equal(await head.getByText("A-1 · 가게").count(),0,"old project name must be replaced by live project name");
+    },
 };

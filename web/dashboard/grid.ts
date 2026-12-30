@@ -1,8 +1,9 @@
 import { bounded, moved, place, readingOrder, removeWidget, type DashboardDocument, type Rect, type WidgetEntry } from "../../src/dashboard/domain/index.js";
 import type { App, Scope } from "../app/contract";
 import { keepPut } from "../app/dom";
-import { h, iconButton } from "../ui";
+import { h, iconButton, restFocus } from "../ui";
 import { glide } from "../ui/motion";
+import { lateDrawing, lateKeyOf } from "../ui/organisms/late";
 import { mountWidget, type Catalog, type Content } from "./widgets";
 
 export interface GridOptions {
@@ -19,8 +20,8 @@ const named = (entry: WidgetEntry, catalog: Catalog) =>
 export function createGrid(app: App, options: GridOptions) {
     const root = h("div",{class:"dash-grid" + (options.mode === "edit" ? " dash-edit" : ""),attrs:{role:"list"}});
     const live = h("div",{class:"dash-hidden",attrs:{"aria-live":"polite"}});
-    const parts = new Map<string,{element: HTMLElement; content: Content; key: string}>();
-    let doc: DashboardDocument | undefined, catalog: Catalog, visible = false, scope: Scope = {}, drag: AbortController | undefined;
+    const parts = new Map<string,{element: HTMLElement; content: Content; key: string; docId: string; renew?: () => void}>();
+    let doc: DashboardDocument | undefined, catalog: Catalog, visible = false, scope: Scope = {}, drag: AbortController | undefined, disposed = false, inRenew = false;
 
     const position = (element: HTMLElement, [x,y,w,height]: Rect) => { element.style.gridArea = `${y + 1} / ${x + 1} / span ${height} / span ${w}`; };
     const minimum = (id: string) => catalog.widgets.find(w => w.id === doc?.widgets.find(e => e.id === id)?.type)?.minimum;
@@ -100,45 +101,85 @@ export function createGrid(app: App, options: GridOptions) {
         }
         const content = mountWidget(body,app,entry,catalog,scope,options.mode !== "live",doc?.id,undefined,options.settings ? () => options.settings!(entry.id) : undefined);
         content.setVisible(visible);
-        return {element,content};
+        let renew: (() => void) | undefined;
+        if (options.mode === "live") {
+            let waitingPrompt: Element | undefined;
+            const late = lateDrawing(element,() => {
+                if (disposed || !doc || parts.get(entry.id)?.element !== element) return;
+                const openPrompt = document.querySelector("dialog[open]");
+                if (openPrompt) {
+                    if (waitingPrompt !== openPrompt) {
+                        waitingPrompt = openPrompt;
+                        openPrompt.addEventListener("close",() => {
+                            if (waitingPrompt === openPrompt) waitingPrompt = undefined;
+                            setTimeout(() => { if (!disposed) late.late(); });
+                        },{once:true});
+                    }
+                    return;
+                }
+                drawDoc(doc,catalog,entry.id);
+            });
+            renew = late.late;
+        }
+        return {element,content,renew};
+    }
+    function drawDoc(next: DashboardDocument, about: Catalog, renewId?: string) {
+        if (disposed) return;
+        doc = next;
+        catalog = about;
+        const focused = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement : undefined;
+        const focusedWidget = focused?.closest<HTMLElement>(".dash-widget")?.dataset.id;
+        const focusedKey = focused ? lateKeyOf(root,focused) : undefined;
+        const toRenew: (() => void)[] = [];
+        for (const w of next.widgets) {
+            const {rect:_rect,...rest} = w, old = parts.get(w.id);
+            const info = about.widgets.find(v => v.id === w.type);
+            const isView = !!info && "view" in info.source;
+            const isGraph = !!info && "query" in info.source && info.source.query === "graph";
+            // A project can be archived and restored while its widget is on the screen.
+            const there = isGraph
+                ? about.projects
+                : typeof w.project === "string"
+                    ? about.projects.some(p => p.id === w.project)
+                    : isView ? (about.projects.length === 1 ? about.projects[0].id : about.projects.length > 0) : false;
+            const autoKey = typeof w.automationId === "string" ? (about.automations.find(a => a.id === w.automationId) ?? about.automations.length > 0) : 0;
+            const key = JSON.stringify([next.id,rest,info,autoKey,there]);
+            if (old?.key === key) continue;
+            if (old && options.mode === "live" && old.docId === next.id && renewId !== w.id && old.renew) {
+                if (!inRenew) toRenew.push(old.renew);
+                continue;
+            }
+            old?.content.dispose();
+            const made = build(w);
+            if (old) old.element.replaceWith(made.element);
+            parts.set(w.id,{...made,key,docId:next.id});
+        }
+        for (const [id,part] of parts) if (!next.widgets.some(w => w.id === id)) { part.content.dispose(); part.element.remove(); parts.delete(id); }
+        // Also the order on one column and for the keyboard. Elements already in place are not touched.
+        for (const [i,w] of readingOrder(next.widgets).entries()) {
+            const {element} = parts.get(w.id)!;
+            if (root.children[i] !== element) keepPut(root,element,root.children[i] ?? null);
+        }
+        if (focused?.isConnected && document.activeElement !== focused) focused.focus();
+        else if (focused && !focused.isConnected && focusedWidget && document.activeElement === document.body) {
+            const nextEl = parts.get(focusedWidget)?.element;
+            const same = focusedKey === undefined ? undefined : nextEl?.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusedKey)}"]`);
+            if (same && same.checkVisibility?.() !== false && !same.closest("[inert]")) same.focus({preventScroll:true});
+            else if (nextEl?.isConnected) restFocus(nextEl);
+        }
+        show(next);
+        if (toRenew.length) {
+            inRenew = true;
+            try { for (const run of toRenew) run(); }
+            finally { inRenew = false; }
+        }
     }
     return {
         element:root, status:live,
-        draw(next: DashboardDocument, about: Catalog) {
-            doc = next;
-            catalog = about;
-            const focused = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement : undefined;
-            for (const w of next.widgets) {
-                const {rect:_rect,...rest} = w, old = parts.get(w.id);
-                const info = about.widgets.find(v => v.id === w.type);
-                const isView = !!info && "view" in info.source;
-                const isGraph = !!info && "query" in info.source && info.source.query === "graph";
-                // A project can be archived and restored while its widget is on the screen.
-                const there = isGraph
-                    ? about.projects
-                    : typeof w.project === "string"
-                        ? about.projects.some(p => p.id === w.project)
-                        : isView ? (about.projects.length === 1 ? about.projects[0].id : about.projects.length > 0) : false;
-                const autoKey = typeof w.automationId === "string" ? (about.automations.find(a => a.id === w.automationId) ?? about.automations.length > 0) : 0;
-                const key = JSON.stringify([next.id,rest,info,autoKey,there]);
-                if (old?.key === key) continue;
-                old?.content.dispose();
-                const made = build(w);
-                if (old) old.element.replaceWith(made.element);
-                parts.set(w.id,{...made,key});
-            }
-            for (const [id,part] of parts) if (!next.widgets.some(w => w.id === id)) { part.content.dispose(); part.element.remove(); parts.delete(id); }
-            // Also the order on one column and for the keyboard. Elements already in place are not touched.
-            for (const [i,w] of readingOrder(next.widgets).entries()) {
-                const {element} = parts.get(w.id)!;
-                if (root.children[i] !== element) keepPut(root,element,root.children[i] ?? null);
-            }
-            if (focused?.isConnected && document.activeElement !== focused) focused.focus();
-            show(next);
-        },
+        draw(next: DashboardDocument, about: Catalog) { drawDoc(next,about); },
         setVisible(next: boolean) { visible = next; for (const {content} of parts.values()) content.setVisible(next); },
         setScope(next: Scope) { scope = next; for (const {content} of parts.values()) content.setScope(next); },
-        dispose() { drag?.abort(); for (const {content} of parts.values()) content.dispose(); parts.clear(); root.remove(); live.remove(); },
+        dispose() { disposed = true; drag?.abort(); for (const {content} of parts.values()) content.dispose(); parts.clear(); root.remove(); live.remove(); },
     };
 }
 export type Grid = ReturnType<typeof createGrid>;

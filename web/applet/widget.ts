@@ -43,7 +43,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     const starting = createIntent();
     const start = button(label,undefined,{kind:"main",submit:true,data:{key:"start"},blocked:applet.enabled ? "" : "꺼져 있는 앱입니다."}), last = bare({class:"applet-last",data:{key:"last"},onclick() { chosen = undefined; fresh = false; syncCovered(); void found.refresh(); draw(); }});
     const form = h("form",{class:"applet-form",onsubmit(event: SubmitEvent) { event.preventDefault(); void run(); }},...(applet.enabled ? [] : [notice({kind:"state",title:"꺼져 있는 앱입니다",text:"이 앱의 자동화가 꺼져 있어 실행할 수 없습니다."},{next:{label:"다시 켜기",run:() => turnOn(),data:{key:"on"}}})]),fields.root,h("div",{class:"applet-foot"},fields.problem,last,start));
-    const now = h("div",{class:"applet-now",tabIndex:-1}), asks = h("div",{class:"applet-asks"}), answer = h("div",{class:"applet-result talk-answer",data:{key:"result"},attrs:{tabindex:"0",role:"region","aria-label":applet.name + " 결과"}}), state = h("div",{class:"applet-state",attrs:{role:"status"}});
+    const now = h("div",{class:"applet-now",tabIndex:-1}), asks = h("div",{class:"applet-asks"}), answer = h("div",{class:"applet-result talk-answer",data:{key:"result",lateRest:""},attrs:{tabindex:"0",role:"region","aria-label":applet.name + " 결과"}}), state = h("div",{class:"applet-state",attrs:{role:"status"}});
     const foot = h("div",{class:"applet-foot"}), list = h("div",{class:"applet-past"});
     now.append(state,asks,answer,foot);
     const options = iconButton("more",applet.name + " 메뉴",undefined,{data:{key:"menu"}}), body = h("div",{class:"applet"},form,now,list);

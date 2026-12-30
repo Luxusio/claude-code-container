@@ -230,11 +230,15 @@ it("drops unusable project-tool next steps and restores fallback guidance withou
 });
 
 it("explains offline reads distinctly, applies titlesByCode across kinds without hijacking, supports explainLine, and marks busy retryable (R3 L2, R4 L7, L12, L15)", () => {
-    // R4 L7: offline read vs offline write.
+    // R4 L7 & R6 L1: offline read vs plain offline write vs partial post-mutation offline write.
     const readOff = explain(failure("offline",{kind:"outside",action:"threadRead"},{read:true}))!;
     const writeOff = explain(failure("offline",{kind:"outside",action:"threadFinish"}))!;
+    const partialOff = explain(failure("offline",{kind:"outside",action:"dashboardSave"},{partial:true}))!;
     expect(readOff.text).toContain("내용을 새로 읽지 못했습니다");
     expect(writeOff.text).toContain("요청을 보내지 못했습니다");
+    expect(partialOff.text).toContain("앞선 단계");
+    expect(partialOff.text).toContain("보내지 못했습니다");
+    expect(saysWay(partialOff.text)).toBe(true);
 
     // R3 L2: explainLine prepends specific code titles (like disk) while skipping generic kind titles and avoiding duplicate prefixes.
     const diskShown = explain(failure("disk",{kind:"outside",original:"ENOSPC"}))!;

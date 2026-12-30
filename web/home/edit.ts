@@ -1,4 +1,5 @@
-import { addWidget, updateWidget, type DashboardDocument } from "../../src/dashboard/domain/index.js";
+import { addWidget, sameDocument, updateWidget, type DashboardDocument } from "../../src/dashboard/domain/index.js";
+import { mayBeDone } from "../app/change";
 import { RequestError, type App } from "../app/contract";
 import { keepFocus, keepPut } from "../app/dom";
 import { createGrid } from "../dashboard/live";
@@ -29,6 +30,7 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
     const began = document.activeElement;
     let busy = false, closed = false, activeDrag: (() => void) | undefined;
     let before = JSON.stringify(doc), savedBase = chosen.revision, isBuiltin = chosen.builtin;
+    const pendingSent: DashboardDocument[] = [];
     const ids = parts.map(p => p.id);
     const now = () => { const wanted = settingsOf(doc); return {...wanted,order:ordered(ids,wanted)}; };
 
@@ -209,13 +211,15 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
             let currentBase = base;
             while (keep && page.dataset.changed === "true") {
                 const sent = doc, sentJson = JSON.stringify(sent), of = {kind:"dashboard",id:sent.id};
-                let listError: unknown;
+                let listError: unknown, saveDone = false;
                 try {
                     await app.change({
                         about:"홈",
                         done:() => listError ? "저장했지만 목록을 새로 읽지 못했습니다. 잠시 뒤 다시 확인하세요." : "저장했습니다.",
                         async run(send) {
                             const res = await send<{revision?: number}>("dashboardSave",{...of,base:currentBase,doc:sent});
+                            saveDone = true;
+                            pendingSent.length = 0;
                             const nextRev = typeof res?.revision === "number" ? res.revision : currentBase + 1;
                             savedBase = currentBase = nextRev;
                             homes.kept(sent,nextRev);
@@ -230,8 +234,19 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
                     });
                 } catch (error) {
                     if (closed) return;
+                    if (!saveDone && mayBeDone(error)) pendingSent.push(sent);
                     const theirs = theirsOf(error);
                     if (!theirs) { app.failed(error); return; }
+                    const matched = theirs.doc && typeof theirs.revision === "number" && theirs.revision > 0
+                        ? pendingSent.find(s => sameDocument(s,theirs.doc))
+                        : undefined;
+                    if (matched) {
+                        savedBase = currentBase = theirs.revision!;
+                        before = JSON.stringify(matched);
+                        homes.kept(matched,theirs.revision!);
+                        pendingSent.length = 0;
+                        continue;
+                    }
                     const choice = await askWhose(theirs,true);
                     if (closed) return;
                     if (choice === "mine") { currentBase = theirs.revision ?? 0; continue; }

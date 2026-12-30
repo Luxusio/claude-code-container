@@ -38,11 +38,11 @@ export function freeSlot(doc: DashboardDocument, width: number, height: number):
     }
     return [0,maximumRows,columns,height]; // refused by the check
 }
-export function addWidget(doc: DashboardDocument, type: string, size: readonly [number, number]): DashboardDocument {
+export function addWidget(doc: DashboardDocument, type: string, size: readonly [number, number], id?: string): DashboardDocument {
     const base = (type.split(/[./]/).at(-1) ?? "").replace(/[^\w-]/g,"").slice(0,60) || "widget";
-    let id = base;
-    for (let n = 2; doc.widgets.some(w => w.id === id); n++) id = base + "-" + n;
-    return {...doc,widgets:[...doc.widgets,{id,type,rect:freeSlot(doc,...size)}]};
+    let chosen = id || base;
+    for (let n = 2; doc.widgets.some(w => w.id === chosen); n++) chosen = (id || base) + "-" + n;
+    return {...doc,widgets:[...doc.widgets,{id:chosen,type,rect:freeSlot(doc,...size)}]};
 }
 export const removeWidget = (doc: DashboardDocument, id: string): DashboardDocument => ({...doc,widgets:doc.widgets.filter(w => w.id !== id)});
 /** `undefined` removes a field. */

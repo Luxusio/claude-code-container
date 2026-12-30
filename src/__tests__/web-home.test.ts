@@ -299,3 +299,34 @@ it("askWidget returns only changed settings keys so concurrent edits to untouche
         vi.unstubAllGlobals();
     }
 });
+
+it("homes.save applies kept immediately before post-save dashboardList and still selects first own home (R6 L7)", async () => {
+    vi.resetModules();
+    const {setPage:setFreshPage} = await import("../../web/app/page.js");
+    const {homes:freshHomes} = await import("../../web/home/homes.js");
+    const builtin = {id:"standard",revision:0,builtin:true,doc:{schemaVersion:1 as const,id:"standard",title:"기본",columns:12,widgets:[]}};
+    let listFail = false;
+    const calls: string[] = [];
+    const req = async (action: string) => {
+        calls.push("req:" + action);
+        if (action === "dashboardList") return {items:[builtin],selected:"standard"};
+        return {};
+    };
+    const send = async (action: string) => {
+        calls.push("send:" + action);
+        if (action === "dashboardSave") { listFail = true; return {revision:1}; }
+        if (action === "dashboardSelect") return {};
+        if (action === "dashboardList") {
+            if (listFail) throw new RequestError("offline","offline",undefined,{kind:"outside",action:"dashboardList"});
+            return {items:[builtin],selected:"standard"};
+        }
+        return {};
+    };
+    setFreshPage({app:{request:req,onEvents() {}},store:{home:() => ({elsewhere:[]}),setHome() {}}} as unknown as Page);
+    const homes = freshHomes();
+    await expect(homes.save(send as never,doc => ({...doc,widgets:[{id:"w1",type:"ccc.usage",rect:[0,0,3,3]}]}))).rejects.toMatchObject({code:"offline"});
+    expect(calls).toContain("send:dashboardSelect");
+    expect(homes.current()?.builtin).toBe(false);
+    expect(homes.current()?.revision).toBe(1);
+    expect(homes.current()?.doc.widgets.map(w => w.id)).toEqual(["w1"]);
+});

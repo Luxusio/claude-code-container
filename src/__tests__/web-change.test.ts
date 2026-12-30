@@ -181,11 +181,11 @@ describe("a change that outlives its panel", () => {
             await send("dashboardSave");
             throw offline("dashboardList");
         }})).rejects.toMatchObject({code:"unconfirmed",kind:"unsure",action:"dashboardSave"});
-        // Post-mutation write (not a read) failing offline stays offline with its own action (R4 M8).
+        // Post-mutation write (not a read) failing offline stays offline with its own action and marks details.partial=true (R4 M8 & R6 L1).
         await expect(runChange({about:"자동화",done:() => undefined,async run(send) {
             await send("dashboardSave");
             throw offline("automationStart");
-        }})).rejects.toMatchObject({code:"offline",kind:"outside",action:"automationStart"});
+        }})).rejects.toMatchObject({code:"offline",kind:"outside",action:"automationStart",details:{partial:true}});
         const runChange2 = createChange({
             send:(async (action: string) => {
                 if (action === "automationStart") throw offline("automationStart");
@@ -193,10 +193,19 @@ describe("a change that outlives its panel", () => {
             }) as never,
             isRead:a => reads.has(a),allow:async () => false,failed:vi.fn(),say:vi.fn(),tell:vi.fn(),projectName:() => undefined,
         });
-        await expect(runChange2({about:"자동화",done:() => undefined,async run(send) {
+        const partialErr = await runChange2({about:"자동화",done:() => undefined,async run(send) {
             await send("automationActivate");
             await send("automationStart");
-        }})).rejects.toMatchObject({code:"offline",kind:"outside",action:"automationStart"});
+        }}).catch(e => e);
+        expect(partialErr).toMatchObject({code:"offline",kind:"outside",action:"automationStart",details:{partial:true}});
+        const {explain} = await import("../../web/app/errors.js");
+        const partialText = explain(partialErr)?.text ?? "";
+        expect(partialText).toContain("앞선 단계");
+        expect(partialText).toContain("보내지 못했습니다");
+        // Single-step offline write has no partial flag and keeps the plain not-sent wording.
+        const singleErr = await runChange2({about:"자동화",done:() => undefined,run:send => send("automationStart")}).catch(e => e);
+        expect((singleErr as {details?: {partial?: boolean}}).details?.partial).toBeUndefined();
+        expect(explain(singleErr)?.text).toContain("요청을 보내지 못했습니다. 연결된 뒤 다시 시도하세요.");
         // Concurrent runs do not share mutated state.
         let release!: () => void;
         const held = new Promise<void>(r => { release = r; });

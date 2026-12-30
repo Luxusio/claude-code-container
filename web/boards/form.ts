@@ -68,6 +68,7 @@ export async function editBoard(app: App, entry?: WidgetEntry, home = homes().cu
         return making.make(send,rule);
     }
     const heading = entry ? "이슈 목록 설정" : "이슈 목록 만들기", noProject = !projects.length;
+    const widgetId = entry?.id ?? "issues-" + Array.from(crypto.getRandomValues(new Uint32Array(2)),n => n.toString(36)).join("");
     const saved = await form({title:heading,about:[home,entry?.id].join(" "),action:entry ? "저장" : "만들기",body:[
         ...(connections.length > 1 || settings.connection && !used ? [field("서비스",service).root] : []),
         field("보여 줄 이슈",which).root,asked.root,field("‘개발 시작’을 누르면",action).root,place],
@@ -82,8 +83,8 @@ export async function editBoard(app: App, entry?: WidgetEntry, home = homes().cu
                 const automationId = makes() ? await made(send) : action.value;
                 const change = {automationId,settings:{...entry?.settings as object | undefined,connection:connection.id,connectionName:connection.name,query:which.value === "own" ? own.trim() : mine()}};
                 await making.use(automationId,() => homes().save(send,doc => {
-                    if (entry && doc.widgets.some(w => w.id === entry.id)) return updateWidget(doc,entry.id,change);
-                    const next = addWidget(doc,"ccc.issues",[Math.min(12,doc.columns),5]);
+                    if (doc.widgets.some(w => w.id === widgetId)) return updateWidget(doc,widgetId,change);
+                    const next = addWidget(doc,"ccc.issues",[Math.min(12,doc.columns),5],widgetId);
                     const id = next.widgets.at(-1)!.id, made = updateWidget(next,id,{...change,title:"이슈"});
                     // The user works through the first one, so it comes first. Another one comes last.
                     return doc.widgets.some(w => w.type === "ccc.issues") ? made : {...made,home:{...doc.home as object | undefined,main:"widget:" + id}};

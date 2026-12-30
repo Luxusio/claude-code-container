@@ -47,10 +47,12 @@ function createHomes(app: App) {
             await load();
             const found = all.find(h => h.id === id) ?? (isOwn ? undefined : all[0]);
             if (!found && isOwn) throw new RequestError("not-found","이 홈은 그 사이 삭제되었습니다. 다른 홈을 고른 뒤 다시 하세요.",undefined,{kind:"state"});
-            const from = found?.doc ?? blank("내 홈"), doc = change(from), of = {kind:"dashboard",id:doc.id};
+            const from = found?.doc ?? blank("내 홈"), doc = change(from), of = {kind:"dashboard",id:doc.id}, first = !all.length;
             try {
-                await send("dashboardSave",{...of,base:found?.revision ?? 0,doc});
-                if (!all.length) await send("dashboardSelect",of);
+                const res = await send<{revision?: number}>("dashboardSave",{...of,base:found?.revision ?? 0,doc});
+                const nextRev = typeof res?.revision === "number" ? res.revision : (found?.revision ?? 0) + 1;
+                kept(doc,nextRev,first || doc.id === current()?.id);
+                if (first) await send("dashboardSelect",of);
                 break;
             } catch (error) {
                 // Somebody else changed it. The change is made in what they left.
@@ -59,7 +61,8 @@ function createHomes(app: App) {
         }
         await load(undefined,send);
     }
-    const blank = (title: string): DashboardDocument => ({schemaVersion:1,id:freeId("home",[...all,...(standard ? [standard] : [])].map(h => h.id)),title,columns:12,widgets:[]});
+    const blank = (title: string, id = freeId("home",[...all,...(standard ? [standard] : [])].map(h => h.id))): DashboardDocument =>
+        ({schemaVersion:1,id,title,columns:12,widgets:[]});
     function use(id: string) {
         wanted = id;
         tell();
@@ -84,18 +87,22 @@ function createHomes(app: App) {
         /** What a reader that shows only this home reads for. */
         key:() => JSON.stringify([current()?.id,store.home().elsewhere]),
         /** The first home stands for what the page showed before, so making a second one takes nothing away. */
-        async add(send: Send, title: string, settings: Partial<Settings>) {
+        async add(send: Send, title: string, settings: Partial<Settings>, keep?: {id?: string}) {
             await load();
             if (!all.length) await save(send,doc => doc);
+            let chosenId = keep?.id;
             for (let left = 3;; left--) {
-                const doc = {...blank(title),home:settings};
+                const doc = {...blank(title,chosenId),home:settings};
+                if (keep) keep.id = doc.id;
                 try {
-                    await send("dashboardSave",{kind:"dashboard",id:doc.id,base:0,doc});
-                    wanted = doc.id;
+                    const res = await send<{revision?: number}>("dashboardSave",{kind:"dashboard",id:doc.id,base:0,doc});
+                    kept(doc,typeof res?.revision === "number" ? res.revision : 1);
                     break;
                 } catch (error) {
                     // Another new one has just got this ID.
                     if (!changed(error) || !left) throw error;
+                    chosenId = undefined;
+                    if (keep) keep.id = undefined;
                     await load(undefined,send);
                 }
             }

@@ -1,4 +1,5 @@
-import type { DashboardDocument } from "../../src/dashboard/domain/index.js";
+import { sameDocument, type DashboardDocument } from "../../src/dashboard/domain/index.js";
+import { mayBeDone } from "../app/change";
 import { RequestError, type App } from "../app/contract";
 import { applyWidgetChange, askWidget } from "../dashboard/widget-form";
 import { askWhose, theirsOf } from "../dashboard/conflict";
@@ -18,6 +19,7 @@ const names: Record<Size,string> = {small:"작게",medium:"보통",large:"크게
 export async function editTiles({app,page,board,chosen,catalog,signal:outer,tiles,doc,change}: Place): Promise<void> {
     const homes = shared(), covers = new Map<HTMLElement,HTMLElement>();
     let before = JSON.stringify(doc()), savedBase = chosen.revision, isBuiltin = chosen.builtin;
+    const pendingSent: DashboardDocument[] = [];
     /** Where the user began. The focus goes back there with the editor. */
     const began = document.activeElement;
     let busy = false, closed = false, activeDrag: (() => void) | undefined;
@@ -176,13 +178,15 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
             let currentBase = base;
             while (keep && page.dataset.changed === "true") {
                 const sent = doc(), sentJson = JSON.stringify(sent), of = {kind:"dashboard",id:sent.id};
-                let listError: unknown;
+                let listError: unknown, saveDone = false;
                 try {
                     await app.change({
                         about:"홈",
                         done:() => listError ? "저장했지만 목록을 새로 읽지 못했습니다. 잠시 뒤 다시 확인하세요." : "저장했습니다.",
                         async run(send) {
                             const res = await send<{revision?: number}>("dashboardSave",{...of,base:currentBase,doc:sent});
+                            saveDone = true;
+                            pendingSent.length = 0;
                             const nextRev = typeof res?.revision === "number" ? res.revision : currentBase + 1;
                             savedBase = currentBase = nextRev;
                             homes.kept(sent,nextRev);
@@ -197,8 +201,19 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
                     });
                 } catch (error) {
                     if (closed) return;
+                    if (!saveDone && mayBeDone(error)) pendingSent.push(sent);
                     const theirs = theirsOf(error);
                     if (!theirs) { app.failed(error); return; }
+                    const matched = theirs.doc && typeof theirs.revision === "number" && theirs.revision > 0
+                        ? pendingSent.find(s => sameDocument(s,theirs.doc))
+                        : undefined;
+                    if (matched) {
+                        savedBase = currentBase = theirs.revision!;
+                        before = JSON.stringify(matched);
+                        homes.kept(matched,theirs.revision!);
+                        pendingSent.length = 0;
+                        continue;
+                    }
                     const choice = await askWhose(theirs,true);
                     if (closed) return;
                     if (choice === "mine") { currentBase = theirs.revision ?? 0; continue; }

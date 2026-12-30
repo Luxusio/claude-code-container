@@ -1136,4 +1136,237 @@ export const parts = {
         const saved2 = save2.params.doc.widgets.find(w => w.id === "w-view");
         assert.deepEqual(saved2.settings,{second:"theirs2",withDef:""},"cleared no-default setting is removed, cleared default text becomes empty string, concurrent edit preserved");
     },
+    async "R6 L1, L2, L5, L7: partial offline applet remove, newHome stable ID retry, link focus applet refresh, and idempotent issue board creation"(t) {
+        // L1: appletRemove + dashboardList succeed, dashboardSave fails offline -> failure states earlier step ran AND next request was not sent!
+        await begin(t,{answers:{appletRemove:{}}});
+        await t.on("dashboardSave",{failure:{code:"offline",kind:"outside"}});
+        await t.agrees(true);
+        await t.page.getByRole("button",{name:"요약 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"앱 삭제"}).click();
+        await t.page.waitForFunction(() => globalThis.t.failures.length > 0);
+        const l1Text = (await t.failures()).at(-1);
+        assert.match(l1Text,/앞선 단계/,"must say earlier step already ran");
+        assert.match(l1Text,/보내지 못했습니다/,"must say next request was not sent");
+
+        // L2: newHome retains the same free ID across an unconfirmed dashboardSave retry (no duplicate home-copy-2).
+        await t.close();
+        const existingHome = home("one",{revision:1,doc:doc("one",{widgets:[]})});
+        await begin(t,{homes:[existingHome],applets:[]});
+        await t.on("dashboardSave",{held:true});
+        await t.newHome();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await dlg.getByLabel("이름").fill("둘째");
+        await dlg.getByRole("button",{name:"만들기",exact:true}).click();
+        const nh1 = await t.open("dashboardSave");
+        const firstId = nh1.params.id;
+        assert.equal(nh1.params.base,0);
+        await t.on("dashboardList",{answer:{items:[existingHome,{id:firstId,revision:1,builtin:false,doc:nh1.params.doc}],selected:"one"}});
+        await t.fail(nh1.number,{code:"unconfirmed",kind:"unsure"});
+        await t.settle();
+        await dlg.getByRole("button",{name:"만들기",exact:true}).click();
+        const nh2 = await t.open("dashboardSave");
+        assert.equal(nh2.params.id,firstId,"retry of newHome after lost answer must reuse the exact same ID");
+        assert.equal(nh2.params.base,0);
+        await t.answer(nh2.number,{revision:1});
+        await dlg.waitFor({state:"detached"});
+
+        // L5: Focusing a markdown link inside .applet-result must NOT stall late redraws when a newer run completes; focus moves cleanly to .applet-result.
+        await t.close();
+        const run1 = {id:"run-1",status:"done",createdAt:100,endedAt:200,sessions:[]};
+        const run2 = {id:"run-2",status:"done",createdAt:300,endedAt:400,sessions:[]};
+        await begin(t,{answers:{
+            automationRuns:{runs:[run1]},
+            automationRun:{...run1,event:{},steps:[{activity:{output:{answer:"첫 결과 [문서](https://example.com)"}}}]},
+        }});
+        const link = t.page.locator(".applet-result a");
+        await link.waitFor();
+        await link.focus();
+        assert.equal(await link.evaluate(e => e === document.activeElement),true);
+        await t.on("automationRuns",{answer:{runs:[run2,run1]}});
+        await t.on("automationRun",{answer:{...run2,event:{},steps:[{activity:{output:{answer:"둘째 결과 완료"}}}]}});
+        await t.tell("automation.run",{});
+        await t.page.locator(".applet-result").getByText("둘째 결과 완료").waitFor();
+        const focusedAfter = await t.page.evaluate(() => ({cls:document.activeElement?.className ?? "",key:document.activeElement?.dataset?.key}));
+        assert.equal(focusedAfter.key,"result","focus must move cleanly to .applet-result after replacing focused link");
+
+        // L7: Issue board creation after dashboardSave answered + post-save dashboardList failed offline must NOT add a duplicate issue list widget on retry.
+        await t.close();
+        let savedBoardDoc = null;
+        await begin(t,{homes:[existingHome],applets:[],answers:{
+            integrationState:{connections:[{id:"c",name:"Jira",kind:"jira-cloud",token:true,tracks:true}],watches:[]},
+            dashboardCatalog:issueCatalog,
+            projectList:{projects:[{id:"p",name:"가게"}]},
+            environmentList:{effective:{environment:"local"}},
+            repositoryList:{repositories:[]},
+            automationCreate:{id:"r-new"},
+            automationRead:{id:"r-new",revision:1,problems:[],unread:[]},
+            automationActivate:{},
+        }});
+        await t.on("dashboardSave",{held:true});
+        await t.page.getByRole("button",{name:"목록 만들기"}).click();
+        await dlg.waitFor();
+        await dlg.getByRole("button",{name:"만들기",exact:true}).click();
+        const bSave1 = await t.open("dashboardSave");
+        savedBoardDoc = bSave1.params.doc;
+        assert.equal(savedBoardDoc.widgets.filter(w => w.type === "ccc.issues").length,1);
+        await t.on("dashboardList",{failure:{code:"offline",kind:"outside"}});
+        await t.answer(bSave1.number,{revision:2});
+        await t.settle();
+        // Server is back with the saved issue list on rev 2 -> clicking "만들기" again must update the same widget ID, NOT add a second one!
+        await t.on("dashboardList",{answer:{items:[{id:"one",revision:2,builtin:false,doc:savedBoardDoc}],selected:"one"}});
+        await dlg.getByRole("button",{name:"만들기",exact:true}).click();
+        const bSave2 = await t.open("dashboardSave");
+        const issueWidgets = bSave2.params.doc.widgets.filter(w => w.type === "ccc.issues");
+        assert.equal(issueWidgets.length,1,"retrying issue board creation must not create a duplicate ccc.issues widget");
+        assert.equal(issueWidgets[0].id,savedBoardDoc.widgets.find(w => w.type === "ccc.issues").id,"retry must reuse the same widget id");
+        await t.answer(bSave2.number,{revision:2});
+        await dlg.waitFor({state:"detached"});
+    },
+    async "R6 L4 and web/home/edit.ts coverage for R3 M1, M2, M3, L5"(t) {
+        // Part 1 — L4 in arrange.ts (tiles editor): lost save answer + one more edit -> matching theirs.doc silently advances revision without conflict dialog; differing theirs.doc still asks!
+        await t.page.evaluate(() => { delete document.documentElement.dataset.automation; });
+        await begin(t,{homes:[home("one",{revision:1,doc:doc("one",{widgets:[]})})],applets:[]});
+        await t.on("dashboardSave",{held:true});
+        await t.edit();
+        await t.page.locator(".tiles-editing").waitFor();
+        await t.page.locator('[data-hide="notices"]').click();
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        const aSave1 = await t.open("dashboardSave");
+        const firstDoc = aSave1.params.doc;
+        await t.fail(aSave1.number,{code:"unconfirmed",kind:"unsure"});
+        await t.settle();
+        await t.page.locator('[data-hide="todo"]').click();
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        const aSave2 = await t.open("dashboardSave");
+        assert.equal(aSave2.params.base,1);
+        await t.fail(aSave2.number,{code:"changed",kind:"state",details:{revision:2,doc:firstDoc,changes:[]}});
+        const aSave3 = await t.open("dashboardSave");
+        assert.equal(aSave3.params.base,2,"matching own lost save must advance revision automatically without conflict dialog");
+        assert.equal(await t.page.locator("dialog[open]").count(),0);
+        await t.answer(aSave3.number,{revision:3});
+        await t.page.locator(".tiles-editing").waitFor({state:"detached"});
+
+        // Negative L4 check: genuine concurrent edit from another window (different theirs.doc) MUST still open conflict dialog!
+        await t.close();
+        await begin(t,{homes:[home("one",{revision:1,doc:doc("one",{widgets:[]})})],applets:[]});
+        await t.on("dashboardSave",{held:true});
+        await t.edit();
+        await t.page.locator(".tiles-editing").waitFor();
+        await t.page.locator('[data-hide="notices"]').click();
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        const cSave1 = await t.open("dashboardSave");
+        await t.fail(cSave1.number,{code:"unconfirmed",kind:"unsure"});
+        await t.settle();
+        await t.page.locator('[data-hide="todo"]').click();
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        const cSave2 = await t.open("dashboardSave");
+        const otherDoc = doc("one",{title:"다른 창이 고친 제목",widgets:[]});
+        await t.fail(cSave2.number,{code:"changed",kind:"state",details:{revision:2,doc:otherDoc,changes:[]}});
+        await t.page.locator("dialog[open]").getByText(/다른 화면에서 먼저 저장했습니다/).waitFor();
+        await t.page.keyboard.press("Escape");
+        await t.page.locator("dialog[open]").waitFor({state:"detached"});
+
+        // Part 2 — web/home/edit.ts (automation="off") non-vacuous coverage for R3 M1, M2, M3, L5, and R6 L4:
+        await t.close();
+        await t.page.evaluate(() => { document.documentElement.dataset.automation = "off"; });
+        const builtinHome = {id:"standard",revision:0,builtin:true,doc:{schemaVersion:1,id:"standard",title:"기본",columns:12,widgets:[],home:{order:[],hidden:[]}}};
+        await begin(t,{homes:[builtinHome],applets:[]});
+        // R3 M1 (homes.kept) + 4-M6 on builtin first save when post-save dashboardList fails offline:
+        await t.on("dashboardSave",{answer:{revision:1}});
+        await t.on("dashboardSelect",{answer:{}});
+        await t.edit();
+        await t.page.locator(".home-editing").waitFor();
+        await t.page.locator('.home-editing .home-tools button[data-hide="todo"]').click();
+        await t.on("dashboardList",{failure:{code:"offline",kind:"outside"}});
+        const failCountBefore = (await t.failures()).length;
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        await t.page.locator(".home-editing").waitFor({state:"detached"});
+        await t.settle();
+        assert.equal(await t.page.locator('[data-part="todo"]').isVisible(),false,"edit.ts must keep saved arrangement via homes.kept when dashboardList fails");
+        assert.match((await t.failures())[failCountBefore],/저장했지만 목록을 새로 읽지 못했습니다/,"must not say request was not sent after dashboardSave succeeded");
+        // Reopening edit.ts uses base: 1 (not 0) from homes.kept!
+        const savedDoc1 = (await t.calls("dashboardSave")).at(-1).params.doc;
+        await t.on("dashboardList",{answer:{items:[{id:savedDoc1.id,revision:1,builtin:false,doc:savedDoc1}],selected:savedDoc1.id}});
+        await t.on("dashboardSave",{held:true});
+        await t.edit();
+        await t.page.locator(".home-editing").waitFor();
+        await t.page.locator('.home-editing .home-tools button[data-hide="work"]').click();
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        const eSave2 = await t.open("dashboardSave");
+        assert.equal(eSave2.params.base,1,"reopened edit.ts must start from revision 1 kept by homes.kept");
+        // R3 M2: make another edit (re-add todo via 추가) while eSave2 is in flight -> editor stays open and says so; second "완료" saves on base 2!
+        await t.page.locator('.home-editing button[data-action="add"]').click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("menuitem",{name:"내 할 일"}).click();
+        const docAfter2 = eSave2.params.doc;
+        await t.on("dashboardList",{answer:{items:[{id:docAfter2.id,revision:2,builtin:false,doc:docAfter2}],selected:docAfter2.id}});
+        await t.answer(eSave2.number,{revision:2});
+        await t.settle();
+        assert.equal(await t.page.locator(".home-editing").count(),1,"edit.ts must stay open after in-flight edit");
+        assert.match((await t.said()).at(-1),/저장하는 동안 바꾼 내용은 아직 저장하지 않았습니다/);
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        const eSave3 = await t.open("dashboardSave");
+        assert.equal(eSave3.params.base,2);
+        assert.equal(eSave3.params.doc.home.hidden.includes("todo"),false,"in-flight todo restore must be included in follow-up save");
+        assert.ok(eSave3.params.doc.home.hidden.includes("work"),"earlier work hide must remain in follow-up save");
+        // R6 L4 in edit.ts: fail eSave3 unconfirmed -> hide notices -> matching theirs.doc advances rev 2 -> 3 silently!
+        const lostEditDoc = eSave3.params.doc;
+        await t.fail(eSave3.number,{code:"unconfirmed",kind:"unsure"});
+        await t.settle();
+        // R3 M3: edit (hide notices) while dashboardCatalog is held for "홈 설정" -> applying new title MUST preserve hidden notices!
+        await t.on("dashboardCatalog",{held:true});
+        await t.page.getByRole("button",{name:"홈 설정",exact:true}).click();
+        const catCall = await t.open("dashboardCatalog");
+        await t.page.locator('.home-editing .home-tools button[data-hide="notices"]').click();
+        await t.answer(catCall.number,catalog([]));
+        const setupDlg = t.page.locator("dialog[open]");
+        await setupDlg.waitFor();
+        await setupDlg.getByLabel("이름").fill("바꾼 홈 이름");
+        await setupDlg.getByRole("button",{name:"적용",exact:true}).click();
+        await setupDlg.waitFor({state:"detached"});
+        await t.settle();
+        assert.equal(await t.page.locator('[data-part="notices"]').isVisible(),false,"edit.ts must keep edit made while setup dialog loaded");
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        const eSave4 = await t.open("dashboardSave");
+        assert.equal(eSave4.params.base,2);
+        assert.equal(eSave4.params.doc.title,"바꾼 홈 이름");
+        assert.ok(eSave4.params.doc.home.hidden.includes("notices"),"saved doc must retain notices hidden during setup load");
+        // Trigger L4 recovery on eSave4: server already has lostEditDoc at revision 3 -> advances to base 3 with zero conflict dialog!
+        await t.fail(eSave4.number,{code:"changed",kind:"state",details:{revision:3,doc:lostEditDoc,changes:[]}});
+        const eSave5 = await t.open("dashboardSave");
+        assert.equal(eSave5.params.base,3,"edit.ts must silently advance past own lost save");
+        assert.equal(await t.page.locator("dialog[open]").count(),0);
+        await t.on("dashboardList",{answer:{items:[{id:eSave5.params.doc.id,revision:4,builtin:false,doc:eSave5.params.doc}],selected:eSave5.params.doc.id}});
+        await t.answer(eSave5.number,{revision:4});
+        await t.page.locator(".home-editing").waitFor({state:"detached"});
+
+        // R3 L5 in edit.ts: second finger cancels first drag cleanly, and cancel button during active drag cleans up home-moving & translate!
+        await t.close();
+        await begin(t,{homes:[home("one",{revision:1,doc:doc("one",{widgets:[]})})],applets:[]});
+        await t.edit();
+        await t.page.locator(".home-editing").waitFor();
+        const cdp = await t.page.context().newCDPSession(t.page);
+        const tools = t.page.locator(".home-editing .home-part:not([hidden]) .home-tools");
+        const box1 = await tools.nth(1).boundingBox();
+        const box2 = await tools.nth(2).boundingBox();
+        const x1 = Math.round(box1.x + 20), y1 = Math.round(box1.y + box1.height / 2);
+        const x2 = Math.round(box2.x + 20), y2 = Math.round(box2.y + box2.height / 2);
+        await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:x1,y:y1,id:1}]});
+        await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x1,y:y1 + 20,id:1}]});
+        await t.settle();
+        assert.equal(await t.page.locator(".home-moving").count(),1);
+        await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:x1,y:y1 + 20,id:1},{x:x2,y:y2,id:2}]});
+        await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x1,y:y1 + 20,id:1},{x:x2,y:y2 + 20,id:2}]});
+        await t.settle();
+        assert.equal(await t.page.locator(".home-moving").count(),1,"second finger must end first drag in edit.ts");
+        await t.page.getByRole("button",{name:"취소",exact:true}).click();
+        await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+        await t.page.locator(".home-editing").waitFor({state:"detached"});
+        await t.settle();
+        const leftover = await t.page.evaluate(() => ({
+            moving:document.querySelectorAll(".home-moving").length,
+            translated:[...document.querySelectorAll(".home-part")].filter(e => e.style.translate).length,
+        }));
+        assert.deepEqual(leftover,{moving:0,translated:0},"teardown during drag must clear home-moving and inline translate");
+    },
 };
