@@ -22,17 +22,20 @@ export const reads = [...requestKinds([createPageFeature(),createFileFeature,...
         bundle:true,write:false,platform:"node",format:"cjs",packages:"external",target:"es2022",logLevel:"error",
         define:{"import.meta.url":JSON.stringify(pathToFileURL(join(process.cwd(),"src/server/composition/features.ts")).href)},
     });
+    const require = createRequire(import.meta.url);
+    const { trialHome } = require("../trial-home.cjs");
     const home = mkdtempSync(join(tmpdir(),"ccc-panel-reads-"));
-    const prevHome = process.env.HOME, prevUser = process.env.USERPROFILE, prevTest = process.env.CCC_TEST_HOME;
-    process.env.HOME = process.env.USERPROFILE = process.env.CCC_TEST_HOME = home;
+    const applied = trialHome(home);
+    const previous = Object.fromEntries(Object.keys(applied).map(key => [key,process.env[key]]));
+    Object.assign(process.env,applied);
     try {
         const mod = {exports:{}};
-        new Function("require","module","exports",built.outputFiles[0].text)(createRequire(import.meta.url),mod,mod.exports);
+        new Function("require","module","exports",built.outputFiles[0].text)(require,mod,mod.exports);
         return mod.exports.reads;
     } finally {
-        if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
-        if (prevUser === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevUser;
-        if (prevTest === undefined) delete process.env.CCC_TEST_HOME; else process.env.CCC_TEST_HOME = prevTest;
+        for (const [key,value] of Object.entries(previous)) {
+            if (value === undefined) delete process.env[key]; else process.env[key] = value;
+        }
         rmSync(home,{recursive:true,force:true});
     }
 }
