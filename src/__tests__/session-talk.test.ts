@@ -16,7 +16,7 @@ import { finder, isUnanswered, talk, withStops } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
 import { filesIn, plainName, spoken, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
-import { arrivedIn, beganOtherwise, cutOff, deliveredIn, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
+import { arrivedIn, beganOtherwise, cutOff, deliveredIn, doingNow, isDefinitelyFailed, parts, pending, summary, verbOf } from "../../web/talk/model.js";
 
 const at = "2026-12-24T01:00:00.000Z", folders: string[] = [];
 afterEach(() => { for (const f of folders.splice(0)) rmSync(f,{recursive:true,force:true}); });
@@ -634,4 +634,12 @@ it("deliveredIn distinguishes delivered messages from taken-back-only messages (
     const takenOnly = {...empty,taken:["m1"]};
     expect(arrivedIn(base,takenOnly)).toBe(true);
     expect(deliveredIn(base,takenOnly)).toBe(false);
+});
+
+it("isDefinitelyFailed identifies local definite send failures without unsure/left flags (Pass-9 talk #2)", () => {
+    const base = {id:"m1",text:"고쳐 줘",at:100,sent:false,session:"s1"};
+    expect(isDefinitelyFailed({...base,failed:"꺼져 있습니다."})).toBe(true);
+    expect(isDefinitelyFailed({...base,failed:"꺼져 있습니다.",unsure:true})).toBe(false);
+    expect(isDefinitelyFailed({...base,failed:"꺼져 있습니다.",left:true})).toBe(false);
+    expect(isDefinitelyFailed({...base,failed:undefined})).toBe(false);
 });

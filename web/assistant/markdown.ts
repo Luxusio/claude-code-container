@@ -44,7 +44,7 @@ export function markdown(text: string, within = 0): HTMLElement[] {
             const rows: string[][] = [], begin = i;
             // Only the line below the head is no row. Further down, dashes are what the cells say.
             for (; i < lines.length && cells.test(lines[i]); i++) if (i > begin + 1 || !rule.test(lines[i])) rows.push(cells.exec(lines[i])![1].split(/(?<!\\)\|/).map(c => c.trim().replaceAll("\\|","|")));
-            out.push(h("div",{class:"talk-table"},h("table",{},...rows.map((row,at) => h("tr",{},...row.map(c => h(at ? "td" : "th",{},...inline(c))))))));
+            out.push(h("div",{class:"talk-table",tabIndex:0,attrs:{role:"region","aria-label":"표"}},h("table",{},...rows.map((row,at) => h("tr",{},...row.map(c => h(at ? "td" : "th",{},...inline(c))))))));
         }
         else if (/^\s*>/.test(line)) {
             const quoted: string[] = [];

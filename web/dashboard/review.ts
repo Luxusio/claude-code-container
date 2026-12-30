@@ -62,19 +62,22 @@ export async function exportFile(app: App, name: string, only?: {kind: Kind; id:
     } catch (error) { app.failed(error,{again:() => exportFile(app,name,only)}); }
 }
 /** Chooses a file, shows what it would change and applies only what stays selected. */
-export async function importFile(app: App, taken: (kind: Kind) => string[], catalog: Catalog): Promise<boolean> {
+export async function importFile(app: App, taken: (kind: Kind) => string[], catalog: Catalog, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return false;
     const file = await askFile(".json,application/json");
-    if (!file) return false;
+    if (!file || signal?.aborted) return false;
     const reject = (text: string) => { refuse(app,text); return false; };
     const large = "설정 파일이 너무 큽니다. CCC가 내보낸 파일을 고르세요.";
     // Line breaks and characters of several bytes take room in the file, but not in the request.
     if (file.size > maximumFile * 10) return reject(large);
     const read = parseCode(await file.text());
+    if (signal?.aborted) return false;
     if ("problem" in read) return reject(read.problem.message);
     if (JSON.stringify(read.doc).length > maximumFile) return reject(large);
     let review: Review;
-    try { review = await app.request<Review>("settingsReview",{file:read.doc}); }
-    catch (error) { app.failed(error); return false; }
+    try { review = await app.request<Review>("settingsReview",{file:read.doc},signal); }
+    catch (error) { if (!signal?.aborted) app.failed(error); return false; }
+    if (signal?.aborted) return false;
     const {current,incoming} = review.general, general = changesOf(current,incoming);
     let useGeneral = general.length > 0;
     const items = review.documents.map(d => {
@@ -107,7 +110,7 @@ export async function importFile(app: App, taken: (kind: Kind) => string[], cata
         !i.blocked && !i.exists && h("ul",{class:"dash-list",ariaLabel:"들어 있는 항목"},...contents(i,catalog).map(text => h("li",{},text))),
         !i.blocked && details(i.kind === "dashboard" ? "예시 데이터로 미리보기" : "미리보기",[h("div",{class:"dash-sample"},preview(i,app,catalog))]),
     ],{actions:[i.use]});
-    const applied = await form({title:"가져올 내용 확인",about:"",action:"적용",wide:true,submit:apply,
+    const applied = await form({title:"가져올 내용 확인",about:"",action:"적용",wide:true,signal,submit:apply,
         failed(error) { const failure = explain(error); return failure && notice(failure); },body:[
             h("p",{class:"ui-quiet"},"적용하기 전에는 아무것도 저장하거나 실행하지 않습니다. 파일에 있는 플러그인이나 자동화를 설치하거나 켜지 않습니다."),
             general.length > 0 && section("일반 설정",[
@@ -122,19 +125,23 @@ export async function importFile(app: App, taken: (kind: Kind) => string[], cata
 
 /** Settings section: the whole portable file. */
 export function mount(root: HTMLElement, app: App): Panel {
+    const closed = new AbortController();
     async function choose() {
         const taken: Record<Kind,string[]> = {dashboard:[],layout:[]};
         try {
-            const catalog = await app.request<Catalog>("dashboardCatalog");
-            for (const kind of ["dashboard","layout"] as const)
-                taken[kind] = (await app.request<{items: {id: string}[]}>("dashboardList",{kind})).items.map(i => i.id);
-            await importFile(app,kind => [...taken[kind]],catalog);
-        } catch (error) { app.failed(error,{again:choose}); }
+            const catalog = await app.request<Catalog>("dashboardCatalog",{},closed.signal);
+            if (closed.signal.aborted) return;
+            for (const kind of ["dashboard","layout"] as const) {
+                taken[kind] = (await app.request<{items: {id: string}[]}>("dashboardList",{kind},closed.signal)).items.map(i => i.id);
+                if (closed.signal.aborted) return;
+            }
+            await importFile(app,kind => [...taken[kind]],catalog,closed.signal);
+        } catch (error) { if (!closed.signal.aborted) app.failed(error,{again:choose}); }
     }
     root.replaceChildren(h("div",{class:"dash-file"},
         h("p",{class:"ui-quiet"},"일반 설정, 홈, 화면 배치를 파일 하나로 다른 컴퓨터에 옮깁니다."),
         section("내보내기",[button("파일로 내보내기",() => exportFile(app,"settings"))],
             {hint:"토큰, 환경 변수, 로컬 경로로 보이는 값은 빼고 알려 줍니다. 이름과 형태로 찾으므로 다른 사람에게 주기 전에 파일을 확인하세요."}),
         section("가져오기",[button("파일 가져오기",() => void choose())],{hint:"무엇이 바뀌는지 먼저 보여 주고, 고른 내용만 적용합니다."})));
-    return {setVisible() {},dispose() { root.replaceChildren(); }};
+    return {setVisible() {},dispose() { closed.abort(); root.replaceChildren(); }};
 }

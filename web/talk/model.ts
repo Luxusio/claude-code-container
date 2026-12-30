@@ -61,7 +61,7 @@ export function cutOff(entries: readonly TalkEntry[], opened: number) {
 /** Whether nothing since `at` is missing: the part of the conversation that is known begins before it. */
 const reachesTo = ({entries = [],more}: Pick<Answer,"entries" | "more">, at: number) => !more || entries.some(e => e.at < at);
 /** A send that failed definitively in this page (not unsure and not left behind by a closed page) never reached the server. */
-const isDefinitelyFailed = (o: Own) => o.failed !== undefined && !o.unsure && !o.left;
+export const isDefinitelyFailed = (o: Own) => o.failed !== undefined && !o.unsure && !o.left;
 /** Whether a session's conversation or server state confirms that this message was delivered (excluding taken-back-only messages). */
 export function deliveredIn(own: Own, now: Pick<Answer,"said" | "entered" | "entries" | "more">): boolean {
     const reach = now.said.find(s => s.id === own.id)?.reach;

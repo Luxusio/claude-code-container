@@ -1467,4 +1467,91 @@ export const parts = {
         await onBtn.click();
         await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "automationEnable" && c.params.enabled === true));
     },
+    async "Pass 9 home: makeApplet lock, arrange same-doc lost-save recovery, large applet split-view updates, stale run guard, modal abort on dispose, and narrow edit.ts (Pass 9 home #1-#9)"(t) {
+        // #1: makeApplet locks Cancel & dialog closedby="none" during in-flight appletSetup:
+        await t.page.evaluate(() => { delete document.documentElement.dataset.automation; });
+        const homeApp = home("one",{revision:1,doc:doc("one",{widgets:[{id:"w",type:"ccc.app",rect:[0,0,6,3],settings:{applet:"app"}}],home:{order:["widget:w"],hidden:[],sizes:{"widget:w":"large"}}})});
+        await begin(t,{homes:[homeApp],applets:[applet],answers:{
+            projectList:{projects:[{id:"p",name:"가게"}]},
+            automationSkills:{skills:[{plugin:"plug",skill:"sk",title:"스킬 1",description:"설명"}]},
+            automationRuns:{runs:[{id:"R0",status:"done",createdAt:100,endedAt:200,sessions:[]}]},
+            automationRun:{id:"R0",status:"done",createdAt:100,endedAt:200,sessions:[],steps:[{id:"work",activity:{output:{answer:"옛날 결과 R0"}}}]},
+        }});
+
+        // #6: On large applet tile, typing in .applet-form must NOT freeze live .applet-now updates from automation.run!
+        const tile = t.page.locator('.tile[data-part="widget:w"]');
+        const field = tile.locator(".applet-inputs textarea");
+        await tile.getByText("옛날 결과 R0").waitFor();
+        await field.focus();
+        await field.fill("작성 중 질문");
+        await t.on("automationRuns",{answer:{runs:[{id:"R0b",status:"done",createdAt:250,endedAt:260,sessions:[]},{id:"R0",status:"done",createdAt:100,endedAt:200,sessions:[]}]}});
+        await t.on("automationRun",{answer:{id:"R0b",status:"done",createdAt:250,endedAt:260,sessions:[],steps:[{id:"work",activity:{output:{answer:"실시간 업데이트 R0b"}}}]}});
+        await t.tell("automation.run",{});
+        await tile.getByText("실시간 업데이트 R0b").waitFor();
+        assert.equal(await field.inputValue(),"작성 중 질문","typing in large tile .applet-form stays intact while .applet-now updates");
+        assert.equal(await field.evaluate(el => el === document.activeElement),true,"focus stays in .applet-form textarea");
+
+        // #7: appletRun returning R1 followed by stale [R0b, R0] automationRuns keeps "시작하는 중" instead of flashing old R0b!
+        await t.on("appletRun",{answer:{run:"R1"}});
+        await t.on("automationRuns",{answer:{runs:[{id:"R0b",status:"done",createdAt:250,endedAt:260,sessions:[]}]}});
+        await tile.getByRole("button",{name:"실행",exact:true}).click();
+        await tile.getByText("시작하는 중").waitFor();
+        assert.equal(await tile.getByText("실시간 업데이트 R0b").count(),0,"stale automationRuns after appletRun must not flash old finished run");
+        await t.on("automationRuns",{answer:{runs:[{id:"R1",status:"done",createdAt:300,endedAt:350,sessions:[]},{id:"R0b",status:"done",createdAt:250,endedAt:260,sessions:[]}]}});
+        await t.on("automationRun",{answer:{id:"R1",status:"done",createdAt:300,endedAt:350,sessions:[],steps:[{id:"work",activity:{output:{answer:"새 실행 R1 결과"}}}]}});
+        await t.tell("automation.run",{});
+        await tile.getByText("새 실행 R1 결과").waitFor();
+
+        // #1: makeApplet locks Cancel & skills while appletSetup is in flight:
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        await t.on("pluginSkills",{answer:{skills:[]}});
+        await t.on("appletSetup",{held:true});
+        await t.on("dashboardSave",{answer:{revision:2}});
+        await t.add("앱 만들기");
+        const makeDlg = t.page.locator("dialog[open]");
+        await makeDlg.waitFor();
+        await makeDlg.locator("textarea").fill("매일 요약 앱");
+        await makeDlg.getByRole("button",{name:"만들기",exact:true}).click();
+        const setupCall = await t.open("appletSetup");
+        assert.equal(await makeDlg.getAttribute("closedby"),"none","makeApplet dialog must set closedby=none during submit");
+        assert.equal(await makeDlg.getByRole("button",{name:"취소",exact:true}).getAttribute("aria-disabled"),"true","Cancel must be disabled during appletSetup");
+        await t.answer(setupCall.number,{session:"s-make"});
+        await makeDlg.waitFor({state:"detached"});
+
+        // #3: arrange.ts lost dashboardSave (unconfirmed) followed by retry with NO new edits matches theirs.doc and sends ZERO redundant dashboardSave!
+        await t.on("dashboardSave",{held:true});
+        await t.edit();
+        await t.page.locator(".tiles-editing").waitFor();
+        await t.page.locator('[data-hide="notices"]').click();
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        const s1 = await t.open("dashboardSave");
+        const lostDoc = s1.params.doc;
+        await t.fail(s1.number,{code:"unconfirmed",kind:"unsure"});
+        await t.settle();
+        await t.on("dashboardList",{answer:{items:[home("one",{revision:2,doc:lostDoc})],selected:"one"}});
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        const s2 = await t.open("dashboardSave");
+        const saveCountBeforeMatch = (await t.calls("dashboardSave")).length;
+        await t.fail(s2.number,{code:"changed",kind:"state",details:{revision:2,doc:lostDoc,changes:[]}});
+        await t.page.locator(".tiles-editing").waitFor({state:"detached"});
+        assert.equal((await t.calls("dashboardSave")).length,saveCountBeforeMatch,"matched same-doc recovery must exit cleanly without sending a redundant dashboardSave");
+
+        // #8: closing home panel closes open "할 일 추가" dialog cleanly:
+        await t.page.getByRole("button",{name:"할 일 추가"}).click();
+        await t.page.locator("dialog[open]").waitFor();
+        await t.close();
+        assert.equal(await t.page.locator("dialog[open]").count(),0,"disposing home panel must close open todo dialog");
+
+        // #9: automation="off" edit.ts below 700px sets .dash-narrow and hides .dash-handle!
+        await t.page.setViewportSize({width:600,height:700});
+        await t.page.evaluate(() => { document.documentElement.dataset.automation = "off"; });
+        const widgetDoc = doc("one",{widgets:[{id:"wu",type:"ccc.usage",rect:[0,0,6,2],settings:{}}]});
+        await begin(t,{homes:[home("one",{revision:1,doc:widgetDoc})],applets:[],widgets:[{id:"ccc.usage",title:"사용량",minimum:[3,2],settings:[],source:{query:"usage"},available:true}]});
+        await t.edit();
+        await t.page.locator(".home-editing").waitFor();
+        await t.page.waitForFunction(() => document.querySelector(".home-grid")?.classList.contains("dash-narrow"));
+        const handleHidden = await t.page.locator(".dash-handle").first().evaluate(el => getComputedStyle(el).display === "none");
+        assert.equal(handleHidden,true,".dash-narrow below 700px must hide .dash-handle in edit.ts");
+        await t.page.setViewportSize({width:1280,height:800});
+    },
 };

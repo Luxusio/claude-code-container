@@ -105,7 +105,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         try { ({askWidget,applyWidgetChange} = await load(() => import("../dashboard/widget-form"))); }
         catch (error) { if (!disposed) app.failed(error); return; }
         if (disposed || !catalog) return;
-        const next = await askWidget(entry,catalog,home ?? "",{inHome:true});
+        const next = await askWidget(entry,catalog,home ?? "",{inHome:true,signal:closed.signal});
         if (!next || disposed) return;
         const missing = () => new RequestError("not-found","이 위젯은 그 사이 삭제되었습니다.",undefined,{kind:"state"});
         if (draft) {
@@ -137,11 +137,14 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     async function appletIn(entry: WidgetEntry, home: string | undefined): Promise<Mount> {
         const id = widgetTile(entry.id), applet = appletFor(entry), {making} = (entry.settings ?? {}) as {making?: Making};
         const without = (doc: DashboardDocument) => withoutTile(doc,tilesOf(doc,partsOf(doc),sizeOf),id);
-        async function take() { try { await app.change({about:"홈",done:() => undefined,run:send => homes.save(send,without,home)}); } catch (error) { app.failed(error); } draw(); }
-        const replace = (send: Send, settings: object) => homes.save(send,doc => updateWidget(doc,entry.id,{settings}),home);
+        async function take() { try { await app.change({about:"홈",done:() => undefined,run:send => homes.save(send,without,home)}); } catch (error) { if (!disposed) app.failed(error); } if (!disposed) draw(); }
+        const replace = (send: Send, settings: object) => homes.save(send,doc => {
+            if (!doc.widgets.some(w => w.id === entry.id)) throw new RequestError("not-found","이 위젯은 그 사이 삭제되었습니다.",undefined,{kind:"state"});
+            return updateWidget(doc,entry.id,{settings});
+        },home);
         if (!applet && making) {
             const {mountMaking} = await import("../applet/make");
-            return (root,app) => mountMaking(root,app,making,{replace,remove:() => void take()});
+            return (root,app) => mountMaking(root,app,making,{replace,remove:take});
         }
         if (!applet) return root => { root.replaceChildren(h("div",{class:"tile-invite"},h("p",{},"삭제된 앱입니다."),button("위젯 빼기",take))); return {setVisible() {},dispose() { root.replaceChildren(); }}; };
         const {mountApplet} = await import("../applet/widget");
@@ -243,7 +246,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     function draw(changed?: string) {
         if (disposed) return;
         const doc = current(), list = wanted(), ids = new Set(list.map(t => t.id)), place = [...board.children].findIndex(e => e.contains(document.activeElement));
-        const homeId = homes.current()?.id, toRenew: Shown[] = [];
+        const homeId = draft ? draft.id : homes.current()?.id, toRenew: Shown[] = [];
         if (!ids.has(opened) || draft) opened = "";
         for (const [i,{id,size}] of list.entries()) {
             const entry = doc?.widgets.find(w => w.id === widgetOf(id)), kind = entry ? kindOf(entry) : partKinds[id];
@@ -263,7 +266,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             const key = entry ? JSON.stringify([homeId,{...entry,rect:0},info,autoKey,projectsKey,entry.type === widgetType && plain(appletFor(entry))]) : "";
             let tile = tiles.get(id);
             let focused = false, at: string | undefined;
-            if (tile && tile.key !== key && changed !== undefined && changed !== id && !draft && tile.home === homeId) {
+            if (tile && tile.key !== key && changed !== undefined && changed !== id && tile.home === homeId) {
                 if (!inRenew) toRenew.push(tile);
             }
             else if (tile && tile.key !== key) {
@@ -346,7 +349,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         });
         const offered = (catalog?.widgets ?? []).filter(w => w.available && !(w.id === "ccc.issues" && draft)), one = !hasList && !draft && !offered.some(w => w.id === "ccc.issues");
         const kept = applets.filter(a => !shownApplets(doc).has(a.id) && homes.shows(a.project));
-        const make = () => runChunk(() => import("../applet/make"),async ({makeApplet}) => { turn(false); await makeApplet(app); if (!disposed) draw(); });
+        const make = () => runChunk(() => import("../applet/make"),async ({makeApplet}) => { turn(false); await makeApplet(app,"",closed.signal); if (!disposed) draw(); });
         const again = (a: Applet) => put(d => { const next = addWidget(d,widgetType,[6,3]), id = next.widgets.at(-1)!.id; return last(updateWidget(next,id,{settings:{applet:a.id}}),widgetTile(id),"medium"); },d => widgetTile(d.widgets.at(-1)!.id));
         return [...(draft ? [] : [{label:"앱 만들기",icon:"spark",data:{action:"make-applet"},run:make}]),...kept.map((a): MenuItem => ({label:a.name,icon:a.icon,data:{applet:a.id},run:() => again(a)})),...back,...(one ? [{label:"이슈",icon:"issues",run:() => runChunk(() => import("../boards/form"),({editBoard}) => editBoard(app))}] : []),
             ...offered.map((w): MenuItem => ({label:w.title,icon:widgetKind(w.id).icon,data:{widget:w.id},async run() {
@@ -364,9 +367,9 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     let shownHome = homes.current()?.id;
     const stop = homes.on(() => {
         const switched = homes.current()?.id !== shownHome;
-        if (switched) { talking = false; assistant?.setAside(true,true); opened = ""; }
+        if (switched && !draft) { talking = false; assistant?.setAside(true,true); opened = ""; }
         shownHome = homes.current()?.id;
-        draw(switched ? undefined : "");
+        draw(switched && !draft ? undefined : "");
     });
     async function edit() {
         if (draft || disposed || editingAbort) return;

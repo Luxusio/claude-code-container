@@ -31,7 +31,7 @@ import { pressing } from "../ui/organisms/late";
 import { answerAsk, askCard } from "./ask";
 import { choose } from "./choice";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
-import { arrivedIn, deliveredIn, parts, beganOtherwise, cutOff, doingNow, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
+import { arrivedIn, deliveredIn, isDefinitelyFailed, parts, beganOtherwise, cutOff, doingNow, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
 import { finder } from "../../src/talk/domain/entry.js";
 import { wrapped } from "./wrapped";
 import "../assistant/panel.css";
@@ -219,6 +219,8 @@ export interface Opening {
     placeholder: string;
     /** Shown while nothing was said yet. */
     empty: string;
+    /** Inline action beside `empty` (e.g. retry after failed resting transcript fetch). */
+    emptyAction?: {label: string; run(): unknown};
     /** What is known of it while no session shows it. Missing: it is being read. */
     entries?: Answer["entries"];
     more?: boolean;
@@ -463,7 +465,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 const same = [...mine.own.values()].filter(o => !isOtherSession(o,of));
                 for (const own of same) if (own.opens && beganOtherwise(own,mine.answer)) delete own.opens;
                 const left = new Set(pending(same,mine.answer).map(o => o.id));
-                for (const own of same) if ((own.sent || own.arrived) && !left.has(own.id)) {
+                for (const own of same) if ((own.sent || own.arrived || own.unsure && own.failed !== undefined && deliveredIn(own,mine.answer)) && !left.has(own.id)) {
                     if (deliveredIn(own,mine.answer)) flushMark(held,own,targetOf);
                     mine.own.delete(own.id);
                     clearFailed(own.id);
@@ -658,6 +660,12 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Whether nobody gets it any more. What the server never got needs nothing of it. */
     /** `ended`: the program that it was given to ended without it, so nobody can have it. */
     async function takeBack(own: ReturnType<typeof pending>[number], {mine,of}: Target, ended: boolean) {
+        if (own.state === "failed" && isDefinitelyFailed(own)) {
+            mine().own.delete(own.id);
+            clearFailed(own.id);
+            rooms.save();
+            return true;
+        }
         const other = isOtherSession(own,session) && !carriedIn(own,mine().answer);
         if (other) {
             const prev = lookupSession(own.session!), prevOf = {project:prev?.project ?? of.project,session:own.session!};
@@ -1039,7 +1047,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const same = [...mine.own.values()].filter(o => !isOtherSession(o,session) || carriedIn(o,now));
         const others = [...mine.own.values()].filter(o => isOtherSession(o,session) && !carriedIn(o,now)).map(otherOwnState);
         const otherIds = new Set(others.map(o => o.id));
-        const openSame = pending(same,now), isOpenSame = new Set(openSame.map(o => o.id)), arrived = same.filter(o => o.left && !isOpenSame.has(o.id)), targetOf = about(), heldRoom = rooms.hold(hereId());
+        const openSame = pending(same,now), isOpenSame = new Set(openSame.map(o => o.id)), arrived = same.filter(o => (o.left || o.unsure && o.failed !== undefined && deliveredIn(o,now)) && !isOpenSame.has(o.id)), targetOf = about(), heldRoom = rooms.hold(hereId());
         for (const own of openSame) if (isConfirmed(own.state)) flushMark(heldRoom,mine.own.get(own.id),targetOf);
         for (const own of same) if (!isOpenSame.has(own.id) && deliveredIn(own,now)) flushMark(heldRoom,own,targetOf);
         flushMarks(heldRoom);
@@ -1050,7 +1058,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         for (const own of open) putOwn(own,{canSay,begins,waits,runs,listens:now.listens,busy:now.busy,other:otherIds.has(own.id)});
         for (const ask of now.asks ?? []) put("ask:" + ask.id,"",() => cardOf(ask));
         const emptyText = opening?.empty ?? (session?.forkOf ? "앞의 대화를 이어받은 사본입니다. 말을 하면 여기서 이어집니다." : "아직 나눈 대화가 없습니다");
-        if (!wanted.length) put("empty",Boolean(opening) + "\0" + emptyText,() => h("div",{class:"talk-mark" + (opening ? " talk-first" : "")},emptyText));
+        if (!wanted.length) put("empty",Boolean(opening) + "\0" + emptyText + "\0" + (opening?.emptyAction?.label ?? ""),() => h("div",{class:"talk-mark" + (opening ? " talk-first" : "")},emptyText,opening?.emptyAction && " ",opening?.emptyAction && button(opening.emptyAction.label,() => opening?.emptyAction?.run(),{kind:"quiet"})));
         stuck ||= toEnd || !log.childElementCount;
         for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
         for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
@@ -1265,7 +1273,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                     if (disposed) return;
                     if (error instanceof RequestError && error.code === "not-found") {
                         const roomNow = rooms.known(key);
-                        if (roomNow?.own.get(own.id) === own && !(own.failed !== undefined && !own.unsure && !own.left) && sameConversation && roomNow.answer && finder(roomNow.answer.entries ?? [])(own.text,own.at)) {
+                        if (roomNow?.own.get(own.id) === own && !isDefinitelyFailed(own) && sameConversation && roomNow.answer && finder(roomNow.answer.entries ?? [])(own.text,own.at)) {
                             const markSession = roomNow.answerSession ?? sid;
                             const p = projectOf(markSession) ?? sProject;
                             flushMark(held,own,{project:p,session:markSession});

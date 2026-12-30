@@ -149,7 +149,7 @@ globalThis.t = {calls,said,failures,named,opened,questions:[],agrees:true,
     add(label) { homes().additions()().find(i => i.label === label).run(); },
     /** Puts a widget on the home that is shown. */
     put(id) { homes().save(send,doc => ({...doc,widgets:[...doc.widgets,{id,type:"ccc.usage",rect:[0,0,3,3]}]})).catch(error => fail(error)); },
-    scope:scope => host.setScope(scope), visible:on => host.setVisible(on), close:() => host.dispose(), dirty:() => (host ?? talk).dirty(),
+    scope:scope => host.setScope(scope), visible:on => (host ?? talk).setVisible(on), close:() => host.dispose(), dirty:() => (host ?? talk).dirty(),
     /** The list on the left, over the real store. */
     async sidebar() {
         const {createSidebar} = await import("./web/app/sidebar");

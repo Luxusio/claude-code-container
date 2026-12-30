@@ -34,11 +34,17 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     let known: Entry[] = [], more = false, work: Record<string,Going> = {}, rules: Record<string,boolean> = {}, names = new Map<string,string>();
     let visible = false, disposed = false, busy = false, writing = false, agreedLocal = false, loading = false, calm = true, readFailed = false, told = "";
     let deferredCard: HTMLElement | undefined;
+    let composing = false, pendingDraft = "";
+    const cardComposing = new WeakMap<HTMLTextAreaElement,{id: string; base: string}>();
+    const composingIds = new Set<string>(), deferredWritten = new Set<string>();
     const closed = new AbortController();
     /** How far the user had read when they came. It stays while they look, although CCC knows by then that they saw the rest. */
     let came: {seen?: string; text: string} | undefined;
     let found: Page | undefined, searchScroll: "top" | "end" | undefined, keepScroll = false;
-    const sending = new Map<string,{text: string; at: number; failed?: string; next?: Next; /** The server has taken it. */ arrived?: true}>(), cards = new Map<string,{key: string; element: HTMLElement}>(), written = createTexts("assistant-answer",(_,id) => { cards.delete(id); cards.delete("found:" + id); draw(); });
+    const sending = new Map<string,{text: string; at: number; failed?: string; next?: Next; /** The server has taken it. */ arrived?: true}>(), cards = new Map<string,{key: string; element: HTMLElement}>(), written = createTexts("assistant-answer",(_,id) => {
+        if (composingIds.has(id)) { deferredWritten.add(id); return; }
+        cards.delete(id); cards.delete("found:" + id); draw();
+    });
     const title = h("h2",{}), status = h("span",{class:"talk-status",attrs:{role:"status"}}), missed = h("p",{class:"ui-quiet",hidden:true}), problem = h("div");
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"메인 에이전트와 나눈 대화"}});
     const older = button("이전 대화 보기",() => loadOlder(),{kind:"quiet"});
@@ -49,7 +55,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     const words = input({type:"search",label:"대화에서 찾기",placeholder:"찾을 말",oninput() { clearTimeout(typed); typed = setTimeout(() => void look(),250); }});
     const search = h("div",{class:"talk-search",hidden:true},words);
     const begin = h("div",{hidden:true},h("p",{class:"ui-quiet"},"할 일을 말하면 알맞은 프로젝트의 스레드에 맡기고, 끝나거나 결정이 필요하면 여기서 먼저 알려 드립니다."),
-        h("div",{class:"talk-examples"},...examples.map(text => button(text,() => { field.value = text; changed(); field.focus(); }))));
+        h("div",{class:"talk-examples"},...examples.map(text => button(text,() => { pendingDraft = ""; field.value = text; changed(); field.focus(); }))));
     const field = textarea({rows:1,label:"메인 에이전트에게 부탁하기",placeholder:"할 일을 말해 주세요",oninput:changed});
     const submit = iconButton("up","보내기",() => write()), over = h("p",{class:"ui-problem",hidden:true,attrs:{role:"status"}});
     submit.classList.add("talk-send");
@@ -98,7 +104,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         }});
 
     const acts: Acts = {
-        written,
+        written:{...written,set(id,value) { if (!composingIds.has(id)) written.set(id,value); }},
         next(step) { const project = reader.value()?.status.session?.project; return nextButton(app,step,project ? {project} : undefined); },
         open:({project,session}) => app.select({project,session}),
         again:entry => say(entry.id,entry.text),
@@ -115,6 +121,8 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     /** Only the newest page is read again. What was found or loaded before it learns the answer here. */
     function answered(id: string, answer: string, text?: string) {
         const told = (entries: Entry[]) => entries.map(e => e.id === id ? {...e,answer,...(text !== undefined ? {text} : {})} as Entry : e);
+        composingIds.delete(id);
+        deferredWritten.delete(id);
         written.forget(id);
         // What waited while the user was away waits no more.
         if (came) came = {...came,text:""};
@@ -129,18 +137,23 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         catch (error) { if (!disposed) app.failed(error,{about:"‘" + about + "’:",check:reader.refresh}); }
         finally { busy = false; if (!disposed) draw(); }
     }
+    const draftValue = () => pendingDraft ? joinTexts(pendingDraft,field.value) : field.value;
     /** What is typed or on its way outlives the page. */
     function save() {
         if (disposed) return;
         const own = [...sending].filter(([,s]) => !s.arrived).map(([id,{text,at,failed}]) => ({id,text,at,failed}));
-        keep("assistant",field.value.trim() || own.length ? {draft:field.value,own} : undefined);
+        const current = draftValue();
+        keep("assistant",current.trim() || own.length ? {draft:current,own} : undefined);
     }
     function takeLeft() {
         const left = take("assistant");
         if (!left.length) return false;
         for (const value of left) {
             const {draft = "",own = []} = (value ?? {}) as {draft?: string; own?: {id: string; text: string; at: number; failed?: string}[]};
-            if (draft.trim()) field.value = joinTexts(draft,field.value);
+            if (draft.trim()) {
+                if (composing) pendingDraft = joinTexts(draft,pendingDraft);
+                else field.value = joinTexts(draft,field.value);
+            }
             for (const {id,...rest} of own) {
                 if (sending.has(id) || known.some(e => e.id === id) || found?.entries.some(e => e.id === id)) continue;
                 sending.set(id,{...rest,failed:rest.failed ?? "CCC가 닫혀 보내지 못했습니다."});
@@ -150,15 +163,16 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         return true;
     }
     function syncSubmit() {
-        const why = tooLong(field.value.trim(),8192);
+        const text = draftValue().trim();
+        const why = tooLong(text,8192);
         const notReady = reader.value() ? "" : readFailed ? "대화 상태를 불러오지 못했습니다. 다시 읽은 뒤 보내세요." : "대화 상태를 불러오는 중입니다.";
-        setButton(submit,{blocked:why || (!field.value.trim() ? "부탁할 일을 입력하세요." : notReady)});
+        setButton(submit,{blocked:why || (!text ? "부탁할 일을 입력하세요." : notReady)});
         setText(over,why);
         over.hidden = !why;
     }
     function changed() { save(); syncSubmit(); }
     async function write() {
-        const text = field.value.trim();
+        const text = draftValue().trim();
         if (writing || disposed || !text) return;
         if (submit.getAttribute("aria-disabled") === "true") { submit.click(); return; }
         if (!reader.value()) return;
@@ -172,7 +186,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             }
             if (disposed) return;
             // What was typed meanwhile stays.
-            if (field.value.trim() === text) field.value = "";
+            if (draftValue().trim() === text) { pendingDraft = ""; field.value = ""; }
             changed();
             find(false);
             if (behind) aside?.open();
@@ -230,6 +244,8 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         search.hidden = !open;
         found = undefined;
         searchScroll = undefined;
+        composingIds.clear();
+        deferredWritten.clear();
         words.value = "";
         finder.setAttribute("aria-expanded",String(open));
         draw(!open);
@@ -314,7 +330,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
                     const a = around(e,i === all.length - 1);
                     put(e.id,JSON.stringify([e,a]),() => drawEntry(e,a,acts),isAsked(e));
                 }
-                if (came?.seen === e.id && i < all.length - 1) mark("new","여기부터 새 소식");
+                if (came?.seen === e.id && all.slice(i + 1).some(next => !reported(next))) mark("new","여기부터 새 소식");
             }
         }
         for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
@@ -355,6 +371,45 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         deferredCard = undefined;
         setTimeout(() => { if (!disposed) draw(); });
     });
+    log.addEventListener("compositionstart",event => {
+        if (!(event.target instanceof HTMLTextAreaElement)) return;
+        const id = event.target.closest<HTMLElement>("[data-entry]")?.dataset.entry;
+        if (!id) return;
+        cardComposing.set(event.target,{id,base:written.known(id) ?? ""});
+        composingIds.add(id);
+    });
+    log.addEventListener("compositionend",event => {
+        if (!(event.target instanceof HTMLTextAreaElement)) return;
+        const info = cardComposing.get(event.target);
+        if (!info) return;
+        cardComposing.delete(event.target);
+        composingIds.delete(info.id);
+        const cur = [...known,...found?.entries ?? []].find(e => e.id === info.id);
+        if (cur && !isAsked(cur)) { deferredWritten.delete(info.id); return; }
+        const typed = event.target.value;
+        if (deferredWritten.delete(info.id)) {
+            const before = written.known(info.id) ?? "";
+            const arrived = info.base.trim() && before.endsWith("\n\n" + info.base)
+                ? before.slice(0,before.length - info.base.length - 2)
+                : before === info.base ? "" : before;
+            const next = joinTexts(arrived,typed);
+            written.set(info.id,next);
+            if (event.target.value !== next) event.target.value = next;
+            event.target.dispatchEvent(new Event("input"));
+        } else {
+            written.set(info.id,typed);
+            event.target.dispatchEvent(new Event("input"));
+        }
+    });
+    field.addEventListener("compositionstart",() => { composing = true; });
+    field.addEventListener("compositionend",() => {
+        composing = false;
+        if (!pendingDraft) return;
+        const next = joinTexts(pendingDraft,field.value);
+        pendingDraft = "";
+        if (field.value !== next) field.value = next;
+        changed();
+    });
     // While Korean is composed, Enter ends the composition and sends nothing.
     field.addEventListener("keydown",event => {
         if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
@@ -377,7 +432,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     takeLeft();
     return {...reading.panel({
         setVisible(next) { visible = next; if (!next) came = undefined; },
-        dirty:() => !isSafe() && !!field.value.trim() || written.written(id => ![...known,...found?.entries ?? []].some(e => e.id === id && !isAsked(e))) || !isSafe() && [...sending.values()].some(s => s.failed !== undefined),
-        dispose() { disposed = true; visible = false; closed.abort(); clearTimeout(typed); written.end(); off(); leave("assistant"); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
+        dirty:() => !isSafe() && !!draftValue().trim() || written.written(id => ![...known,...found?.entries ?? []].some(e => e.id === id && !isAsked(e))) || !isSafe() && [...sending.values()].some(s => s.failed !== undefined),
+        dispose() { disposed = true; visible = false; closed.abort(); clearTimeout(typed); composingIds.clear(); deferredWritten.clear(); written.end(); off(); leave("assistant"); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
     }),setAside};
 }

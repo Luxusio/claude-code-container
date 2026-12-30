@@ -22,7 +22,7 @@ const shown = 8, nowhere = "none";
 const silent = new Error("The field says it.");
 /** What the user wrote down for later. One press gives it to a session. */
 export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
-    const homes = shared(), count = h("span",{class:"home-count"}), problem = h("div"), list = h("div"), heading = h("h2",{},"내 할 일"), reading = createReading(app);
+    const homes = shared(), count = h("span",{class:"home-count"}), problem = h("div"), list = h("div"), heading = h("h2",{},"내 할 일"), reading = createReading(app), closed = new AbortController();
     const add = iconButton("plus","할 일 추가",() => void create());
     root.replaceChildren(h("header",{},heading,count,add),problem,list);
     let known: {tasks: TaskRow[]; projects: Named[]} | undefined;
@@ -49,11 +49,13 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
     }
     const {give} = taskActions(app,found);
     async function create() {
-        const listed = found.value()?.projects ?? (await app.request("projectList").then(r => r.projects,() => []));
+        if (closed.signal.aborted) return;
+        const listed = found.value()?.projects ?? (await app.request("projectList",{},closed.signal).then(r => r.projects,() => []));
+        if (closed.signal.aborted) return;
         const projects = listed.filter(p => !p.loose), adding = createIntent(), making = createStep<{id: string}>();
         const title = input({max:200,oninput:() => titled.error()}), titled = field("할 일",title), place = select([...projects.filter(p => homes.shows(p.id)).map(p => ({value:p.id,label:p.name})),{value:nowhere,label:"프로젝트 없음"}]);
         title.required = true;
-        await form({title:"할 일 추가",about:"",action:"추가",failed:error => error === silent ? undefined : failure(app,error),body:[titled.root,field("프로젝트",place).root],
+        await form({title:"할 일 추가",about:"",action:"추가",signal:closed.signal,failed:error => error === silent ? undefined : failure(app,error),body:[titled.root,field("프로젝트",place).root],
             // The browser takes spaces for a title, the server does not.
             prepare() { if (!title.value.trim()) { titled.error("할 일을 입력하세요."); title.focus(); throw silent; } },
             async submit() {
@@ -65,5 +67,5 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
                 })});
             }});
     }
-    return reading.panel({dispose() { root.replaceChildren(); }});
+    return reading.panel({dispose() { closed.abort(); root.replaceChildren(); }});
 }

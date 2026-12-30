@@ -28,7 +28,7 @@ const withValue = (value: string, options: Option[]): Option[] =>
 export const firstSize = ({id,minimum:[width,height]}: Pick<WidgetInfo,"id" | "minimum">, columns: number): [number, number] =>
     [Math.max(width,Math.min(4,columns)),height + (id === "ccc.action" ? 0 : 1)];
 /** Asks what a widget shows. `home`: ID of the arrangement that holds it, because widgets of two of them can have the same ID. Resolves with what the user changed, if anything. */
-export async function askWidget(entry: WidgetEntry, catalog: Catalog, home: string, {inHome = false}: {inHome?: boolean} = {}): Promise<WidgetChange | undefined> {
+export async function askWidget(entry: WidgetEntry, catalog: Catalog, home: string, {inHome = false,signal}: {inHome?: boolean; signal?: AbortSignal} = {}): Promise<WidgetChange | undefined> {
     const info = catalog.widgets.find(w => w.id === entry.type);
     const next: WidgetChange = {}, initialSettings = isObject(entry.settings) ? entry.settings : {}, settingsDelta: Record<string,unknown> = {};
     const setField = <K extends keyof Omit<WidgetEntry,"settings">>(key: K, value: WidgetEntry[K] | undefined, initialValue: WidgetEntry[K] | undefined) => {
@@ -103,7 +103,7 @@ export async function askWidget(entry: WidgetEntry, catalog: Catalog, home: stri
         }
     }
     const invalid = new Error("The field says it.");
-    const yes = await form({title:"위젯 설정",about:home + " " + entry.id,action:"적용",body:fields,submit() { if (limitProblem()) throw invalid; },failed:() => undefined});
+    const yes = await form({title:"위젯 설정",about:home + " " + entry.id,action:"적용",signal,body:fields,submit() { if (limitProblem()) throw invalid; },failed:() => undefined});
     if (!yes) return undefined;
     if (Object.keys(settingsDelta).length) next.settings = settingsDelta;
     return Object.keys(next).length ? next : undefined;

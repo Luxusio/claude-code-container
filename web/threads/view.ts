@@ -254,6 +254,16 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         if (newerRead) return newerRead;
         return ownRead.get(of);
     }
+    const clearFailedPast = () => {
+        if (!failedPast.size) return;
+        for (const id of failedPast) readAt.delete(id);
+        failedPast.clear();
+    };
+    const refreshThreads = () => {
+        clearFailedPast();
+        draw();
+        return threads.refresh();
+    };
     /** What is known of a conversation that no session shows. It is read again when it has gone on, wherever that was. */
     function past(of: string, thread: string, version: string) {
         const wanted = thread + " " + version;
@@ -266,7 +276,8 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                 if (disposed || !latest()) return;
                 if (project?.id === of && visible) {
                     failedPast.add(thread);
-                    app.failed(error,{again:() => { if (readAt.get(thread) === wanted) readAt.delete(thread); failedPast.delete(thread); draw(); }});
+                    draw();
+                    app.failed(error,{again:() => { if (disposed) return; if (readAt.get(thread) === wanted) readAt.delete(thread); failedPast.delete(thread); draw(); }});
                 } else readAt.delete(thread);
             });
         return kept.get(thread);
@@ -492,7 +503,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     }
     /** For a conversation that another program has open. */
     function waysOn(thread: ShownThread) {
-        const again = {label:"다시 확인",run:() => threads.refresh()}, {talk:at} = thread;
+        const again = {label:"다시 확인",run:refreshThreads}, {talk:at} = thread;
         if (at?.checkout === undefined) return [again];
         const {runtime,environment,profile,checkout} = at, shownProject = project!.id, of = thread.project ?? shownProject;
         const copyKey = JSON.stringify([of,thread.id,checkout,environment,runtime,profile]);
@@ -515,7 +526,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                 } else {
                     app.say(onSource ? "사본을 새 스레드로 열었습니다. 목록을 새로 읽어 확인하세요." : "사본을 새 스레드로 열었습니다.");
                 }
-            } catch (error) { if (!undecided(error)) copies.delete(copyKey); app.failed(error); }
+            } catch (error) { if (!undecided(error)) copies.delete(copyKey); if (!disposed) app.failed(error); }
         }},again];
     }
     function show(thread: ShownThread) {
@@ -827,17 +838,21 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                 if (project?.id === of.id) draw();
             }
         };
+        const mainFailed = !own && !!talkOf && !read?.main?.gone && failedPast.has(talkOf.id) && !known;
         talk.show(own,true,focus,{key,held:isHeld(key),project:of.id,placeholder:of.name + "에 말하기",tools:read ? tool : undefined,
             empty:known?.readable === false
                 ? "이 대화의 기록을 읽지 못했습니다." + (isOpenMain || isGoneMain ? "" : " 말을 보내면 그 도구에서 이어서 열립니다.")
-                : "할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 스레드 목록에서 그대로 이어갈 수 있습니다." : ""),
+                : mainFailed
+                    ? "이전 대화를 불러오지 못했습니다." + (isOpenMain || isGoneMain ? "" : " 말을 보내면 그 도구에서 이어서 열립니다.")
+                    : "할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 스레드 목록에서 그대로 이어갈 수 있습니다." : ""),
+            ...(mainFailed ? {emptyAction:{label:"다시 불러오기",run:() => { readAt.delete(talkOf!.id); failedPast.delete(talkOf!.id); draw(); }}} : {}),
             ...(isGoneMain ? {cannot:"이 메인 대화의 기록 파일이 없어 이어갈 수 없습니다. 새 대화를 시작하세요.",
                 ways:[{label:"새 대화 시작",run:resetMain},...(own ? [{label:"터미널로 보기",run:() => { inTerminal(read!.main!.session); }}] : [])]}
                 : isOpenMain ? {cannot:read!.main!.tool === "codex"
                     ? "Codex가 이 메인 대화를 아직 열어 두고 있습니다. 터미널에서 닫은 뒤에도 한동안 그럴 수 있습니다."
                     : "다른 프로그램에서 열려 있는 메인 대화입니다. 그 프로그램에서 닫으면 여기서 이어갈 수 있습니다.",
-                ways:[{label:"다시 확인",run:() => threads.refresh()}]} : {}),
-            ...(known ? {entries:known.entries,more:known.more,shown:known.shown} : read && (!read.main || (read.main.empty || read.main.gone) && !own) ? {entries:[]} : {}),
+                ways:[{label:"다시 확인",run:refreshThreads}]} : {}),
+            ...(known ? {entries:known.entries,more:known.more,shown:known.shown} : mainFailed || read && (!read.main || (read.main.empty || read.main.gone) && !own) ? {entries:[]} : {}),
             say:(id,text,send) => say(send,of.id,{},id,text)});
     }
     function clearHead() {
@@ -892,7 +907,14 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         // A session that shows it says by itself what is new.
         if (own) readAt.delete(thread.id);
         const said = own || isGone || thread.empty || thread.gone ? kept.get(thread.id) : past(of.id,thread.id,thread.state + thread.at);
-        beside.show(own,true,focus || wasInOverview,{key:"thread " + thread.id,held:isHeld("thread " + thread.id),project:thread.project ?? of.id,placeholder:"이 스레드에 말하기",empty:said?.readable === false ? "이 대화의 기록을 읽지 못했습니다." + (isElsewhere(thread) ? "" : " 말을 보내면 그 도구에서 이어서 열립니다.") : copied.has(thread.session ?? "") ? "앞의 대화를 이어받은 사본입니다. 말을 하면 여기서 이어집니다." : "아직 나눈 대화가 없습니다",
+        const threadFailed = !own && !isGone && !thread.empty && !thread.gone && failedPast.has(thread.id) && !said;
+        beside.show(own,true,focus || wasInOverview,{key:"thread " + thread.id,held:isHeld("thread " + thread.id),project:thread.project ?? of.id,placeholder:"이 스레드에 말하기",
+            empty:said?.readable === false
+                ? "이 대화의 기록을 읽지 못했습니다." + (isElsewhere(thread) ? "" : " 말을 보내면 그 도구에서 이어서 열립니다.")
+                : threadFailed
+                    ? "이전 대화를 불러오지 못했습니다." + (isElsewhere(thread) || !talksHere(thread) ? "" : " 말을 보내면 그 도구에서 이어서 열립니다.")
+                    : copied.has(thread.session ?? "") ? "앞의 대화를 이어받은 사본입니다. 말을 하면 여기서 이어집니다." : "아직 나눈 대화가 없습니다",
+            ...(threadFailed ? {emptyAction:{label:"다시 불러오기",run:() => { readAt.delete(thread.id); failedPast.delete(thread.id); draw(); }}} : {}),
             ...(isGone ? {cannot:"이 스레드는 닫혔거나 보관되었습니다. 쓰던 글이 필요하면 복사해 두세요."}
                 : isClosing ? {cannot:"닫는 중인 스레드입니다. 잠시 뒤 프로그램이 종료됩니다.",...(own ? {ways:[{label:"되살리기",run:async () => { await reopenSession(app,own,{stay:true}); await threads.refresh(); }}]} : {})}
                 : thread.empty ? {cannot:"대화가 시작되기 전에 프로그램이 종료되어 여기서 이어갈 수 없습니다.",...(own ? {ways:[{label:"터미널로 보기",run:() => { inTerminal(thread.session); }}]} : {})}
@@ -900,7 +922,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                 : !talksHere(thread) ? {cannot:"터미널에서 열려 있는 대화입니다.",ways:[{label:"터미널로 보기",run:() => { openThere(thread); }}]}
                 : isAsked(thread) && thread.runs ? {cannot:"답을 기다리는 중입니다."}
                 : isElsewhere(thread) ? {cannot:thread.tool === "codex" ? "Codex가 이 대화를 아직 열어 두고 있습니다. 터미널에서 닫은 뒤에도 한동안 그럴 수 있습니다." + (thread.talk?.checkout !== undefined ? " 사본으로는 바로 이어갈 수 있습니다." : "") : "다른 프로그램에서 열려 있는 대화입니다. 그 프로그램에서 닫으면 여기서 이어갈 수 있습니다.",ways:waysOn(thread)} : {}),
-            ...(said ? {entries:said.entries,more:said.more,shown:said.shown} : isGone || (thread.empty || thread.gone) && !own ? {entries:[]} : {}),say:(id,text,send) => say(send,of.id,{thread:thread.id},id,text)});
+            ...(said ? {entries:said.entries,more:said.more,shown:said.shown} : threadFailed || isGone || (thread.empty || thread.gone) && !own ? {entries:[]} : {}),say:(id,text,send) => say(send,of.id,{thread:thread.id},id,text)});
     }
     function draw(intoThread = false) {
         if (!project || !visible) return;
@@ -925,6 +947,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     }
     const offArchive = onArchive(() => { if (visible) void threads.refresh(); });
     const offStore = store.on(() => { if (visible && project) draw(); });
+    const offOnline = page().connection?.onChange?.(({online}) => {
+        if (online && visible && !disposed && failedPast.size) { clearFailedPast(); draw(); }
+    });
     return {
         root,
         /** `chosen`: the user went there just now. */
@@ -932,7 +957,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             // One that was made for another working tree has no page of its own.
             const home = next && store.project(homeId(next.id,store.projects())) || next, other = home?.id !== project?.id;
             project = home;
-            if (other) { clearHead(); for (const id of failedPast) readAt.delete(id); failedPast.clear(); read = undefined; shownMain = undefined; shownThread = undefined; if (home) { nextSeq(home.id); ownRead.delete(home.id); readingFor.delete(home.id); ensureInflight.delete(home.id); } drawnAbout = ""; reading.moved(); life.setScope({}); }
+            if (other) { clearHead(); clearFailedPast(); read = undefined; shownMain = undefined; shownThread = undefined; if (home) { nextSeq(home.id); ownRead.delete(home.id); readingFor.delete(home.id); ensureInflight.delete(home.id); } drawnAbout = ""; reading.moved(); life.setScope({}); }
             focusMain ||= chosen;
             draw();
         },
@@ -942,7 +967,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             talk.setVisible(next);
             beside.setVisible(next);
             life.setVisible(next);
-            if (next) draw();
+            if (next) { clearFailedPast(); draw(); }
             else { lastShown = "[]"; notifyShown(); }
         },
         dirty:() => talk.dirty() || beside.dirty(),
@@ -955,6 +980,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             resizer?.disconnect();
             offArchive();
             offStore();
+            offOnline?.();
             talk.dispose();
             beside.dispose();
             life.dispose();

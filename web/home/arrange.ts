@@ -17,7 +17,8 @@ const names: Record<Size,string> = {small:"작게",medium:"보통",large:"크게
 /** The board itself becomes the editor: a tile can be taken, moved, made larger and put away where it stands.
  *  Resolves when the user has finished. Nothing is saved before that. */
 export async function editTiles({app,page,board,chosen,catalog,signal:outer,tiles,doc,change}: Place): Promise<void> {
-    const homes = shared(), covers = new Map<HTMLElement,HTMLElement>();
+    const homes = shared(), covers = new Map<HTMLElement,HTMLElement>(), ending = new AbortController();
+    if (outer?.aborted) ending.abort();
     let before = JSON.stringify(doc()), savedBase = chosen.revision, isBuiltin = chosen.builtin;
     const pendingSent: DashboardDocument[] = [];
     /** Where the user began. The focus goes back there with the editor. */
@@ -92,7 +93,7 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
     }
     async function settings(tile: Shown) {
         if (busy || closed) return;
-        const next = tile.entry && await askWidget(tile.entry,catalog(),chosen.id,{inHome:true});
+        const next = tile.entry && await askWidget(tile.entry,catalog(),chosen.id,{inHome:true,signal:ending.signal});
         if (!next || closed) return;
         set(applyWidgetChange(doc(),tile.entry!.id,next));
         // The tile was made anew, and its button with it.
@@ -103,7 +104,7 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
     function coverOf(tile: Shown) {
         const {id,title,kind,element} = tile;
         const sizes = h("div",{class:"tile-sizes",attrs:{role:"group","aria-label":title + " 크기"}},...(kind.sizes.length < 2 ? [] : kind.sizes).map(size => {
-            const made = bare({tip:names[size],ariaLabel:names[size],data:{resize:size},onclick() {
+            const made = bare({tip:names[size],ariaLabel:names[size],data:{resize:size,key:"resize:" + size},onclick() {
                 set(withTiles(doc(),listed().map(t => t.id === id ? {id,size} : t)));
                 live.textContent = title + ": " + names[size];
             }},h("i"));
@@ -114,14 +115,14 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
             set(withoutTile(doc(),listed(),id));
             live.textContent = title + " 뺌. 오른쪽 위 추가에서 다시 넣을 수 있습니다.";
             restFocus(covers.get(next?.element) ?? heading);
-        },{data:{hide:id}});
-        const cover = h("div",{class:"tile-cover",tabIndex:0,attrs:{role:"group","aria-label":title + ", 화살표로 옮기기"},onkeydown(event) {
+        },{data:{hide:id,key:"hide:" + id}});
+        const cover = h("div",{class:"tile-cover",tabIndex:0,data:{key:"cover"},attrs:{role:"group","aria-label":title + ", 화살표로 옮기기"},onkeydown(event) {
             const by = event.target !== cover ? 0 : ({ArrowLeft:-1,ArrowUp:-1,ArrowRight:1,ArrowDown:1} as Record<string,number>)[event.key] ?? 0;
             if (!by) return;
             event.preventDefault();
             moveTo(tile,Math.max(0,tiles().findIndex(t => t.id === id) + by));
             cover.focus();
-        }},away,tile.entry && tile.entry.type !== "ccc.issues" && tile.entry.type !== "ccc.app" && iconButton("edit",title + " 설정",() => settings(tile),{data:{settings:""}}),sizes);
+        }},away,tile.entry && tile.entry.type !== "ccc.issues" && tile.entry.type !== "ccc.app" && iconButton("edit",title + " 설정",() => settings(tile),{data:{settings:"",key:"settings"}}),sizes);
         cover.addEventListener("pointerdown",event => follow(event,tile,cover));
         element.append(cover);
         return cover;
@@ -139,7 +140,7 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
     async function setup() {
         if (busy || closed) return;
         setBusy(true);
-        try { const next = await changeHome(app,doc()); if (next && !closed) set(applyHome(doc(),next)); }
+        try { const next = await changeHome(app,doc(),ending.signal); if (next && !closed) set(applyHome(doc(),next)); }
         catch (error) { if (!closed) app.failed(error); }
         finally { if (!closed) setBusy(false); }
     }
@@ -148,7 +149,7 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
         setBusy(true);
         try {
             const name = chosen.doc.title ?? chosen.id;
-            if (!await app.confirm({title:"홈을 삭제할까요?",text:"‘" + name + "’의 배치와 위젯 설정을 삭제합니다. 프로젝트, 세션, 작업, 자동화는 그대로 있습니다. 되돌릴 수 없습니다.",action:"삭제",danger:true,signal:outer}) || closed) return;
+            if (!await app.confirm({title:"홈을 삭제할까요?",text:"‘" + name + "’의 배치와 위젯 설정을 삭제합니다. 프로젝트, 세션, 작업, 자동화는 그대로 있습니다. 되돌릴 수 없습니다.",action:"삭제",danger:true,signal:ending.signal}) || closed) return;
             const {value:listed} = await app.change({about:"홈 ‘" + name + "’",done:ok => ok ? "삭제했습니다." : "삭제했지만 목록을 새로 읽지 못했습니다. 잠시 뒤 다시 확인하세요.",run:send => homes.remove(send,{id:chosen.id,revision:savedBase})});
             if (closed) return;
             teardown();
@@ -161,6 +162,8 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
     function teardown() {
         if (closed) return;
         closed = true;
+        outer?.removeEventListener("abort",teardown);
+        ending.abort();
         activeDrag?.();
         seen.disconnect();
         const inside = page.contains(document.activeElement);
@@ -211,12 +214,37 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
                         : undefined;
                     if (matched) {
                         savedBase = currentBase = theirs.revision!;
-                        before = JSON.stringify(matched);
+                        before = JSON.stringify(sameDocument(doc(),matched) ? doc() : matched);
                         homes.kept(matched,theirs.revision!);
                         pendingSent.length = 0;
+                        draw();
+                        if (page.dataset.changed !== "true") {
+                            let matchedListError: unknown;
+                            if (isBuiltin) {
+                                try {
+                                    await app.change({about:"홈",done:() => matchedListError ? "저장했지만 목록을 새로 읽지 못했습니다. 잠시 뒤 다시 확인하세요." : "저장했습니다.",run:async send => {
+                                        await send("dashboardSelect",of);
+                                        isBuiltin = false;
+                                        try { await homes.load(undefined,send); homes.use(of.id); }
+                                        catch (e) { matchedListError = e; }
+                                    }});
+                                } catch (e) { if (!closed) app.failed(e); return; }
+                            } else {
+                                try { await homes.load(); homes.use(of.id); }
+                                catch (e) { matchedListError = e; }
+                            }
+                            if (closed) return;
+                            if (matchedListError) app.failed(new RequestError("not-readable","저장했지만 목록을 새로 읽지 못했습니다. 잠시 뒤 목록을 확인하세요.",undefined,{kind:"outside"}),{again:() => homes.load()});
+                            if (JSON.stringify(doc()) !== before) {
+                                draw();
+                                app.say("저장했습니다. 저장하는 동안 바꾼 내용은 아직 저장하지 않았습니다.");
+                                return;
+                            }
+                            break;
+                        }
                         continue;
                     }
-                    const choice = await askWhose(theirs,true);
+                    const choice = await askWhose(theirs,true,ending.signal);
                     if (closed) return;
                     if (choice === "mine") { currentBase = theirs.revision ?? 0; continue; }
                     if (!choice) return;

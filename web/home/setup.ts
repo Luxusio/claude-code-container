@@ -11,8 +11,10 @@ import { settingsOf, type Settings } from "./order";
 type Chosen = Pick<Settings,"main" | "projects"> & {title: string};
 export type HomeSettings = {title: string; main?: string; projects?: string[]};
 
-async function ask(app: App, now: Chosen, {title,about = "",action,submit}: {title: string; about?: string; action: string; submit(chosen: HomeSettings): Promise<unknown>}) {
-    const {projects} = await app.request<{projects: Catalog["projects"]}>("dashboardCatalog"), picked = new Set(now.projects);
+async function ask(app: App, now: Chosen, {title,about = "",action,signal,submit}: {title: string; about?: string; action: string; signal?: AbortSignal; submit(chosen: HomeSettings): Promise<unknown>}) {
+    if (signal?.aborted) return;
+    const {projects} = await app.request<{projects: Catalog["projects"]}>("dashboardCatalog",{},signal), picked = new Set(now.projects);
+    if (signal?.aborted) return;
     const name = input({value:now.title,max:100,oninput:() => named.error()}), named = field("이름",name);
     const places = [{value:"assistant",label:"메인 에이전트와 대화"},{value:"work",label:"진행 중인 일"}];
     const main = select(places,{value:places.some(p => p.value === now.main) ? now.main : "assistant"});
@@ -23,7 +25,7 @@ async function ask(app: App, now: Chosen, {title,about = "",action,submit}: {tit
         problem,h("small",{class:"ui-quiet"},"어느 홈에도 넣지 않은 프로젝트는 모든 홈에 나옵니다."));
     function draw() { list.hidden = which.value === "all"; }
     draw();
-    await form({title,about,action,failed:error => error === silent ? undefined : failure(app,error),
+    await form({title,about,action,signal,failed:error => error === silent ? undefined : failure(app,error),
         body:[named.root,...(hasAutomation() ? [] : [field("가운데 화면",main).root]),...(projects.length ? [field("프로젝트",which).root,list] : [])],
         prepare() {
             // The browser takes spaces for a name, the server does not.
@@ -35,10 +37,10 @@ async function ask(app: App, now: Chosen, {title,about = "",action,submit}: {tit
 /** The field itself says what is wrong. */
 const silent = new Error("The field says it.");
 
-export async function newHome(app: App) {
+export async function newHome(app: App, signal?: AbortSignal) {
     const homes = shared();
     let pending: {id?: string; key: string} | undefined;
-    await ask(app,{title:"",main:"assistant"},{title:"새 홈",action:"만들기",async submit({title,...settings}) {
+    await ask(app,{title:"",main:"assistant"},{title:"새 홈",action:"만들기",signal,async submit({title,...settings}) {
         const homeSettings = {main:"assistant",...settings};
         const key = JSON.stringify([title,homeSettings]);
         const known = pending?.key === key ? pending : undefined;
@@ -60,10 +62,10 @@ export function applyHome<T extends DashboardDocument>(doc: T, {title,...setting
     return {...doc,title,home:{...kept,...settings}};
 }
 /** For the editor, which keeps the answer until everything is saved. */
-export async function changeHome(app: App, doc: Parameters<typeof settingsOf>[0] & object): Promise<HomeSettings | undefined> {
+export async function changeHome(app: App, doc: Parameters<typeof settingsOf>[0] & object, signal?: AbortSignal): Promise<HomeSettings | undefined> {
     const {main,projects} = settingsOf(doc);
     let next: HomeSettings | undefined;
-    await ask(app,{title:doc.title ?? "",main,...(projects ? {projects} : {})},{title:"홈 설정",about:doc.id,action:"적용",async submit(chosen) {
+    await ask(app,{title:doc.title ?? "",main,...(projects ? {projects} : {})},{title:"홈 설정",about:doc.id,action:"적용",signal,async submit(chosen) {
         next = chosen;
     }});
     return next;

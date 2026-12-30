@@ -240,8 +240,8 @@ export const parts = {
         assert.equal(await at(),"대화","after the stop");
         await t.fail((await write("고쳐 줘")).number,{text:"꺼져 있습니다."});
         await row(t,"고쳐 줘").getByRole("button",{name:"지우기"}).press("Enter");
-        await t.answer((await t.open("talkUnsay")).number,{taken:false});
         await row(t,"고쳐 줘").waitFor({state:"detached"});
+        assert.equal((await t.calls("talkUnsay")).length,0,"definitely-failed local send deletes without talkUnsay RPC");
         assert.equal(await at(),"대화","after a message was taken away");
         assert.equal(await field.inputValue(),"");
     },
@@ -1360,5 +1360,56 @@ export const parts = {
         await t.answer(r2.number,{state:"o2",entries:[{kind:"user",id:"u-other",at:Date.now() + 1000,text:"터미널에서 먼저 보낸 말"}],listens:false,busy:false,said:[],entered:[]});
         await t.page.locator(".thread-main").getByText("보내는 중",{exact:true}).waitFor();
         assert.equal(await t.page.locator(".thread-main").getByText(/대화를 시작하는 중입니다/).count(),0,"clearing own.opens via beganOtherwise must update putOwn status text");
+    },
+    async "unsure-failed message prunes on transcript arrival while active retry stays, definitely-failed deletes locally offline, and markdown table is focusable (Pass 9 talk #1, #2 & tasks #4)"(t) {
+        const {hear,write} = await begin(t);
+        // talk #1: send fails unsure (unconfirmed) -> transcript entries deliver the message -> pruned and retry button gone!
+        const first = await write("불확실 전송");
+        await t.fail(first.number,{code:"unconfirmed",kind:"unsure",text:"확인 불가"});
+        await row(t,"불확실 전송").getByRole("button",{name:"다시 보내기"}).waitFor();
+        await hear({entries:[{kind:"user",id:"u-arrived",at:Date.now() + 1000,text:"불확실 전송"}]});
+        await t.settle();
+        assert.equal(await row(t,"불확실 전송").getByRole("button",{name:"다시 보내기"}).count(),0,"unsure-failed message must prune once matched in transcript entries");
+
+        // talk #1 negative guard: active in-flight retry (unsure: true, failed: undefined) must NOT be deleted from mine.own by follow() even when deliveredIn() matches in transcript entries:
+        const second = await write("재시도 중 메시지");
+        await t.fail(second.number,{code:"unconfirmed",kind:"unsure",text:"확인 불가"});
+        await row(t,"재시도 중 메시지").getByRole("button",{name:"다시 보내기"}).waitFor();
+        await t.on("talkSay",{held:true});
+        await row(t,"재시도 중 메시지").getByRole("button",{name:"다시 보내기"}).click();
+        const retryReq = await t.open("talkSay");
+        await t.settle();
+        // Matching transcript entry arrives while retryReq is STILL in flight -> follow() must NOT delete own from mine.own!
+        await hear({entries:[
+            {kind:"user",id:"u-arrived",at:Date.now() + 1000,text:"불확실 전송"},
+            {kind:"user",id:"u-retry",at:Date.now() + 2000,text:"재시도 중 메시지"},
+        ]});
+        await t.settle();
+        // Next poll without u-retry while retryReq is STILL held proves own stayed in mine.own ("보내는 중" reappears)!
+        await hear({entries:[{kind:"user",id:"u-arrived",at:Date.now() + 1000,text:"불확실 전송"}]});
+        await t.settle();
+        assert.equal(await row(t,"재시도 중 메시지").getByText("보내는 중").count(),1,"active in-flight retry must stay in mine.own until talkSay resolves");
+        await t.answer(retryReq.number,{});
+        await hear({entries:[
+            {kind:"user",id:"u-arrived",at:Date.now() + 1000,text:"불확실 전송"},
+            {kind:"user",id:"u-retry",at:Date.now() + 2000,text:"재시도 중 메시지"},
+        ]});
+        await t.settle();
+
+        // talk #2: definitely-failed message deletes locally while talkUnsay would fail offline with 0 talkUnsay calls!
+        await t.on("talkUnsay",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        const third = await write("확정 실패 말");
+        await t.fail(third.number,{code:"not-found",kind:"state",text:"꺼져 있습니다."});
+        const unsayBefore = (await t.calls("talkUnsay")).length;
+        await row(t,"확정 실패 말").getByRole("button",{name:"지우기"}).click();
+        await row(t,"확정 실패 말").waitFor({state:"detached"});
+        assert.equal((await t.calls("talkUnsay")).length,unsayBefore,"definitely-failed message must delete locally without calling talkUnsay");
+
+        // tasks #4: markdown .talk-table wrapper is keyboard-focusable region with aria-label="표".
+        await hear({entries:[{kind:"answer",id:"a-tbl",at:Date.now() + 3000,text:"| A | B |\n|---|---|\n| 1 | 2 |"}]});
+        const tbl = t.page.locator(".talk-table").first();
+        await tbl.waitFor();
+        const attrs = await tbl.evaluate(el => ({tabIndex:el.tabIndex,role:el.getAttribute("role"),label:el.getAttribute("aria-label")}));
+        assert.deepEqual(attrs,{tabIndex:0,role:"region",label:"표"},"markdown .talk-table must be keyboard-scrollable region");
     },
 };

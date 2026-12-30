@@ -113,10 +113,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function importHere() {
         const other = kind === "dashboard" ? "layout" : "dashboard";
         try {
-            const elsewhere = (await app.request<Listing>("dashboardList",{kind:other})).items.map(i => i.id);
+            const elsewhere = (await app.request<Listing>("dashboardList",{kind:other},closed.signal)).items.map(i => i.id);
             if (disposed) return;
             const here = listing?.items.map(i => i.id) ?? [];
-            if (await importFile(app,k => k === kind ? here : [...elsewhere],catalog) && !disposed) await renew();
+            if (await importFile(app,k => k === kind ? here : [...elsewhere],catalog,closed.signal) && !disposed) await renew();
         } catch (error) { if (!disposed) app.failed(error,{again:importHere}); }
     }
     async function remove(now: Item) {
@@ -261,7 +261,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 const {problems = []} = ((error as {details?: unknown}).details ?? {}) as {problems?: Problem[]}, reasons = problems.filter(p => p.level === "error").map(p => p.message);
                 return reasons.length ? refuse(app,reasons.join(" ")) : app.failed(error,{check:lists.refresh});
             }
-            const choice = await askWhose(theirs);
+            const choice = await askWhose(theirs,false,closed.signal);
             if (disposed || draft !== d) return;
             if (choice === "mine") return await store(d,theirs.revision ?? 0);
             if (choice === "theirs") { saving = false; await leave(false); }
@@ -270,8 +270,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
 
     async function widgetSettings(id: string) {
         if (draft?.view !== "visual" || kind !== "dashboard") return;
-        const entry = (draft.doc as DashboardDocument).widgets.find(w => w.id === id), next = entry && await askWidget(entry,catalog,draft!.doc.id);
-        if (next && draft) change(applyWidgetChange(draft.doc as DashboardDocument,id,next));
+        const entry = (draft.doc as DashboardDocument).widgets.find(w => w.id === id), next = entry && await askWidget(entry,catalog,draft!.doc.id,{signal:closed.signal});
+        if (next && !disposed && draft) change(applyWidgetChange(draft.doc as DashboardDocument,id,next));
     }
 
     function applyCode() {

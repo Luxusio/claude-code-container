@@ -1221,4 +1221,29 @@ export const parts = {
         await main.getByText("이 대화의 기록을 읽지 못했습니다.",{exact:true}).waitFor();
         assert.equal(await main.getByText(/말을 보내면/).count(),0,"open unreadable main must omit invite-to-send suffix");
     },
+    async "failed threadTalk on resting main and resting thread leaves spinner cleanly with inline 다시 불러오기 and recovers on click or visibility return (Pass 9 threads #1)"(t) {
+        const th = thread("th-fail",{title:"실패 스레드",talk:{runtime:"claude",environment:"local",profile:"default",checkout:"c"}});
+        await t.on("threadTalk",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        const {open,beside} = await begin(t,read([th],{main:{conversation:"cv-fail",talk:{id:"m-fail",runtime:"claude",environment:"local",profile:"default",checkout:"c",at:1},tool:"claude",runs:false}}));
+        const main = t.page.locator(".thread-main");
+        // Resting main: spinner leaves cleanly, inline failure copy + "다시 불러오기" appear!
+        await main.getByText("이전 대화를 불러오지 못했습니다. 말을 보내면 그 도구에서 이어서 열립니다.").waitFor();
+        assert.equal(await main.getByText("대화를 불러오는 중").count(),0,"failed resting main must not stay stuck on loading spinner");
+        const mainRetry = main.getByRole("button",{name:"다시 불러오기"});
+        await mainRetry.waitFor();
+        await t.on("threadTalk",{answer:{entries:[entry("m1","복구된 메인 기록")],more:false,readable:true}});
+        await mainRetry.click();
+        await main.getByText("복구된 메인 기록").waitFor();
+
+        // Resting thread: fail threadTalk -> leaves spinner, shows "다시 불러오기", and visibility toggle (false -> true) auto-retries and loads!
+        await t.on("threadTalk",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await open("th-fail");
+        await beside.getByText("이전 대화를 불러오지 못했습니다. 말을 보내면 그 도구에서 이어서 열립니다.").waitFor();
+        assert.equal(await beside.getByText("대화를 불러오는 중").count(),0,"failed resting thread must not stay stuck on loading spinner");
+        await beside.getByRole("button",{name:"다시 불러오기"}).waitFor();
+        await t.on("threadTalk",{answer:{entries:[entry("t1","복구된 스레드 기록")],more:false,readable:true}});
+        await t.visible(false);
+        await t.visible(true);
+        await beside.getByText("복구된 스레드 기록").waitFor();
+    },
 };
