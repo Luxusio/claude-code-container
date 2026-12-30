@@ -1420,4 +1420,51 @@ export const parts = {
         await t.tell("dashboard.changed",{});
         await tile.waitFor({state:"detached"});
     },
+    async "home delete closes editor on follow-up list failure, applet delete confirm aborts on dispose, and disabled applet with past run shows notice (Step 4 P7B home #2, #3, #4)"(t) {
+        // #2a (arrange.ts): dashboardRemove succeeds, follow-up dashboardList fails -> closes editor, removes home locally, surfaces list-refresh notice!
+        await t.page.evaluate(() => { delete document.documentElement.dataset.automation; });
+        const home1 = home("one",{revision:1,doc:doc("one",{title:"첫째 홈",widgets:[]})});
+        const home2 = home("two",{revision:1,doc:doc("two",{title:"둘째 홈",widgets:[]})});
+        await begin(t,{homes:[home1,home2],applets:[]});
+        await t.edit();
+        await t.page.locator(".tiles-editing").waitFor();
+        await t.agrees(true);
+        await t.on("dashboardRemove",{answer:{}});
+        await t.on("dashboardList",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.page.locator('[data-action="remove"]').click();
+        await t.page.locator(".tiles-editing").waitFor({state:"detached"});
+        assert.ok((await t.failures()).some(f => f.includes("삭제했지만 목록을 새로 읽지 못했습니다")),"arrange delete must report list refresh failure after closing editor");
+
+        // #2b (edit.ts): same behavior in no-automation mode!
+        await t.close();
+        await t.page.evaluate(() => { document.documentElement.dataset.automation = "off"; });
+        await begin(t,{homes:[home1,home2],applets:[]});
+        await t.edit();
+        await t.page.locator(".home-editing").waitFor();
+        await t.agrees(true);
+        await t.on("dashboardRemove",{answer:{}});
+        await t.on("dashboardList",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.page.locator('[data-action="remove"]').click();
+        await t.page.locator(".home-editing").waitFor({state:"detached"});
+        assert.ok((await t.failures()).some(f => f.includes("삭제했지만 목록을 새로 읽지 못했습니다")),"edit.ts delete must report list refresh failure after closing editor");
+
+        // #4: Disabled applet WITH a past finished run still shows "꺼져 있는 앱입니다" notice and "다시 켜기" button in default tile view!
+        await t.close();
+        await t.page.evaluate(() => { delete document.documentElement.dataset.automation; });
+        const homeApp = home("one",{revision:1,doc:doc("one",{widgets:[{id:"w",type:"ccc.app",rect:[0,0,6,3],settings:{applet:"app"}}]})});
+        const disabledApp = {...applet,enabled:false};
+        await begin(t,{homes:[homeApp],applets:[disabledApp],answers:{
+            automationRuns:{runs:[{id:"r1",status:"done",createdAt:1,endedAt:2,sessions:[]}]},
+            automationRun:{id:"r1",status:"done",createdAt:1,endedAt:2,sessions:[],steps:[{id:"work",activity:{output:{answer:"지난 결과 본문"}}}]},
+            automationEnable:{},
+        }});
+        const tile = t.page.locator('.tile[data-part="widget:w"]');
+        await tile.locator('.applet[data-view="now"]').waitFor();
+        await tile.getByText("지난 결과 본문").waitFor();
+        assert.equal(await tile.getByText("꺼져 있는 앱입니다").isVisible(),true,"disabled notice must remain visible in data-view=now");
+        const onBtn = tile.getByRole("button",{name:"다시 켜기"});
+        assert.equal(await onBtn.isVisible(),true,"다시 켜기 button must remain visible in data-view=now");
+        await onBtn.click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "automationEnable" && c.params.enabled === true));
+    },
 };

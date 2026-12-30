@@ -47,6 +47,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     let applets: Applet[] = [];
     let catalog: Catalog | undefined, talking = false, visible = false, disposed = false, inRenew = false, opened = "", draft: DashboardDocument | undefined, looked = "";
     let editingAbort: AbortController | undefined;
+    const closed = new AbortController();
     /** The user wants to arrange a page that is still being read. */
     let asked = false;
     let assistant: ReturnType<typeof mountAssistant> | undefined;
@@ -146,12 +147,12 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         const cleared = (doc: DashboardDocument) => doc.widgets.filter(w => w.type === widgetType && appletOf(w) === applet.id)
             .reduce((left,w) => withoutTile(left,tilesOf(left,partsOf(left),sizeOf),widgetTile(w.id)),doc);
         async function remove() {
-            if (!await app.confirm({title:"앱을 삭제할까요?",text:"‘" + applet!.name + "’ 앱을 모든 홈에서 삭제합니다. 되돌릴 수 없습니다. 홈에서만 빼려면 홈 편집에서 빼세요.",action:"삭제",danger:true})) return;
+            if (!await app.confirm({title:"앱을 삭제할까요?",text:"‘" + applet!.name + "’ 앱을 모든 홈에서 삭제합니다. 되돌릴 수 없습니다. 홈에서만 빼려면 홈 편집에서 빼세요.",action:"삭제",danger:true,signal:closed.signal}) || disposed) return;
             try { await app.change({about:"앱 ‘" + applet!.name + "’",done:() => "삭제했습니다.",async run(send) { 
                 await send("appletRemove",{id:applet!.id});
                 for (const home of homes.all()) if (shownApplets(home.doc).has(applet!.id)) await homes.save(send,cleared,home.id);
             }}); }
-            catch (error) { app.failed(error); }
+            catch (error) { if (!disposed) app.failed(error); }
             draw();
         }
         const edit = () => runChunk(() => import("../applet/edit"),({editApplet}) => {
@@ -404,6 +405,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             disposed = true;
             visible = false;
             editingAbort?.abort();
+            closed.abort();
             stop();
             homes.editor(undefined);
             homes.offer(undefined);

@@ -21,6 +21,20 @@ export interface AppletPorts {
 const maximum = 100, maximumProposals = 20;
 
 export function createApplets({store,proposals,now,refuse,place,rule,hasRule,dropRule,start}: AppletPorts) {
+    const busy = new Map<string,Promise<unknown>>();
+    async function exclusive<R>(id: string, task: () => Promise<R>): Promise<R> {
+        const prev = busy.get(id) ?? Promise.resolve();
+        let release!: () => void;
+        const next = new Promise<void>(resolve => { release = resolve; });
+        const tail = prev.then(() => next);
+        busy.set(id,tail);
+        await prev;
+        try { return await task(); }
+        finally {
+            release();
+            if (busy.get(id) === tail) busy.delete(id);
+        }
+    }
     function known(id: string, list = store.read()) {
         const found = list.find(a => a.id === id);
         if (!found) throw refuse("not-found","삭제된 앱입니다.");
@@ -40,41 +54,49 @@ export function createApplets({store,proposals,now,refuse,place,rule,hasRule,dro
     return {
         list: () => store.read(),
         /** The request is the ID, so repeating it makes one app. */
-        async create(requestId: string, draft: AppletDraft): Promise<Applet> {
+        create(requestId: string, draft: AppletDraft): Promise<Applet> {
             checked(draft);
-            const earlier = store.read().find(a => a.id === requestId);
-            if (earlier) return earlier;
-            if (store.read().length >= maximum) throw refuse("limit","앱은 " + maximum + "개까지 만들 수 있습니다.");
-            const made: Applet = {...draft,id:requestId,revision:1,at:now(),rule:await rule(requestId,ruleOf(draft,place(draft.project)))};
-            return store.update(list => { const same = list.find(a => a.id === requestId); if (!same) list.push(made); return same ?? made; });
-        },
-        async save(id: string, revision: number, draft: AppletDraft): Promise<Applet> {
-            checked(draft);
-            const before = known(id), changed = () => refuse("changed","그 사이에 앱이 바뀌었습니다. 다시 열어 확인하세요.");
-            if (before.revision !== revision) throw changed();
-            await follow(before,draft);
-            return store.update(list => {
-                const found = known(id,list);
-                if (found.revision !== revision) throw changed();
-                // What was given for an input that is gone means nothing any more.
-                const values = Object.fromEntries(Object.entries(found.values ?? {}).filter(([name]) => draft.inputs.some(i => i.name === name)));
-                return list[list.indexOf(found)] = {...draft,id,rule:found.rule,at:found.at,revision:revision + 1,values};
+            return exclusive(requestId,async () => {
+                const earlier = store.read().find(a => a.id === requestId);
+                if (earlier) return earlier;
+                if (store.read().length >= maximum) throw refuse("limit","앱은 " + maximum + "개까지 만들 수 있습니다.");
+                const made: Applet = {...draft,id:requestId,revision:1,at:now(),rule:await rule(requestId,ruleOf(draft,place(draft.project)))};
+                return store.update(list => { const same = list.find(a => a.id === requestId); if (!same) list.push(made); return same ?? made; });
             });
         },
-        async remove(id: string) {
-            const {rule} = known(id);
-            await dropRule(rule);
-            store.update(list => { list.splice(0,list.length,...list.filter(a => a.id !== id)); });
+        save(id: string, revision: number, draft: AppletDraft): Promise<Applet> {
+            checked(draft);
+            return exclusive(id,async () => {
+                const before = known(id), changed = () => refuse("changed","그 사이에 앱이 바뀌었습니다. 다시 열어 확인하세요.");
+                if (before.revision !== revision) throw changed();
+                await follow(before,draft);
+                return store.update(list => {
+                    const found = known(id,list);
+                    if (found.revision !== revision) throw changed();
+                    // What was given for an input that is gone means nothing any more.
+                    const values = Object.fromEntries(Object.entries(found.values ?? {}).filter(([name]) => draft.inputs.some(i => i.name === name)));
+                    return list[list.indexOf(found)] = {...draft,id,rule:found.rule,at:found.at,revision:revision + 1,values};
+                });
+            });
         },
-        async run(id: string, requestId: string, values: Record<string,string>) {
-            const applet = known(id), wrong = wrongValue(applet,values);
-            if (wrong) throw refuse("invalid",wrong.name + ": " + wrong.text);
-            const whole = unfit(applet,values);
-            if (whole) throw refuse("invalid",whole);
-            // The user may have chosen another environment for the project since the last run.
-            const {run} = await start(await follow(applet,applet),requestId,{app:{ask:asked(applet,values),input:given(applet,values),about:summary(applet,values),values}});
-            store.update(list => { const found = list.find(a => a.id === id); if (found) found.values = values; });
-            return {run};
+        remove(id: string) {
+            return exclusive(id,async () => {
+                const {rule} = known(id);
+                await dropRule(rule);
+                store.update(list => { list.splice(0,list.length,...list.filter(a => a.id !== id)); });
+            });
+        },
+        run(id: string, requestId: string, values: Record<string,string>) {
+            return exclusive(id,async () => {
+                const applet = known(id), wrong = wrongValue(applet,values);
+                if (wrong) throw refuse("invalid",wrong.name + ": " + wrong.text);
+                const whole = unfit(applet,values);
+                if (whole) throw refuse("invalid",whole);
+                // The user may have chosen another environment for the project since the last run.
+                const {run} = await start(await follow(applet,applet),requestId,{app:{ask:asked(applet,values),input:given(applet,values),about:summary(applet,values),values}});
+                store.update(list => { const found = list.find(a => a.id === id); if (found) found.values = values; });
+                return {run};
+            });
         },
         propose(session: string, draft: AppletDraft) {
             const proposal = {session,draft:checked(draft),at:now()};

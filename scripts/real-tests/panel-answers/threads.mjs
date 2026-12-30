@@ -1170,4 +1170,55 @@ export const parts = {
         const titleBox = await unlistedCard.locator("b").evaluate(el => ({scroll:el.scrollWidth,client:el.clientWidth,width:el.getBoundingClientRect().width}));
         assert.ok(titleBox.width > 30 && titleBox.scroll <= titleBox.client + 1,"unlisted card title must not be clipped into the icon column: " + JSON.stringify(titleBox));
     },
+    async "switching projects with an open thread clears stale header and shows loading/error recovery (Step 4 P7B threads #1)"(t) {
+        // #1: Project P has open thread tA, Project Q has open thread tB; switch P -> Q while threadRead is pending then fails -> retry restores tB!
+        const tA = thread("tA",{title:"프로젝트 P 스레드",talk:{runtime:"claude",environment:"local",profile:"default",checkout:"c"}});
+        const tB = thread("tB",{title:"프로젝트 Q 스레드",talk:{runtime:"claude",environment:"local",profile:"default",checkout:"c2"}});
+        await t.state({
+            projects:[project("p"),{...project("q"),name:"창고",checkouts:[{id:"c2",path:"/q",state:"ready"}]}],
+            sessions:[],
+            options:{defaultTool:"claude",missing:[],profiles:[{id:"default",name:"기본"}]},
+        });
+        await t.on("environmentList",{answer:{environments:[{id:"local",title:"이 컴퓨터",source:"local",prepares:false}],profiles:["default"],standard:{environment:"local",profile:"default"},project:null,effective:{environment:"local",profile:"default"}}});
+        await t.on("threadTalk",{answer:{entries:[],more:false,readable:true}});
+        await t.on("threadRead",{answer:"=>asked.project === 'q' ? " + JSON.stringify(read([tB])) + " : " + JSON.stringify(read([tA]))});
+        await t.threads("p");
+        await t.page.locator('[data-thread="tA"]').click();
+        await t.page.locator(".thread-head").getByText("프로젝트 P 스레드").waitFor();
+        await t.threads("q");
+        await t.page.locator('[data-thread="tB"]').click();
+        await t.page.locator(".thread-head").getByText("프로젝트 Q 스레드").waitFor();
+        // Return to p so p's header is drawn, then hold threadRead and switch to q:
+        await t.threads("p");
+        await t.page.locator(".thread-head").getByText("프로젝트 P 스레드").waitFor();
+        await t.page.locator('.thread-head [data-action="thread-more"]').focus();
+        await t.on("threadRead",{held:true});
+        await t.threads("q");
+        const qRead = await t.open("threadRead");
+        await t.settle();
+        assert.equal(await t.page.locator(".thread-head").getByText("프로젝트 P 스레드").count(),0,"stale Project P header must clear immediately on switch");
+        assert.equal(await t.page.locator('.thread-head [data-action="thread-more"]').isHidden(),true,"stale headMore must hide while target threadRead is pending");
+        await t.page.locator(".thread-open").getByText("스레드를 불러오는 중").waitFor();
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","clearing focused headMore must not drop focus to BODY");
+        // Now fail q's threadRead -> overview opens with failedPlace retry button!
+        await t.on("threadRead",{answer:read([tB])});
+        await t.fail(qRead.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.page.locator(".thread-overview").getByRole("button",{name:"다시 시도"}).waitFor();
+        assert.equal(await t.page.locator(".thread-open").isHidden(),true,"failed threadRead must reveal overview with error notice");
+        // Clicking 다시 시도 restores Project Q's open thread tB automatically!
+        await t.page.locator(".thread-overview").getByRole("button",{name:"다시 시도"}).click();
+        await t.page.locator(".thread-head").getByText("프로젝트 Q 스레드").waitFor();
+    },
+    async "unreadable resting main shows record error copy and updates when open elsewhere (Step 4 P7B threads #2)"(t) {
+        // #2: Unreadable resting main conversation shows unreadable-record notice, and updates when main becomes open!
+        await t.on("threadTalk",{answer:{entries:[],more:false,readable:false}});
+        const {news} = await begin(t,read([],{main:{conversation:"cv-bad",talk:{id:"m-bad",runtime:"claude",environment:"local",profile:"default",checkout:"c",at:1},tool:"claude",runs:false}}));
+        const main = t.page.locator(".thread-main");
+        await main.getByText("이 대화의 기록을 읽지 못했습니다. 말을 보내면 그 도구에서 이어서 열립니다.").waitFor();
+        assert.equal(await main.getByText(/할 일을 말하면 알맞은 스레드에 맡기고/).count(),0,"unreadable resting main must not show onboarding text");
+        // Transition to open elsewhere -> empty copy updates in place via fixed put('empty') key!
+        await news(read([],{main:{conversation:"cv-bad",talk:{id:"m-bad",runtime:"claude",environment:"local",profile:"default",checkout:"c",at:1},tool:"claude",runs:false,open:true}}));
+        await main.getByText("이 대화의 기록을 읽지 못했습니다.",{exact:true}).waitFor();
+        assert.equal(await main.getByText(/말을 보내면/).count(),0,"open unreadable main must omit invite-to-send suffix");
+    },
 };

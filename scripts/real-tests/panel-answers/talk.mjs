@@ -1273,4 +1273,92 @@ export const parts = {
         await hear({entries:[{kind:"answer",id:"p3",at:5,text:"좁은 화면 두 장"}],shown:[{id:"g3",at:6,files:[{id:"f4",name:"wide1.png",pins},{id:"f5",name:"wide2.png",pins}]}]});
         await checkGeometry("narrow 380px two wide PNGs",2);
     },
+    async "follow() flushes talkMark on entry delivery, createRooms().move saves talk-of, putOwn updates when opens clears, and .talk-names mousedown keeps dropdown open (Step 4 P7B talk #1-#4)"(t) {
+        // #1: follow() deletes delivered own message matched via transcript entry -> MUST flush own.mark via talkMark!
+        await t.on("talkPicture",{answer:{data:makePng(80,80)}});
+        await t.on("file",{answer:{path:"/files/marked.png"}});
+        await t.on("talkMark",{answer:{}});
+        const {hear} = await begin(t);
+        await hear({entries:[{kind:"answer",id:"a1",at:1,text:"그림"}],shown:[{id:"g1",at:2,files:[{id:"f-follow",name:"p.png"}]}]});
+        await t.page.waitForFunction(() => document.querySelectorAll(".talk-shown .talk-picture img").length === 1);
+        await t.page.locator(".talk-shown .talk-picture").click();
+        await t.page.locator(".talk-area").press("Enter");
+        await t.page.getByLabel("1번 코멘트").fill("여기 고쳐 줘");
+        await t.on("talkSay",{failure:{code:"unconfirmed",kind:"unsure",text:"확인 불가"}});
+        await t.page.locator(".talk-viewer").getByRole("button",{name:"보내기",exact:true}).click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "talkSay"));
+        await t.settle();
+        assert.equal((await t.calls("talkMark")).length,0,"talkMark must wait until message delivery is confirmed");
+        const sentSay = (await t.calls("talkSay")).at(-1).params;
+        // Server reports reach:"kept" (sets own.sent=true without flushing mark yet):
+        await hear({entries:[{kind:"answer",id:"a1",at:1,text:"그림"}],shown:[{id:"g1",at:2,files:[{id:"f-follow",name:"p.png"}]}],said:[{id:sentSay.id,text:sentSay.text,at:Date.now(),reach:"kept"}]});
+        await t.settle();
+        assert.equal((await t.calls("talkMark")).length,0,"kept must not flush talkMark yet");
+        // Now message is evicted from said/entered but matched in transcript entries -> follow() deletes own and MUST flush talkMark!
+        await hear({entries:[{kind:"answer",id:"a1",at:1,text:"그림"},{kind:"user",id:"u-follow",at:Date.now(),text:sentSay.text}],shown:[{id:"g1",at:2,files:[{id:"f-follow",name:"p.png"}]}],said:[],entered:[]});
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "talkMark" && c.params.file === "f-follow"));
+
+        // #4: Clicking .talk-names padding / scrollbar keeps field focused and listbox open!
+        await t.page.setViewportSize({width:380,height:300});
+        const box = t.page.getByLabel("세션에 할 말");
+        await box.fill("@");
+        await t.answer((await t.open("talkFind")).number,{files:Array.from({length:20},(_,i) => `src/file-${i}.ts`)});
+        const list = t.page.locator(".talk-names");
+        await list.waitFor();
+        const lb = await list.boundingBox();
+        await t.page.mouse.click(lb.x + 2,lb.y + 2);
+        await t.settle();
+        assert.equal(await list.isVisible(),true,"clicking .talk-names padding must not dismiss dropdown");
+        assert.equal(await t.page.evaluate(() => document.activeElement?.getAttribute("aria-label")),"세션에 할 말");
+        await t.page.mouse.click(lb.x + lb.width - 2,lb.y + lb.height / 2);
+        await t.settle();
+        assert.equal(await list.isVisible(),true,"clicking .talk-names scrollbar edge must not dismiss dropdown");
+        await t.page.setViewportSize({width:1200,height:800});
+    },
+    async "createRooms().move saves talk-of across close/reopen (Step 4 P7B talk #2)"(t) {
+        // #2: Moving thread s1 -> conv-1 persists talk-of so reopening session s1 directly keeps its draft!
+        const s1 = {id:"s1",project:"p",source:"ccc",title:"새 스레드",state:"running",refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c"}};
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/p",state:"ready"}]}],sessions:[s1],options:{defaultTool:"claude",missing:[],profiles:[{id:"default",name:"기본"}]}});
+        await t.on("environmentList",{answer:{environments:[{id:"local",title:"이 컴퓨터",source:"local",prepares:false}],profiles:["default"],standard:{environment:"local",profile:"default"},project:null,effective:{environment:"local",profile:"default"}}});
+        await t.on("threadRead",{answer:{threads:[{id:"s1",title:"새 스레드",tool:"claude",at:1,state:"resting",runs:true,session:"s1"}],turns:0,stopped:false,most:3,decisions:[]}});
+        await t.on("talkRead",{held:true});
+        await t.threads("p");
+        await t.settle();
+        await t.page.locator('.thread-list [data-thread="s1"]').click();
+        const besideInput = t.page.locator(".thread-open").getByLabel("세션에 할 말");
+        await besideInput.waitFor();
+        await besideInput.fill("이동 후 남을 글");
+        // Rename thread id s1 -> conv-1 (calls beside.move("thread s1", "thread conv-1") -> names.save()!)
+        await t.on("threadRead",{answer:{threads:[{id:"conv-1",title:"새 스레드",tool:"claude",at:2,state:"resting",runs:true,session:"s1"}],turns:0,stopped:false,most:3,decisions:[]}});
+        await t.tell("thread.changed",{project:"p"});
+        await t.settle();
+        await t.talk();
+        await t.talkOf("p","s1",true);
+        await t.settle();
+        assert.equal(await t.page.locator(".session-talk").last().getByLabel("세션에 할 말").inputValue(),"이동 후 남을 글","renamed thread draft must follow session s1 into talk view");
+    },
+    async "putOwn refreshes when own.opens clears via beganOtherwise (Step 4 P7B talk #3)"(t) {
+        // #3: own.opens clearing via beganOtherwise immediately updates status text from "대화를 시작하는 중입니다" to "보내는 중"!
+        const sOpen = {id:"s-open",project:"p",source:"ccc",title:"여는 대화",state:"running",createdAt:Date.now() - 600_000,refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c"}};
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/p",state:"ready"}]}],sessions:[],options:{defaultTool:"claude",missing:[],profiles:[{id:"default",name:"기본"}]}});
+        await t.on("environmentList",{answer:{environments:[{id:"local",title:"이 컴퓨터",source:"local",prepares:false}],profiles:["default"],standard:{environment:"local",profile:"default"},project:null,effective:{environment:"local",profile:"default"}}});
+        await t.on("threadRead",{answer:{threads:[],turns:0,stopped:false,most:3,decisions:[]}});
+        await t.on("threadSay",{answer:{session:"s-open",project:"p"}});
+        await t.on("talkRead",{held:true});
+        await t.threads("p");
+        const mainInput = t.page.locator(".thread-main").getByLabel("세션에 할 말");
+        await mainInput.fill("여는 말");
+        await mainInput.press("Enter");
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "threadSay"));
+        await t.state({sessions:[sOpen]});
+        await t.on("threadRead",{answer:{main:{session:"s-open",tool:"claude",runs:true},threads:[],turns:0,stopped:false,most:3,decisions:[]}});
+        await t.tell("thread.changed",{project:"p"});
+        const r1 = await t.open("talkRead");
+        await t.answer(r1.number,{state:"o1",entries:[],listens:false,busy:false,said:[],entered:[]});
+        await t.page.locator(".thread-main").getByText(/대화를 시작하는 중입니다/).waitFor();
+        const r2 = await t.open("talkRead");
+        await t.answer(r2.number,{state:"o2",entries:[{kind:"user",id:"u-other",at:Date.now() + 1000,text:"터미널에서 먼저 보낸 말"}],listens:false,busy:false,said:[],entered:[]});
+        await t.page.locator(".thread-main").getByText("보내는 중",{exact:true}).waitFor();
+        assert.equal(await t.page.locator(".thread-main").getByText(/대화를 시작하는 중입니다/).count(),0,"clearing own.opens via beganOtherwise must update putOwn status text");
+    },
 };

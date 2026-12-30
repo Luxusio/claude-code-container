@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Rows, Words } from "../../web/app/written-rows.js";
+import type { StandInElement } from "./helpers/page-elements.js";
 
 const open = new Set<string>(), tabs: {isSafe(): boolean}[] = [];
 /** One browser, in which every tab loads the page anew. The page check web-unsent tries the real storage. */
@@ -310,4 +311,53 @@ it("serializes concurrent lookForLeft calls without duplicating reloaded drafts 
     releaseAll([...disk.values()]);
     await looking;
     expect(drafts2.of("b").text).toBe("fresh");
+});
+
+it("createRooms().move persists renamed talk-of mapping across reload (Pass 7 talk #2)", async () => {
+    const {standInPage,StandInElement:StandInEl} = await import("./helpers/page-elements.js");
+    standInPage();
+    vi.stubGlobal("HTMLElement",StandInEl);
+    vi.stubGlobal("HTMLInputElement",StandInEl);
+    vi.stubGlobal("HTMLTextAreaElement",StandInEl);
+    vi.stubGlobal("Node",StandInEl);
+    vi.stubGlobal("ResizeObserver",class { observe() {} disconnect() {} });
+    vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
+    const baseCreate = document.createElement;
+    vi.spyOn(document,"createElement").mockImplementation(((tag: string) => {
+        const el = baseCreate(tag) as unknown as StandInElement & {value?: string; scrollHeight?: number};
+        el.value = "";
+        el.scrollHeight = 20;
+        return el as unknown as HTMLElement;
+    }) as typeof document.createElement);
+    try {
+        await tab("one");
+        const {createTalk} = await import("../../web/talk/view.js");
+        const app = {request:vi.fn(() => new Promise(() => undefined)),onEvents:() => () => undefined,failed:vi.fn(),say:vi.fn(),open:vi.fn(),select:vi.fn()} as never;
+        const view1 = createTalk(app,{terminal:vi.fn(),changed:vi.fn()});
+        const s1 = {id:"s1",project:"p",title:"새 스레드",state:"running",source:"ccc",refs:{runtime:"claude",environment:"local"}} as never;
+        view1.show(s1,false,false,{key:"thread s1",project:"p",placeholder:"",empty:"",say:async () => "s1"});
+        const box1 = (view1.root as unknown as StandInElement).all.find(e => e.tag === "textarea")! as StandInElement & {value: string; oninput?: (ev: Event) => void};
+        box1.value = "이동 후 남을 글";
+        box1.oninput?.({target:box1} as unknown as Event);
+        await settled();
+        // Move thread key without any subsequent typing -> must persist talk-of mapping immediately!
+        view1.move("thread s1","thread conv-1");
+        view1.dispose();
+        await crash();
+        const talkOfEntry = [...disk.values()].map(w => JSON.parse(w.text) as [string,string]).find(([name]) => name === "talk-of s1");
+        expect(talkOfEntry).toBeDefined();
+        expect(JSON.parse(talkOfEntry![1])).toMatchObject({key:"thread conv-1"});
+
+        // Fresh tab reloads session s1 directly -> recovers draft via persisted talk-of -> "thread conv-1"!
+        await tab("two");
+        const {createTalk:createTalk2} = await import("../../web/talk/view.js");
+        const view2 = createTalk2(app,{terminal:vi.fn(),changed:vi.fn()});
+        view2.show(s1,false,false);
+        const box2 = (view2.root as unknown as StandInElement).all.find(e => e.tag === "textarea")! as StandInElement & {value: string};
+        await vi.waitFor(() => expect(box2.value).toBe("이동 후 남을 글"));
+        view2.dispose();
+    } finally {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    }
 });

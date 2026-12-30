@@ -23,7 +23,7 @@ import { reopenSession } from "../sessions/stop";
 import { answerAsk, askCard } from "../talk/ask";
 import { choose } from "../talk/choice";
 import { createTalk, type Opening } from "../talk/view";
-import { bare, button, empty, h, iconButton, menu, restFocus, select, setButton, time, type MenuItem } from "../ui";
+import { bare, button, empty, h, iconButton, loading as loadingView, menu, restFocus, select, setButton, time, type MenuItem } from "../ui";
 import { contextMenu } from "../ui/context";
 import { toggle } from "../ui/atoms/toggle";
 import { toolIcon } from "../ui/atoms/icon";
@@ -105,7 +105,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const headBack = iconButton("back","스레드 목록",() => { delete place().thread; draw(); },{data:{action:"thread-list"}});
     const headMore = iconButton("more","스레드 더보기",undefined,{data:{action:"thread-more"}}), head = h("header",{class:"thread-head"},headBack,headMore,h("span",{class:"thread-narrow"},back()));
     menu(headMore,() => { const latest = current(); return latest ? actions(latest) : []; });
-    const open = h("div",{class:"thread-open",hidden:true},head,beside.root);
+    const threadLoading = loadingView("스레드를 불러오는 중","talk");
+    threadLoading.hidden = true;
+    const open = h("div",{class:"thread-open",hidden:true},head,threadLoading,beside.root);
     const side = h("aside",{class:"thread-side",ariaLabel:"스레드"},overview,open);
     const root = h("div",{class:"threads"},main,side);
     const paneVisible = (el: HTMLElement) => typeof el.checkVisibility === "function" ? el.checkVisibility() : !el.hidden;
@@ -193,7 +195,10 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                 }
                 return value;
             });
-            const tracked = guarded.then(value => signal.aborted ? undefined : value,() => undefined);
+            const tracked = guarded.then(value => signal.aborted ? undefined : value,() => {
+                if (!disposed && !signal.aborted && project?.id === id) queueMicrotask(() => { if (!disposed && project?.id === id) draw(); });
+                return undefined;
+            });
             readingFor.set(id,tracked);
             void tracked.finally(() => { if (readingFor.get(id) === tracked) readingFor.delete(id); });
             return guarded;
@@ -810,7 +815,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             }
         };
         talk.show(own,true,focus,{key,held:isHeld(key),project:of.id,placeholder:of.name + "에 말하기",tools:read ? tool : undefined,
-            empty:"할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 스레드 목록에서 그대로 이어갈 수 있습니다." : ""),
+            empty:known?.readable === false
+                ? "이 대화의 기록을 읽지 못했습니다." + (isOpenMain || isGoneMain ? "" : " 말을 보내면 그 도구에서 이어서 열립니다.")
+                : "할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 스레드 목록에서 그대로 이어갈 수 있습니다." : ""),
             ...(isGoneMain ? {cannot:"이 메인 대화의 기록 파일이 없어 이어갈 수 없습니다. 새 대화를 시작하세요.",
                 ways:[{label:"새 대화 시작",run:resetMain},...(own ? [{label:"터미널로 보기",run:() => { inTerminal(read!.main!.session); }}] : [])]}
                 : isOpenMain ? {cannot:read!.main!.tool === "codex"
@@ -820,13 +827,23 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             ...(known ? {entries:known.entries,more:known.more,shown:known.shown} : read && (!read.main || (read.main.empty || read.main.gone) && !own) ? {entries:[]} : {}),
             say:(id,text,send) => say(send,of.id,{},id,text)});
     }
+    function clearHead() {
+        delete head.dataset.shown;
+        while (headBack.nextSibling && headBack.nextSibling !== headMore) headBack.nextSibling.remove();
+        const menuList = typeof HTMLElement !== "undefined" && headMore.popoverTargetElement instanceof HTMLElement ? headMore.popoverTargetElement : undefined;
+        const active = document.activeElement;
+        const hadMore = active === headMore || headMore.contains(active) || Boolean(menuList?.contains(active));
+        headMore.hidden = true;
+        if (menuList?.matches?.(":popover-open")) menuList.hidePopover();
+        if (hadMore && !open.hidden) restFocus(head);
+    }
     function drawThread(focus: boolean) {
         const listed = current(), of = project!, at = place(), known = at.seen && [at.seen.id,at.seen.session].includes(at.thread) ? at.seen : undefined;
         if (listed) at.seen = listed;
         // It was closed or archived, perhaps in another window. What the user was writing there stays in sight.
         const isGone = !listed && !!read && !!known && beside.written("thread " + known.id), thread = listed ?? (isGone ? known : undefined);
         // It is still being read, or it left the list.
-        const isOpen = place().thread !== undefined && (!!thread || !read);
+        const isOpen = place().thread !== undefined && (!!thread || !read && !threads.failure());
         const activeBefore = document.activeElement;
         const wasInOverview = isOpen && open.hidden && !!activeBefore && overview.contains(activeBefore);
         const left = !isOpen && !open.hidden && !!activeBefore && open.contains(activeBefore);
@@ -837,9 +854,10 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             const from = place().tab === "threads" ? [...list.querySelectorAll<HTMLElement>("[data-thread]")].find(e => e.dataset.thread === at.seen?.id) : undefined;
             if (from) from.focus(); else restFocus(panel);
         }
-        if (!isOpen) delete place().thread;
+        if (!isOpen && read) delete place().thread;
         shownThread = undefined;
-        if (!thread) { beside.show(undefined,false); if (wasInOverview) restFocus(open); return; }
+        threadLoading.hidden = !isOpen || !!thread;
+        if (!thread) { clearHead(); beside.show(undefined,false); if (wasInOverview) restFocus(open); return; }
         const own = isAsked(thread) || !talksHere(thread) || isGone ? undefined : sessionOf(thread.session);
         shownThread = own;
         const isClosing = thread.runs && (thread.closed === true || own?.closed !== undefined);
@@ -901,7 +919,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             // One that was made for another working tree has no page of its own.
             const home = next && store.project(homeId(next.id,store.projects())) || next, other = home?.id !== project?.id;
             project = home;
-            if (other) { for (const id of failedPast) readAt.delete(id); failedPast.clear(); read = undefined; shownMain = undefined; shownThread = undefined; if (home) { nextSeq(home.id); ownRead.delete(home.id); readingFor.delete(home.id); ensureInflight.delete(home.id); } drawnAbout = ""; reading.moved(); life.setScope({}); }
+            if (other) { clearHead(); for (const id of failedPast) readAt.delete(id); failedPast.clear(); read = undefined; shownMain = undefined; shownThread = undefined; if (home) { nextSeq(home.id); ownRead.delete(home.id); readingFor.delete(home.id); ensureInflight.delete(home.id); } drawnAbout = ""; reading.moved(); life.setScope({}); }
             focusMain ||= chosen;
             draw();
         },

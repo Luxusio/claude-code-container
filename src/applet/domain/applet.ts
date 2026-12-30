@@ -51,7 +51,10 @@ export function given({inputs}: Pick<AppletDraft,"inputs">, values: Record<strin
 export const asked = (applet: Pick<AppletDraft,"inputs">, values: Record<string,string>) => given(applet,values) || "입력 없이 실행했습니다.";
 /** What is wrong with the values as a whole, once they stand in the message to the agent. */
 export function unfit(applet: Pick<AppletDraft,"inputs" | "work">, values: Record<string,string>): string | undefined {
-    const message = promptOf(applet.work).replace(placeholder,() => asked(applet,values)).replace(skillInput,() => given(applet,values)), first = applet.inputs.find(i => values[i.name]?.trim());
+    const message = "skill" in applet.work
+        ? promptOf(applet.work).replace(skillInput,() => given(applet,values))
+        : promptOf(applet.work).replace(placeholder,() => asked(applet,values));
+    const first = applet.inputs.find(i => values[i.name]?.trim());
     if (message.startsWith("-")) return (first?.name ?? "입력") + ": -로 시작할 수 없습니다. 앞에 다른 말을 쓰세요.";
     if (message.length <= maximumPrompt) return undefined;
     const length = ({name}: AppletInput) => values[name]?.trim().length ?? 0, longest = applet.inputs.reduce((a,b) => length(b) > length(a) ? b : a);

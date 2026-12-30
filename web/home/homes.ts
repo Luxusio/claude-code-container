@@ -77,6 +77,14 @@ function createHomes(app: App) {
         if (select) wanted = doc.id;
         tell();
     }
+    /** Applies a home that was just deleted so the page leaves it immediately even if the follow-up list read fails. */
+    function dropped(id: string) {
+        latest++;
+        newest = Promise.resolve();
+        all = all.filter(h => h.id !== id);
+        if (wanted === id) wanted = all[0]?.id;
+        tell();
+    }
     let locked = false;
     return {
         load,save,use,kept,current,
@@ -109,9 +117,11 @@ function createHomes(app: App) {
             await load(undefined,send);
         },
         /** Exactly the home the user was asked about, as it was then. The one that is shown may be another by now. */
-        async remove(send: Send, {id,revision}: Pick<Home,"id" | "revision">) {
+        async remove(send: Send, {id,revision}: Pick<Home,"id" | "revision">): Promise<boolean> {
             await send("dashboardRemove",{kind:"dashboard",id,base:revision});
-            await load(undefined,send);
+            dropped(id);
+            try { await load(undefined,send); return true; }
+            catch { return false; }
         },
         /** 홈 says how it is arranged. If it is not on screen yet, it begins when it comes. */
         editor(run: (() => void) | undefined) { editing = run; if (run && asked) { asked = false; run(); } },

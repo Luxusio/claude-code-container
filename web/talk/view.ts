@@ -166,7 +166,13 @@ function createRooms() {
             // Whether its session is still listed says nothing about the conversation.
             delete rooms.known(key)?.project;
         },
-        move(from: string, to: string) { laterKeys.set(from,to); names.each(name => { if (name.key === from) name.key = to; }); rooms.move(from,to); },
+        move(from: string, to: string) {
+            laterKeys.set(from,to);
+            let renamed = false;
+            names.each(name => { if (name.key === from) { name.key = to; renamed = true; } });
+            rooms.move(from,to);
+            if (renamed) names.save();
+        },
         end() { for (const close of failedToasts.values()) close(); failedToasts.clear(); rooms.each(r => { r.files.forEach(release); }); rooms.end(); pins.end(); pinWishes.end(); names.end(); }};
 }
 let shared: ReturnType<typeof createRooms> | undefined, talks = 0;
@@ -307,7 +313,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         rooms.save();
         ready();
     });
-    const names = h("div",{class:"talk-names",id:"talk-names-" + ++talks,hidden:true,attrs:{role:"listbox","aria-label":"프로젝트 파일"}});
+    const names = h("div",{class:"talk-names",id:"talk-names-" + ++talks,hidden:true,attrs:{role:"listbox","aria-label":"프로젝트 파일"},onmousedown(event: MouseEvent) { event.preventDefault(); }});
     field.setAttribute("role","combobox");
     field.setAttribute("aria-autocomplete","list");
     field.setAttribute("aria-haspopup","listbox");
@@ -418,7 +424,11 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 const same = [...mine.own.values()].filter(o => !isOtherSession(o,of));
                 for (const own of same) if (own.opens && beganOtherwise(own,mine.answer)) delete own.opens;
                 const left = new Set(pending(same,mine.answer).map(o => o.id));
-                for (const own of same) if ((own.sent || own.arrived) && !left.has(own.id)) mine.own.delete(own.id);
+                for (const own of same) if ((own.sent || own.arrived) && !left.has(own.id)) {
+                    if (deliveredIn(own,mine.answer)) flushMark(held,own,targetOf);
+                    mine.own.delete(own.id);
+                    clearFailed(own.id);
+                }
                 rooms.save();
                 flushMarks(held);
                 pause = 1000;
@@ -911,7 +921,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             const openDead = other
                 ? (ownSession ? () => { choose(ownSession.id,"terminal"); app.select({project:ownSession.project,session:ownSession.id}); } : undefined)
                 : acts.terminal;
-            put("own:" + own.id,own.state + dead + other + checking + (ownSession?.id ?? "") + (ownSession?.state ?? "") + canSay + effectiveBegins + waits + (runs && listens) + effectiveLoaded + starting + opening?.held + (own.failed ?? "") + busy + runtime + hasSession,() => {
+            put("own:" + own.id,JSON.stringify([own.state,dead,other,checking,ownSession?.id ?? "",ownSession?.state ?? "",canSay,effectiveBegins,waits,runs && listens,effectiveLoaded,starting,!!opening?.held,own.failed ?? "",busy,runtime,hasSession,!!own.opens,!!own.isCommand,own.next ?? ""]),() => {
                 const drop = button("지우기",() => {
                     if (repeating.has(own.id)) return;
                     repeating.add(own.id);
@@ -1000,7 +1010,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const open = [...openSame,...others].sort((a,b) => a.at - b.at);
         for (const own of open) putOwn(own,{canSay,begins,waits,runs,listens:now.listens,busy:now.busy,other:otherIds.has(own.id)});
         for (const ask of now.asks ?? []) put("ask:" + ask.id,"",() => cardOf(ask));
-        if (!wanted.length) put("empty","",() => h("div",{class:"talk-mark" + (opening ? " talk-first" : "")},opening?.empty ?? (session?.forkOf ? "앞의 대화를 이어받은 사본입니다. 말을 하면 여기서 이어집니다." : "아직 나눈 대화가 없습니다")));
+        const emptyText = opening?.empty ?? (session?.forkOf ? "앞의 대화를 이어받은 사본입니다. 말을 하면 여기서 이어집니다." : "아직 나눈 대화가 없습니다");
+        if (!wanted.length) put("empty",Boolean(opening) + "\0" + emptyText,() => h("div",{class:"talk-mark" + (opening ? " talk-first" : "")},emptyText));
         stuck ||= toEnd || !log.childElementCount;
         for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
         for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();

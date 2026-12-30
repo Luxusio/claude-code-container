@@ -1,5 +1,6 @@
 /* A small app. Its inputs and its result take the same place, one after the other, until there is room for both. */
 .applet{flex:1;min-height:0;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr)}
+.applet-off{flex:none;margin-bottom:8px}
 .applet-now:focus-visible{outline-offset:4px;border-radius:var(--radius)}.applet-form,.applet-now{display:flex;flex-direction:column;min-width:0;min-height:0;gap:8px}
 .applet[data-view=form]>.applet-now,.applet[data-view=now]>.applet-form,.applet-past{display:none}
 .applet-inputs{flex:1;min-height:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));align-content:start;gap:8px 10px;overflow:auto;scrollbar-width:none;margin:-3px;padding:3px}
