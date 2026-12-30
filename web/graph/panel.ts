@@ -93,7 +93,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     function draw() {
         if (disposed || !relationsOf.value()) return;
-        const focused = document.activeElement?.closest?.(".node")?.getAttribute("data-id");
+        const at = document.activeElement, inCanvas = !!at && canvas.contains(at);
+        const focused = at?.closest?.(".node")?.getAttribute("data-id");
         const {scrollLeft,scrollTop} = canvas;
         drawn = drawGraph(graph,{kinds,hideEnded:!showEnded,search:search.value,projects:projects ?? new Map(),...(aboutOwn() ? {own} : {})});
         const {drawing} = drawn, {hidden} = drawing, all = graph.sessions.length;
@@ -104,8 +105,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (aboutOwn() && all === 1 && drawing.nodes.length)
             canvas.append(h("p",{class:"graph-alone"},"아직 이어진 세션이 없습니다. 이 세션이 다른 세션을 만들거나 메시지를 주고받으면 여기에 나타납니다."));
         choose(find(selected) ? selected : "");
-        const again = focused && find(focused);
-        if (again) again.focus({preventScroll:true}); else if (focused) restFocus(canvas);
+        const again = focused && find(focused), now = document.activeElement;
+        if (again) again.focus({preventScroll:true});
+        else if (focused || inCanvas && (!now || now === document.body || !now.isConnected)) restFocus(canvas);
         canvas.scrollTo(scrollLeft,scrollTop);
     }
     function choose(id: string) {
@@ -247,8 +249,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             }
             if (session) return;
             if (!next || next === asked) return;
-            asked = next;
             if (projects && !projects.has(next)) return;
+            asked = next;
             project.value = next;
             turnTo(next);
         },

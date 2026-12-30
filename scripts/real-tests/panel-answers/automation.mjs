@@ -709,4 +709,24 @@ export const parts = {
         await t.page.getByText("http://127.0.0.1:9999/hooks/automation/r").waitFor();
         await t.page.getByRole("button",{name:"비밀 값 다시 만들기"}).waitFor();
     },
+    async "clearing delay block minutes omits bare 분 in block summary (Step 4 P6C automation #2)"(t) {
+        const delayRule = rule({definition:{trigger:{type:"manual",settings:{}},limit:3,steps:[{id:"wait",type:"delay",title:"잠깐 쉬기",input:{minutes:5}}]}});
+        await begin(t,{read:delayRule});
+        const face = t.page.locator('[data-block="wait"] .auto-face');
+        await face.getByText("5분").waitFor();
+        await face.click();
+        const mins = t.page.locator('[data-block="wait"] input[type="number"]');
+        await mins.fill("");
+        await t.page.locator('[data-block="wait"] .auto-open').getByRole("button",{name:"확인",exact:true}).click();
+        await t.settle();
+        const quietAfterClear = await face.locator(".ui-quiet").allTextContents();
+        assert.deepEqual(quietAfterClear,[],"empty delay minutes must omit detail instead of rendering bare '분': " + JSON.stringify(quietAfterClear));
+
+        await face.click();
+        const more = t.page.locator('[data-block="wait"] details summary');
+        if (await more.count()) await more.click();
+        await t.page.locator('[data-block="wait"] input[type="number"]').fill("0");
+        await t.page.locator('[data-block="wait"] .auto-open').getByRole("button",{name:"확인",exact:true}).click();
+        await face.getByText("0분").waitFor();
+    },
 };

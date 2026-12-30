@@ -237,25 +237,32 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             return;
         }
         if (signal.aborted) return;
+        let shownProfile = "";
         const prepared = preparer(apart ? undefined : () => {
             here = true;
-            draw();
+            drawDialog();
             // The pressed button is gone. This says what happens now instead.
             restFocus(note);
         }), openLogin = opener(prepared);
-        const service = select(all.map(value => ({value,label:names[value]})),{value:wanted,onchange:() => { prepared.end(); draw(); }});
+        const service = select(all.map(value => ({value,label:names[value]})),{value:wanted,onchange:() => { prepared.end(); drawDialog(); }});
         const note = h("p",{class:"ui-quiet"}), own = h("p",{class:"ui-quiet"});
         const chosen = () => service.value as Runtime;
-        function draw() {
+        function drawDialog() {
             const {profile} = placeFor(accounts.value()?.data ?? data!,chosen());
+            shownProfile = profile;
             setText(note,steps(chosen(),here));
             setText(own,here || profile === "default" ? "" : "지금 쓰는 " + names[chosen()] + " 계정은 그대로 두고, 새 계정은 프로필 " + profile + "에 따로 저장합니다. 새 세션의 고급에서 이 프로필을 고르면 새 계정을 씁니다.");
             own.hidden = here || profile === "default";
         }
-        draw();
+        drawDialog();
         // Not awaited, as in `review`.
         void ask({signal,title:"계정 추가",about:"",action:"로그인 화면 열기",body:[field("서비스",service).root,note,own,prepared.root],failed:shownIn(),async submit() {
             const runtime = chosen(), {profile,made} = placeFor(accounts.value()?.data ?? data,runtime);
+            if (!here && profile !== shownProfile) {
+                prepared.end();
+                drawDialog();
+                throw new RequestError("changed","그 사이 계정 목록이 바뀌어 저장할 프로필이 달라졌습니다. 새 프로필을 확인한 뒤 다시 누르세요.",undefined,{kind:"state"});
+            }
             if (!here && made && profile !== "default") {
                 const change = {kind:"create",profile};
                 if (!await apply(change,await look(change),profile + " 프로필 만들기")) return;

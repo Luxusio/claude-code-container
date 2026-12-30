@@ -618,4 +618,46 @@ export const parts = {
         assert.notEqual(afterLook.tag,"BODY","MR 상태 확인 replacing .ig-card must not drop focus to BODY");
         assert.match(afterLook.cls ?? "",/ig-card/);
     },
+    async "number inputs in issues limit and plugin connection settings preserve Chromium badInput across background updates and block save (Step 4 P6C plugins #1 & #2)"(t) {
+        const numKind1 = {kind:"kit/num",title:"NumPlugin",settings:[{key:"port",title:"포트",type:"number"}]};
+        const numKind2 = {kind:"kit/num",title:"NumPlugin",settings:[{key:"port",title:"포트",type:"number"},{key:"extra",title:"메모",type:"text"}]};
+        const pluginConn = connection({id:"pconn",kind:"kit/num",name:"플러그인 연결",baseUrl:"",token:true,tracks:false,settings:{port:8080}});
+        const {news,tab} = await begin(t,state({connections:[connection(),pluginConn],kinds:[numKind1],watches:[watch("one")]}));
+
+        // plugins #1: typing "1e" in issues limit input survives background update + Tab and blocks Apply!
+        const limitInput = t.page.getByLabel("동시에 개발할 이슈 수");
+        await limitInput.click();
+        await limitInput.fill("");
+        await t.page.keyboard.type("1e");
+        assert.equal(await limitInput.evaluate(e => e.validity.badInput),true);
+        await limitInput.evaluate(e => { e.dataset.sameLimit = "1"; });
+        await news(state({connections:[connection(),pluginConn],kinds:[numKind1],watches:[watch("one")],records:[record({id:"r-bg",state:"waiting",reason:"limit"})]}));
+        const applyBtn = t.page.getByRole("button",{name:"적용",exact:true});
+        await applyBtn.focus();
+        await t.settle();
+        assert.equal(await t.page.locator('input[data-same-limit="1"]').count(),1,"limit input DOM node must be preserved");
+        assert.equal(await limitInput.evaluate(e => e.validity.badInput),true,"Chromium badInput must survive update and blur");
+        await applyBtn.click();
+        await t.page.getByText("1에서 50 사이로 입력하세요.").waitFor();
+        assert.equal((await t.calls("integrationLimitSave")).length,0,"badInput must block integrationLimitSave");
+
+        // plugins #2: typing "1e" in plugin number setting survives kinds update + Tab and blocks Save!
+        await tab("연결");
+        await t.page.locator(".ig-item",{hasText:"플러그인 연결"}).getByRole("button",{name:"수정"}).click();
+        const portInput = t.page.getByLabel("포트");
+        await portInput.click();
+        await portInput.fill("");
+        await t.page.keyboard.type("1e");
+        assert.equal(await portInput.evaluate(e => e.validity.badInput),true);
+        await portInput.evaluate(e => { e.dataset.samePort = "1"; });
+        await news(state({connections:[connection(),pluginConn],kinds:[numKind2],watches:[watch("one")]}));
+        const saveBtn = t.page.getByRole("button",{name:"저장",exact:true});
+        await saveBtn.focus();
+        await t.settle();
+        assert.equal(await t.page.locator('input[data-same-port="1"]').count(),1,"plugin number input DOM node must be preserved while badInput");
+        assert.equal(await portInput.evaluate(e => e.validity.badInput),true,"Chromium badInput must survive kinds update and blur");
+        await saveBtn.click();
+        await t.page.getByText("유효한 숫자를 입력하세요.").waitFor();
+        assert.equal((await t.calls("integrationConnectionSave")).length,0,"badInput must block integrationConnectionSave");
+    },
 };

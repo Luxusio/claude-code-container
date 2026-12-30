@@ -72,7 +72,7 @@ export function createContainer(app: App, name: string, target: () => {project: 
     /** Without Docker itself there is nothing to do in the execution environments, but an agent may get it to work. */
     function refuse(next: Container, engine?: string) {
         const environments = engine === undefined ? [offer("실행 환경 열기","environments",settings)] : !repairable(engine) ? []
-            : [offer(repairLabel,"repair",({currentTarget}) => { if (leaveDialog(currentTarget as Element)) void repair(target().project); })];
+            : [offer(repairLabel,"repair",({currentTarget}) => { if (leaveDialog(currentTarget as Element)) { const at = target(); void repair(at.project,at.checkout); } })];
         show(next,offer("다시 확인","check",() => { look(true); }),...environments,...instead());
     }
     /** The container is of an earlier version or has other settings. Only the user may replace it. */

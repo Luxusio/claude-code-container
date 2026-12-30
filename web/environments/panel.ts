@@ -48,7 +48,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const repair = repairs(app);
     const reading = createReading(app), load = async () => { await reading.refresh(); };
     /** Without a choice of the user it is the container that a new session of the project would use in Docker. */
-    const usual = ({effective}: List) => effective.profile;
+    const usual = ({effective,profiles}: List) => effective.environment === "local" && !profiles.includes(effective.profile)
+        ? profiles.includes("default") ? "default" : profiles[0] ?? "default"
+        : effective.profile;
     function shownProfile() {
         const known = lists.value();
         return profile ?? (known && usual(known.list));
@@ -95,8 +97,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     };
 
     // Controls stay the same elements for the whole life of the panel, so an update never takes the focus or an open list away.
+    const socketBusy = new Set<string>();
+    let leaveSocket = () => undefined as void;
+    const resetSocket = () => { const leave = leaveSocket; leaveSocket = () => undefined; leave(); };
     const move = (change: () => void) => {
         endQuestion();
+        resetSocket();
         change();
         due = false;
         reading.moved();
@@ -134,15 +140,29 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         },{data:{key:"folder-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => ask("stop",at),{data:{key:"folder-stop-" + path}}));
     }
     async function allowSocket(allowed: boolean) {
-        const at = target(), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => onScreen() && shows(at),done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
+        const at = target(), atKey = JSON.stringify(at), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => onScreen() && shows(at),done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
             run:request => request("environmentSocket",{...at,allowed})});
         try {
             if (!allowed) {
-                let ok = false;
-                try { await send(); ok = true; }
-                catch (error) { app.failed(error,{check:here(load,at)}); }
-                finally { await load(); }
-                if (!ok && shows(at)) return false;
+                socketBusy.add(atKey);
+                let left = false, release: (() => void) | undefined;
+                const leftEarly = new Promise<void>(resolve => {
+                    release = () => { left = true; resolve(); };
+                    leaveSocket = release;
+                });
+                const done = (async () => {
+                    let ok = false;
+                    try { await send(); ok = true; }
+                    catch (error) { app.failed(error,{check:here(load,at)}); }
+                    finally {
+                        socketBusy.delete(atKey);
+                        if (!disposed) { if (shows(at)) await load(); else draw(); }
+                    }
+                    return ok;
+                })();
+                const ok = await Promise.race([done,leftEarly.then(() => undefined)]);
+                if (leaveSocket === release) leaveSocket = () => undefined;
+                if (!left && ok === false && shows(at)) return false;
                 return;
             }
             const signal = nextQuestion(project);
@@ -151,8 +171,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                     h("p",{},"믿을 수 있는 프로젝트에서 docker 명령이 꼭 필요할 때만 켜세요."),
                     h("p",{class:"ui-quiet"},"새로 만드는 컨테이너부터 적용됩니다. 이미 있는 컨테이너는 교체해야 합니다.")],
                 failed(error) { const about = explain(error); return about && notice(about); },submit:send});
-            if (!agreed && !signal.aborted && shows(at)) docker.querySelector("input")!.checked = false;
-            await load();
+            if (!agreed) {
+                if (shows(at)) {
+                    if (!signal.aborted) await load();
+                    return false;
+                }
+                return;
+            }
+            if (shows(at)) await load();
         } finally {
             setTimeout(() => { if (!disposed) draw(); });
         }
@@ -271,8 +297,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         ownMeaning.show(here === all ? undefined : here);
         // Docker is missing for every project, and only whoever wants to use it has to know.
         const engineCode = trouble && (all === "docker" || here === "docker" || profile !== undefined) ? now.reason?.startsWith("engine-") ? now.reason : "engine-unavailable" : undefined;
-        update(engine,[engineCode,project],() => engine.replaceChildren(...engineCode && project ? [notice(explainCode(engineCode),
-            {again:load,...(repairable(engineCode) ? {next:{label:repairLabel,run:() => repair(project!)}} : {})})] : []));
+        update(engine,[engineCode,project,checkout],() => engine.replaceChildren(...engineCode && project ? [notice(explainCode(engineCode),
+            {again:load,...(repairable(engineCode) ? {next:{label:repairLabel,run:() => repair(project!,checkout)}} : {})})] : []));
         const operation = state?.operation, {id,state:step} = operation ?? {};
         if (id && step !== "running") preparing(JSON.stringify(target())).ended(id);
         update(problem,[!!lists.value(),projects.length,id,step,operation?.action,operation?.code,operation?.phase,operation?.message,
@@ -289,7 +315,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const openedNow = state?.folders ?? [];
         update(opened,[openedNow,target(),now?.state === "running"],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(openedFolder)] : []));
         const choice = docker.querySelector("input")!;
-        if (state && choice.getAttribute("aria-busy") !== "true") { choice.checked = state.newSocket; choice.disabled = state.socketAlways; }
+        if (state && choice.getAttribute("aria-busy") !== "true") {
+            choice.checked = state.newSocket;
+            choice.disabled = state.socketAlways || socketBusy.has(JSON.stringify(target()));
+        }
         keep.hidden = !(now?.state === "running" && !now.kept && !now.empty && !refused(state!));
         stop.hidden = now?.state !== "running";
         replace.hidden = !now?.id;
@@ -391,6 +420,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (now) {
                 const turned = project !== now.project, moved = !profile && offered && usual(offered) !== usual(now.list);
                 // It was about a container that is not shown any more. One without a project stays.
+                if (turned || moved) resetSocket();
                 if (asked && (turned || moved)) endQuestion();
                 if (turned) {
                     project = now.project;
@@ -400,6 +430,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 offered = now.list;
                 // Disconnected meanwhile. With one folder left there would be no list to choose another one from.
                 if (checkout && !chosen()?.checkouts.some(c => c.id === checkout)) {
+                    resetSocket();
                     if (asked) endQuestion();
                     checkout = undefined;
                 }
@@ -475,6 +506,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             disposed = true;
             visible = false;
             asked = askedLeft = askedEnd = undefined;
+            resetSocket();
             question.dispose();
             root.replaceChildren();
         },

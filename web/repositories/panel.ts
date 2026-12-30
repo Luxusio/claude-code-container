@@ -59,12 +59,13 @@ interface Work {
 interface Form { root: HTMLElement; first: HTMLElement; inputs: HTMLInputElement[]; fields: Field[] }
 
 export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
-    let scope = first, working = false, turn = 0, visible = false, disposed = false;
+    let scope = first, visible = false, disposed = false;
     const question = questions();
     let pressed: HTMLButtonElement | undefined, opened: Form | undefined, opener: HTMLElement | undefined;
     let connected = new Set<string>();
-    /** What is said while something runs, for a user who comes back to its project meanwhile. */
-    let doing: {project: string; text: string} | undefined;
+    /** What is running for each project, and the latest turn of each project. */
+    const doing = new Map<string,string>(), turns = new Map<string,number>();
+    const busyHere = () => !!scope.project && doing.has(scope.project);
 
     const said = h("p",{attrs:{role:"status"}}), wrong = h("div"), outdated = h("div"), slot = h("div");
     const list = h("div",{class:"repos-list",tabIndex:-1});
@@ -92,19 +93,24 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         return notice(shown,{again,check,close:() => show(),
             next:way && {label:way.label,run:() => app.open(way.panel,way.scope)}});
     }
-    /** A button of this panel. While something runs, the others say that they have to wait. */
+    /** A button of this panel. While something runs in this project, its other actions wait; pure navigation stays open. */
     function act(label: string, run: () => unknown, options: ButtonOptions = {}) {
-        const made: HTMLButtonElement = button(label,() => { pressed = made; return run(); },{...options,blocked:working ? waiting : ""});
+        const nav = options.data?.nav === "true";
+        const made: HTMLButtonElement = button(label,() => { if (!nav) pressed = made; return run(); },{...options,blocked:!nav && busyHere() ? waiting : ""});
         return made;
     }
     function lock() {
-        for (const b of box.querySelectorAll<HTMLButtonElement>(".ui-button,button.ui-row-main")) if (b !== pressed) setButton(b,{blocked:working ? waiting : ""});
+        const locked = busyHere();
+        for (const b of box.querySelectorAll<HTMLButtonElement>(".ui-button,button.ui-row-main")) {
+            if (b === pressed || b.dataset.nav === "true") continue;
+            setButton(b,{blocked:locked ? waiting : ""});
+        }
     }
     /** The user went on to something else. Who only looks at another tab of the browser comes back. */
     const left = (project?: string) => disposed || scope.project !== project || !visible && !document.hidden;
     /** The next step of what runs. */
     function says(project: string | undefined, text: string) {
-        if (doing) doing.text = text;
+        if (project && doing.has(project)) doing.set(project,text);
         if (!left(project)) show(text);
     }
     /** `about` names what it changes, for a user who is somewhere else at the end. */
@@ -115,21 +121,23 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             return value;
         },options);
     }
-    /** One thing at a time. Buttons come back when the real answer is known. */
+    /** One thing at a time per project. Buttons come back when the real answer is known. */
     async function work(text: string, run: (hold: Hold, latest: () => boolean) => Promise<Outcome>, options: Work = {}): Promise<void> {
         const {project} = scope, {repeat,typesPath = false,at,then} = options;
-        if (working || !project) return;
-        working = true;
+        if (!project || doing.has(project)) return;
+        doing.set(project,text);
         lock();
-        doing = {project,text};
         show(text);
-        const mine = ++turn, latest = () => mine === turn;
+        const mine = (turns.get(project) ?? 0) + 1;
+        turns.set(project,mine);
+        const latest = () => turns.get(project) === mine;
         // What it found can be pressed at once, while the list is still read again.
         const free = () => {
-            working = false;
-            doing = undefined;
-            lock();
-            pressed = undefined;
+            if (latest()) doing.delete(project);
+            if (scope.project === project) {
+                lock();
+                pressed = undefined;
+            }
         };
         const hold: Hold = act => overview.during(() => act().finally(free));
         let result: Outcome, error: unknown, failed = false;
@@ -139,7 +147,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         }
         catch (thrown) { error = thrown; failed = true; }
         // Something that only reads holds nothing.
-        if (latest() && working) free();
+        if (latest() && doing.has(project)) free();
         // The page has told how a change ended.
         if (disposed || !latest() || scope.project !== project) return;
         const refusal = failed && error instanceof RequestError ? error : undefined;
@@ -161,6 +169,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
 
     /** One opening of a form. An answer belongs to the opening that asked, not to a later one of the same form. */
     let opening: object | undefined;
+    const submits: HTMLButtonElement[] = [];
     function asker() {
         const mine = opening;
         return () => !!mine && opening === mine;
@@ -173,6 +182,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         if (opened !== form) opener = from instanceof HTMLElement && box.contains(from) ? from : undefined;
         for (const input of form.inputs) input.value = "";
         for (const field of form.fields) field.error();
+        for (const b of submits) if (form.root.contains(b)) setButton(b,{busy:false});
         opened = form;
         slot.replaceChildren(form.root);
         // Its buttons were out of reach if something began or ended while it was closed.
@@ -184,10 +194,11 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     function close() {
         if (!opened) return;
         const inside = opened.root.contains(document.activeElement);
+        for (const b of submits) if (opened.root.contains(b)) setButton(b,{busy:false});
         opened = opening = undefined;
         slot.replaceChildren();
         bar.hidden = false;
-        if (!working) show();
+        if (!busyHere()) show();
         if (!inside) return;
         // The list may have been drawn anew meanwhile.
         const same = opener?.isConnected ? opener : inList(opener?.dataset.key);
@@ -196,14 +207,16 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     const inList = (key?: string) => key === undefined ? undefined : [...list.querySelectorAll<HTMLElement>("[data-key]")].find(b => b.dataset.key === key);
     function entry(action: string, send: () => Promise<void> | undefined, content: Child[], after: Child[] = [], cancel = true) {
         const accept = button(action,undefined,{kind:cancel ? "main" : "plain",submit:true});
+        submits.push(accept);
         return h("form",{noValidate:true,async onsubmit(event: SubmitEvent) {
             event.preventDefault();
-            if (working) return;
+            if (busyHere()) return;
+            const mine = opening;
             pressed = accept;
             setButton(accept,{busy:true});
             try { await send(); }
             finally {
-                setButton(accept,{busy:false});
+                if (opening === mine) setButton(accept,{busy:false});
                 if (pressed === accept) pressed = undefined;
             }
         }},...content,h("div",{class:"ui-actions"},accept,cancel && act("취소",close)),...after);
@@ -539,7 +552,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             folder.links && h("p",{class:"ui-quiet"},linkRepairs[folder.links]),
             !!emptySubmodules && h("p",{class:"ui-quiet"},"서브모듈 " + emptySubmodules + "개가 비어 있습니다. 필요하면 이 폴더에서 git submodule update --init을 실행하세요."),
             // What Git says about a folder that it cannot read stands there.
-            h("div",{class:"ui-actions"},(ready || folder.state === "ready" && folder.unreadable) && folder.repository && make("Git 열기",() => openGit(scope.project,checkout)),
+            h("div",{class:"ui-actions"},(ready || folder.state === "ready" && folder.unreadable) && folder.repository && act("Git 열기",() => openGit(scope.project,checkout),{data:{key:checkout + " Git 열기",nav:"true"}}),
                 ready && folder.target && make("로컬에서 합치기",() => merge(folder)),
                 folder.state !== "ready" && make("새 위치 연결",() => openMove(folder)),
                 inside && !connected.has(inside) && make("저장소 폴더 연결",() => connectFolder(inside)),
@@ -611,13 +624,17 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             due = undefined;
             forking = moved = undefined;
             moving = undefined;
+            pressed = undefined;
             close();
             results.replaceChildren();
-            show(doing && doing.project === scope.project ? doing.text : "");
+            lock();
+            show(scope.project ? doing.get(scope.project) ?? "" : "");
         },
         dirty:() => !!opened?.inputs.some(i => i.value.trim() !== ""),
         dispose() {
             disposed = true;
+            doing.clear();
+            turns.clear();
             question.dispose();
             box.remove();
         },

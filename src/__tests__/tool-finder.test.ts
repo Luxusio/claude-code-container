@@ -175,3 +175,39 @@ it("reports directories as tool-file-broken instead of tool-file-missing and str
         details:{why:"first line"},
     });
 });
+
+it("invalidates in-flight tool probes on forget() so a newer choice resolves immediately and is not overwritten by stale probes (Pass 6 accounts #2)", async () => {
+    const files = new Map<string,string>([["/bin/slow-codex","1.0.0"],["/own/codex","4.0.0"]]);
+    let releaseSlow!: () => void;
+    const slowPromise = new Promise<void>(r => { releaseSlow = r; });
+    let firstCall = true;
+    let chosenPath: string | undefined;
+    const hangingPorts: Ports = {
+        home:"/home",
+        chosen:tool => tool === "codex" ? chosenPath : undefined,
+        behind:file => ({file,args:[]}),
+        places:[{source:"path",ask:async tool => {
+            if (firstCall && tool === "codex") { firstCall = false; await slowPromise; }
+            return {where:"PATH",files:["/bin/slow-codex"]};
+        }}],
+        identity:file => files.has(file) ? "1" : undefined,
+        version:async ({file}) => versionIn(String(files.get(file) ?? "")),
+    };
+    const f = createFinder(hangingPorts);
+    const staleAll = f.all();
+    // User selects /own/codex while the initial slow PATH probe is still hanging:
+    chosenPath = "/own/codex";
+    f.forget("codex");
+    const fresh = await f.all();
+    expect(fresh.all.find(s => s.tool === "codex")?.found).toMatchObject({source:"chosen",path:"/own/codex",version:"4.0.0"});
+    // Now release the stale probe -> must NOT overwrite last / missing()!
+    files.delete("/bin/slow-codex");
+    releaseSlow();
+    await staleAll;
+    expect(f.missing()).not.toContain("codex");
+
+    // Verify local.ts choose() wires through to localTools.forget(tool):
+    const forgetSpy = vi.spyOn(localTools,"forget");
+    choose("codex",undefined);
+    expect(forgetSpy).toHaveBeenCalledWith("codex");
+});

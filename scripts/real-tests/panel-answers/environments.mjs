@@ -289,4 +289,29 @@ export const parts = {
         await t.settle();
         assert.ok((await t.said()).some(s => s.includes("중지를 시작했습니다")),"off-container stop completion must be announced");
     },
+    async "switching projects while Docker toggle off is pending clears busy state on target project without triggering extra reload (Step 4 P6C projects #1)"(t) {
+        await t.on("projectList",{answer:{projects:[
+            {id:"p",name:"가게",checkouts:[{id:"c",path:"/p",state:"ready"}]},
+            {id:"q",name:"창고",checkouts:[{id:"d",path:"/q",state:"ready"}]},
+        ]}});
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:"=>({container:{state:'running',id:'c'.repeat(64),kept:true},sessions:[],mise:null,newSocket:asked.project === 'p',socketAlways:false,operation:null})"});
+        await t.on("environmentSocket",{held:true});
+        await t.panel("environments",{project:"p"});
+        await t.settle();
+        const sw = t.page.getByRole("switch",{name:"컨테이너에서 Docker 사용"});
+        assert.equal(await sw.isChecked(),true);
+        await sw.click();
+        const sock = await t.open("environmentSocket");
+        assert.equal(await sw.getAttribute("aria-busy"),"true");
+        await t.scope({project:"q"});
+        await t.settle();
+        assert.equal(await sw.getAttribute("aria-busy"),null,"target project Docker switch must not inherit busy state");
+        assert.equal(await sw.isChecked(),false);
+        const qReadsBefore = (await t.calls("environmentState")).filter(c => c.params.project === "q").length;
+        await t.answer(sock.number,{allowed:false});
+        await t.settle();
+        assert.equal((await t.calls("environmentState")).filter(c => c.params.project === "q").length,qReadsBefore,"old project socket settling must not trigger extra target reload");
+    },
 };

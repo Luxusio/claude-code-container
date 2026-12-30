@@ -29,7 +29,7 @@ export interface ConnectionView extends Pick<Connection,"id" | "kind" | "name" |
     tracks: boolean;
 }
 /** What the page gets of an issue. The IDs that make a repetition safe and what only the queue needs stay inside. */
-const recordFields = ["id","connection","key","earlier","title","origin","state","at","reason","text","until","url","plan","checkouts","bases","onlyNew","session"] as const;
+const recordFields = ["id","connection","key","earlier","title","origin","watch","state","at","reason","text","until","url","plan","checkouts","bases","onlyNew","session"] as const;
 export type RecordView = Pick<IssueRecord,typeof recordFields[number]> & {main?: MainSession};
 export interface IntegrationOptions extends HttpOptions {
     tickMs?: number;

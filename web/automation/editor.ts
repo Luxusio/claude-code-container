@@ -6,7 +6,7 @@ import { comparisons, compatible, sources, type Catalog, type Choices, type Defi
 import { isPluginList, pick } from "./names";
 import { keepPlace, leaving } from "./focus";
 import { schedule } from "./schedule";
-import { known as knownBy, wording, type Wording } from "./blocks";
+import { known as knownBy, newStepId, wording, type Wording } from "./blocks";
 import { basis, basisOf, fixedNames, group, offered, written } from "./values";
 
 const together: Option[] = [["all","모두 맞으면"],["any","하나라도 맞으면"],["not","모두 맞지는 않으면"]].map(([value,label]) => ({value,label})), deepest = 2;
@@ -303,9 +303,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         return [fields(part(true)),more.length > 0 && details("더 설정하기",[fields(more)])];
     }
     function add(type: string) {
-        const base = type.split("/").pop()!.toLowerCase().replace(/[^a-z0-9-]/g,"-").replace(/^[^a-z]+/,"") || "step";
-        let id = base.slice(0,36);
-        for (let n = 2; d.steps.some(s => s.id === id); n++) id = base.slice(0,36) + "-" + n;
+        const id = newStepId(d,type);
         d.steps.push({id,type,input:{},
             ...(type === "code" ? {code:"export default async function (ccc: any) {\n    return {};\n}\n",grants:[]} : {}),
             ...(type === "condition" ? {when:[]} : {})});

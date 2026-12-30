@@ -23,7 +23,7 @@ export type Decision = {state: "ready"; plan: Plan; prompt?: string; explanation
 export interface Issue { elsewhere?: Elsewhere; record?: string; key: string; title: string; url: string; status: string; fields: Record<string,string[]>; decision: Decision }
 export interface Elsewhere { session?: {project: string; session: string} }
 export interface Found { issues: Issue[]; complete: boolean }
-export interface IssueRecord { id: string; connection: string; key: string; title?: string; origin: "manual" | "auto"; state: "waiting" | "starting" | "started" | "failed" | "dismissed" | "left"; at: number;
+export interface IssueRecord { id: string; connection: string; key: string; title?: string; origin: "manual" | "auto"; watch?: string; state: "waiting" | "starting" | "started" | "failed" | "dismissed" | "left"; at: number;
     reason?: "mapping" | "copy" | "trust" | "limit" | "account" | "environment" | "service" | "unconfirmed"; checkouts?: {repository: string; checkout: string; branch?: string; base?: string}[]; bases?: {base: string; choices: string[]; repository?: string}; onlyNew?: boolean; url?: string; text?: string; until?: number; plan?: Plan; session?: string; main?: "running" | "completed" | "ended" }
 export interface State { connections: Connection[]; kinds: AddedKind[]; watches: Watch[]; limit: number; mapping: Mapping; revision: number; records: IssueRecord[] }
 export interface Project { id: string; name: string; loose?: true; checkouts?: {id: string; path: string}[] }

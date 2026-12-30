@@ -208,6 +208,16 @@ it("lets an agent on this computer repair Docker, and only that", async () => {
     container({state:"unavailable",reason:"engine-forbidden",claims:[]});
     await repair();
     expect((start.mock.lastCall![0].prompt as {text: string}).text).toContain("권한이 없습니다");
+
+    // Pass 6 projects #4: environmentRepair respects an explicit ready checkout even when checkout 0 is missing!
+    const extraDir = join(home,"app-wt");
+    mkdirSync(extraDir);
+    const connected = nativeProjects().connect(project,extraDir);
+    const wt = connected.checkouts.find(c => c.path === extraDir)!.id;
+    rmSync(join(home,"app"),{recursive:true,force:true});
+    expect((await repair()).refused).toBe("folder-missing");
+    expect(await ask("environmentRepair",{project,checkout:wt,requestId:randomUUID()})).toEqual({session:"opened"});
+    expect(start.mock.lastCall![0]).toMatchObject({project,checkout:wt,environment:"local",runtime:"codex"});
 });
 
 it("starts one preparation per request, blocks a second one and follows it across servers", async () => {

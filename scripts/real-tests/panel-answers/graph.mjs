@@ -126,4 +126,18 @@ export const parts = {
         assert.ok(bounds.bboxX > 0,`col-0 talks curve must stay positive inside viewBox, got bbox.x=${bounds.bboxX}`);
         assert.ok(bounds.pathLeft >= bounds.svgLeft - 1,"col-0 talks edge must not clip past left edge of SVG");
     },
+    async "activating empty-state 끝난 세션 표시 via Enter moves focus to graph canvas instead of BODY (Step 4 P6C tasks #1)"(t) {
+        const endedSession = {...session(one,"끝난 작업"),state:"exited",phase:"completed"};
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        await t.on("dashboardQuery",{answer:{sessions:[endedSession],checkouts:[],edges:[],unread:[]}});
+        await t.panel("graph",{});
+        const showEnded = t.page.locator(".graph-canvas").getByRole("button",{name:"끝난 세션 표시"});
+        await showEnded.waitFor();
+        await showEnded.focus();
+        await t.page.keyboard.press("Enter");
+        await t.page.locator(`.node[data-id="${one}"]`).waitFor();
+        const after = await t.page.evaluate(() => ({tag:document.activeElement?.tagName,cls:document.activeElement?.className}));
+        assert.notEqual(after.tag,"BODY","replacing empty-state action button must not drop focus to BODY");
+        assert.match(after.cls ?? "",/graph-canvas/);
+    },
 };

@@ -18,6 +18,7 @@ const choices = jsonStore<{files: Partial<Record<Tool,string>>}>({file:"tools/ch
     schema:z.strictObject({files:z.partialRecord(z.enum(tools),z.string().min(1).max(4096))})});
 export function choose(tool: Tool, file: string | undefined) {
     choices.update(content => { if (file === undefined) delete content.files[tool]; else content.files[tool] = file; });
+    localTools.forget(tool);
 }
 
 /** Why the system did not even start it. */

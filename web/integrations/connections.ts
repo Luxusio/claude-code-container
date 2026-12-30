@@ -29,7 +29,8 @@ export function connectionsView(host: Host): View {
     const list = resting("list",h("div")), form = resting("form",h("div")), problem = h("div",{class:"ig-problem"});
     let draft: Draft | undefined, touched = false, kinds: AddedKind[] = [], serviceControl: HTMLButtonElement | undefined;
     /** By the names that the server uses for what it refuses. */
-    const fields = new Map<string,Field>();
+    const fields = new Map<string,Field>(), badNumbers = new Set<string>(), keptNumbers = new Map<string,HTMLInputElement>();
+    let keptDraft: Draft | undefined, keptKind: Kind | undefined;
     function known(name: string, made: Field) {
         fields.set(name,made);
         made.root.addEventListener("input",() => made.error());
@@ -72,13 +73,21 @@ export function connectionsView(host: Host): View {
             }});
             return field(title,entry,{hint:[hint,"이 컴퓨터에만 저장합니다. 비워 두면 플러그인 설정에 저장한 값을 씁니다."].filter(Boolean).join(" ")}).root;
         }
-        const number = type === "number", entry = input({type:number ? "number" : "text",value:String(value ?? ""),max:8000,placeholder:usual,
-            oninput(entered) {
-                if (!number) return put(entered);
-                const trimmed = entered.trim(), parsed = trimmed ? Number(trimmed) : undefined;
-                put(parsed !== undefined && Number.isFinite(parsed) ? parsed : undefined);
-            }});
-        if (number) entry.step = "any";
+        const number = type === "number";
+        if (number) {
+            const existing = badNumbers.has(key) ? keptNumbers.get(key) : undefined;
+            if (existing) return known("settings." + key,field(title,existing,{hint}));
+            const entry = input({type:"number",value:String(value ?? ""),max:8000,placeholder:usual,
+                oninput(entered) {
+                    if (entry.validity?.badInput) badNumbers.add(key); else badNumbers.delete(key);
+                    const trimmed = entered.trim(), parsed = trimmed ? Number(trimmed) : undefined;
+                    put(parsed !== undefined && Number.isFinite(parsed) ? parsed : undefined);
+                }});
+            entry.step = "any";
+            keptNumbers.set(key,entry);
+            return known("settings." + key,field(title,entry,{hint}));
+        }
+        const entry = input({type:"text",value:String(value ?? ""),max:8000,placeholder:usual,oninput:put});
         return known("settings." + key,field(title,entry,{hint}));
     }
     /** Shows a mistake at its field. Anything else is shown below the form. */
@@ -98,7 +107,7 @@ export function connectionsView(host: Host): View {
         for (const f of fields.values()) f.error();
         if (added) for (const s of added.settings) if (s.type === "number") {
             const shown = fields.get("settings." + s.key), entry = shown?.root.querySelector<HTMLInputElement>("input");
-            if (entry && (entry.validity.badInput || entry.value.trim() && !Number.isFinite(Number(entry.value)))) {
+            if (entry && (badNumbers.has(s.key) || entry.validity?.badInput || entry.value.trim() && !Number.isFinite(Number(entry.value)))) {
                 shown!.error("유효한 숫자를 입력하세요.");
                 entry.focus();
                 return;
@@ -143,6 +152,12 @@ export function connectionsView(host: Host): View {
     }
     function makeForm() {
         fields.clear();
+        if (draft !== keptDraft || draft?.kind !== keptKind) {
+            badNumbers.clear();
+            keptNumbers.clear();
+            keptDraft = draft;
+            keptKind = draft?.kind;
+        }
         if (!draft) { serviceControl = undefined; return form.replaceChildren(h("div",{class:"ig-row"},button("연결 추가",() => edit(fresh()),{kind:"main",data:{key:"add-connection"}}))); }
         const d = draft, added = kinds.find(k => k.kind === d.kind), builtin = isAdded(d.kind) ? undefined : d.kind;
         const services = [...Object.entries(kindNames).map(([value,label]) => ({value,label})),

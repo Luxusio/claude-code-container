@@ -158,9 +158,15 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         const wanted = JSON.stringify([t.id,t.result,t.pieces,t.evidence,files?.paths,isFree,t.shown.state,t.session]);
         if (wanted !== told) drawBody(t,isFree,files?.paths);
         told = wanted;
+        const newer = latest.get(t.id);
+        if (newer && t.revision >= newer.revision) latest.delete(t.id);
+        const below = staleBelow.get(t.id);
+        if (below !== undefined && t.revision > below) staleBelow.delete(t.id);
+        const fresh = latest.get(t.id);
+        for (const [k,v] of savedTicks) if (k.startsWith(t.id + ":") && (t.revision > v.above || fresh && fresh.revision > v.above)) savedTicks.delete(k);
         steps.hidden = !t.steps.length;
         const keyOf = (s: Opened["steps"][number]) => tickKey(t.id,s.id);
-        const doneOf = (s: Opened["steps"][number]) => ticks.get(keyOf(s)) ?? s.done;
+        const doneOf = (s: Opened["steps"][number]) => ticks.get(keyOf(s)) ?? savedTicks.get(keyOf(s))?.done ?? fresh?.steps.find(x => x.id === s.id)?.done ?? s.done;
         steps.replaceChildren(h("h3",{},"단계",h("span",{},t.steps.filter(doneOf).length + "/" + t.steps.length)),...t.steps.map(s => {
             const box = checkbox(s.title,{checked:doneOf(s)});
             atOnce(box.querySelector("input")!,done => tick(t,s.id,done),ticks.has(keyOf(s))).dataset.key = "step-" + s.id;
@@ -193,7 +199,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
                         : "에이전트가 아직 정리한 내용이 없습니다. 자세한 과정은 세션에서 볼 수 있습니다.")] : []));
     }
     /** What was pressed and is not saved yet. One is saved after the other, each on top of what the one before left. */
-    const ticks = new Map<string,boolean>(), turns = new Map<string,Promise<unknown>>(), latest = new Map<string,TaskRow>(), staleBelow = new Map<string,number>();
+    const ticks = new Map<string,boolean>(), turns = new Map<string,Promise<unknown>>(), latest = new Map<string,TaskRow>(), staleBelow = new Map<string,number>(), savedTicks = new Map<string,{done: boolean; above: number}>();
     const newerOf = (a?: TaskRow, b?: TaskRow) => a && b ? (b.revision > a.revision ? b : a) : a ?? b;
     const tickKey = (taskId: string, stepId: string) => taskId + ":" + stepId;
     function tick(first: Opened, step: string, done: boolean) {
@@ -208,14 +214,19 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
             const t = newerOf(cached,fetched) ?? first;
             if (disposed) return false;
             const saved = await actions.change(t,{steps:t.steps.map(({id,title,done:was}) => ({id,title,done:id === step ? done : was}))},"바꿨습니다.");
-            if (saved && typeof saved === "object") latest.set(first.id,saved);
-            else if (saved) staleBelow.set(first.id,t.revision);
+            if (saved && typeof saved === "object") {
+                latest.set(first.id,saved);
+                for (const [k,v] of savedTicks) if (k.startsWith(first.id + ":") && saved.revision > v.above) savedTicks.delete(k);
+            } else if (saved) {
+                staleBelow.set(first.id,t.revision);
+                savedTicks.set(key,{done,above:t.revision});
+            }
             if (ticks.get(key) === done) ticks.delete(key);
             if (!disposed && id === first.id) draw(found.value());
             return saved !== false;
         });
         turns.set(first.id,mine);
-        const clean = () => { if (turns.get(first.id) === mine) { turns.delete(first.id); latest.delete(first.id); staleBelow.delete(first.id); } };
+        const clean = () => { if (turns.get(first.id) === mine) turns.delete(first.id); };
         mine.then(clean,clean);
         return mine;
     }
@@ -272,5 +283,5 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         },
         focus() { restFocus(title); },
         setVisible(next) { panel.setVisible(next); waiting.setVisible(next); },
-        dispose() { disposed = true; ending.abort(); keep(); forget(); drafts.end(); panel.dispose(); waiting.dispose(); root.replaceChildren(); }};
+        dispose() { disposed = true; ending.abort(); latest.clear(); staleBelow.clear(); savedTicks.clear(); keep(); forget(); drafts.end(); panel.dispose(); waiting.dispose(); root.replaceChildren(); }};
 }

@@ -11,7 +11,7 @@ import type { Host, View } from "./panel";
 type Draft = Omit<Watch,"id" | "status"> & {id?: string};
 type Copy = "keep" | "new";
 /** It goes on here, or an automation waits here for it. */
-const holds = (r: IssueRecord | undefined) => r?.state === "starting" || r?.state === "waiting" && r.origin === "auto" || r?.state === "started" && r.main !== "ended";
+const holds = (r: IssueRecord | undefined) => r?.state === "starting" || r?.state === "waiting" && r.origin === "auto" && !r.watch || r?.state === "started" && r.main !== "ended";
 const already = "홈에서 시작한 작업이 진행 중입니다.";
 const requestStates = {open:"열림",merged:"병합됨",closed:"닫힘"};
 const shortName = (ref: string) => ref.replace(/^refs\/heads\//,"이 컴퓨터의 ").replace(/^refs\/tags\//,"태그 ");
@@ -36,7 +36,7 @@ export function issuesView(host: Host): View {
     /** How an issue stood when its last action was chosen. */
     const pressed = new Map<string,string>(), migrated = new Map<string,string>();
     let state: State | undefined, draft: Draft | undefined, saved = "";
-    let found: Found | undefined, searched: {connection: string; query: string} | undefined, turn = 0, searchFailed = false, limitText: string | undefined;
+    let found: Found | undefined, searched: {connection: string; query: string} | undefined, turn = 0, searchFailed = false, limitText: string | undefined, limitBad = false;
     const trackers = () => state!.connections.filter(c => c.tracks);
     const dirty = () => draft !== undefined && JSON.stringify(draft) !== saved;
 
@@ -146,25 +146,32 @@ export function issuesView(host: Host): View {
                 d.id && h("div",{class:"ig-apart"},button("조건 삭제",() => host.act(() => removeWatch(d.id!),{place:problem,about:() => draft}),{kind:"quiet",data:{key:"remove-watch:" + d.id}}))),
             problem,status && watchStatus(status)));
     }
-    const {now:drawTop,late:drawTopLater} = lateDrawing(top,() => drawAround(top,makeTop));
+    const topSummary = h("div",{class:"ig-row"});
+    const limitNumber = input({type:"number",value:"",oninput(value) {
+        limitBad = !!limitNumber.validity?.badInput;
+        limitText = !limitBad && value === String(state?.limit ?? "") ? undefined : value;
+        limitField.error();
+    }});
+    const limitField = field("동시에 개발할 이슈 수",limitNumber);
+    async function saveLimit(sent: string, limit: number) {
+        await host.carryOut("동시에 개발할 이슈 수","적용했습니다.",send => send("integrationLimitSave",{limit}));
+        if (limitText === sent && !limitBad) limitText = undefined;
+        await host.reload();
+    }
+    function applyLimit() {
+        const bad = limitBad || !!limitNumber.validity?.badInput;
+        const sent = limitText ?? String(state!.limit), limit = Number(sent);
+        if (!bad && sent.trim() !== "" && Number.isInteger(limit) && limit >= 1 && limit <= 50) return host.act(() => saveLimit(sent,limit),{place:topProblem});
+        limitField.error("1에서 50 사이로 입력하세요.");
+        limitNumber.focus();
+    }
+    top.replaceChildren(topSummary,h("div",{class:"ig-row ig-limit"},limitField.root,button("적용",applyLimit,{data:{key:"apply-limit"}})),topProblem);
+    const {now:drawTop,late:drawTopLater} = lateDrawing(top,() => makeTop());
     function makeTop() {
         const count = (is: (r: IssueRecord) => boolean) => state!.records.filter(is).length;
         const running = count(r => r.state === "starting" || r.main === "running"), waiting = count(r => r.state === "waiting");
-        const initial = limitText ?? String(state!.limit);
-        const number = input({type:"number",value:initial,oninput(value) { limitText = value === String(state!.limit) ? undefined : value; most.error(); }}), most = field("동시에 개발할 이슈 수",number);
-        async function save(sent: string, limit: number) {
-            await host.carryOut("동시에 개발할 이슈 수","적용했습니다.",send => send("integrationLimitSave",{limit}));
-            if (limitText === sent) limitText = undefined;
-            await host.reload();
-        }
-        function apply() {
-            const sent = limitText ?? String(state!.limit), limit = Number(sent);
-            if (Number.isInteger(limit) && limit >= 1 && limit <= 50) return host.act(() => save(sent,limit),{place:topProblem});
-            most.error("1에서 50 사이로 입력하세요.");
-            number.focus();
-        }
-        top.replaceChildren(h("div",{class:"ig-row"},h("b",{},"개발 중 " + running + " / " + state!.limit),waiting > 0 && badge("대기 " + waiting,"wait")),
-            h("div",{class:"ig-row ig-limit"},most.root,button("적용",apply,{data:{key:"apply-limit"}})),topProblem);
+        topSummary.replaceChildren(h("b",{},"개발 중 " + running + " / " + state!.limit),...(waiting > 0 ? [badge("대기 " + waiting,"wait")] : []));
+        if (!limitBad && !limitNumber.validity?.badInput && limitText === undefined) limitNumber.value = String(state!.limit);
     }
     async function start(connection: string, key: string, copy?: Copy) {
         const {value:record,told} = await host.change<IssueRecord & {elsewhere?: Elsewhere}>({about:key + " 이슈",done:r => r.elsewhere ? already : r.state === "started" ? "세션을 시작했습니다." : r.text,
@@ -420,7 +427,7 @@ export function issuesView(host: Host): View {
             if (fresh) choose((isOutdated ? now : undefined) ?? next.watches[0]);
             // Do not take a half-typed query or number away.
             if (fresh) drawForm(); else if (!dirty()) drawLater();
-            if (!before || before.limit !== next.limit && limitText === undefined) drawTop(); else drawTopLater();
+            if (!before || before.limit !== next.limit && limitText === undefined && !limitBad) drawTop(); else drawTopLater();
             drawList();
             // A new connection is there a moment before its token.
             const usable = (of: State | undefined) => {

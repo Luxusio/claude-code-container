@@ -335,4 +335,38 @@ export const parts = {
         assert.notEqual(ids[0],ids[1],"distinct repositories must get distinct requestIds");
         assert.equal(ids[2],ids[0],"retrying first repository must reuse its unconfirmed requestId");
     },
+    async "slow clone on one project keeps Git 열기 navigable and leaves another project unlocked on switch (Step 4 P6C projects #3)"(t) {
+        await t.on("repositoryList",{answer:"=>({folders:[{checkout:'c-' + asked.project,path:'/' + asked.project,state:'ready',repository:'r-' + asked.project,sessions:0}],repositories:[{id:'r-' + asked.project,kind:'managed',name:'repo-' + asked.project,url:'https://host/' + asked.project + '.git'}],others:[]})"});
+        await t.on("repositoryProviders",{answer:{providers:[]}});
+        await t.on("repositoryAdd",{held:true});
+        await t.panel("repositories",{project:"pA"});
+        await t.settle();
+        await t.page.getByRole("button",{name:"원격 저장소 추가"}).click();
+        await t.page.getByLabel("저장소 주소").fill("https://host/new.git");
+        await t.page.getByRole("button",{name:"추가",exact:true}).click();
+        const cloneReq = await t.open("repositoryAdd");
+        // Pure navigation "Git 열기" stays unlocked even while Project A is cloning!
+        const gitBtnA = t.page.getByRole("button",{name:"Git 열기"});
+        assert.equal(await gitBtnA.getAttribute("aria-disabled"),null,"Git 열기 must remain unlocked while cloning");
+        await gitBtnA.click();
+        assert.deepEqual((await t.opened()).at(-1),["git",{project:"pA",checkout:"c-pA"}]);
+        // Switch to Project B while Project A is still cloning -> B buttons AND shared addForm submit are unlocked!
+        await t.scope({project:"pB"});
+        await t.settle();
+        assert.equal(await t.page.getByRole("button",{name:"원격 저장소 추가"}).getAttribute("aria-disabled"),null,"Project B actions must not be locked by Project A clone");
+        assert.equal(await t.page.getByRole("button",{name:"내 폴더 연결"}).getAttribute("aria-disabled"),null);
+        await t.page.getByRole("button",{name:"원격 저장소 추가"}).click();
+        const addBtnB = t.page.getByRole("button",{name:"추가",exact:true});
+        assert.equal(await addBtnB.getAttribute("aria-busy"),null,"shared addForm submit must not stay aria-busy after switching to Project B");
+        await t.page.getByLabel("저장소 주소").fill("https://host/b.git");
+        await addBtnB.click();
+        const cloneReqB = await t.open("repositoryAdd",1);
+        assert.equal(cloneReqB.params.project,"pB","Project B must be able to submit addForm while Project A clone is still in flight");
+        // Resolving Project A while Project B is still cloning must NOT clear Project B's aria-busy!
+        await t.answer(cloneReq.number,{name:"new"});
+        await t.settle();
+        assert.equal(await addBtnB.getAttribute("aria-busy"),"true","settling Project A must not clear Project B's active submit busy state");
+        await t.answer(cloneReqB.number,{name:"b"});
+        await t.settle();
+    },
 };

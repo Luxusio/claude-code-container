@@ -8,11 +8,12 @@ export const repairLabel = "Docker 문제를 AI에게 맡기기";
 export function repairs(app: App) {
     const asking = createIntent();
     let busy = false;
-    return async (project: string) => {
+    return async (project: string, checkout?: string) => {
         if (busy) return;
         busy = true;
+        const at = {project,...(checkout ? {checkout} : {})};
         try {
-            const {value,told} = await app.change({about:"Docker 해결",of:{project},done:() => "Docker를 살펴볼 AI 세션을 시작했습니다.",run:send => asking.run(project,requestId => send<{session: string}>("environmentRepair",{project,requestId}))});
+            const {value,told} = await app.change({about:"Docker 해결",of:at,done:() => "Docker를 살펴볼 AI 세션을 시작했습니다.",run:send => asking.run(at,requestId => send<{session: string}>("environmentRepair",{...at,requestId}))});
             if (!told) app.select({project,session:value.session});
         } catch (error) { app.failed(error); }
         finally { busy = false; }

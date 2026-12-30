@@ -66,7 +66,7 @@ export function detailOf({type,input}: StepDefinition, {catalog,words,skills}: L
         return [runtimes[String(input.runtime)] ?? String(input.runtime),skill && (short(skills.find(s => s.plugin === skill.plugin && s.skill === skill.skill)?.description ?? "") || "스킬")].filter(Boolean).join(" · ");
     }
     if (type === "approve" || type === "ask") return short(words.told(written(input.question)));
-    if (type === "delay") return written(input.minutes) + "분";
+    if (type === "delay") { const mins = written(input.minutes).trim(); return mins ? words.told(mins) + "분" : ""; }
     if (type === "issue.start") return "이슈에 맞는 프로젝트 (연동 설정)";
     const {properties = {}} = catalog.operations.find(o => o.id === type)?.input ?? {};
     const plain = (v: Json, key: string) => typeof v === "string" ? fixedNames[key]?.[v] ?? words.told(v) : typeof v === "object" ? "" : String(v);

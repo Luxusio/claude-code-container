@@ -22,7 +22,7 @@ export interface Ports {
 export function createFinder({chosen,places,behind,identity,isDirectory,version,home}: Ports) {
     /** Programs that ran, until their file changes. A failure is never kept: the next look may find it repaired. */
     const ran = new Map<string,{identity: string; found: Omit<Found,"source">}>(), looking = new Map<string,Promise<Search>>();
-    let last: Search[] | undefined;
+    let last: Search[] | undefined, generation = 0, lastAt = 0;
 
     async function tried(file: string, folder: string): Promise<{found: Omit<Found,"source">} | {why?: string}> {
         const now = identity(file), key = file + "\0" + folder, known = ran.get(key);
@@ -59,16 +59,27 @@ export function createFinder({chosen,places,behind,identity,isDirectory,version,
     function find(tool: Tool, folder = home): Promise<Search> {
         const key = tool + "\0" + folder, going = looking.get(key);
         if (going) return going;
-        const task = look(tool,folder).finally(() => looking.delete(key));
+        const task = look(tool,folder).finally(() => { if (looking.get(key) === task) looking.delete(key); });
         looking.set(key,task);
         return task;
     }
+    /** Drops in-flight searches for `tool` and prevents older `all()` snapshots from replacing newer state. */
+    function forget(tool: Tool) {
+        lastAt = ++generation;
+        const prefix = tool + "\0";
+        for (const key of [...looking.keys()]) if (key.startsWith(prefix)) looking.delete(key);
+    }
     return {
         find,
+        forget,
         /** All tools as they are now, for the folder of the user. `changed`: another tool is missing or there than at the last look. */
         async all(): Promise<{all: Search[]; changed: boolean}> {
-            const all = await Promise.all(tools.map(tool => find(tool))), stamp = (list: Search[]) => list.map(s => s.found?.path ?? "").join("\0"), before = last;
+            const started = ++generation;
+            const all = await Promise.all(tools.map(tool => find(tool))), stamp = (list: Search[]) => list.map(s => s.found?.path ?? "").join("\0");
+            if (started < lastAt) return {all,changed:false};
+            const before = last;
             last = all;
+            lastAt = started;
             return {all,changed:before !== undefined && stamp(before) !== stamp(all)};
         },
         /** Those that the last look did not find. Nobody has looked yet: none, because a wrong word about a missing tool is worse than a late one. */

@@ -91,14 +91,15 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
             environmentOperation:reading(z.strictObject(target),input => environments.operation(input)),
             environmentReview:reading(z.strictObject({...target,purpose:z.enum(["stop","replace"])}),({purpose,...input}) => environments.review(input,purpose)),
             /** Opens a session of the user on this computer, because without Docker there is no other place. */
-            environmentRepair:action(z.strictObject({project:z.uuid(),requestId}),async ({project,requestId}) => {
-                const {container:{state,reason}} = await environments.state({project});
+            environmentRepair:action(z.strictObject({project:z.uuid(),checkout:z.uuid().optional(),requestId}),async ({project,checkout,requestId}) => {
+                const at = {project,...(checkout ? {checkout} : {})};
+                const {container:{state,reason}} = await environments.state(at);
                 const problem = state !== "unavailable" || reason === "engine-unsupported" ? undefined : isRepairable(reason) ? reason : "engine-unavailable";
                 if (!problem) throw new ServerError("changed","Docker does not need this. Look at the container again.");
                 const missing = new Set<string>((await localTools.all()).all.filter(t => !t.found).map(t => t.tool)), usual = portableSettings().defaultTool;
                 const runtime = ([usual,"claude","codex"] as const).find(tool => (tool === "claude" || tool === "codex") && !missing.has(tool)) as "claude" | "codex" | undefined;
                 if (!runtime) throw new ServerError("no-agent","Claude and Codex are not installed on this computer.");
-                const {id} = await sessions.start({project,environment:"local",runtime,origin:"user",cols:120,rows:32,requestId,title:"Docker 해결",
+                const {id} = await sessions.start({...at,environment:"local",runtime,origin:"user",cols:120,rows:32,requestId,title:"Docker 해결",
                     prompt:{text:repairText(problem),mode:"terminal"}});
                 return {session:id};
             }),
