@@ -206,3 +206,50 @@ it("cancels in-flight image delivery cleanly on dispose without sending or repor
     expect(send).not.toHaveBeenCalled();
     expect(problem).not.toHaveBeenCalled();
 });
+
+it("emits 'undelivered' instead of 'offline' on follow-up push after non-offline delivery failure, duplicate, or unsettle (Pass 7 terminal #3)", async () => {
+    // 1) Non-offline error (stale-lease) -> follow-up push emits "undelivered", NOT "offline":
+    const problems1: string[] = [];
+    const input1 = createInput({
+        send:async () => { throw Object.assign(new Error("stale"),{code:"stale-lease"}); },
+        problem:kind => { problems1.push(kind); },
+        ask() {},settle:async () => {},image:async () => "",
+    });
+    input1.claimed(1);
+    input1.push("a");
+    await vi.waitFor(() => expect(problems1).toEqual(["undelivered"]));
+    input1.push("b");
+    expect(problems1).toEqual(["undelivered","undelivered"]);
+    input1.dispose();
+
+    // 2) Duplicate answer -> follow-up push emits "undelivered":
+    const problems2: string[] = [];
+    const input2 = createInput({
+        send:async () => ({duplicate:true}),
+        problem:kind => { problems2.push(kind); },
+        ask() {},settle:async () => {},image:async () => "",
+    });
+    input2.claimed(1);
+    input2.push("a");
+    await vi.waitFor(() => expect(problems2).toEqual(["undelivered"]));
+    input2.push("b");
+    expect(problems2).toEqual(["undelivered","undelivered"]);
+    input2.dispose();
+
+    // 3) Actual offline error -> follow-up push STILL emits "offline", and revoke() resets offline flag to "undelivered":
+    const problems3: string[] = [];
+    const input3 = createInput({
+        send:async () => { throw Object.assign(new Error("off"),{code:"offline"}); },
+        problem:kind => { problems3.push(kind); },
+        ask() {},settle:async () => {},image:async () => "",
+    });
+    input3.claimed(1);
+    input3.push("a");
+    await vi.waitFor(() => expect(problems3).toEqual(["offline"]));
+    input3.push("b");
+    expect(problems3).toEqual(["offline","offline"]);
+    input3.revoke(input3.mark());
+    input3.push("c");
+    expect(problems3).toEqual(["offline","offline","undelivered"]);
+    input3.dispose();
+});

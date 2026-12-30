@@ -584,4 +584,55 @@ export const parts = {
         assert.equal(await status(t).locator(".ui-notice").count(),0,"stale pre-write failure must not overwrite confirmed save");
         assert.equal((await t.calls("fileWrite")).length,writesBefore,"stale pre-write must not send another fileWrite");
     },
+    async "follow-up save after unconfirmed earlier save proceeds to write new edit once pre-write check confirms earlier snapshot (Step 4 P7A files #1)"(t) {
+        await begin(t);
+        await open(t,"a.txt");
+        await text(t).click();
+        await t.page.keyboard.type("B");
+        // First save writes "B" on server but response is lost (unconfirmed), leaving d.sent = {"B..."}:
+        await t.on("fileWrite",{failure:{code:"unconfirmed",kind:"unsure",text:"확인 불가"}});
+        await t.page.locator("[data-action=save]").click();
+        await status(t).getByRole("button",{name:"상태 확인"}).waitFor();
+        const savedB = (await t.calls("fileWrite")).at(-1).params.text;
+        // User types a further edit "C" and clicks Save -> pre-write check reads "B" at rev "rB", then MUST write "C" with rev "rB"!
+        await text(t).click();
+        await t.page.keyboard.type("C");
+        await t.on("fileRead",{answer:`=>({mode:420,revision:globalThis.__p7Wrote ? 'rC' : 'rB',text:globalThis.__p7Wrote || ${JSON.stringify(savedB)}})`});
+        await t.on("fileWrite",{answer:"=>(globalThis.__p7Wrote = asked.text, {revision:'rC'})"});
+        const writesBefore = (await t.calls("fileWrite")).length;
+        await t.page.locator("[data-action=save]").click();
+        await status(t).getByText("저장하고 디스크 내용을 확인했습니다.").waitFor();
+        const writes = await t.calls("fileWrite");
+        assert.equal(writes.length,writesBefore + 1,"follow-up Save must send fileWrite for the new edit C");
+        assert.equal(writes.at(-1).params.revision,"rB","follow-up fileWrite must build on the confirmed rB revision");
+        assert.ok(writes.at(-1).params.text.includes("C"),"follow-up fileWrite must include the new edit C");
+
+        // Cold-Eyes P7-A: concurrent confirm resolves d.sent while pre-write check rejects with non-offline error -> proceeds against new revision instead of fabricating offline!
+        await text(t).click();
+        await t.page.keyboard.type("D");
+        await t.on("fileWrite",{failure:{code:"unconfirmed",kind:"unsure",text:"확인 불가"}});
+        await t.page.locator("[data-action=save]").click();
+        await status(t).getByRole("button",{name:"상태 확인"}).waitFor();
+        const savedD = (await t.calls("fileWrite")).at(-1).params.text;
+        await text(t).click();
+        await t.page.keyboard.type("E");
+        await t.on("fileRead",{held:true});
+        // Click Save first (pre-write check starts at turn T), then click 상태 확인 concurrently (same turn T):
+        await t.page.locator("[data-action=save]").click();
+        const preCheckRead = await t.open("fileRead",0);
+        await status(t).getByRole("button",{name:"상태 확인"}).click();
+        const pollRead = await t.open("fileRead",1);
+        // Concurrent confirm read returns "D" at rev "rD", clearing d.sent and advancing d.turn to T+1:
+        await t.answer(pollRead.number,{mode:420,revision:"rD",text:savedD});
+        await t.settle();
+        // Pre-write check now rejects with non-offline error -> must proceed with fileWrite on rev "rD", never fabricate offline!
+        await t.on("fileWrite",{answer:{revision:"rE"}});
+        await t.on("fileRead",{answer:"=>({mode:420,revision:'rE',text:globalThis.t.calls.filter(c=>c.action==='fileWrite').at(-1).params.text})"});
+        const writesBeforeE = (await t.calls("fileWrite")).length;
+        await t.fail(preCheckRead.number,{code:"file-missing",kind:"state",text:"없음"});
+        await status(t).getByText("저장하고 디스크 내용을 확인했습니다.").waitFor();
+        const writesAfterE = await t.calls("fileWrite");
+        assert.equal(writesAfterE.length,writesBeforeE + 1,"concurrent confirm + pre-write non-offline rejection must still send fileWrite for E");
+        assert.equal(writesAfterE.at(-1).params.revision,"rD","fileWrite for E must use confirmed revision rD");
+    },
 };

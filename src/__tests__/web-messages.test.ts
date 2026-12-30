@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App, ServerEvent } from "../../web/app/contract.js";
 import type { Page } from "../../web/app/page.js";
 import type { Select } from "../../web/ui/index.js";
-import { inPage, standInPage } from "./helpers/page-elements.js";
+import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
 
 beforeEach(() => {
     standInPage();
@@ -159,4 +159,79 @@ it("does not show '아직 열린 대화가 없습니다.' while threadRead is lo
     await settle();
     expect(root.textContent).toContain("아직 열린 대화가 없습니다.");
     panel.dispose();
+});
+
+it("passes explicit shown predicate in act() on project overview and enables buttons on restore()/continued() (Pass 7 sessions #1 & #2)", async () => {
+    const {mount} = await import("../../web/messages/panel.js");
+    const {createChange} = await import("../../web/app/change.js");
+    const {createHost} = await import("../../web/app/host.js");
+    const {continued} = await import("../../web/app/drafts.js");
+    const {setPage} = await import("../../web/app/page.js");
+    const {RequestError} = await import("../../web/app/contract.js");
+    const origCreate = document.createElement.bind(document);
+    Object.assign(document,{createElement:(tag: string) => {
+        const el = origCreate(tag) as unknown as StandInElement;
+        Object.defineProperty(el,"classList",{get() {
+            const names = () => (el.className || "").split(/\s+/).filter(Boolean);
+            return {contains:(n: string) => names().includes(n),add:(...m: string[]) => { el.className = [...names(),...m].join(" "); },remove:(...l: string[]) => { el.className = names().filter(n => !l.includes(n)).join(" "); }};
+        },configurable:true});
+        return el as unknown as HTMLElement;
+    }});
+    setPage({
+        store:{on:() => () => undefined,projects:() => [{id:"p",name:"가게"}],sessions:() => [],session:(_project: string, id: string) => ({id,title:"메인 대화",state:"running",refs:{runtime:"claude"}})},
+        connection:{reachable:async () => undefined,onChange:() => () => undefined,online:() => true},
+    } as unknown as Page);
+
+    let failSend = false;
+    const failed = vi.fn(), say = vi.fn(), tell = vi.fn();
+    const rawSend = async (action: string, params?: Record<string,unknown>) => {
+        if (action === "threadRead") return {main:{session:"s1"},threads:[]};
+        if (action === "messageList") return {session:{id:params?.session ?? "s1",receives:true,queued:0,delegates:false,parentMissing:false},others:[],elsewhere:[],messages:[]};
+        if (action === "messageSend") {
+            if (failSend) throw new RequestError("unconfirmed","unconfirmed",undefined,{kind:"unsure",action:"messageSend"});
+            return {};
+        }
+        return {};
+    };
+    const change = createChange({send:rawSend as never,isRead:a => a === "threadRead" || a === "messageList",allow:async () => false,failed,say,tell,projectName:() => "가게"});
+    const baseApp = {
+        request:rawSend,change,failed,say,onEvents:() => () => undefined,open:vi.fn(),select:vi.fn(),
+        sessionName:(_p: string, id: string) => id === "s1" ? "메인 대화" : id,
+    } as unknown as App;
+
+    const labelOf = (e: StandInElement) => (e as unknown as {ariaLabel?: string}).ariaLabel || e.getAttribute("aria-label") || "";
+    const root = inPage(document.createElement("div"));
+    const host = createHost({id:"messages",load:async () => ({mount})},root as unknown as HTMLElement,baseApp,{project:"p"});
+    host.setVisible(true);
+    await host.ready;
+    await vi.waitFor(() => expect(root.all.some(e => e.tag === "button" && e.textContent === "보내기")).toBe(true));
+
+    const msgBox = root.all.find(e => e.tag === "textarea" && labelOf(e) === "보낼 메시지")! as unknown as StandInElement & {value: string; oninput?: (ev: Event) => void};
+    const sendBtn = root.all.find(e => e.tag === "button" && e.textContent === "보내기")!;
+    msgBox.value = "안녕";
+    msgBox.oninput?.({target:msgBox} as unknown as Event);
+    sendBtn.press();
+    await settle();
+    // On project overview (#p/p), sending while panel is visible must NOT fire unsolicited away toast!
+    expect(say).not.toHaveBeenCalled();
+
+    // Failure while visible must call act()'s catch with check callback (not createChange's away toast without check):
+    failSend = true;
+    msgBox.value = "실패 테스트";
+    msgBox.oninput?.({target:msgBox} as unknown as Event);
+    sendBtn.press();
+    await settle();
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(failed.mock.calls[0][1]).toMatchObject({about:"‘메시지’:"});
+    expect(typeof (failed.mock.calls[0][1] as {check?: unknown}).check).toBe("function");
+
+    // Pass 7 sessions #2: draft arriving via continued() updates textarea AND enables "보내기" immediately!
+    failSend = false;
+    host.setScope({project:"p",session:"s2"});
+    await vi.waitFor(() => expect(sendBtn.getAttribute("aria-disabled")).toBe("true"));
+    continued("s1","s2");
+    await settle();
+    expect(msgBox.value).toBe("실패 테스트");
+    expect(sendBtn.getAttribute("aria-disabled")).not.toBe("true");
+    host.dispose();
 });

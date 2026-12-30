@@ -215,6 +215,42 @@ describe("a change that outlives its panel", () => {
         release();
         await mutating;
     });
+
+    it("suppresses unseen completion and failure toasts when quiet is true or returns true, including through createHost (Pass 7 app #1)", async () => {
+        const failed = vi.fn(), say = vi.fn(), tell = vi.fn();
+        let shouldFail = false;
+        const send = async (action: string) => {
+            if (shouldFail) throw new RequestError("offline","offline",undefined,{kind:"outside",action});
+            return {ok:true};
+        };
+        const runChange = createChange({send:send as never,isRead:() => false,allow:async () => false,failed,say,tell,projectName:() => "가게"});
+        const {explain} = await import("../../web/app/errors.js");
+
+        // 1) quiet: true suppresses unseen success & failure toasts and does NOT markTold:
+        const okRes = await runChange({about:"앱 화면",of:{project:"p"},shown:() => false,visible:() => false,quiet:true,done:() => "완료",run:s => s("liveClose")});
+        expect(okRes.told).toBe(false);
+        expect(say).not.toHaveBeenCalled();
+        expect(tell).not.toHaveBeenCalled();
+
+        shouldFail = true;
+        const err1 = await runChange({about:"앱 화면",of:{project:"p"},shown:() => false,visible:() => false,quiet:true,done:() => undefined,run:s => s("liveClose")}).catch(e => e);
+        expect(err1).toBeInstanceOf(RequestError);
+        expect(failed).not.toHaveBeenCalled();
+        expect(explain(err1)).toBeDefined();
+
+        // 2) quiet: () => flag through createHost (disposed/hidden host):
+        let aborted = true;
+        const hostChange = (c: Parameters<typeof runChange>[0]) => runChange({...c,shown:() => false,visible:() => false});
+        const err2 = await hostChange({about:"앱 화면",of:{project:"p"},quiet:() => aborted,done:() => undefined,run:s => s("liveInput")}).catch(e => e);
+        expect(err2).toBeInstanceOf(RequestError);
+        expect(failed).not.toHaveBeenCalled();
+
+        // 3) quiet: () => false still reports unseen failures normally:
+        aborted = false;
+        const err3 = await hostChange({about:"앱 화면",of:{project:"p"},quiet:() => aborted,done:() => undefined,run:s => s("liveInput")}).catch(e => e);
+        expect(err3).toBeInstanceOf(RequestError);
+        expect(failed).toHaveBeenCalledTimes(1);
+    });
 });
 
 describe("the id of a wish", () => {

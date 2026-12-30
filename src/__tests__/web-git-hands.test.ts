@@ -364,4 +364,28 @@ describe("Remotes.push() differently-named upstream quick-push guard (Pass 6 git
         expect(asked).toHaveLength(1);
         expect(asked[0].quick).toBe(true);
     });
+
+    it("uses confirmed preview.facts.commitCount instead of stale status.ahead in Push completion message (Pass 7 git #1)", async () => {
+        standInPage();
+        vi.stubGlobal("HTMLElement",StandInElement);
+        let capturedSays: ((outcome: unknown, preview?: {facts: {commitCount?: number}}) => {text: string} | undefined) | undefined;
+        const cur = status("main","a".repeat(40),{upstream:"origin/main",ahead:1});
+        const git = {
+            folder:{
+                locked:() => false,isBusy:() => false,waits:() => false,status:cur,
+                refs:{branches:[],remotes:[{name:"origin/main",ref:"refs/remotes/origin/main",sha:"b".repeat(40)}],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false} as unknown as References,
+                target:() => ({project:"p",checkout:"c"}),repositories:[],hasRepo:() => true,isShown:() => true,
+                hold:<T>(fn: () => Promise<T>) => fn(),now:async () => cur,
+            },
+            choices:{now:() => () => true},
+            message:{progress:() => () => undefined},
+            app:{say:vi.fn()},failed:vi.fn(),tell:vi.fn(),held:() => undefined,
+            ask:vi.fn(async (opts: {says?: typeof capturedSays}) => { capturedSays = opts.says; }),
+        };
+        await (new Remotes(git as never) as unknown as {push(): Promise<void>}).push();
+        expect(capturedSays).toBeDefined();
+        expect(capturedSays!({state:"done"},{facts:{commitCount:4}})).toEqual({text:"커밋 4개를 origin/main에 보냈습니다."});
+        expect(capturedSays!({state:"done"},{facts:{}})).toEqual({text:"origin/main에 보냈습니다."});
+        expect(capturedSays!({state:"done"})).toEqual({text:"origin/main에 보냈습니다."});
+    });
 });

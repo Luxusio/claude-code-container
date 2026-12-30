@@ -154,6 +154,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         task.value = known?.task ?? "";
         if (known?.choice) [runtime.value,mode.value,place.value] = [known.choice.runtime,known.choice.mode,known.choice.environment ?? ""];
         if (known?.permit) showPermit(known.permit);
+        enable();
     }
     function enable() {
         const busy = working.has(key()), interactive = mode.value === "terminal" && runtime.value === "antigravity";
@@ -305,6 +306,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         working.add(id);
         draw();
         const once = () => app.change({about:(title ? "‘" + title + "’ 세션의 " : "") + what,of:{project,session},
+            shown:() => !disposed && (visible || !!document.hidden) && scope.project === project && scope.session === session,
             done:typeof done === "string" ? () => done : done,run:send => run(send,{project,session})}).finally(() => working.delete(id));
         try { return await conversation.during(once); }
         catch (error) {

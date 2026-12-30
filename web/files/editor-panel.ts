@@ -527,8 +527,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             // An earlier save may be on the disk after all. Then this one goes on from there.
             if (d.sent.size && !decided) {
                 const ok = await check(d,false,send);
-                if (d.turn !== turn && !d.sent.size) return;
                 if (!ok) {
+                    if (d.turn !== turn && !d.sent.size && (snapshot === d.saved || !dirty(d))) return;
                     if (!d.gone && d.outside === undefined && !d.unread && !d.refused) {
                         d.refused = reasonOf(new RequestError("offline","",undefined,{kind:"outside",action:"fileRead",about:address(d.target)}));
                         d.reason = "offline";
@@ -570,7 +570,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         try {
             const content = await read(d.target,d.revision,send);
             if (over()) return false;
-            if (d.turn !== turn) return again();
+            if (d.turn !== turn) return send ? !d.sent.size : again();
             d.mode = content.mode;
             d.unreadCode = undefined;
             if (d.reason === "offline") { d.refused = undefined; d.reason = undefined; }
@@ -599,7 +599,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         } catch (error) {
             const {code} = error as RequestError;
             if (over() || code === "offline" || code === "aborted") return false;
-            if (d.turn !== turn) return again();
+            if (d.turn !== turn) return send ? !d.sent.size : again();
             if (d.reason === "offline") { d.refused = undefined; d.reason = undefined; }
             if (code === "file-missing") {
                 // The user asked for a new file and there is still none. Nothing else on the page would show that.

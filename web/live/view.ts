@@ -20,8 +20,8 @@ const bytes = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0))
 export function openView(app: App, of: {project: string; session: string}, screen: string, canvas: HTMLCanvasElement, shows: Shows) {
     const life = new AbortController(), context = canvas.getContext("2d")!, waiting: LiveInput[] = [], spots = new Map<number,(spot: Spot | null) => void>();
     let id: string | undefined, sending = false, asked = 0;
-    const about = "앱 화면", change = <T>(action: string, params: object) => app.change<T>({about,of,done:() => undefined,run:send => send<T>(action,params)});
-    const release = (view: string) => void change("liveClose",{view}).catch(() => { /* It ends by itself soon. */ });
+    const about = "앱 화면", change = <T>(action: string, params: object, quiet: boolean | (() => boolean) = () => life.signal.aborted) => app.change<T>({about,of,quiet,done:() => undefined,run:send => send<T>(action,params)});
+    const release = (view: string) => void change("liveClose",{view},true).catch(() => { /* It ends by itself soon. */ });
 
     async function draw({x,y,width,height,screen,mime,data}: Picture) {
         const image = await createImageBitmap(new Blob([bytes(data)],{type:mime}));

@@ -512,4 +512,82 @@ describe("files given to a terminal",() => {
             expect(view2.status().trouble!.text).not.toContain("아직 실행 중일 수 있습니다");
         } finally { view2.dispose(); }
     });
+
+    it("keeps offline undelivered note across key/paste and output.gap without picture, and does not burn inherit cooldown on local !placed() bailout (Pass 7 terminal #1, #2, #4)", async () => {
+        const {RequestError} = await import("../../web/app/contract.js");
+
+        // #1: Offline keydown/paste before first sessionRead keeps undelivered note and never shows "아직 연결하는 중..."
+        let rejectRead!: (e: unknown) => void;
+        let resolveRead!: (v: unknown) => void;
+        let reads = 0;
+        const view1 = openTerminal({project:"p",id:"s-p7-1"},{request:(async (name: string) => {
+            if (name === "sessionRead") {
+                reads++;
+                return new Promise((res,rej) => { resolveRead = res; rejectRead = rej; });
+            }
+            return {};
+        }) as never,image:vi.fn(),client:"c",ended:vi.fn()},true);
+        try {
+            Object.assign(view1.root,{clientHeight:100,clientWidth:100});
+            view1.setVisible(true);
+            await vi.waitFor(() => expect(reads).toBe(1));
+            // Type early while connecting online -> then read fails offline -> forgo() sets undelivered:
+            (drawn.at(-1) as Drawn).type("rm");
+            rejectRead(new RequestError("offline","offline",undefined,{kind:"outside"}));
+            await vi.waitFor(() => expect(view1.status().note?.text).toContain("마지막 입력이 전달되지 않았습니다"));
+            // Dispatch keydown("x") and paste("ls") while offline:
+            view1.root.dispatchEvent(Object.assign(new Event("keydown"),{key:"x",ctrlKey:false,metaKey:false,altKey:false}));
+            view1.root.dispatchEvent(Object.assign(new Event("paste"),{clipboardData:{files:[],getData:() => "ls"},preventDefault(){},stopPropagation(){}}));
+            expect(view1.status().note?.text).toContain("마지막 입력이 전달되지 않았습니다");
+            expect(view1.status().note?.text).not.toContain("아직 연결하는 중");
+
+            // #2: Reconnect sessionRead with output.gap (no picture) must preserve undelivered input note!
+            await vi.waitFor(() => expect(reads).toBeGreaterThanOrEqual(2),{timeout:3000});
+            resolveRead({data:"",cursor:500,end:500,gap:true,missing:{from:0,to:500},owner:true,lease:2,sequence:0,exited:false,state:"running",cols:80,rows:24});
+            await vi.waitFor(() => expect(view1.status().connected).toBe(true));
+            expect(view1.status().note?.text).toContain("마지막 입력이 전달되지 않았습니다");
+        } finally { view1.dispose(); }
+
+        // #4: Hiding terminal while inherit() awaits openTabs() must NOT burn 4s asked cooldown or flip answered = true!
+        let releaseLocks!: (v: {held: {name: string}[]}) => void;
+        let lockCalls = 0;
+        vi.stubGlobal("navigator",{locks:{query:() => {
+            lockCalls++;
+            if (lockCalls === 1) return new Promise<{held: {name: string}[]}>(r => { releaseLocks = r; });
+            return Promise.resolve({held:[]});
+        }}});
+        const waitsSeen: number[] = [];
+        const claims: unknown[] = [];
+        let readCalls = 0;
+        const view4 = openTerminal({project:"p",id:"s-p7-4"},{request:(async (name: string, params?: Record<string,unknown>, signal?: AbortSignal) => {
+            if (name === "sessionRead") {
+                readCalls++;
+                waitsSeen.push(Number(params?.wait ?? -1));
+                if (readCalls === 1 || lockCalls >= 2) return {data:"$ ",cursor:2,end:2,gap:false,owner:claims.length > 0,exited:false,state:"running",cols:80,rows:24};
+                return new Promise((_r,rej) => {
+                    if (signal?.aborted) rej(new DOMException("aborted","AbortError"));
+                    else signal?.addEventListener("abort",() => rej(new DOMException("aborted","AbortError")),{once:true});
+                });
+            }
+            if (name === "sessionClaim") { claims.push(params); return {lease:5}; }
+            return {};
+        }) as never,image:vi.fn(),client:"c",ended:vi.fn()},true);
+        try {
+            Object.assign(view4.root,{clientHeight:100,clientWidth:100});
+            view4.setVisible(true);
+            await vi.waitFor(() => expect(lockCalls).toBe(1));
+            // Hide before openTabs() resolves -> local !placed() bailout!
+            view4.setVisible(false);
+            releaseLocks({held:[]});
+            await new Promise(r => setTimeout(r,20));
+            expect(claims).toHaveLength(0);
+            expect(view4.status().answered).toBe(false);
+            // Immediately show again -> must NOT wait 4s cooldown or 5s long-poll; claims right away!
+            lockCalls = 2;
+            view4.setVisible(true);
+            await vi.waitFor(() => expect(claims).toHaveLength(1));
+            expect(waitsSeen.slice(0,2)).toEqual([0,0]);
+            expect(view4.status()).toMatchObject({owner:true,answered:true});
+        } finally { view4.dispose(); }
+    });
 });

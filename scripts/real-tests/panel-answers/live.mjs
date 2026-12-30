@@ -336,4 +336,36 @@ export const parts = {
         await t.settle();
         assert.equal(await chip.isHidden(),true,"canvas dimension change must clear stale spot");
     },
+    async "leaving or closing live panel suppresses persistent toasts from failing liveClose and aborted liveOpen/liveInput (Step 4 P7A app #1)"(t) {
+        // 1) Active view -> hold liveInput, fail liveClose offline, close panel -> fail held liveInput -> 0 failures/toasts!
+        await begin(t);
+        await t.answer((await t.open("liveOpen")).number,{view:"v1"});
+        await t.on("liveInput",{held:true});
+        await t.on("liveClose",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.answer((await t.open("liveRead")).number,{items:[{number:1,event:{type:"ready",kind:"web",width:1280,height:800,resize:true,inspect:false}}]});
+        await t.settle();
+        await t.page.getByRole("button",{name:"휴대폰"}).click();
+        const inReq = await t.open("liveInput");
+        await t.close();
+        await t.fail(inReq.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        assert.equal((await t.failures()).length,0,"failing liveClose and aborted liveInput after close must not emit persistent failure toasts");
+        assert.equal(await t.page.locator(".ui-toast").count(),0,"no toast should appear after closing live panel");
+
+        // 2) Pending liveOpen -> hide/close panel -> fail liveOpen -> 0 failures/toasts!
+        await t.on("liveOpen",{held:true});
+        await begin(t);
+        const openReq = await t.open("liveOpen");
+        await t.visible(false);
+        await t.fail(openReq.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        assert.equal((await t.failures()).length,0,"aborted liveOpen after hiding panel must not emit persistent failure toast");
+
+        // 3) Active visible panel -> failing liveOpen STILL surfaces inline failure normally!
+        await t.visible(true);
+        const openReq2 = await t.open("liveOpen");
+        await t.fail(openReq2.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.page.getByText("앱 화면을 열지 못했습니다.").waitFor();
+        assert.equal((await t.failures()).length,1,"genuine active liveOpen failure must still report");
+    },
 };

@@ -99,8 +99,9 @@ export function createChange({send:request,isRead,allow,failed,say,tell,projectN
             return request<T>(action,params);
         }
     };
-    return async <T>({about,of,shown = () => true,visible = () => true,done,why,run,go,failedKey,onTold}: Change<T>) => {
-        const unseen = () => !shown() || !visible();
+    return async <T>({about,of,shown = () => true,visible = () => true,quiet,done,why,run,go,failedKey,onTold}: Change<T>) => {
+        const isQuiet = () => typeof quiet === "function" ? quiet() : !!quiet;
+        const unseen = () => !isQuiet() && (!shown() || !visible());
         const named = () => {
             const project = of?.project && projectName(of.project);
             return about + (project ? " (프로젝트 " + project + ")" : "") + ": ";

@@ -398,7 +398,7 @@ class GitPanel implements Panel, Git {
         if (!target) return;
         const {project,checkout} = target, what = options.what ?? options.title, here = this.choices.now("folder");
         const before = options.before ?? (folder.isAt(target) ? folder.status : undefined);
-        let told = false, unsure = false, toldError = false;
+        let told = false, unsure = false, toldError = false, confirmed: Preview | undefined;
         if (!options.quick && this.sheet?.open) {
             await options.ended?.(false);
             return;
@@ -435,10 +435,11 @@ class GitPanel implements Panel, Git {
             about:project + " " + checkout,
             // Not bound to what the panel reads: the dialog stays open while the panel is hidden.
             preview:makePreview((request,requestId,signal) => app.request<Preview>("gitPreview",{project,checkout,request,...(requestId ? {requestId} : {})},signal),false),
-            run:async (request,seen) => {
+            run:async (request,seen,preview) => {
+                confirmed = preview;
                 const prev = (folder.isAt(target) ? folder.status : undefined) ?? before;
                 try {
-                    const ended = await folder.write([{request,seen}],{done:outcome => toldOf(outcome,options.says?.(outcome),this.openGit(target))},target);
+                    const ended = await folder.write([{request,seen}],{done:outcome => toldOf(outcome,options.says?.(outcome,preview),this.openGit(target))},target);
                     ({told} = ended);
                     if (options.plain) this.undo.note(checkout,request,prev,ended.value,true);
                     else this.undo.note(checkout,request,prev,ended.value);
@@ -461,7 +462,7 @@ class GitPanel implements Panel, Git {
         };
         let sheet: {readonly open: boolean; close(): void} | undefined;
         const all = {...options,done:(outcome: Outcome) => {
-            if (!told && folder.isShown(target)) this.report(outcome,settled,options.says?.(outcome));
+            if (!told && folder.isShown(target)) this.report(outcome,settled,options.says?.(outcome,confirmed));
             options.done?.(outcome);
         },ended:() => {
             if (sheet && this.sheet === sheet) this.sheet = undefined;

@@ -251,7 +251,17 @@ export const parts = {
         await t.fail(number,{code:"offline",kind:"outside",text:""});
         await t.page.getByText(/마지막 입력이 전달되지 않았습니다/).waitFor();
         await t.page.keyboard.type("x");
-        await t.page.getByText(/아직 연결하는 중이라/).waitFor();
+        await t.settle();
+        await t.page.getByText(/마지막 입력이 전달되지 않았습니다/).waitFor();
+        assert.equal(await t.page.getByText(/아직 연결하는 중이라/).count(),0,"offline keydown must not replace undelivered note with early connecting note");
+        await t.page.evaluate(() => {
+            const dt = new DataTransfer();
+            dt.setData("text/plain","ls");
+            document.querySelector(".term-screen")?.dispatchEvent(new ClipboardEvent("paste",{clipboardData:dt,bubbles:true,cancelable:true}));
+        });
+        await t.settle();
+        await t.page.getByText(/마지막 입력이 전달되지 않았습니다/).waitFor();
+        assert.equal(await t.page.getByText(/아직 연결하는 중이라/).count(),0,"offline paste must not replace undelivered note with early connecting note");
         await t.answer((await t.open("sessionRead")).number,output("$ "));
         await t.page.locator(".term-screen:not(.fixed)").waitFor();
         await t.settle();
@@ -684,5 +694,45 @@ export const parts = {
         await t.page.getByRole("button",{name:"다시 연결"}).click();
         await t.answer((await t.open("sessionRead")).number,output("완료 출력\r\n",{exited:true,state:"exited",owner:false}));
         await t.page.getByText(/출력은 그대로 볼 수 있습니다\./).waitFor();
+    },
+    async "output.gap without picture preserves undelivered note and hide during inherit openTabs claims immediately on return (Step 4 P7A terminal #2 & #4)"(t) {
+        // #2: Offline input note -> reconnect sessionRead with gap:true (no picture) preserves undelivered input note!
+        await t.on("sessionRead",{answer:once("$ ")});
+        await begin(t,shell("a"));
+        await t.page.locator(".term-screen:not(.fixed)").waitFor();
+        await t.on("sessionInput",{failure:{code:"offline",kind:"outside",text:""}});
+        await t.on("sessionRead",{held:true});
+        await field(t).focus();
+        await t.page.keyboard.type("a");
+        await t.page.getByText(/연결이 끊겨 입력을 보내지 않았습니다/).waitFor();
+        await t.answer((await t.open("sessionRead")).number,{data:"",cursor:200,end:200,gap:true,missing:{from:0,to:200},owner:true,lease:2,sequence:0,exited:false,state:"running",cols:80,rows:24});
+        await t.page.getByText(/마지막 입력이 전달되지 않았습니다/).waitFor();
+        assert.equal(await t.page.locator(".term .note").getByText(/보관 한도를 넘어 빠졌습니다/).count(),0,"gap info note must not overwrite undelivered input warning");
+
+        // #4: Hiding while inherit() awaits navigator.locks.query must not burn 4s cooldown or flip answered=true!
+        await t.close();
+        await t.page.evaluate(() => {
+            window.__p7LockCount = 0;
+            window.__p7OrigLocks = navigator.locks.query.bind(navigator.locks);
+            navigator.locks.query = () => {
+                window.__p7LockCount++;
+                if (window.__p7LockCount === 1) return new Promise(r => { window.__p7ReleaseLock = r; });
+                return Promise.resolve({held:[]});
+            };
+        });
+        await t.on("sessionRead",{answer:once("$ ").replaceAll('"owner":true','"owner":false')});
+        await t.on("sessionClaim",{answer:{lease:9}});
+        await t.on("sessionInput",{answer:{}});
+        await begin(t,shell("b"));
+        await t.page.waitForFunction(() => window.__p7LockCount === 1);
+        await t.visible(false);
+        await t.page.evaluate(() => { window.__p7ReleaseLock({held:[]}); });
+        await t.settle();
+        assert.equal((await t.calls("sessionClaim")).length,0,"hidden terminal must not send sessionClaim");
+        await t.on("sessionRead",{answer:once("").replaceAll('"owner":true','"owner":false')});
+        await t.visible(true);
+        await t.page.locator(".term-screen:not(.fixed)").waitFor({timeout:2000});
+        assert.equal((await t.calls("sessionClaim")).length,1,"returning immediately must claim without 4s cooldown");
+        await t.page.evaluate(() => { if (window.__p7OrigLocks) navigator.locks.query = window.__p7OrigLocks; });
     },
 };

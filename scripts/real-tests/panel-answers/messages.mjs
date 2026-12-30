@@ -111,4 +111,23 @@ export const parts = {
         await t.answer(req2.number,{threads:[],turns:0,stopped:false,most:3,decisions:[]});
         await t.page.getByText("아직 열린 대화가 없습니다.").waitFor();
     },
+    async "project overview messages act() stays inline without away toast and passes check on failure (Step 4 P7A sessions #1)"(t) {
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[]}],sessions:[session("a")]});
+        await t.on("threadRead",{answer:{main:{session:"a"},threads:[],turns:0,stopped:false,most:3,decisions:[]}});
+        await t.on("messageList",{answer:view("a")});
+        await t.on("messageSend",{answer:{}});
+        await t.panel("messages",{project:"p"});
+        await t.settle();
+        const box = t.page.getByLabel("보낼 메시지");
+        await box.fill("개요에서 보낸 글");
+        await t.page.getByRole("button",{name:"보내기"}).click();
+        await t.settle();
+        assert.equal((await t.said()).length,0,"sending on project overview while visible must not fire unsolicited away toast");
+
+        await t.on("messageSend",{failure:{code:"unconfirmed",kind:"unsure",text:"확인 불가"}});
+        await box.fill("실패 테스트");
+        await t.page.getByRole("button",{name:"보내기"}).click();
+        await t.settle();
+        assert.equal((await t.named()).at(-1),"‘메시지’:","failure on project overview must stay in act() catch rather than createChange away toast");
+    },
 };

@@ -25,7 +25,7 @@ export function createInput(ports: InputPorts) {
     let items: Item[] = [];
     let lease: number | undefined, sequence = 0, running = false, disposed = false, clock = 0, since = 0;
     let doubt: Doubt | undefined;
-    let ready = true;
+    let ready = true, offline = false;
     /** The last text was put together from several keys, and when it was delivered. */
     let together = false, burst = -apart;
     /** The newest claim that this window knows of. */
@@ -65,6 +65,7 @@ export function createInput(ports: InputPorts) {
     async function deliver(data: string, typed: boolean) {
         if (disposed || lease === undefined) return false;
         const now = {lease,sequence:++sequence};
+        let isOffline = false;
         try {
             const answer = await ports.send(data,now.lease,now.sequence);
             if (disposed) return false;
@@ -78,11 +79,15 @@ export function createInput(ports: InputPorts) {
             if (uncertain || kindOf(code) === "unsure") {
                 doubt = {...now,typed,dropped};
                 if (concerned) ports.problem("unknown");
-            } else if (concerned) ports.problem(code === "offline" ? "offline" : "undelivered",error);
+            } else {
+                isOffline = code === "offline";
+                if (concerned) ports.problem(isOffline ? "offline" : "undelivered",error);
+            }
         }
         items = [];
         lease = undefined;
         ready = false; // nothing typed now may surprise the user later
+        offline = isOffline;
         since = ++clock;
         ports.ask();
         return false;
@@ -139,6 +144,7 @@ export function createInput(ports: InputPorts) {
         const lost = doubt;
         doubt = undefined;
         ready = true;
+        offline = false;
         if (lost) giveUp(lost);
         void flush();
     }
@@ -148,7 +154,7 @@ export function createInput(ports: InputPorts) {
             if (disposed) return;
             if (!ready) {
                 if (doubt) { doubt.dropped = true; return ports.problem("unknown"); }
-                return ports.problem("offline");
+                return ports.problem(offline ? "offline" : "undelivered");
             }
             if (typeof data === "string" && !fits(data)) return ports.problem("too-large");
             add({data,typed:true});
@@ -164,6 +170,7 @@ export function createInput(ports: InputPorts) {
             // A read cannot settle a doubt: the request may still arrive after it.
             if (disposed || mark < since || running || doubt || lease === current) return;
             ready = true;
+            offline = false;
             lease = current;
             newest = Math.max(newest,current);
             sequence = seen;
@@ -178,6 +185,7 @@ export function createInput(ports: InputPorts) {
             items = [];
             doubt = undefined;
             ready = false;
+            offline = false;
             since = ++clock;
         },
         claimed,
@@ -199,13 +207,14 @@ export function createInput(ports: InputPorts) {
         lease: () => lease,
         busy: () => running || items.length > 0,
         /** Allows early queuing again while still waiting for the first read answer. */
-        awaiting() { if (!disposed && !doubt && lease === undefined) ready = true; },
+        awaiting() { if (!disposed && !doubt && lease === undefined) { ready = true; offline = false; } },
         dispose() {
             disposed = true;
             lease = undefined;
             items = [];
             doubt = undefined;
             ready = false;
+            offline = false;
             since = ++clock;
         },
     };

@@ -7,7 +7,7 @@
 :root:root .ui-meter{outline:1px solid CanvasText}:root:root .ui-meter>i,:root:root .piece-chart>i{forced-color-adjust:none;background:Highlight}
 :root:root .ui-dot{border:1px solid CanvasText;background:CanvasText}:root:root .ui-dot.off{background:Canvas}
 :root:root .ui-button[aria-busy=true]:after,:root:root .ui-spinner{border-right-color:Canvas}
-:root:root .ui-button[aria-disabled=true]{border-color:GrayText;color:GrayText}:root:root .ui-row-main[aria-disabled=true],:root:root .ui-row-main[aria-disabled=true] *{color:GrayText}
+:root:root .ui-button[aria-disabled=true]{border-color:GrayText;color:GrayText}:root:root .ui-row-main[aria-disabled=true],:root:root .ui-row-main[aria-disabled=true] *{color:GrayText}:root:root .ui-menu button[aria-disabled=true],:root:root .ui-menu button[aria-disabled=true] *{color:GrayText}
 :root:root .ui-check:has(:disabled,[aria-disabled=true]){color:GrayText}:root:root .ui-check input:is(:disabled,[aria-disabled=true]){border-color:GrayText;opacity:1}:root:root .ui-check input:is(:disabled,[aria-disabled=true]):is(:checked,:indeterminate){background:GrayText}:root:root .ui-check input:is(:disabled,[aria-disabled=true]):is(:checked,:indeterminate):after{background:Canvas}
 :root:root input::-webkit-search-cancel-button{forced-color-adjust:none;background:CanvasText}
 :root:root .ui-skeleton i:before,:root:root .ui-skeleton i:after{background:GrayText}

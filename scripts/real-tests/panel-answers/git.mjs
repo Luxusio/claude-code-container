@@ -1817,4 +1817,31 @@ export const parts = {
         await t.page.keyboard.press("Escape");
         await dlg.waitFor({state:"detached"});
     },
+    async "push completion message uses confirmed preview commitCount instead of stale status.ahead (Step 4 P7A git #1)"(t) {
+        const refs = {
+            branches:[{name:"main",ref:"refs/heads/main",sha:"1".repeat(40),current:true}],
+            remotes:[{name:"origin/main",ref:"refs/remotes/origin/main",sha:"0".repeat(40)}],
+            tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false,
+        };
+        const {now} = await begin(t,{one:status("one",{branch:"main",upstream:"origin/main",ahead:1,behind:0})});
+        await t.on("gitReferences",{answer:refs});
+        await now({one:status("one",{refs:"r2",branch:"main",upstream:"origin/main",ahead:1,behind:0})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+        // Dialog push: preview initially shows 1 commit, server rejects with changed -> refreshed preview shows 3 commits -> completion must report 3!
+        await t.on("gitPreview",{answer:{ids:{head:"1".repeat(40),branch:"main"},warnings:[],facts:{branch:"main",target:"origin/main",remoteUrl:"https://example.test/r.git",commitCount:1,commits:[{sha:"1".repeat(40),subject:"c1"}]}}});
+        await t.on("gitRun",{held:true});
+        await t.page.getByRole("button",{name:"Push",exact:true}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await dlg.getByRole("button",{name:"Push",exact:true}).click();
+        const run1 = await t.open("gitRun");
+        await t.fail(run1.number,{code:"changed",kind:"state",details:{now:{ids:{head:"2".repeat(40),branch:"main"},warnings:[],facts:{branch:"main",target:"origin/main",remoteUrl:"https://example.test/r.git",commitCount:3,commits:[{sha:"2".repeat(40),subject:"c3"}]}}}});
+        await dlg.getByText(/보낼 커밋 3/).waitFor();
+        await dlg.getByRole("button",{name:"Push",exact:true}).click();
+        const run2 = await t.open("gitRun");
+        await now({one:status("one",{head:"2".repeat(40),branch:"main",upstream:"origin/main",ahead:0,behind:0})});
+        await t.answer(run2.number,done);
+        await t.page.getByText("커밋 3개를 origin/main에 보냈습니다.").waitFor();
+    },
 };

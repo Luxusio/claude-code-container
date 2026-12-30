@@ -45,7 +45,7 @@ export interface SheetOptions {
     /** What follows from it, also if the panel shows something else by then. */
     done?(outcome: Outcome): void;
     /** How it went, if that is more than what the user sees anyway. */
-    says?(outcome: Outcome): Said | undefined;
+    says?(outcome: Outcome, preview?: Preview): Said | undefined;
     /** After a lost answer and a new look: tells whether it was carried out all the same. Then nothing is left to decide. */
     lost?(): Promise<boolean>;
     /** Called right before `host.run` starts in `runDirectly` (so quick-preview cancellation knows the run has begun). */
@@ -57,7 +57,7 @@ export interface SheetHost {
     /** The folder. */
     about: string;
     preview(request: Request, signal?: AbortSignal): Promise<Preview>;
-    run(request: Request, seen: Record<string,string>): Promise<Outcome>;
+    run(request: Request, seen: Record<string,string>, preview?: Preview): Promise<Outcome>;
     /** Shows what this request would start or change on this computer, and allows it if the user wants that. */
     allow(request: Request, wanted: NonNullable<Preview["untrusted"]>): Promise<unknown>;
     /** Gives Git the name and the address of the user. */
@@ -100,7 +100,7 @@ export async function runDirectly(host: SheetHost, options: SheetOptions, known:
     if (shown && newsOf(shown,preview)) return {reason:"changed",shown};
     try {
         options.started?.();
-        const outcome = await host.run(request,preview.ids);
+        const outcome = await host.run(request,preview.ids,preview);
         options.done?.(outcome);
         await host.after();
     } catch (error) {
@@ -324,7 +324,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             message.replaceChildren(h("p",{class:"ui-quiet",attrs:{role:"status"}},far?.says ?? "실행 중… 훅이 있으면 시간이 걸릴 수 있습니다."));
             let outcome: Outcome | undefined;
             try {
-                outcome = await host.run(full,seen.ids);
+                outcome = await host.run(full,seen.ids,seen);
             } catch (error) {
                 busy = false;
                 setButton(cancel,{label:"닫기",blocked:""});

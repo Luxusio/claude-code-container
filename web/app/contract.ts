@@ -83,6 +83,8 @@ export interface Change<T> {
     run(send: Send): Promise<T>;
     /** Only the page sets it: whether the panel is on screen. */
     visible?(): boolean;
+    /** When true (or returning true), unseen completion or failure does not emit a page toast (e.g. best-effort cleanup or caller-aborted work). */
+    quiet?: boolean | (() => boolean);
     /** Extra navigation step shown on the failure toast when the user moved away. */
     go?: NoticeStep;
     /** Stable toast key so a resend/retry replaces or closes the failure toast. */

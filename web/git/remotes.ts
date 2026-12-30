@@ -152,7 +152,7 @@ export class Remotes {
     private async send(seen: Status, status: Status, {remote,branch}: Remotes["target"], {followed,refs,target:repoTarget}: {followed?: string; refs: References; target: Target}) {
         const where = select(refs.remoteNames.map(value => ({value,label:value})),{value:remote}), target = input({value:branch,code:true,max:250});
         const either = followed ? select([{value:branch,label:`${remote}/${branch} (같은 이름)`},{value:followed,label:`${remote}/${followed} (지금 따라가는 브랜치)`}]) : undefined;
-        const {upstream} = status, ahead = () => upstream === where.value + "/" + target.value.trim() && status.ahead;
+        const {upstream} = status;
         let follow = !upstream || !!followed;
         const {message} = this.git, waits = `${remote}에 보내는 중… 원격이 답할 때까지 기다립니다.`, stop = new AbortController();
         const quick = !followed && !!upstream && (upstream === remote + "/" + branch || status.pushRemote === remote && refs.remotes.some(known => known.name === remote + "/" + branch));
@@ -169,7 +169,10 @@ export class Remotes {
             far:{says:waits,label:"Push 취소",stop:() => this.cancel(repoTarget)},
             // A branch that is new there gets its name from the user.
             quick,
-            says:() => ({text:ahead() ? `커밋 ${ahead()}개를 ${where.value}/${target.value.trim()}에 보냈습니다.` : `${where.value}/${target.value.trim()}에 보냈습니다.`}),
+            says:(_outcome,preview) => {
+                const count = preview?.facts.commitCount, place = `${where.value}/${target.value.trim()}`;
+                return {text:count ? `커밋 ${count}개를 ${place}에 보냈습니다.` : `${place}에 보냈습니다.`};
+            },
             title:"Push",
             action:"Push",
             shown:{ids:{head:seen.head,branch:seen.branch}},

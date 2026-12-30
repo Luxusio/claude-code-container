@@ -318,3 +318,43 @@ it("defers host.agreed until host.run succeeds, recovers cancel on far.stop fail
         expect(rejections).toEqual([]);
     } finally { process.removeListener("unhandledRejection",onUnhandled); }
 });
+
+it("passes the confirmed Preview to host.run in both runDirectly and openSheet, including after changed retry (Pass 7 git #1)", async () => {
+    const directRuns: unknown[] = [];
+    const p1 = {ids:{head:"h1"},facts:{commitCount:2},warnings:[]} as unknown as Preview;
+    const directHost = {
+        about:"/w",
+        preview:async () => p1,
+        run:async (_req: unknown, _seen: unknown, preview?: Preview) => { directRuns.push(preview); return {state:"done" as const}; },
+        after:async () => undefined,
+        failed:vi.fn(),
+    } as unknown as SheetHost;
+    await runDirectly(directHost,{title:"Push",action:"Push",request:() => ({kind:"push",remote:"origin",target:"main"})},() => true);
+    expect(directRuns).toEqual([p1]);
+
+    const sheetRuns: unknown[] = [];
+    const pOld = {ids:{head:"h1"},facts:{commitCount:1},warnings:[]} as unknown as Preview;
+    const pNew = {ids:{head:"h2"},facts:{commitCount:3},warnings:[]} as unknown as Preview;
+    let attempt = 0;
+    const sheetHost = {
+        about:"/w",
+        preview:async () => pOld,
+        run:async (_req: unknown, _seen: unknown, preview?: Preview) => {
+            sheetRuns.push(preview);
+            if (attempt++ === 0) throw new RequestError("changed","changed",{now:pNew},{kind:"state"});
+            return {state:"done" as const};
+        },
+        after:async () => undefined,
+        failed:vi.fn(),
+    } as unknown as SheetHost;
+    const sheet = openSheet(sheetHost,{title:"Push",action:"Push",request:() => ({kind:"push",remote:"origin",target:"main"})});
+    await vi.advanceTimersByTimeAsync(0);
+    const form = inPage(document.body).querySelectorAll("form").at(-1)!;
+    (form as unknown as {onsubmit(e: Event): void}).onsubmit(new Event("submit"));
+    await vi.advanceTimersByTimeAsync(0);
+    // Second submit uses refreshed pNew preview:
+    (form as unknown as {onsubmit(e: Event): void}).onsubmit(new Event("submit"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sheetRuns).toEqual([pOld,pNew]);
+    expect(sheet.open).toBe(false);
+});

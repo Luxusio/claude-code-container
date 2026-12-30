@@ -579,11 +579,13 @@ try {
     pass("reused tooltips and floating menus measure unconstrained after right-edge openings");
 
     // Step 4 P4C-14: tooltip hides immediately when its target element is hidden.
-    await tipTarget.hover({force:true});
+    // Use the last button in the row so hiding it does not shift a sibling blocked button under the stationary cursor.
+    const hideTipTarget = part("button").getByRole("button",{name:"막힘"}).last();
+    await hideTipTarget.hover({force:true});
     await shownTip.waitFor();
-    await tipTarget.evaluate(el => { el.hidden = true; });
+    await hideTipTarget.evaluate(el => { el.hidden = true; });
     await shownTip.waitFor({state:"hidden",timeout:1500});
-    await tipTarget.evaluate(el => { el.hidden = false; });
+    await hideTipTarget.evaluate(el => { el.hidden = false; });
     await page.mouse.move(0,0);
 
     // Step 4 P4C-17: movingMenu() (via contextMenu) inside a transformed modal <dialog> places at viewport coordinates without double-offset.
@@ -610,7 +612,7 @@ try {
 
     // Step 4 P4C-19: forced-colors rules cover native :disabled checkboxes, disabled .ui-row-main, search/tile/graph/drop/press states.
     await page.emulateMedia({forcedColors:"active"});
-    const fcExtra = await page.evaluate(() => {
+    const fcExtra = await page.evaluate(async () => {
         const host = document.createElement("div");
         host.id = "p4c19-host";
         const chk = document.createElement("label");
@@ -650,8 +652,21 @@ try {
         const dropBlock = document.createElement("div");
         dropBlock.className = "auto-block";
         dropBlock.setAttribute("data-drop","before");
-        host.append(chk,chk2,rowMain,talkOpt,cmMatch,tileSizes,graphCanvas,dropBlock);
+        const menuEl = document.createElement("div");
+        menuEl.className = "ui-menu";
+        menuEl.popover = "manual";
+        const menuEnabled = document.createElement("button");
+        menuEnabled.textContent = "활성 항목";
+        const menuDisabled = document.createElement("button");
+        menuDisabled.setAttribute("aria-disabled","true");
+        const menuSmall = document.createElement("small");
+        menuSmall.className = "ui-quiet";
+        menuSmall.textContent = "이유";
+        menuDisabled.append(document.createTextNode("비활성 항목"),menuSmall);
+        menuEl.append(menuEnabled,menuDisabled);
+        host.append(chk,chk2,rowMain,talkOpt,cmMatch,tileSizes,graphCanvas,dropBlock,menuEl);
         document.body.append(host);
+        menuEl.showPopover();
         const probe = (color) => {
             const p = document.createElement("span");
             p.style.cssText = `forced-color-adjust:none;color:${color};position:fixed;left:-9999px`;
@@ -660,6 +675,14 @@ try {
             p.remove();
             return c;
         };
+        const menuDisabledRest = getComputedStyle(menuDisabled).color;
+        const menuSmallRest = getComputedStyle(menuSmall).color;
+        const menuEnabledRest = getComputedStyle(menuEnabled).color;
+        menuDisabled.focus();
+        await Promise.allSettled(menuDisabled.getAnimations({subtree:true}).map(a => a.finished));
+        const menuDisabledFocusBg = getComputedStyle(menuDisabled).backgroundColor;
+        const menuDisabledFocusColor = getComputedStyle(menuDisabled).color;
+        const menuSmallFocusColor = getComputedStyle(menuSmall).color;
         const out = {
             grayText:probe("GrayText"),
             highlight:probe("Highlight"),
@@ -675,6 +698,7 @@ try {
             tileBg:getComputedStyle(tileBtn).backgroundColor,
             graphStroke:getComputedStyle(rect).stroke,
             dropBg:getComputedStyle(dropBlock,"::after").backgroundColor,
+            menuDisabledRest,menuSmallRest,menuEnabledRest,menuDisabledFocusBg,menuDisabledFocusColor,menuSmallFocusColor,
         };
         host.remove();
         return out;
@@ -690,6 +714,12 @@ try {
     assert.equal(fcExtra.tileBg,fcExtra.highlight,"pressed .tile-sizes button must use Highlight background");
     assert.equal(fcExtra.graphStroke,fcExtra.highlight,"selected graph node rect must use Highlight stroke");
     assert.equal(fcExtra.dropBg,fcExtra.highlight,".auto-block[data-drop]::after must use Highlight background");
+    assert.equal(fcExtra.menuDisabledRest,fcExtra.grayText,"aria-disabled .ui-menu button must use GrayText at rest (Pass 7 ui #1)");
+    assert.equal(fcExtra.menuSmallRest,fcExtra.grayText,"aria-disabled .ui-menu button small must use GrayText at rest (Pass 7 ui #1)");
+    assert.notEqual(fcExtra.menuDisabledRest,fcExtra.menuEnabledRest,"disabled menu item must differ from enabled menu item in forced-colors");
+    assert.equal(fcExtra.menuDisabledFocusBg,fcExtra.highlight,"focused aria-disabled .ui-menu button must use Highlight background");
+    assert.equal(fcExtra.menuDisabledFocusColor,fcExtra.highlightText,"focused aria-disabled .ui-menu button must use HighlightText color");
+    assert.equal(fcExtra.menuSmallFocusColor,fcExtra.highlightText,"focused aria-disabled .ui-menu button small must use HighlightText color");
     await page.emulateMedia({forcedColors:"none"});
     pass("tooltip hides with hidden target, movingMenu aligns in transformed dialogs, and forced-colors styles disabled/pressed/drop states");
 
