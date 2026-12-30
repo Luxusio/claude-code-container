@@ -81,7 +81,7 @@ export const createThreadFeature: FeatureFactory = context => {
             if (hasMain(project)) registerThreadTools(server,threads,project,session,{main:threads.isMain(project,session),asked:id => registry(own)?.askedByUser(id) ?? false,confined:registry(own)?.confined(session) ?? true,kept:path => family(project,known()).flatMap(id => keptFile(id,path)?.path ?? [])[0]});
         },
         briefing:(project,session,first,fits) => threads.briefing(home(project),session,first,fits,registry(project)?.confined(session) ?? false),
-        wakes:(project,session,waiting) => threads.wakes(home(project),session,waiting),
+        wakes:(project,session,waiting) => threads.wakes(home(project),session,waiting,project),
     };
     const hasMain = (project: string) => store(project).read().main !== undefined;
     const usual = (project: string) => services.environments?.standard(project) ?? {environment:"docker",profile:"default"};
@@ -137,7 +137,7 @@ export const createThreadFeature: FeatureFactory = context => {
             if (environment !== "docker" && environment !== "local") throw new ServerError("unsupported","이 프로젝트의 실행 환경에서는 메인 대화를 할 수 없습니다. 실행 환경을 이 컴퓨터나 Docker로 바꾸세요.");
             ({id} = await opening(project,project,() => sessions.start({project,runtime:tool,origin:"user",...size,requestId,linked:true,...more,environment,...(environment === "docker" ? {profile} : {})})));
         }
-        threads.setMain(project,id,tool,conversation);
+        threads.setMain(project,id,tool,conversation,at.project);
         if (opener) openedMain.set(project,{session:id,from:opener.from,tool,client:opener.client});
         else openedMain.delete(project);
         if (!fitsCommand(text)) await enter(at.project,id,text,requestId);
@@ -258,9 +258,9 @@ export const createThreadFeature: FeatureFactory = context => {
                         ? !rawMain || (session.createdAt !== undefined && session.createdAt > rawMain.since)
                         : expectedMain !== undefined && matchesMain(earlier,expectedMain,expectedSession)
                             && session.createdAt !== undefined && earlierAt !== undefined && session.createdAt > earlierAt;
-                if (maySet) threads.setMain(project,session.id,chosen);
+                if (maySet) threads.setMain(project,session.id,chosen,undefined,made.project);
             }
-            if (session.state === "running" && !fitsCommand(words)) await enter(made.project,session.id,words,requestId);
+            if (session.state === "running" && session.mode !== "pipe" && !fitsCommand(words)) await enter(made.project,session.id,words,requestId);
             return {session:session.id,project:made.project};
         }
         if (thread !== undefined) return inThread(project,thread,text,requestId);

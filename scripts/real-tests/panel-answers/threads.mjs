@@ -1069,4 +1069,37 @@ export const parts = {
             await menu.waitFor({state:"hidden"});
         }
     },
+    async "gone open thread restores focus from hidden headMore, external thread blocks archive, and unloaded thread reloads sessions first (Step 4 P4B-14 & P4B-15)"(t) {
+        // P4B-14: When an open thread with a draft vanishes from threadRead while headMore has focus, headMore hides and focus rests on .thread-head (never BODY).
+        const {news,open,beside} = await begin(t,read([thread("a",{title:"스레드 A"})]));
+        await open("a");
+        await beside.getByLabel("세션에 할 말").fill("남긴 초안");
+        const headMore = t.page.locator('.thread-head [data-action="thread-more"]');
+        await headMore.focus();
+        await news(read([]));
+        await headMore.waitFor({state:"hidden"});
+        const focusAfterGone = await t.page.evaluate(() => ({tag:document.activeElement?.tagName,cls:document.activeElement?.className}));
+        assert.notEqual(focusAfterGone.tag,"BODY","hiding focused headMore must not drop focus to BODY");
+        assert.match(focusAfterGone.cls ?? "",/thread-head/);
+
+        // P4B-15(a): Thread backed by an external session disables 보관 in the menu.
+        const extSession = {id:"ext1",project:"p",source:"external",title:"외부 세션",state:"running",refs:{runtime:"claude"}};
+        await t.state({projects:[project("p")],sessions:[extSession]});
+        await t.page.locator(".thread-head").getByRole("button",{name:"스레드 목록"}).click();
+        await news(read([thread("t-ext",{title:"외부 스레드",session:"ext1",talk:undefined,runs:true}),thread("t-unloaded",{title:"미로드 스레드",session:"u1",talk:undefined,runs:false})]));
+        await t.page.getByRole("button",{name:"외부 스레드 더보기"}).click();
+        const menu = t.page.locator(".ui-menu:popover-open");
+        await menu.waitFor();
+        assert.equal(await menu.locator('[data-action="archive"]').getAttribute("aria-disabled"),"true","external session thread must block archive");
+        await t.page.keyboard.press("Escape");
+        await menu.waitFor({state:"hidden"});
+
+        // P4B-15(b): Thread whose session is still missing after store.loadSessions reports error and refreshes threadRead instead of silently doing nothing.
+        const readsBefore = (await t.calls("threadRead")).length;
+        await t.page.getByRole("button",{name:"미로드 스레드 더보기"}).click();
+        await menu.waitFor();
+        await menu.locator('[data-action="archive"]').click();
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "threadRead").length > n,readsBefore);
+        assert.ok((await t.said()).some(s => s.includes("세션 정보를 찾을 수 없어 보관하지 못했습니다")),"missing session after reload must report error to user");
+    },
 };

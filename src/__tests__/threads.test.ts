@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Seen } from "../board/domain/index.js";
 import { localTime } from "../thread/adapters/local-time.js";
@@ -906,7 +907,7 @@ it("migrates v6 thread store files to v7 with a .v6 backup and preserves reset (
     expect(store.read()).toMatchObject(v6.content);
     t.resetMain(project);
     const saved = JSON.parse(readFileSync(path,"utf8")) as {version: number; content: {main?: {reset?: boolean}; turns: number; most: number; notes: unknown[]; decisions: unknown[]; heard: Record<string,string>}};
-    expect(saved.version).toBe(7);
+    expect(saved.version).toBe(8);
     expect(saved.content.main).toMatchObject({session:"main",tool:"claude",conversation:"c1",reset:true});
     expect(saved.content).toMatchObject({turns:2,most:4,notes:v6.content.notes,decisions:v6.content.decisions,heard:v6.content.heard});
     const backup = JSON.parse(readFileSync(path + ".v6","utf8"));
@@ -1167,4 +1168,104 @@ it("does not clobber a moved-on main conversation when resending an older reques
     } as unknown as FeatureContext);
     await expect(withEmpty.actions!.threadSay.run({project:pid,tool:"claude",main:"",text:"다시",requestId:rid} as never)).resolves.toEqual({session:"s1",project:pid});
     expect(threadStore(pid).read().main?.session).toBe("sEmpty");
+});
+
+it("uses the worktree sub-project delegation registry for worktree main sessions across follow, read, wakes, decide, and v7->v8 migration (P4B-12)", async () => {
+    const homeProj = randomUUID(), subProj = randomUUID();
+    // 1) v7 store migrates cleanly to v8 with .v7 backup and persists main.project:
+    const store = threadStore(homeProj), path = store.path();
+    const v7 = {
+        version:7,
+        content:{
+            main:{session:"mw",tool:"claude",conversation:"c-mw",since:now - day},
+            turns:0,
+            most:3,
+            notes:[],
+            decisions:[],
+            heard:{},
+        },
+    };
+    mkdirSync(dirname(path),{recursive:true});
+    writeFileSync(path,JSON.stringify(v7));
+    expect(store.read()).toMatchObject(v7.content);
+
+    let subWrote = now + 500;
+    const homeTells: string[] = [], subTells: string[] = [];
+    const makeReg = (tells: string[], wroteAt: () => number | undefined) => ({
+        prompted:() => now,
+        wrote:() => wroteAt(),
+        askedByUser:() => false,
+        mayLeaveTo:() => true,
+        letLeaveTo() {},
+        instruct() {},
+        tell:(_id: string, text: string) => { tells.push(text); },
+        reached:() => "received" as const,
+        notifications:() => [],
+    });
+    const homeReg = makeReg(homeTells,() => undefined);
+    const subReg = makeReg(subTells,() => subWrote);
+    const sessionsList: ListedSession[] = [
+        {id:"mw",project:subProj,title:"메인 대화",source:"ccc",state:"running",createdAt:now - 1000,refs:{runtime:"claude",environment:"local",profile:"default"}},
+        {id:"t1",project:homeProj,title:"스레드 1",source:"ccc",state:"exited",createdAt:now - 500,refs:{runtime:"claude",environment:"local",profile:"default"}},
+    ];
+    const t = createThreads({
+        ...ports(),
+        list:async () => sessionsList,
+        past:async () => ({talks:[],incomplete:false}),
+        conversations:() => new Map([["mw","c-mw"],["t1","c-t1"]]),
+        work:async (p,all) => all.map(s => ({session:s.id,project:s.project ?? p,runs:s.state === "running",asks:false,tasks:[],begun:true})),
+        registry:p => p === subProj ? subReg : p === homeProj ? homeReg : undefined,
+        later:(_ms,run) => run(),
+    });
+    // Add thread work so follow() notifies worktree main:
+    store.update(s => { s.notes.push({key:"c-t1",byMain:true,work:{session:"t1",at:now - 400}}); });
+    const savedV8 = JSON.parse(readFileSync(path,"utf8")) as {version: number};
+    expect(savedV8.version).toBe(8);
+    expect(JSON.parse(readFileSync(path + ".v7","utf8"))).toEqual(v7);
+
+    // read(homeProj) heals main.project=subProj and refills turns from subReg (not homeReg):
+    const r = await t.read(homeProj);
+    expect(r.turns).toBe(20);
+    expect(store.read().main?.project).toBe(subProj);
+
+    // wakes() with turns=0 refills from subReg via persisted main.project:
+    store.update(s => { s.turns = 0; });
+    subWrote = now + 900;
+    expect(t.wakes(homeProj,"mw",[{id:"m1",from:"main"}])).toBe(true);
+
+    // follow() notifies mw through subReg, NEVER homeReg:
+    t.notice(homeProj);
+    await new Promise(done => setTimeout(done,20));
+    expect(subTells.length).toBeGreaterThanOrEqual(1);
+    expect(homeTells.length).toBe(0);
+
+    // decide() (2nd decision) notifies mw through subReg, NEVER homeReg:
+    subTells.length = 0;
+    t.decide(homeProj,"t1",() => true,{id:"d1",topic:"A",text:"one"});
+    t.decide(homeProj,"t1",() => true,{id:"d2",topic:"B",text:"two"});
+    expect(subTells.length).toBe(1);
+    expect(homeTells.length).toBe(0);
+});
+
+it("skips enter() on running mode:'pipe' session when retrying threadSay with non-command-fitting text (P4B-13)", async () => {
+    const pid = randomUUID(), rid = randomUUID();
+    const pipeSession = {id:"ag-1",title:"Antigravity",state:"running",mode:"pipe",source:"ccc",requestId:rid,createdAt:Date.now(),refs:{runtime:"antigravity",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    const saidRead = vi.fn(() => ({listens:false}));
+    const saidSay = vi.fn();
+    const feat = createThreadFeature({
+        projects:{list:() => [{id:pid,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}],shown:() => [{id:pid,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}]},
+        report,
+        services:{
+            accounts:{conversationsOf:() => new Map()},
+            tasks:{work:async (of: string, ids: string[]) => ids.map(id => ({session:id,project:of,runs:true,asks:false,tasks:[]}))},
+            environments:{standard:() => ({environment:"local",profile:"default"})},
+            delegation:{registry:() => ports().registry(pid),asks:() => undefined,said:() => ({read:saidRead,say:saidSay})},
+        },
+        events:{publish() {},subscribe:() => () => undefined},
+        sessions:{list:async () => ({sessions:[pipeSession]}),pastFolders:async () => ({incomplete:false,folders:[]}),start:async () => ({id:"never"})},
+    } as unknown as FeatureContext);
+    // Text starts with "-" so !fitsCommand(words) is true; pipe session must resolve immediately without touching said!
+    await expect(feat.actions!.threadSay.run({project:pid,thread:"ag-1",text:"- 항목 하나",requestId:rid} as never)).resolves.toEqual({session:"ag-1",project:pid});
+    expect(saidRead).not.toHaveBeenCalled();
+    expect(saidSay).not.toHaveBeenCalled();
 });

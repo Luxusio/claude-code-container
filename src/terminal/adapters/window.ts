@@ -52,16 +52,16 @@ export async function inWindow(follow: (window: Window) => Followed, endings: (f
     });
     stdout.on("error",failed).on("resize",resized);
     stdin.on("error",failed).on("data",typed);
-    stdin.setRawMode(true);
-    stdin.resume();
     try {
+        stdin.setRawMode(true);
+        stdin.resume();
         const outcome = await followed.outcome;
         if (outcome.kind !== "ended" && !gone) stdout.write((second ? "\x1b[?1049l" : "") + usual);
         return {...outcome,...(signal === undefined ? {} : {signal})};
     } finally {
         signals.forEach(stop => stop());
-        stdin.off("data",typed);
-        stdout.off("resize",resized);
+        stdin.off("data",typed).off("error",failed);
+        stdout.off("resize",resized).off("error",failed);
         try { stdin.setRawMode(false); } catch { /* The window is gone. */ }
         stdin.pause();
     }

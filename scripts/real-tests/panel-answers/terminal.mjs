@@ -607,4 +607,53 @@ export const parts = {
         assert.equal(metrics.overflowY,"auto",".opening must allow vertical scrolling on short panes");
         assert.ok(metrics.bottom <= metrics.stageBottom + 1,"clamped .opening must not overflow .stage bottom");
     },
+    async "terminal keeps keys during pending reconnect claim, replaces stale offline note on fatal read, scrolls short .note, and omits aria-live on overlays (Step 4 P4B-2, P4B-3, P4B-6, P4B-7)"(t) {
+        // P4B-2: Initial offline read (before first answer) -> reconnect with owner:false while sessionClaim is pending -> keys typed during pending claim buffer & deliver!
+        await t.on("sessionRead",{failure:{code:"offline",kind:"outside",text:""}});
+        await t.on("sessionClaim",{held:true});
+        await begin(t,shell("a"));
+        await t.page.getByRole("button",{name:"다시 연결"}).waitFor();
+        await t.on("sessionRead",{held:true});
+        await t.page.getByRole("button",{name:"다시 연결"}).click();
+        await t.answer((await t.open("sessionRead")).number,output("$ ",{owner:false}));
+        const claim = await t.open("sessionClaim");
+        await field(t).focus();
+        await t.page.keyboard.type("z");
+        assert.equal(await t.page.getByText(/연결이 끊겨 입력을 보내지 않았습니다/).count(),0,"keys typed during pending reconnect claim must not fail as offline");
+        await t.answer(claim.number,{lease:2});
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "sessionInput" && c.params.data.includes("z")));
+        assert.equal(await t.page.getByText(/다른 창에서 입력/).count(),0,"keys typed during pending reconnect claim must not trigger non-owner note");
+
+        // P4B-3: Fatal not-found sessionRead converts stale offline input note into undelivered warning instead of leaving offline text.
+        await t.on("sessionInput",{failure:{code:"offline",kind:"outside",text:""}});
+        await t.page.keyboard.type("q");
+        await t.page.getByText(/연결이 끊겨 입력을 보내지 않았습니다/).waitFor();
+        const r3 = await t.open("sessionRead");
+        await t.fail(r3.number,{code:"not-found",kind:"state",text:"없음"});
+        await t.page.getByText(/마지막 입력이 전달되지 않았습니다/).waitFor();
+        assert.equal(await t.page.getByText(/연결이 끊겨 입력을 보내지 않았습니다/).count(),0,"fatal read must clear stale offline input note");
+
+        // P4B-6 & P4B-7: Short viewport clamps .note with overflowY:auto and neither .note nor .opening carries aria-live.
+        await t.close();
+        await t.page.setViewportSize({width:360,height:130});
+        await t.on("sessionClaim",{failure:{code:"not-owner"}});
+        await t.on("sessionRead",{answer:output("$ ",{owner:false})});
+        await t.surface(shell("short-note",{refs:{runtime:"codex",environment:"local",cwdRef:"c"}}));
+        const note = t.page.locator(".term .note");
+        await note.waitFor();
+        const info = await t.page.evaluate(() => {
+            const n = document.querySelector(".term .note"), o = document.querySelector(".term .opening"), s = document.querySelector(".term .stage");
+            return {
+                noteLive:n?.getAttribute("aria-live"),
+                openingLive:o?.getAttribute("aria-live"),
+                overflowY:n ? getComputedStyle(n).overflowY : "",
+                noteHeight:n?.getBoundingClientRect().height ?? 0,
+                stageHeight:s?.getBoundingClientRect().height ?? 0,
+            };
+        });
+        assert.equal(info.noteLive,null,".note must not set aria-live");
+        assert.equal(info.openingLive,null,".opening must not set aria-live");
+        assert.equal(info.overflowY,"auto",".note must scroll vertically when clamped");
+        assert.ok(info.noteHeight <= info.stageHeight + 1,"clamped .note must fit inside short stage");
+    },
 };

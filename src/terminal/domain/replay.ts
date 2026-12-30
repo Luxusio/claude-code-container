@@ -26,6 +26,8 @@ export class TerminalReplay {
     private waiting = 0;
     private drained: Promise<void> | undefined;
     private last: Promise<Picture> | undefined;
+    private pictureAt: number | undefined;
+    private closed = false;
 
     constructor(size: TerminalSize = {cols:80,rows:24}, private readonly create?: (size: TerminalSize) => Screen) {
         this.sizes = [{at:0,...size}];
@@ -50,14 +52,14 @@ export class TerminalReplay {
             offset += n;
             this.end += n;
         }
-        if (this.waiting < maxWaiting || !this.screen) return undefined;
+        if (this.closed || this.waiting < maxWaiting || !this.screen) return undefined;
         return this.drained ??= this.screen.settled().finally(() => { this.drained = undefined; });
     }
     /** The oldest block goes from the text into the picture. */
     private drop() {
         const block = this.blocks.shift()!, from = this.start, to = from + blockSize;
         this.start = to;
-        if (this.create) {
+        if (this.create && !this.closed) {
             this.screen ??= this.create(this.sizes[0]);
             let at = from;
             for (const size of this.sizes) if (size.at > from && size.at < to) {
@@ -68,7 +70,7 @@ export class TerminalReplay {
             this.draw(block.slice(at - from));
         }
         const now = this.sizes.filter(size => size.at <= to).length - 1, next = this.sizes[now];
-        if (this.screen && next.at === to && now > 0) this.screen.resize(next);
+        if (this.screen && !this.closed && next.at === to && now > 0) this.screen.resize(next);
         this.sizes = [{...next,at:to},...this.sizes.slice(now + 1)];
     }
     private draw(text: string) {
@@ -81,8 +83,10 @@ export class TerminalReplay {
     }
     /** Nothing will be printed any more. The picture stays, the terminal behind it goes. */
     close() {
+        this.closed = true;
         const {screen} = this;
         if (!screen || this.last) return;
+        this.pictureAt = this.start;
         this.last = screen.picture();
         void this.last.catch(() => undefined).then(() => screen.dispose());
     }
@@ -100,7 +104,7 @@ export class TerminalReplay {
             data += part;
             cursor += part.length;
         }
-        const picture = gap && this.screen ? this.last ?? this.screen.picture() : undefined;
+        const picture = gap && this.screen && (this.pictureAt === undefined || this.pictureAt === this.start) ? this.last ?? this.screen.picture() : undefined;
         // The retained history may start partway through a surrogate pair.
         const half = gap && !picture && /^[\uDC00-\uDFFF]/.test(data);
         if (half) data = data.slice(1);

@@ -399,26 +399,37 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         setButton(submit,{blocked:shut ? "지금은 이 대화에 보낼 수 없습니다. 쓰던 글은 그대로 둡니다." : given.some(f => f.failed !== undefined) ? "전달하지 못한 파일이 있습니다. 그 파일을 뺀 뒤 보내세요." : given.some(f => !f.path) ? "파일을 전달하는 중입니다." : long || (draft.trim() || given.length ? "" : "할 말을 입력하세요.")});
     }
     /** Files of the project for what is typed after an `@`. */
-    let asked = 0, pendingSuggest: (() => void) | undefined;
+    let asked = 0, pendingSuggest: (() => void) | undefined, shownMention: string | undefined, shownFrom: number | undefined;
+    const mentionKey = (word: ReturnType<typeof mention>) => word ? word.from + ":" + word.query : undefined;
     const flushSuggest = () => { const run = pendingSuggest; pendingSuggest = undefined; run?.(); };
     async function suggest() {
         if (disposed || !visible || root.hidden) return drop();
         const turn = ++asked, forHere = here, word = session && mention(field.value,field.selectionStart);
         if (!word) return drop();
+        // Moving the caret to another @token must hide the previous token's options while the new query loads.
+        if (shownFrom !== undefined && shownFrom !== word.from && !names.hidden) {
+            names.hidden = true;
+            names.replaceChildren();
+            mark();
+        }
+        const key = mentionKey(word)!;
+        shownMention = key;
+        shownFrom = word.from;
         const {files:found} = await app.request<{files: string[]}>("talkFind",{...at(),query:word.query}).catch(() => ({files:[] as string[]}));
         const apply = () => {
             if (disposed || turn !== asked || here !== forHere || !visible || root.hidden) return;
-            if (!mention(field.value,field.selectionStart)) return drop();
+            if (mentionKey(mention(field.value,field.selectionStart)) !== key) return drop();
             names.replaceChildren(...found.map((path,i) => bare({id:names.id + "-" + i,tabIndex:-1,attrs:{role:"option","aria-selected":String(!i)},data:{path},
                 // The field keeps the focus.
                 onmousedown(event: MouseEvent) { event.preventDefault(); },onclick() { take(path); }},h("span",{},nameOf(path)),h("small",{class:"clip"},path))));
             names.hidden = !found.length;
+            if (!found.length) { shownMention = undefined; shownFrom = undefined; }
             // It opens over the conversation. With a keyboard on the screen that is not high enough for all of them.
             names.style.maxHeight = Math.max(0,compose.getBoundingClientRect().top - root.getBoundingClientRect().top - 12) + "px";
             mark();
         };
         if (disposed || turn !== asked || here !== forHere || !visible || root.hidden) return;
-        if (!mention(field.value,field.selectionStart)) return drop();
+        if (mentionKey(mention(field.value,field.selectionStart)) !== key) return drop();
         // One of them is just being taken.
         if (!names.hidden && pressed()) { pendingSuggest = apply; late(flushSuggest); return; }
         pendingSuggest = undefined;
@@ -431,7 +442,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (one) { field.setAttribute("aria-activedescendant",one.id); one.scrollIntoView({block:"nearest"}); }
         else field.removeAttribute("aria-activedescendant");
     }
-    function drop() { asked++; pendingSuggest = undefined; names.hidden = true; mark(); }
+    function drop() { asked++; pendingSuggest = undefined; shownMention = undefined; shownFrom = undefined; names.hidden = true; mark(); }
     function take(path: string) {
         const word = mention(field.value,field.selectionStart);
         if (word) field.setRangeText("@" + path + " ",word.from,field.selectionStart,"end");
@@ -494,7 +505,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     async function say(id: string, text: string, {mine,of,open}: Target, mark?: Own["mark"]): Promise<boolean> {
         clearFailed(id);
         const wasUnsure = mine().own.get(id)?.unsure;
-        const own: Own = {id,text,at:Date.now(),sent:false,...(wasUnsure ? {unsure:true as const} : {}),...(open ? {opens:true} : {}),...(mark ? {mark} : {})};
+        const own: Own = {id,text,at:Date.now(),sent:false,...(wasUnsure ? {unsure:true as const} : {}),...(open ? {opens:true} : of.session !== undefined ? {session:of.session} : {}),...(mark ? {mark} : {})};
         mine().own.set(id,own);
         rooms.save();
         draw(room() === mine());
@@ -622,7 +633,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (repeating.has(own.id)) return;
         repeating.add(own.id);
         return (async () => {
-            if (own.state === "failed") { await say(own.id,own.text,to,own.mark); return; }
+            const other = isOtherSession(own,session) && !carriedIn(own,to.mine().answer);
+            if (own.state === "failed" && !(own.unsure && other)) { await say(own.id,own.text,to,own.mark); return; }
             const mark = own.mark;
             if (await takeBack(own,to,ended)) await sayNew(own.text,to,mark);
         })().finally(() => { repeating.delete(own.id); });
@@ -925,7 +937,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const otherIds = new Set(others.map(o => o.id));
         const openSame = pending(same,now), isOpenSame = new Set(openSame.map(o => o.id)), arrived = same.filter(o => o.left && !isOpenSame.has(o.id)), targetOf = about();
         for (const own of openSame) if (isConfirmed(own.state)) flushMark(mine.own.get(own.id),targetOf);
-        for (const own of same) if (!isOpenSame.has(own.id)) flushMark(own,targetOf);
+        for (const own of same) if (!isOpenSame.has(own.id) && deliveredIn(own,now)) flushMark(own,targetOf);
         // It had arrived before the earlier page ended.
         for (const own of arrived) { mine.own.delete(own.id); clearFailed(own.id); }
         if (arrived.length) rooms.save();
@@ -1002,7 +1014,12 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         void write();
     });
     // Once the caret has left the word, there is nothing to choose for.
-    for (const moved of ["click","keyup"]) field.addEventListener(moved,() => { if (!names.hidden && !mention(field.value,field.selectionStart)) drop(); });
+    for (const moved of ["click","keyup"]) field.addEventListener(moved,() => {
+        if (names.hidden) return;
+        const key = mentionKey(mention(field.value,field.selectionStart));
+        if (!key) drop();
+        else if (key !== shownMention) void suggest();
+    });
     field.addEventListener("blur",() => { drop(); hideTip(submit); });
     /** Puts what the user wrote for this conversation into the box. */
     function refresh() {

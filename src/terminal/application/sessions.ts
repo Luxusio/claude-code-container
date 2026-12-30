@@ -95,14 +95,16 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
     function useUp({record}: Session) {
         if (record.requestId) host.requests.add(record.requestId);
     }
-    function remove({record}: Session) {
-        sessions.delete(record.id);
-        removed.add(record.id);
+    function remove(s: Session) {
+        s.replay.close();
+        sessions.delete(s.record.id);
+        removed.add(s.record.id);
     }
     /** Archived sessions have no other limit than the user, but the memory has one. */
     function forgetOutputs() {
         const kept = [...sessions.values()].filter(s => s.record.completed && !s.shell && !s.ending && !s.outputLost).sort((a,b) => endOf(b) - endOf(a));
         for (const s of kept.slice(maxOutputs)) {
+            s.replay.close();
             s.replay = new TerminalReplay();
             s.outputLost = true;
             wake(s);
@@ -123,6 +125,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             closing.delete(ending);
             s.ending = undefined;
             s.shell = undefined;
+            s.replay.close();
             if (confirmed) markEnded(s.record,"exited");
             else s.record.state = "unknown";
             forgetOutputs();
@@ -207,7 +210,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
                 const {asked} = s.status.read(chunk), {shell} = s;
                 follow(s);
                 wake(s);
-                if (asked && !s.ending) shell?.write(reportAnswer);
+                if (asked && !s.ending && s.record.mode === "pty") try { shell?.write(reportAnswer); } catch { /* The shell ended meanwhile. */ }
                 if (!full || !shell || s.ending) return;
                 shell.pause();
                 void full.catch(() => undefined).then(() => {
@@ -350,6 +353,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
                 }));
             }
             await Promise.allSettled(closing);
+            for (const s of sessions.values()) s.replay.close();
         },
     };
 }

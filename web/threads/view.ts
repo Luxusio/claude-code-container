@@ -504,12 +504,29 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     }
     function actions(thread: ShownThread): MenuItem[] {
         const own = sessionOf(thread.session), isDone = thread.state === "done", more = own ? sessionMenu(app,own).filter(i => i.data?.action !== "archive") : [];
+        const raw = !own && thread.session !== undefined ? familyOf(project?.id).map(p => store.session(p,thread.session)).find(Boolean) : undefined;
         const talkOf = thread.talk && {...thread.talk,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {}),...(thread.unopenable ? {unopenable:true as const} : {})} as FoundTalk | undefined;
+        const archiveBlocked = !own && !talkOf
+            ? raw && raw.source !== "ccc" ? "다른 터미널의 세션은 여기서 보관할 수 없습니다."
+                : !thread.session ? "지금은 보관할 수 없습니다. 목록을 새로 읽으세요." : ""
+            : "";
         return [
             {label:isDone ? "완료 표시 지우기" : "완료로 표시",blocked:thread.state === "working" ? "일하는 중입니다." : thread.state === "waiting" ? "답변을 기다립니다." : !isDone && thread.empty ? "대화가 시작되기 전에 끝난 세션입니다. 더 쓰지 않으면 보관하세요." : !isDone && thread.gone ? "대화 기록 파일이 없는 스레드입니다. 더 쓰지 않으면 보관하세요." : "",data:{action:"done"},run:() => change("스레드 표시","threadFinish",{thread:thread.id,done:!isDone})},
             ...(isAsked(thread) ? [{label:"터미널에서 이어가기",blocked:thread.runs ? "답을 기다리는 중입니다." : "",data:{action:"terminal"},run:() => { openThere(thread); }}] : thread.session ? [{label:"터미널로 보기",data:{action:"terminal"},run:() => { inTerminal(thread.session); }}] : []),
-            {label:"보관",data:{action:"archive"},title:"목록에서 빼고 설정의 보관한 대화로 옮깁니다.",run:async () => {
-                if (own) await complete(app,own,true); else if (talkOf) await archiveTalk(app,talkOf,{project:thread.project ?? project!.id,...(thread.talk!.checkout === undefined ? {} : {checkout:thread.talk!.checkout})});
+            {label:"보관",blocked:archiveBlocked,data:{action:"archive"},title:"목록에서 빼고 설정의 보관한 대화로 옮깁니다.",run:async () => {
+                const ofProject = thread.project ?? project?.id;
+                let target = own, loadedExternal = false;
+                if (!target && !talkOf && thread.session && ofProject) {
+                    await store.loadSessions(ofProject).catch(() => undefined);
+                    target = sessionOf(thread.session,ofProject);
+                    if (!target) {
+                        const loaded = familyOf(ofProject).map(p => store.session(p,thread.session)).find(Boolean);
+                        loadedExternal = !!loaded && loaded.source !== "ccc";
+                    }
+                }
+                if (target) await complete(app,target,true);
+                else if (talkOf && ofProject) await archiveTalk(app,talkOf,{project:ofProject,...(thread.talk!.checkout === undefined ? {} : {checkout:thread.talk!.checkout})});
+                else app.say(loadedExternal ? "다른 터미널의 세션은 여기서 보관할 수 없습니다." : "세션 정보를 찾을 수 없어 보관하지 못했습니다. 목록을 새로 읽습니다.","error");
                 await threads.refresh();
             }},
             ...more,
@@ -823,7 +840,12 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             while (headBack.nextSibling && headBack.nextSibling !== headMore) headBack.nextSibling.remove();
             headMore.before(toolIcon(thread.tool),h("strong",{class:"clip",tip:thread.title},thread.title || toolName(thread.tool) + " 대화"),...[placeMark(threadPlace)].filter(m => m !== undefined),
                 h("small",{class:state && thread.state === "waiting" ? "thread-waits" : ""},state));
+            const menuList = headMore.popoverTargetElement instanceof HTMLElement ? headMore.popoverTargetElement : undefined;
+            const active = document.activeElement;
+            const hadMore = isGone && (active === headMore || headMore.contains(active) || Boolean(menuList?.contains(active)));
             headMore.hidden = isGone;
+            if (isGone && menuList?.matches?.(":popover-open")) menuList.hidePopover();
+            if (hadMore) restFocus(head);
         }
         askedNote.hidden = !isAsked(thread);
         // A session that shows it says by itself what is new.

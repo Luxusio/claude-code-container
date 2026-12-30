@@ -4,7 +4,7 @@ import { fromFirst, initial, limits, together, type State } from "../domain/inde
 
 const key = z.string().max(200), meaning = z.string().max(1000);
 const state = z.object({
-    main:z.object({session:key,tool:z.string().max(40),conversation:key.optional(),since:z.number(),reset:z.literal(true).optional()}).optional(),
+    main:z.object({session:key,tool:z.string().max(40),conversation:key.optional(),project:key.optional(),since:z.number(),reset:z.literal(true).optional()}).optional(),
     turns:z.int(),
     filled:z.number().optional(),
     stopped:z.literal(true).optional(),
@@ -18,5 +18,5 @@ const state = z.object({
     wishes:z.array(z.object({card:key,by:key,thread:key,title:z.string().max(1000),text:z.string().max(limits.task * 4),message:key})).optional(),
 });
 /** One file for each project. No text of a conversation is in it, except the decisions and work that waits for a yes of the user. Without the file, every conversation is still there. */
-export const threadStore = (project: string) => jsonStore<State>({file:"threads/" + project + ".json",version:7,schema:state,initial,migrate:(content,version) => version === 1 ? fromFirst(content) : content});
+export const threadStore = (project: string) => jsonStore<State>({file:"threads/" + project + ".json",version:8,schema:state,initial,migrate:(content,version) => version === 1 ? fromFirst(content) : content});
 export type ThreadStore = ReturnType<typeof threadStore>;

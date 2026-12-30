@@ -116,9 +116,14 @@ export function createThreads(ports: Ports) {
         const sessions = countedOf(all,talks);
         let state = store(project).read();
         const prevMainSession = state.main?.session;
-        const main = mainOf(state,sessions,talks), conversation = main && talks.get(main.id);
-        if (main && state.main && !state.main.reset && (main.id !== state.main.session || conversation !== undefined && conversation !== state.main.conversation)) {
-            store(project).update(s => { if (s.main) Object.assign(s.main,{session:main.id,...(conversation === undefined ? {} : {conversation})}); });
+        const main = mainOf(state,sessions,talks), conversation = main && talks.get(main.id), mainProject = main?.project === project ? undefined : main?.project;
+        if (main && state.main && !state.main.reset && (main.id !== state.main.session || conversation !== undefined && conversation !== state.main.conversation || mainProject !== state.main.project)) {
+            store(project).update(s => {
+                if (!s.main) return;
+                s.main.session = main.id;
+                if (conversation !== undefined) s.main.conversation = conversation;
+                if (mainProject !== undefined) s.main.project = mainProject; else delete s.main.project;
+            });
             state = store(project).read();
         }
         const mainTalk = conversation ?? state.main?.conversation, groups = new Map<string,ListedSession[]>();
@@ -243,15 +248,17 @@ export function createThreads(ports: Ports) {
     async function follow(project: string) {
         const read = store(project).read();
         if (!read.main || !read.notes.some(n => n.work)) return;
-        const {main,threads,sessions,incomplete} = await look(project), registry = ports.registry(project);
-        if (!main?.session || !main.runs || !registry) return;
-        const to = main.session, notes = () => store(project).read().notes;
-        if (notes().some(n => n.work?.news)) store(project).update(s => { settle(s,to.id,id => registry.reached(id)); });
+        const {main,threads,sessions,incomplete} = await look(project);
+        if (!main?.session || !main.runs) return;
+        const to = main.session, registry = ports.registry(to.project ?? project);
+        if (!registry) return;
+        const active = registry, notes = () => store(project).read().notes;
+        if (notes().some(n => n.work?.news)) store(project).update(s => { settle(s,to.id,id => active.reached(id)); });
         /** Counts as told once its CLI took the message, see `settle`. */
         async function tell(session: string, {id,title}: {id: string; title: string}, {meaning,what,text}: {meaning: string; what: string; text?: string}, evidence: readonly string[] = [], files: string[] = []) {
             const message = ports.id();
             try {
-                registry!.tell(to.id,await ports.hand(project,{session:to},withFiles("The thread " + JSON.stringify(title) + " (id " + id + ") " + what + (text ? ": " + JSON.stringify(text.slice(0,3000)) : ".")
+                active.tell(to.id,await ports.hand(project,{session:to},withFiles("The thread " + JSON.stringify(title) + " (id " + id + ") " + what + (text ? ": " + JSON.stringify(text.slice(0,3000)) : ".")
                     + (evidence.length ? " Evidence: " + JSON.stringify(evidence).slice(0,2000) : "")
                     + "\nTell the user in one or two sentences what this means for them, and go on with what they asked for if something is left to do."
                     + (files.length ? " The thread showed the files below. Show those that help the user here too, with file_show." : ""),files)),message);
@@ -295,8 +302,8 @@ export function createThreads(ports: Ports) {
     const keysOf = (session: string) => { const talk = ports.conversations([session]).get(session); return talk === undefined ? [session] : [talk,session]; };
     const isMain = (project: string, session: string) => { const m = store(project).read().main; return !!m && !m.reset && m.session === session; };
     /** The user wrote in the main session since its turns were filled up last. */
-    function refill(project: string, state: State) {
-        const {main,filled = 0} = state, registry = ports.registry(project);
+    function refill(project: string, state: State, place?: string) {
+        const {main,filled = 0} = state, registry = ports.registry(place ?? main?.project ?? project);
         const at = main && registry ? registry.wrote(main.session) ?? 0 : 0;
         if (at <= filled) return state;
         return store(project).update(s => { s.turns = automaticTurns; s.filled = at; return {...s}; });
@@ -310,13 +317,13 @@ export function createThreads(ports: Ports) {
         isMain,
         mainRecord:(project: string) => store(project).read().main,
         /** Whether CCC may begin a turn of this idle session for the messages that wait there, the oldest first. Counts the turn. */
-        wakes(project: string, session: string, waiting: {id: string; from: string}[]) {
+        wakes(project: string, session: string, waiting: {id: string; from: string}[], place?: string) {
             if (!waiting.length) return false;
             let state = store(project).read();
             // The user answered a question or wrote to it. That is worth a turn wherever it is.
             const byUser = waiting.some(m => m.from === operator || isAnswer(m.id));
             if (state.main?.session === session && !state.main.reset) {
-                state = refill(project,state);
+                state = refill(project,state,place);
                 if (!byUser && (state.stopped || state.turns <= 0)) return false;
                 store(project).update(s => { if (byUser) s.turns = automaticTurns; s.turns--; });
                 ports.changed(project);
@@ -341,7 +348,7 @@ export function createThreads(ports: Ports) {
         },
         /** For the page. The last words follow with the next reading. */
         async read(project: string) {
-            const {main,threads,incomplete,older} = await look(project), state = refill(project,store(project).read()), newest = threads.slice(0,limits.index);
+            const {main,threads,incomplete,older} = await look(project), state = refill(project,store(project).read(),main?.session?.project), newest = threads.slice(0,limits.index);
             if (!filling.has(project)) {
                 filling.add(project);
                 void fill(newest).then(isNew => { if (isNew) ports.changed(project); }).catch(report).finally(() => filling.delete(project));
@@ -449,16 +456,17 @@ export function createThreads(ports: Ports) {
             });
             ports.changed(project);
             // Whether two decisions fit together is a question of meaning. The text comes with the prompt.
-            if (main && main.session !== session && store(project).read().decisions.filter(d => !d.over).length > 1) try {
-                ports.registry(project)?.tell(main.session,"A thread recorded a decision of the user. If it contradicts an earlier one, ask the user which one counts. Otherwise say nothing about it but one short line.",ports.id());
+            if (main && !main.reset && main.session !== session && store(project).read().decisions.filter(d => !d.over).length > 1) try {
+                ports.registry(main.project ?? project)?.tell(main.session,"A thread recorded a decision of the user. If it contradicts an earlier one, ask the user which one counts. Otherwise say nothing about it but one short line.",ports.id());
             } catch { /* It does not run, and hears of the decision when it does. */ }
             return made;
         },
         /** The user takes a decision out of the record. */
         drop(project: string, id: string) { store(project).update(s => { const found = s.decisions.find(d => d.id === id); if (found) found.over = true; }); ports.changed(project); },
         /** `conversation`: the one that it goes on with, if that is known already. */
-        setMain(project: string, session: string, tool: string, conversation?: string) {
-            store(project).update(s => { s.main = {session,tool,since:now(),...(conversation === undefined ? {} : {conversation})}; s.turns = automaticTurns; s.filled = now(); });
+        setMain(project: string, session: string, tool: string, conversation?: string, place?: string) {
+            const own = place !== undefined && place !== project ? place : undefined;
+            store(project).update(s => { s.main = {session,tool,since:now(),...(conversation === undefined ? {} : {conversation}),...(own === undefined ? {} : {project:own})}; s.turns = automaticTurns; s.filled = now(); });
             ports.changed(project);
         },
         /** Abandons a main conversation whose CLI file is gone so the user can start fresh without resurrecting it as a thread. */

@@ -1167,4 +1167,22 @@ export const parts = {
         assert.equal(await field.getAttribute("aria-expanded"),"false");
         assert.equal(await field.getAttribute("aria-activedescendant"),null);
     },
+    async "talk refreshes @ mention suggestions on caret move between tokens while ArrowDown navigates without re-querying (Step 4 P4B-10)"(t) {
+        const {field} = await begin(t), list = t.page.locator(".talk-names");
+        await field.fill("@bar @foo");
+        await t.answer((await t.open("talkFind")).number,{files:["foo1.txt","foo2.txt"]});
+        await list.waitFor();
+        const beforeDown = (await t.calls("talkFind")).length;
+        await field.press("ArrowDown");
+        await t.settle();
+        assert.equal(await list.locator('[aria-selected="true"]').getAttribute("data-path"),"foo2.txt");
+        assert.equal((await t.calls("talkFind")).length,beforeDown,"ArrowDown must not re-query talkFind");
+        // Move caret from @foo back onto @bar -> triggers talkFind("bar") and updates suggestions!
+        await field.evaluate(el => el.setSelectionRange(5,5));
+        await field.press("ArrowLeft");
+        const barCall = await t.open("talkFind");
+        assert.equal(barCall.params.query,"bar");
+        await t.answer(barCall.number,{files:["bar1.txt"]});
+        await list.locator('[data-path="bar1.txt"]').waitFor();
+    },
 };

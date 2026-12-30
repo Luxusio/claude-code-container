@@ -376,6 +376,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             const dropOffline = !!offlineNote && status.note === offlineNote;
             if (dropOffline) offlineNote = undefined;
             tell({connected:true,trouble:undefined,...(dropOffline ? {note:inputProblem("undelivered")} : {}),...(current ? {owner:interactive && output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
+            if (waits(status)) input.awaiting();
             const {picture,sizes = [],end,console:build} = output;
             if (build !== undefined && term.options.windowsPty?.buildNumber !== build) term.options.windowsPty = {backend:"conpty",buildNumber:build};
             if (output.gap || late) {
@@ -440,8 +441,11 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             const {code} = error as RequestError;
             if (code === "not-found" || code === "owner-absent") {
                 drained = true;
-                const note: NoticeContent | undefined = code === "owner-absent" && !cursor ? {kind:"info",text:outputGone + "."} : undefined;
-                tell({state:code === "not-found" ? "gone" : listed && listed !== "running" ? listed : "lost",owner:false,connected:true,trouble:undefined,...(note ? {note,empty:true} : {})});
+                const dropOffline = !!offlineNote && status.note === offlineNote;
+                if (dropOffline) offlineNote = undefined;
+                const isEmpty = code === "owner-absent" && !cursor;
+                const note: NoticeContent | undefined = dropOffline ? inputProblem("undelivered") : isEmpty ? {kind:"info",text:outputGone + "."} : undefined;
+                tell({state:code === "not-found" ? "gone" : listed && listed !== "running" ? listed : "lost",owner:false,connected:true,trouble:undefined,...(note ? {note} : {}),...(isEmpty ? {empty:true} : {})});
                 // What became of the last input says more than the missing output.
                 input.revoke(input.mark());
                 ports.ended();
