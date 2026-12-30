@@ -225,3 +225,77 @@ it("homes.kept immediately applies the saved home and prevents stale in-flight d
     await staleLoad;
     expect(homes.current()).toMatchObject({id:"h1",revision:2,builtin:false,doc:newDoc});
 });
+
+it("askWidget returns only changed settings keys so concurrent edits to untouched settings are preserved (R6 M2)", async () => {
+    const {inPage,standInPage} = await import("./helpers/page-elements.js");
+    standInPage();
+    vi.resetModules();
+    let formSubmit!: (body: HTMLElement[]) => Promise<boolean>;
+    vi.doMock("../../web/ui/index.js",async importOriginal => {
+        const orig = await importOriginal<typeof import("../../web/ui/index.js")>();
+        return {...orig,form:async ({body}: {body: HTMLElement[]}) => formSubmit(body)};
+    });
+    try {
+        const {applyWidgetChange,askWidget} = await import("../../web/dashboard/widget-form.js");
+        const catalog = {
+            projects:[{id:"p1",name:"가게"},{id:"p2",name:"창고"}],
+            automations:[],
+            widgets:[{
+                id:"acme/v",title:"플러그인",minimum:[3,2] as [number,number],source:{view:"v"} as const,plugin:"acme",available:true,
+                settings:[
+                    {key:"first",title:"첫째",type:"text" as const},
+                    {key:"second",title:"둘째",type:"text" as const},
+                    {key:"withDef",title:"기본값",type:"text" as const,default:"기본"},
+                    {key:"flag",title:"켜기",type:"boolean" as const},
+                ],
+            }],
+        };
+        const entry = {id:"w1",type:"acme/v",rect:[0,0,6,3] as [number,number,number,number],settings:{first:"old1",second:"old2"}};
+        type MockInput = HTMLElement & {value: string; checked: boolean; oninput?: (ev: Event) => void};
+        const inputsIn = (body: HTMLElement[]) => body.flatMap(n => n ? inPage(n).all.filter(e => e.tag === "input") : []) as unknown as MockInput[];
+        const typeIn = (el: MockInput, val: string) => {
+            el.value = val;
+            el.oninput?.({target:el} as unknown as Event);
+        };
+
+        // 1) Change only `first`: result.settings must contain ONLY `{first: "mine"}`, NOT `second`!
+        formSubmit = async body => {
+            typeIn(inputsIn(body).find(i => i.value === "old1")!,"mine");
+            return true;
+        };
+        const changed1 = await askWidget(entry,catalog,"one",{inHome:true});
+        expect(changed1).toEqual({settings:{first:"mine"}});
+        // Applying onto latest doc with concurrent `second: "theirs"` + extra `custom: 1` preserves both and is pure across retries:
+        const latestDoc = {schemaVersion:1 as const,id:"one",title:"홈",columns:12,widgets:[{...entry,settings:{first:"old1",second:"theirs",custom:1}}]};
+        const merged1 = applyWidgetChange(latestDoc,"w1",changed1!);
+        expect(merged1.widgets[0].settings).toEqual({first:"mine",second:"theirs",custom:1});
+        expect(latestDoc.widgets[0].settings).toEqual({first:"old1",second:"theirs",custom:1});
+        expect(applyWidgetChange(latestDoc,"w1",changed1!).widgets[0].settings).toEqual({first:"mine",second:"theirs",custom:1});
+
+        // 2) Clear `first` (no default) and clear `withDef` (has default): `first` becomes `undefined` (delete), `withDef` becomes `""` (override default)!
+        formSubmit = async body => {
+            const ins = inputsIn(body);
+            typeIn(ins.find(i => i.value === "old1")!,"");
+            typeIn(ins.find(i => i.value === "기본")!,"");
+            return true;
+        };
+        const changed2 = await askWidget(entry,catalog,"one",{inHome:true});
+        expect(changed2).toEqual({settings:{first:undefined,withDef:""}});
+        expect(Object.prototype.hasOwnProperty.call(changed2?.settings,"second")).toBe(false);
+        const merged2 = applyWidgetChange(latestDoc,"w1",changed2!);
+        expect(merged2.widgets[0].settings).toEqual({second:"theirs",custom:1,withDef:""});
+        expect(Object.prototype.hasOwnProperty.call(merged2.widgets[0].settings,"first")).toBe(false);
+
+        // 3) Edit `first` then revert back to initial `"old1"`: returns undefined (no change)!
+        formSubmit = async body => {
+            const firstInput = inputsIn(body).find(i => i.value === "old1")!;
+            typeIn(firstInput,"temp");
+            typeIn(firstInput,"old1");
+            return true;
+        };
+        expect(await askWidget(entry,catalog,"one",{inHome:true})).toBeUndefined();
+    } finally {
+        vi.doUnmock("../../web/ui/index.js");
+        vi.unstubAllGlobals();
+    }
+});

@@ -1,6 +1,6 @@
-import { updateWidget, type DashboardDocument } from "../../src/dashboard/domain/index.js";
+import type { DashboardDocument } from "../../src/dashboard/domain/index.js";
 import { RequestError, type App } from "../app/contract";
-import { askWidget } from "../dashboard/widget-form";
+import { applyWidgetChange, askWidget } from "../dashboard/widget-form";
 import { askWhose, theirsOf } from "../dashboard/conflict";
 import type { Catalog } from "../dashboard/widgets";
 import { button, h, iconButton, bare, restFocus, setButton } from "../ui";
@@ -92,7 +92,7 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
         if (busy || closed) return;
         const next = tile.entry && await askWidget(tile.entry,catalog(),chosen.id,{inHome:true});
         if (!next || closed) return;
-        set(updateWidget(doc(),tile.entry!.id,next));
+        set(applyWidgetChange(doc(),tile.entry!.id,next));
         // The tile was made anew, and its button with it.
         const found = tiles().find(t => t.id === tile.id);
         if (found) covers.get(found.element)?.querySelector<HTMLElement>("[data-settings]")?.focus();

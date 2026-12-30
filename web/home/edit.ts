@@ -2,7 +2,7 @@ import { addWidget, updateWidget, type DashboardDocument } from "../../src/dashb
 import { RequestError, type App } from "../app/contract";
 import { keepFocus, keepPut } from "../app/dom";
 import { createGrid } from "../dashboard/live";
-import { askWidget, firstSize } from "../dashboard/widget-form";
+import { applyWidgetChange, askWidget, firstSize } from "../dashboard/widget-form";
 import { askWhose, theirsOf } from "../dashboard/conflict";
 import type { Catalog } from "../dashboard/widgets";
 import { button, h, icon, iconButton, menu, restFocus, setButton, type MenuItem } from "../ui";
@@ -73,7 +73,7 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
     async function settings(id: string) {
         if (busy || closed) return;
         const entry = doc.widgets.find(w => w.id === id), next = entry && await askWidget(entry,catalog,chosen.id,{inHome:true});
-        if (next && !closed) change(updateWidget(doc,id,next));
+        if (next && !closed) change(applyWidgetChange(doc,id,next));
     }
     function additions(): MenuItem[] {
         const hidden = now().hidden;

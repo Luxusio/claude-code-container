@@ -1087,4 +1087,53 @@ export const parts = {
         assert.equal(focused.part,"notices","focus must rest on the tile section itself");
         assert.equal(focused.tabIndex,-1);
     },
+    async "editing one plugin widget setting via 프로젝트 고르기 preserves concurrent edits to other settings (R6 M2)"(t) {
+        const viewWidget = {
+            id:"acme/v",title:"플러그인 타일",minimum:[3,2],plugin:"acme",available:true,source:{view:"v"},
+            settings:[
+                {key:"first",title:"첫째 설정",type:"text"},
+                {key:"second",title:"둘째 설정",type:"text"},
+                {key:"withDef",title:"기본값 설정",type:"text",default:"기본"},
+            ],
+        };
+        const initialDoc = doc("one",{widgets:[{id:"w-view",type:"acme/v",rect:[0,0,6,3],settings:{first:"old1",second:"old2"}}]});
+        await begin(t,{
+            homes:[home("one",{revision:1,doc:initialDoc})],
+            applets:[],
+            answers:{
+                dashboardCatalog:{...catalog([{id:"p1",name:"가게"},{id:"p2",name:"창고"}]),widgets:[viewWidget]},
+                dashboardSave:{revision:6},
+            },
+        });
+        await t.page.getByRole("button",{name:"프로젝트 고르기"}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await dlg.getByLabel("첫째 설정").fill("mine");
+        // Meanwhile another window updates `second` to "theirs" on revision 5:
+        const rev5Doc = doc("one",{widgets:[{id:"w-view",type:"acme/v",rect:[0,0,6,3],settings:{first:"old1",second:"theirs"}}]});
+        await t.on("dashboardList",{answer:{items:[home("one",{revision:5,doc:rev5Doc})],selected:"one"}});
+        await dlg.getByRole("button",{name:"적용",exact:true}).click();
+        await dlg.waitFor({state:"detached"});
+        const save1 = (await t.calls("dashboardSave")).at(-1);
+        assert.equal(save1.params.base,5);
+        const saved1 = save1.params.doc.widgets.find(w => w.id === "w-view");
+        assert.deepEqual(saved1.settings,{first:"mine",second:"theirs"},"concurrent edit to second setting must not be overwritten");
+
+        // Sub-case 2: clearing `first` (deletes key) and clearing `withDef` (sets empty string) while another window changes `second` to "theirs2" on rev 6:
+        await t.on("dashboardList",{answer:{items:[home("one",{revision:6,doc:save1.params.doc})],selected:"one"}});
+        await t.tell("dashboard.changed",{});
+        await t.settle();
+        await t.page.getByRole("button",{name:"프로젝트 고르기"}).click();
+        await dlg.waitFor();
+        await dlg.getByLabel("첫째 설정").fill("");
+        await dlg.getByLabel("기본값 설정").fill("");
+        const rev6Doc = doc("one",{widgets:[{id:"w-view",type:"acme/v",rect:[0,0,6,3],settings:{first:"mine",second:"theirs2"}}]});
+        await t.on("dashboardList",{answer:{items:[home("one",{revision:6,doc:rev6Doc})],selected:"one"}});
+        await dlg.getByRole("button",{name:"적용",exact:true}).click();
+        await dlg.waitFor({state:"detached"});
+        const save2 = (await t.calls("dashboardSave")).at(-1);
+        assert.equal(save2.params.base,6);
+        const saved2 = save2.params.doc.widgets.find(w => w.id === "w-view");
+        assert.deepEqual(saved2.settings,{second:"theirs2",withDef:""},"cleared no-default setting is removed, cleared default text becomes empty string, concurrent edit preserved");
+    },
 };

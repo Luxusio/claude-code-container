@@ -99,7 +99,8 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     const covers = (start: string) => new Set([...covered].filter(([by]) => by.startsWith(start)).flatMap(([,s]) => [...s]));
     async function configureWidget(entry: WidgetEntry, home: string | undefined) {
         let askWidget: typeof import("../dashboard/widget-form").askWidget;
-        try { ({askWidget} = await load(() => import("../dashboard/widget-form"))); }
+        let applyWidgetChange: typeof import("../dashboard/widget-form").applyWidgetChange;
+        try { ({askWidget,applyWidgetChange} = await load(() => import("../dashboard/widget-form"))); }
         catch (error) { if (!disposed) app.failed(error); return; }
         if (disposed || !catalog) return;
         const next = await askWidget(entry,catalog,home ?? "",{inHome:true});
@@ -107,14 +108,14 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         const missing = () => new RequestError("not-found","이 위젯은 그 사이 삭제되었습니다.",undefined,{kind:"state"});
         if (draft) {
             if (!draft.widgets.some(w => w.id === entry.id)) { app.failed(missing()); return; }
-            draft = updateWidget(draft,entry.id,next);
+            draft = applyWidgetChange(draft,entry.id,next);
             draw();
             return;
         }
         try {
             await app.change({about:"위젯",done:() => "저장했습니다.",run:send => homes.save(send,doc => {
                 if (!doc.widgets.some(w => w.id === entry.id)) throw missing();
-                return updateWidget(doc,entry.id,next);
+                return applyWidgetChange(doc,entry.id,next);
             },home)});
         } catch (error) { if (!disposed) app.failed(error); }
     }

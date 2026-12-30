@@ -14,7 +14,7 @@ import { createGrid, type Grid } from "./grid";
 import "./icons";
 import { changeList, exportFile, importFile, problemList } from "./review";
 import { createScheme, panelTitles } from "./scheme";
-import { askWidget, firstSize } from "./widget-form";
+import { applyWidgetChange, askWidget, firstSize } from "./widget-form";
 import "./panel.css";
 import { type Catalog } from "./widgets";
 
@@ -271,7 +271,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function widgetSettings(id: string) {
         if (draft?.view !== "visual" || kind !== "dashboard") return;
         const entry = (draft.doc as DashboardDocument).widgets.find(w => w.id === id), next = entry && await askWidget(entry,catalog,draft!.doc.id);
-        if (next && draft) change(updateWidget(draft.doc as DashboardDocument,id,next));
+        if (next && draft) change(applyWidgetChange(draft.doc as DashboardDocument,id,next));
     }
 
     function applyCode() {
