@@ -2,6 +2,7 @@
 //   PW=<playwright-core> BIN=<chromium> [SHOTS=<folder>] node scripts/real-tests/ui-parts.mjs
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
@@ -1068,6 +1069,91 @@ try {
     assert.equal(fcP10.disInpKnob,fcP9.grayText,"aria-disabled unchecked .ui-toggle knob uses GrayText");
     assert.equal(fcP10.disInpOnBg,fcP9.grayText,"aria-disabled checked .ui-toggle track uses GrayText");
     assert.equal(fcP10.disInpOnKnob,fcP9.canvas,"aria-disabled checked .ui-toggle knob uses Canvas");
+
+    // Pass 11 forced-colors checks: load the real panel stylesheets AFTER gallery's contrast.css (matching lazy-loaded production cascade!)
+    // so every override is genuinely verified against the real panel selectors (.graph-line, .live-send/.live-question/.live-chip, .git-sides mark, .tile .ui-input, .applet-field>.ui-select):
+    const p11PanelCss = ["web/graph/panel.css","web/live/panel.css","web/git/panel.css","web/home/tiles.css","web/applet/applet.css"]
+        .map(file => readFileSync(file,"utf8")).join("\n");
+    const fcP11 = await page.evaluate(panelCss => {
+        const extraStyle = document.createElement("style");
+        extraStyle.textContent = panelCss;
+        document.head.append(extraStyle);
+        const probe = (prop,val) => { const d = document.createElement("div"); d.style[prop] = val; document.body.append(d); const got = getComputedStyle(d)[prop]; d.remove(); return got; };
+        const host = document.createElement("div");
+        try {
+            const notice = document.createElement("div"); notice.className = "ui-notice";
+            const strip = document.createElement("div"); strip.className = "ui-notice strip";
+            const code = document.createElement("div"); code.className = "ui-code";
+            const out = document.createElement("pre"); out.className = "ui-output";
+            const sec = document.createElement("section"); sec.className = "ui-section";
+            const nestedSec = document.createElement("section"); nestedSec.className = "ui-section";
+            sec.append(nestedSec);
+            const grp = document.createElement("div"); grp.className = "ui-group";
+            const eff = document.createElement("div"); eff.className = "ui-effects";
+            const graphBtn = document.createElement("button"); graphBtn.className = "ui-button"; graphBtn.setAttribute("aria-pressed","true");
+            const graphLine = document.createElement("i"); graphLine.className = "graph-line talks"; graphBtn.append(graphLine);
+            const liveWrap = document.createElement("div"); liveWrap.className = "live-write";
+            const liveSendOn = document.createElement("button"); liveSendOn.className = "ui-button icon live-send";
+            const liveSendOff = document.createElement("button"); liveSendOff.className = "ui-button icon live-send"; liveSendOff.setAttribute("aria-disabled","true");
+            liveWrap.append(liveSendOn,liveSendOff);
+            const liveQ = document.createElement("div"); liveQ.className = "live-question";
+            const liveChip = document.createElement("span"); liveChip.className = "live-chip";
+            const gitSides = document.createElement("div"); gitSides.className = "git-sides";
+            const gitMark = document.createElement("mark"); gitMark.textContent = "diff"; gitSides.append(gitMark);
+            const tile = document.createElement("div"); tile.className = "tile";
+            const tileInput = document.createElement("input"); tileInput.className = "ui-input"; tile.append(tileInput);
+            const appField = document.createElement("div"); appField.className = "applet-field";
+            const appSel = document.createElement("button"); appSel.className = "ui-select";
+            const appSelDis = document.createElement("button"); appSelDis.className = "ui-select"; appSelDis.disabled = true;
+            appField.append(appSel,appSelDis);
+            host.append(notice,strip,code,out,sec,grp,eff,graphBtn,liveWrap,liveQ,liveChip,gitSides,tile,appField);
+            document.body.append(host);
+            const cs = el => getComputedStyle(el);
+            return {
+                canvasText:probe("color","CanvasText"),
+                buttonText:probe("color","ButtonText"),
+                markBg:probe("backgroundColor","Mark"),
+                markText:probe("color","MarkText"),
+                noticeBorder:[cs(notice).borderTopWidth,cs(notice).borderTopColor],
+                stripWidths:[cs(strip).borderTopWidth,cs(strip).borderBottomWidth,cs(strip).borderTopColor],
+                codeBorder:[cs(code).borderTopWidth,cs(code).borderTopColor],
+                outBorder:[cs(out).borderTopWidth,cs(out).borderTopColor],
+                secBorder:[cs(sec).borderTopWidth,cs(sec).borderTopColor],
+                nestedSecBorder:cs(nestedSec).borderTopWidth,
+                grpBorder:[cs(grp).borderTopWidth,cs(grp).borderTopColor],
+                effBorder:[cs(eff).borderTopWidth,cs(eff).borderTopColor],
+                graphLineColor:cs(graphLine).borderTopColor,
+                liveSendOn:[cs(liveSendOn).backgroundColor,cs(liveSendOn).color,cs(liveSendOn).borderTopWidth],
+                liveSendOff:[cs(liveSendOff).borderTopWidth,cs(liveSendOff).borderTopColor,cs(liveSendOff).color],
+                liveQ:[cs(liveQ).borderTopWidth,cs(liveQ).borderTopColor],
+                liveChip:[cs(liveChip).borderTopWidth,cs(liveChip).borderTopColor],
+                gitMark:[cs(gitMark).backgroundColor,cs(gitMark).color],
+                tileInput:[cs(tileInput).borderTopWidth,cs(tileInput).borderTopColor],
+                appSel:[cs(appSel).borderTopWidth,cs(appSel).borderTopColor],
+                appSelDis:[cs(appSelDis).borderTopWidth,cs(appSelDis).borderTopColor,cs(appSelDis).color],
+            };
+        } finally {
+            host.remove();
+            extraStyle.remove();
+        }
+    },p11PanelCss);
+    assert.deepEqual(fcP11.noticeBorder,["1px",fcP11.canvasText],".ui-notice gets CanvasText border in forced-colors (Pass 11 ui #1)");
+    assert.deepEqual(fcP11.stripWidths,["1px","0px",fcP11.canvasText],".ui-notice.strip preserves top-only hairline (Pass 11 ui #1)");
+    assert.deepEqual(fcP11.codeBorder,["1px",fcP11.canvasText],".ui-code gets 1px CanvasText border (Pass 11 ui #2)");
+    assert.deepEqual(fcP11.outBorder,["1px",fcP11.canvasText],".ui-output gets 1px CanvasText border (Pass 11 ui #2)");
+    assert.deepEqual(fcP11.secBorder,["1px",fcP11.canvasText],".ui-section gets CanvasText border (Pass 11 ui #2)");
+    assert.equal(fcP11.nestedSecBorder,"0px","nested .ui-section .ui-section stays borderless (Pass 11 ui #2)");
+    assert.deepEqual(fcP11.grpBorder,["1px",fcP11.canvasText],".ui-group gets CanvasText border (Pass 11 ui #2)");
+    assert.deepEqual(fcP11.effBorder,["1px",fcP11.canvasText],".ui-effects gets CanvasText border (Pass 11 ui #2)");
+    assert.equal(fcP11.graphLineColor,fcP9.highlightText,"pressed .graph-line uses HighlightText border-top-color (Pass 11 sessions #2)");
+    assert.deepEqual(fcP11.liveSendOn,[fcP9.highlight,fcP9.highlightText,"1px"],"enabled .live-send uses Highlight/HighlightText (Pass 11 live #1)");
+    assert.deepEqual(fcP11.liveSendOff,["1px",fcP9.grayText,fcP9.grayText],"disabled .live-send uses GrayText border and color (Pass 11 live #1)");
+    assert.deepEqual(fcP11.liveQ,["1px",fcP11.canvasText],".live-question gets 1px CanvasText border (Pass 11 live #2)");
+    assert.deepEqual(fcP11.liveChip,["1px",fcP11.canvasText],".live-chip gets 1px CanvasText border (Pass 11 live #2)");
+    assert.deepEqual(fcP11.gitMark,[fcP11.markBg,fcP11.markText],".git-sides mark uses Mark/MarkText (Pass 11 git #2)");
+    assert.deepEqual(fcP11.tileInput,["1px",fcP11.canvasText],".tile .ui-input gets 1px CanvasText border (Pass 11 home #3)");
+    assert.deepEqual(fcP11.appSel,["1px",fcP11.buttonText],".applet-field>.ui-select gets 1px ButtonText border (Pass 11 home #4)");
+    assert.deepEqual(fcP11.appSelDis,["1px",fcP9.grayText,fcP9.grayText],"disabled .applet-field>.ui-select uses GrayText (Pass 11 home #4)");
     await page.emulateMedia({forcedColors:"none"});
 
     // Pass 10 accounts #2 (normal mode): aria-disabled .ui-toggle input dims to opacity 0.5:

@@ -224,7 +224,7 @@ it("every color of the page, its parts and its panels is a token", () => {
         "sessions/create.css","sessions/parts/session.css","messages/panel.css","automation/panel.css","inbox/parts/notice.css","ui/atoms/atoms.css",
         "ui/molecules/molecules.css","ui/organisms/dialog.css","git/panel.css","editor.ts"]));
     // Where the system gives the colors there are only its own, and nowhere else.
-    const system = "ui/contrast.css", given = new Set(["Canvas","CanvasText","ButtonText","GrayText","Highlight","HighlightText"]);
+    const system = "ui/contrast.css", given = new Set(["Canvas","CanvasText","ButtonText","GrayText","Highlight","HighlightText","Mark","MarkText"]);
     expect(all.flatMap(p => ownColors(p).filter(color => p.file !== system || !given.has(color)).map(color => `${p.file} ${p.property}: ${color}`))).toEqual([]);
     expect(readFileSync(join(import.meta.dirname,"../../web",system),"utf8").replace(/\/\*[\s\S]*?\*\//g,"").trim()).toMatch(/^@media\(forced-colors:active\)\{(?:[^{}]*\{[^{}]*\})*\s*\}$/);
     // A mixed color has a contrast that no pair of tokens shows. It may only shine around something.

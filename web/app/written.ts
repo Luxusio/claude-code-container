@@ -77,7 +77,7 @@ export function claim(name: string, as = name): Promise<void> {
     const found = others.get(name);
     if (!found || !rows) return claims.get(name) ?? claims.get(as) ?? Promise.resolve();
     others.delete(name);
-    // Also if it fails, so that nothing comes twice.
+    // Held while in flight and after commit so nothing comes twice; released if the atomic IDB transaction rejects.
     for (const {key} of found) claimed.add(key);
     const current = rows;
     const run = current.claim(own,found).then(got => {
@@ -86,7 +86,10 @@ export function claim(name: string, as = name): Promise<void> {
         left.set(as,[...left.get(as) ?? [],...gained]);
         if (as !== name) { for (const one of gained) put(as,one); void write(); }
         tell();
-    }).catch(() => { dropRows(current); }).finally(() => {
+    },() => {
+        for (const {key} of found) claimed.delete(key);
+        dropRows(current);
+    }).finally(() => {
         if (claims.get(name) === run) claims.delete(name);
         if (as !== name && claims.get(as) === run) claims.delete(as);
     });

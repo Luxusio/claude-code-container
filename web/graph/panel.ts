@@ -29,7 +29,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const canvas = h("div",{class:"graph-canvas"}), problem = h("div"), missing = unreadLine(app);
     const side = h("div",{class:"graph-side",hidden:true,ariaLabel:"선택한 항목",attrs:{role:"complementary"}});
     const search = input({type:"search",placeholder:"세션, 프로젝트, 폴더 찾기",label:"세션 관계에서 찾기",oninput:() => drawing.now()});
-    const project = select([everyProject],{label:"보여 줄 범위",onchange:turnTo});
+    const project = select([everyProject],{label:"보여 줄 범위",onchange:turnTo,onclose:() => flushOffer()});
     const ended = toggle("끝난 세션 표시",{onchange(on) { showEnded = on; drawing.now(); }});
     const count = h("span",{class:"ui-quiet",attrs:{role:"status"}});
     const filters = relations.map(([kind,label]) => {
@@ -51,14 +51,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const body = canvas.parentElement!;
     let disposed = false;
     const drawing = lateDrawing(body,() => { if (!disposed) draw(); });
-    const selectBusy = () => project.getAttribute("aria-expanded") === "true" || document.activeElement === project;
+    const selectBusy = () => project.getAttribute("aria-expanded") === "true";
     let pendingOffer = false;
     const flushOffer = () => {
         if (disposed || !pendingOffer || selectBusy()) return;
         pendingOffer = false;
         offer(chosen);
     };
-    project.addEventListener("focusout",() => setTimeout(flushOffer));
 
     function size({svg,drawing}: ReturnType<typeof drawGraph>) {
         // As a style: the page gives every svg the size of an icon, and that wins over attributes.
@@ -233,6 +232,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         setOptions(project,[...(own ? [{value:only(own),label:"이 세션"}] : []),everyProject,...[...projects ?? []].map(([value,label]) => ({value,label}))],value);
     }
     function turnTo(next: string) {
+        if (next.startsWith("session:") && next !== (own ? only(own) : "")) return;
         chosen = next;
         reading.moved();
     }
@@ -244,14 +244,19 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 own = session;
                 if (follows) asked = next;
                 const turned = follows ? session ? only(session) : next ?? "" : chosen;
-                offer(turned);
+                chosen = turned;
+                if (selectBusy()) pendingOffer = true;
+                else offer(turned);
+                if (!follows && selected) drawSide();
                 return turnTo(turned);
             }
             if (session) return;
             if (!next || next === asked) return;
             if (projects && !projects.has(next)) return;
             asked = next;
-            project.value = next;
+            chosen = next;
+            if (selectBusy()) pendingOffer = true;
+            else project.value = next;
             turnTo(next);
         },
         dispose() { disposed = true; root.replaceChildren(); },

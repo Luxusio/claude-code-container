@@ -815,4 +815,39 @@ export const parts = {
         assert.notEqual(active.tag,"BODY","hiding focused .note when last shell disappears must not drop focus to BODY");
         assert.match(active.cls ?? "",/ui-empty/);
     },
+    async "Pass 11 archive: open project select defers setOptions during background store updates and flushes after close/blur (Pass 11 sessions #4)"(t) {
+        const p1 = {id:"p1",name:"가게",archived:false,checkouts:[{id:"c1",path:"/p1",state:"ready"}]};
+        const p2 = {id:"p2",name:"창고",archived:false,checkouts:[{id:"c2",path:"/p2",state:"ready"}]};
+        const s1 = {id:"s1",project:"p1",title:"가게 대화",state:"exited",completed:true,source:"ccc",refs:{runtime:"claude",cwdRef:"c1"}};
+        const s2 = {id:"s2",project:"p2",title:"창고 대화",state:"exited",completed:true,source:"ccc",refs:{runtime:"claude",cwdRef:"c2"}};
+        await t.state({projects:[p1,p2],sessions:[s1,s2]});
+        await t.on("conversationFolders",{answer:{folders:[],incomplete:false}});
+        await t.panel("archive",{});
+        const picker = t.page.getByRole("combobox",{name:"프로젝트"});
+        await picker.waitFor();
+        await picker.click();
+        await t.page.getByRole("option",{name:"가게"}).click();
+        await t.page.locator('[data-key="s:s1"]').waitFor();
+
+        // Reopen picker, then background store update unarchives s1 (removing p1 from archived groups):
+        await picker.click();
+        const menu = t.page.locator(".ui-menu:popover-open");
+        await menu.waitFor();
+        await t.state({projects:[p1,p2],sessions:[{...s1,completed:undefined},s2]});
+        await t.changed();
+        await t.settle();
+        // Open popover & button label MUST NOT be mutated while open!
+        assert.equal(await menu.isVisible(),true,"archive select popover stays open on background update");
+        assert.equal(await picker.textContent(),"가게","archive select face must not reset while open");
+
+        // Close popover and blur picker -> deferred setOptions flushes cleanly to "모든 프로젝트" and drops "가게"!
+        await t.page.mouse.click(5,5);
+        await menu.waitFor({state:"detached"});
+        await t.page.getByRole("searchbox",{name:"보관한 대화 검색"}).focus();
+        await t.settle();
+        assert.equal(await picker.textContent(),"모든 프로젝트","deferred archive options flush on close/blur");
+        await picker.click();
+        assert.equal(await t.page.getByRole("option",{name:"가게"}).count(),0,"removed project option dropped after flush");
+        await t.page.getByRole("option",{name:"창고"}).waitFor();
+    },
 };

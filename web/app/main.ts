@@ -290,7 +290,7 @@ function loadDock() {
         draw();
     }).catch(error => { loadingDock = undefined; failed(error); });
 }
-const lists = {read:"이 프로젝트를 찾을 수 없습니다. 왼쪽 목록에서 선택하세요.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
+const lists = {read:"이 프로젝트를 찾을 수 없습니다. 왼쪽 목록에서 선택하세요.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다.",sessionsFailed:"세션 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
 /** Sessions that got a message from another session since the user last saw their messages. */
 const news = new Set<string>();
 function drawNews() {
@@ -305,13 +305,18 @@ events.on(["message.changed"],list => {
 
 let attention = 0, attentionNotices: {session?: string; attention: boolean}[] = [], started = false;
 /** Without an address the page opens where the user was. The list of that project tells whether the session is still there. */
-function openLast() {
+function openLast(): "waiting" | "opened" | "failed" {
     const last = remembered(), rememberedProject = store.project(last.project);
     const state = last.project ? store.listed(last.project) : "read";
-    if (state === "loading" && rememberedProject && !rememberedProject.archived) return;
+    if (state === "loading" && rememberedProject && !rememberedProject.archived) return "waiting";
     const found = firstPlace(last,store.projects(),lastSessions(last,state,id => store.sessions(id)));
     // In place of the empty address, so that going back leaves the page instead of coming here again.
-    if (found) location.replace("#p/" + [found.project,found.session].filter(Boolean).join("/"));
+    if (found) {
+        location.replace("#p/" + [found.project,found.session].filter(Boolean).join("/"));
+        return "opened";
+    }
+    const waitingLoose = store.projects().some(p => !p.archived && p.loose && !store.known(p.id) && store.listed(p.id) === "loading");
+    return waitingLoose ? "waiting" : "failed";
 }
 function drawStart(shown: boolean) {
     startRoot.hidden = !shown;
@@ -345,7 +350,7 @@ function draw() {
     chosen = choice;
     pending.prune(store.visits());
     drawStart(starting);
-    if (opening && known) openLast();
+    const openState = opening && known ? openLast() : undefined;
     const project = "project" in view ? store.project(view.project) : undefined, session = "project" in view ? store.session(view.project,view.session) : undefined;
     const entry = shownPage === "settings" ? {title:"계정 및 설정"} : panels.find(p => p.id === shownPage && isPage(p.id));
     const pageName = starting ? "시작하기" : page !== undefined ? (page === "home" && store.home().title || entry?.title) ?? "" : undefined;
@@ -369,7 +374,9 @@ function draw() {
     const unread = !!project && "session" in view && store.listed(project.id) === "loading";
     const usable = !!project && !unread;
     welcome.hidden = page !== undefined || usable || starting;
-    const reading = unread || opening && known || store.listed() === "loading", why = reading ? unread ? "세션 목록을 불러오는 중" : "프로젝트를 불러오는 중" : lists[store.listed() as "read" | "failed"];
+    const reading = unread || openState === "waiting" || openState === "opened" || store.listed() === "loading";
+    const why = reading ? unread ? "세션 목록을 불러오는 중" : "프로젝트를 불러오는 중"
+        : store.listed() === "failed" ? lists.failed : openState === "failed" ? lists.sessionsFailed : lists.read;
     // The same words stay, so that the time they have been there counts.
     if (!welcome.hidden && welcome.textContent !== why) welcome.replaceChildren(reading ? loading(why) : why);
     dockRoot.hidden = !usable;

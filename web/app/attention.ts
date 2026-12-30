@@ -1,5 +1,5 @@
 import { everySession, extraShown, noticesOn, onShown, reporting, setNoticeWish, supported } from "./attend";
-import type { App, ServerEvent } from "./contract";
+import { RequestError, type App, type ServerEvent } from "./contract";
 import { iconButton } from "./dom";
 import { nameOf, sessionState } from "./labels";
 import { page } from "./page";
@@ -10,6 +10,7 @@ import { setTip } from "../ui/atoms/tip";
 const listeners = new Set<() => void>();
 /** How long after a lost message that the user looked it is sent again. */
 const retry = 3000;
+const maxRetries = 4;
 
 interface Calling { id: string; state: string }
 
@@ -45,6 +46,25 @@ export function noticeSwitch(app: App, store: Store) {
  *  Returns how to set the title. */
 export function createAttention(app: App, store: Store) {
     const known = new Map<string,string>(), told = new Map<string,number>();
+    const retries = new Map<string,{since: number; count: number; timer?: ReturnType<typeof setTimeout>}>();
+    let watchedOnline = false;
+    const getConnection = () => { try { return page().connection; } catch { return undefined; } };
+    const watchOnline = () => {
+        if (watchedOnline) return;
+        const stop = getConnection()?.onChange?.(({online}) => {
+            if (!online) {
+                for (const [id,entry] of retries) {
+                    clearTimeout(entry.timer);
+                    if (told.get(id) === entry.since) told.delete(id);
+                }
+                retries.clear();
+                return;
+            }
+            look();
+        });
+        if (stop) watchedOnline = true;
+    };
+    watchOnline();
     /** The notices of this window that are still shown, by session, and the state that each tells. */
     const notices = new Map<string,{notice: Notification; state: string}>();
     let title = document.title, shown = "", leading: AbortController | undefined, isLeader = false, visible: AbortController | undefined;
@@ -72,9 +92,17 @@ export function createAttention(app: App, store: Store) {
     const isViewing = () => !document.hidden
         && (document.visibilityState === undefined || document.visibilityState === "visible")
         && (typeof document.hasFocus !== "function" || document.hasFocus());
+    const isOffline = (error: unknown) =>
+        (error instanceof RequestError && error.code === "offline") || getConnection()?.online?.() === false;
+    const isTransient = (error: unknown) =>
+        !(error instanceof RequestError)
+        || error.kind === "outside"
+        || error.kind === "unsure"
+        || error.code === "busy"
+        || error.code === "changing";
     /** The user sees this session, so its result is no longer news. Told once per result. */
     function look() {
-        if (!isViewing()) return;
+        if (!isViewing() || getConnection()?.online?.() === false) return;
         const view = store.view();
         const targets = [...("project" in view && view.session !== undefined ? [{project:view.project,session:view.session}] : []),...extraShown()];
         const seen = new Set<string>();
@@ -84,11 +112,37 @@ export function createAttention(app: App, store: Store) {
             const s = store.session(project,session);
             if (!s || s.state !== "running" || !s.activity || s.activity.state !== "ready" && s.activity.state !== "failed" || told.get(s.id) === s.activity.since) continue;
             const {since} = s.activity;
+            const prevRetry = retries.get(s.id);
+            if (prevRetry && prevRetry.since !== since) { clearTimeout(prevRetry.timer); retries.delete(s.id); }
             told.set(s.id,since);
-            app.request("sessionSeen",{project,session:s.id}).catch(() => setTimeout(() => {
-                if (told.get(s.id) === since) told.delete(s.id);
-                look();
-            },retry));
+            app.request("sessionSeen",{project,session:s.id}).then(() => {
+                const current = retries.get(s.id);
+                if (current?.since === since) { clearTimeout(current.timer); retries.delete(s.id); }
+            },error => {
+                if (told.get(s.id) !== since) return;
+                if (isOffline(error)) {
+                    watchOnline();
+                    told.delete(s.id);
+                    const current = retries.get(s.id);
+                    if (current) { clearTimeout(current.timer); retries.delete(s.id); }
+                    return;
+                }
+                if (!isTransient(error)) {
+                    const current = retries.get(s.id);
+                    if (current) { clearTimeout(current.timer); retries.delete(s.id); }
+                    return;
+                }
+                const prev = retries.get(s.id), count = prev?.since === since ? prev.count + 1 : 1;
+                clearTimeout(prev?.timer);
+                if (count > maxRetries) { retries.delete(s.id); return; }
+                const entry: {since: number; count: number; timer?: ReturnType<typeof setTimeout>} = {since,count};
+                entry.timer = setTimeout(() => {
+                    entry.timer = undefined;
+                    if (told.get(s.id) === since) told.delete(s.id);
+                    look();
+                },retry * (1 << (count - 1)));
+                retries.set(s.id,entry);
+            });
         }
     }
     /** Whoever a notice may stand for now. */

@@ -55,7 +55,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
     const {store} = page(), open = new Set<string>();
     let answer: Answer | undefined, drawn = "", pending = false, disposed = false;
     const busy = new Set<string>();
-    const search = input({type:"search",label:"보관한 대화 검색",placeholder:"보관한 대화 검색",oninput:() => draw(true)}), chosen = select([],{label:"프로젝트",onchange:() => draw(true)});
+    const search = input({type:"search",label:"보관한 대화 검색",placeholder:"보관한 대화 검색",oninput:() => draw(true)}), chosen = select([],{label:"프로젝트",onchange:() => draw(true),onclose:() => flushOptions()});
     const tools = h("div",{class:"put-tools"},search,chosen), problem = h("div",{class:"ui-stack"}), list = h("div",{class:"put-list"});
     // With nothing left to press, the focus stays in this part and does not go back to the beginning of the page.
     const own = h("div",{tabIndex:-1,class:"put-page"},h("p",{class:"ui-quiet"},"보관한 대화는 스레드 목록에 나오지 않습니다. 보관을 해제하면 원래 자리로 돌아갑니다."),tools,problem,list);
@@ -65,6 +65,12 @@ export const mount: PanelModule["mount"] = (root,app) => {
         pending = false;
         draw();
     });
+    const selectBusy = () => chosen.getAttribute("aria-expanded") === "true";
+    let pendingOptions = false;
+    const flushOptions = () => {
+        if (disposed || !pendingOptions || selectBusy()) return;
+        if (answer) draw(); else pendingOptions = false;
+    };
     const reading = createReading(app), talks = reading.reader({of:() => "all",place:problem,waiting:"보관한 대화를 찾는 중",events:["conversation.archived"],every:60_000,
         read:(_all,signal) => app.request("conversationFolders",{},signal),draw(value) { answer = value; draw(); }});
 
@@ -98,16 +104,25 @@ export const mount: PanelModule["mount"] = (root,app) => {
         const at = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
         tools.hidden = !answer;
         if (!answer) {
+            pendingOptions = false;
+            if (chosen.popoverTargetElement?.matches?.(":popover-open")) (chosen.popoverTargetElement as HTMLElement).hidePopover();
             list.replaceChildren();
             if (inTools || at !== undefined) restFocus(own);
             return;
         }
         const query = search.value.trim(), {incomplete} = answer, groups = groupsOf(answer.folders,store.projects(),sessions());
-        setOptions(chosen,[{value:"",label:"모든 프로젝트"},...groups.map(({id,name}) => ({value:id,label:name}))]);
+        const nextOptions = [{value:"",label:"모든 프로젝트"},...groups.map(({id,name}) => ({value:id,label:name}))];
+        const optionsChanged = nextOptions.length !== chosen.offered.length
+            || nextOptions.some((o,i) => o.value !== chosen.offered[i]?.value || o.label !== chosen.offered[i]?.label);
+        if (optionsChanged || pendingOptions) {
+            if (selectBusy()) pendingOptions = true;
+            else { pendingOptions = false; setOptions(chosen,nextOptions); }
+        }
         const wanted = groups.filter(g => !chosen.value || g.id === chosen.value)
             .map(g => ({...g,items:!query || holds(g.name,query) ? g.items : g.items.filter(({name}) => holds(name,query))})).filter(g => g.items.length);
         const projects = chosen.value ? [] : store.projects().filter(p => p.archived && !p.loose && holds(p.name,query));
         tools.hidden = !groups.length && !store.projects().some(p => p.archived && !p.loose);
+        if (tools.hidden && chosen.popoverTargetElement?.matches?.(":popover-open")) (chosen.popoverTargetElement as HTMLElement).hidePopover();
         list.replaceChildren(...(incomplete ? [h("p",{class:"ui-quiet"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다.")] : []),
             ...(answer?.folders.some(f => f.older) ? [h("p",{class:"ui-quiet"},olderWords)] : []),
             ...(projects.length ? [section("보관한 프로젝트",projects.map(p => row({lead:icon("folder"),title:p.name,tip:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},

@@ -34,7 +34,7 @@ export function alterOption(select: Select, value: string, change: Partial<Optio
 }
 /** One of several, of which only the chosen one is in sight. For a few that matter take `choice`. */
 export function select(options: Option[], {value = "",label,missing,quiet = false,
-    onchange}: {value?: string; label?: string; missing?: string; /** Without a ground, inside of something that has one, such as the box for messages. */ quiet?: boolean; onchange?(value: string): void} = {}): Select {
+    onchange,onclose}: {value?: string; label?: string; missing?: string; /** Without a ground, inside of something that has one, such as the box for messages. */ quiet?: boolean; onchange?(value: string): void; onclose?(): void} = {}): Select {
     const face = h("span",{class:"ui-label"});
     const made = h("button",{type:"button",class:"ui-input ui-select" + (quiet ? " ui-select-quiet" : ""),role:"combobox",...(label ? {ariaLabel:label} : {}),onchange:() => onchange?.(own.value)},face) as Select;
     let logo: string | undefined, said = "";
@@ -72,7 +72,12 @@ export function select(options: Option[], {value = "",label,missing,quiet = fals
     const list = menu(made,() => own.offered.map((o,i) => ({label:o.label || "선택 안 함",checked:o.value === own.value,...(o.logo ? {logo:o.logo} : {}),...(o.blocked ? {blocked:o.blocked} : {}),
         ...(o.group && o.group !== own.offered[i - 1]?.group ? {heading:o.group} : {}),data:{value:o.value},run:() => take(o.value)})),{choice:true});
     mark(made,"aria-expanded","false");
-    list.addEventListener("toggle",event => mark(made,"aria-expanded",String((event as ToggleEvent).newState === "open")));
+    list.addEventListener("toggle",event => {
+        const open = (event as ToggleEvent).newState === "open";
+        if (!open && list.matches(":popover-open")) return;
+        mark(made,"aria-expanded",String(open));
+        if (!open) onclose?.();
+    });
     setOptions(made,options,value,missing);
     return made;
 }

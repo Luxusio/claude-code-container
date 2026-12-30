@@ -140,4 +140,61 @@ export const parts = {
         assert.notEqual(after.tag,"BODY","replacing empty-state action button must not drop focus to BODY");
         assert.match(after.cls ?? "",/graph-canvas/);
     },
+    async "Pass 11 graph: non-following setScope updates side open button, defers open select until light-dismiss, and narrow filter bar wraps (Pass 11 sessions #1 & #3)"(t) {
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"},{id:"p2",name:"창고"}]}});
+        await t.on("dashboardQuery",{answer:{
+            sessions:[session(one,"첫째"),session(two,"둘째")],
+            checkouts:[],
+            edges:[{kind:"created",from:one,to:two}],
+            unread:[],
+        }});
+        await t.panel("graph",{project:"p",session:one});
+        // Switch scope dropdown from "이 세션" to project "가게" so aboutOwn() becomes false:
+        const combo = t.page.getByRole("combobox",{name:"보여 줄 범위"});
+        await combo.click();
+        await t.page.getByRole("option",{name:"가게"}).click();
+        await t.settle();
+        // Select session one (currently own -> "세션 열기" hidden):
+        await t.page.locator(`.node[data-id="${one}"]`).click();
+        const side = t.page.locator(".graph-side");
+        await side.waitFor();
+        assert.equal(await side.getByRole("button",{name:"세션 열기"}).count(),0,"own session one hides 세션 열기");
+
+        // Switch active session to two while viewing project "가게" (!follows) -> side immediately reveals "세션 열기" for one!
+        await t.scope({project:"p",session:two});
+        await t.settle();
+        await side.getByRole("button",{name:"세션 열기"}).waitFor();
+        // Selecting two (new own) hides "세션 열기":
+        await t.page.locator(`.node[data-id="${two}"]`).click();
+        assert.equal(await side.getByRole("button",{name:"세션 열기"}).count(),0,"new own session two hides 세션 열기");
+
+        // Open select, then receive setScope(session: one) -> must not mutate open popover;
+        // clicking stale "이 세션" (session:two) must NOT jump to "모든 프로젝트", and closing flushes offer to session:one!
+        await combo.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await t.scope({project:"p",session:one});
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),1,"open select stays intact during setScope");
+        await t.page.getByRole("option",{name:"이 세션"}).click();
+        await t.page.locator(".ui-menu:popover-open").waitFor({state:"detached"});
+        await t.settle();
+        assert.equal(await combo.textContent(),"가게","clicking stale 이 세션 while setScope deferred offer must stay on 가게, never jump to 모든 프로젝트");
+        // Also verify light-dismiss flushes deferred offer when setScope switches to two and back to one:
+        await combo.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await t.scope({project:"p",session:two});
+        await t.settle();
+        await t.page.mouse.click(5,5);
+        await t.page.locator(".ui-menu:popover-open").waitFor({state:"detached"});
+        await t.settle();
+        await combo.click();
+        await t.page.getByRole("option",{name:"이 세션"}).click();
+        await t.page.locator(`.node[data-id="${two}"].own`).waitFor();
+
+        // Narrow 240px viewport wraps .graph-bar > div filter buttons with zero horizontal overflow:
+        await t.page.setViewportSize({width:240,height:600});
+        await t.settle();
+        const barOverflow = await t.page.locator(".graph-bar").evaluate(el => el.scrollWidth > el.clientWidth + 1);
+        assert.equal(barOverflow,false,"narrow 240px .graph-bar filter group must wrap without horizontal overflow");
+    },
 };

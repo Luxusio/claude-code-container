@@ -12,7 +12,7 @@ export const stateDot = (s: ShownSession, tip?: string) => h("i",{class:"dot " +
 /** One quiet line about the work below a session. */
 export const workWords = (work: Work): Child[] => {
     const {running,waiting} = workTexts(work);
-    return [h("span",{},running),waiting ? h("span",{class:"work-waits"},waiting) : undefined];
+    return [h("span",{},running),...(waiting ? [" ",h("span",{class:"work-waits"},waiting)] : [])];
 };
 
 /** Before the mark at the end of a row: a word for what is unusual, else when it last did something. What goes on or needs the user has only its mark. */
@@ -65,7 +65,8 @@ export function sessionRow(s: ShownSession, {depth,work,project,open,rename,open
     if (menu) contextMenu(row,menu);
     if (!work.running && !work.waiting) return [row];
     const below = bare({class:"work-line",tip:"이 세션이 맡긴 작업 보기",data:{key:"w:" + s.id,project},onclick:openWork},...workWords(work));
-    below.ariaLabel = name + ", " + below.textContent;
+    const {running,waiting} = workTexts(work);
+    below.ariaLabel = [name,running,waiting].filter(Boolean).join(", ");
     return [row,indented(below,depth,14 + inset)];
 }
 /** Stands in for a session that is no longer listed, above the work it left behind. */
