@@ -1587,4 +1587,53 @@ export const parts = {
         assert.equal(await t.page.locator(".git-main").getAttribute("data-tab"),"refs","must stay on refs tab while searching branches");
         assert.equal((await t.calls("gitCommitDetail")).length,detailBefore,"must not jump to history commit detail");
     },
+    async "takeBack refuses unstaging a staged rename when another file sits at its old path, and in-flight relocated review notes still clear (Step 4 P4A-21 & P4A-22)"(t) {
+        // P4A-21: Staged rename old.txt -> new.txt alongside untracked old.txt must NOT be unstaged when taking back target.txt.
+        const rename = {id:"stagednew.txt",seen:"1",path:"new.txt",from:"old.txt",code:"R",layer:"staged"};
+        const untr = row("old.txt","untracked","?");
+        const target = row("target.txt","unstaged","M");
+        await begin(t,{one:status("one",{changes:[rename,untr,target]})});
+        await t.page.getByText("target.txt",{exact:true}).first().click({button:"right"});
+        await t.page.getByRole("menuitem",{name:/되돌리기/}).click();
+        await t.page.getByRole("dialog").waitFor();
+        assert.equal((await t.calls("gitRun")).length,0,"must not unstage staged rename when untracked file exists at r.from");
+        await t.page.keyboard.press("Escape");
+
+        // P4A-22: Relocated note cleared on send completion while edited-in-flight note stays.
+        await t.close();
+        const unstaged = row("a.txt","unstaged","M");
+        const {now} = await begin(t,{one:status("one",{changes:[unstaged]})});
+        await t.on("messageList",{answer:{session:{id:"s1",receives:true},others:[]}});
+        await t.on("gitDiff",{answer:{lines:["@@ -1,2 +1,2 @@"," alpha","-old","+beta"],binary:false,truncated:false,patch:"x",partial:false}});
+        await t.scope({project,checkout:"one",session:"s1"});
+        await t.settle();
+        await simple(t);
+        await t.page.getByRole("option",{name:/a\.txt/}).click();
+        await t.page.locator(".git-code .gutter.talk").nth(1).waitFor();
+        const addRemark = async (codeText, words) => {
+            await t.page.locator('.git-code [role="gridcell"]',{hasText:codeText}).first().locator(".gutter.talk").click();
+            const field = t.page.getByLabel("의견",{exact:true});
+            await field.waitFor();
+            await field.fill(words);
+            await t.page.getByRole("button",{name:"의견 추가",exact:true}).click();
+        };
+        await addRemark("alpha","첫째 의견");
+        await addRemark("beta","둘째 의견");
+        const sendBtn = t.page.getByRole("button",{name:"수정 요청 보내기",exact:true});
+        await sendBtn.waitFor();
+        await t.on("messageSend",{held:true});
+        await sendBtn.click();
+        const sent = await t.open("messageSend");
+        // Shift line numbers in diff (relocates "alpha" from line 1 -> line 2, cloning Note object with same id!) and edit "둘째 의견"!
+        await t.on("gitDiff",{answer:{lines:["@@ -1,2 +1,3 @@","+header"," alpha","-old","+beta"],binary:false,truncated:false,patch:"x",partial:false}});
+        await now({one:status("one",{changes:[{...unstaged,seen:"2"}]})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.locator('.git-code [role="gridcell"]',{hasText:"header"}).waitFor();
+        await addRemark("beta","둘째 의견 수정됨");
+        await t.answer(sent.number,{});
+        await t.settle();
+        const remaining = await t.page.locator(".git-remarks li").allInnerTexts();
+        assert.equal(remaining.length,1,"relocated sent note must be cleared while edited note remains");
+        assert.match(remaining[0],/둘째 의견 수정됨/);
+    },
 };

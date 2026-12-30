@@ -22,7 +22,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const closingOwners = new Map<string,string>(), inputSeq = new Map<string,number>();
     const closed = new AbortController();
     const closeCooldownMs = 350;
-    let tabPicks = 0, closedAt = 0;
+    const tabPicks = new Map<string,number>();
+    let closedAt = 0;
     const {store} = page();
     const surface = createSurface(app);
     const stage = surface.nodes[0];
@@ -57,7 +58,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (state !== drawn) {
             drawn = state;
             const heldTab = tabs.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.session : undefined;
-            tabs.replaceChildren(...list.map(s => button(s.title + ending(s),() => { tabPicks++; closedAt = 0; if (owner) chosen.set(owner,s.id); draw(true); },
+            tabs.replaceChildren(...list.map(s => button(s.title + ending(s),() => { if (owner) { tabPicks.set(owner,(tabPicks.get(owner) ?? 0) + 1); chosen.set(owner,s.id); } closedAt = 0; draw(true); },
                 {kind:"quiet",data:{session:s.id},pressed:s.id === activeId})));
             if (heldTab !== undefined && !focus) {
                 const again = tabs.querySelector<HTMLElement>(`[data-session="${CSS.escape(heldTab)}"]`);
@@ -95,7 +96,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             run = startSession({project,checkout,environment:"local",runtime:"shell",parent:session});
             wanted.set(key,run);
         }
-        const before = store.visits(), beforeTab = chosen.get(session), beforePicks = tabPicks, beforeInput = inputSeq.get(session) ?? 0;
+        const before = store.visits(), beforeTab = chosen.get(session), beforePicks = tabPicks.get(session) ?? 0, beforeInput = inputSeq.get(session) ?? 0;
         const stillHere = () => !disposed && visible && scope.project === project && scope.session === session && store.visits() === before;
         try {
             const {value:started,told} = await app.change({about:"새 터미널",of:{project,session},shown:stillHere,done:() => "열었습니다.",run});
@@ -103,7 +104,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (disposed) return;
             const sameView = scope.project === project && scope.session === session;
             const nowChosen = chosen.get(session);
-            const switchedTab = tabPicks !== beforePicks || (nowChosen !== beforeTab && nowChosen !== started.id);
+            const switchedTab = (tabPicks.get(session) ?? 0) !== beforePicks || (nowChosen !== beforeTab && nowChosen !== started.id);
             const typedSince = (inputSeq.get(session) ?? 0) !== beforeInput || (sameView && !!beforeTab && surface.typing(beforeTab));
             const activeEl = document.activeElement;
             const inTerminal = sameView && !!activeEl && stage.contains(activeEl);
@@ -140,6 +141,6 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     return {
         setVisible(next) { visible = next; surface.setVisible(next); draw(); },
         setScope(next) { if (next.project !== scope.project || next.session !== scope.session) closedAt = 0; scope = next; draw(false,true); },
-        dispose() { disposed = true; visible = false; closed.abort(); off(); opening.clear(); closing.clear(); closingOwners.clear(); inputSeq.clear(); wanted.clear(); surface.dispose(); },
+        dispose() { disposed = true; visible = false; closed.abort(); off(); opening.clear(); closing.clear(); closingOwners.clear(); inputSeq.clear(); tabPicks.clear(); wanted.clear(); surface.dispose(); },
     };
 };

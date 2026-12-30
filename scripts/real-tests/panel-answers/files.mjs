@@ -473,4 +473,38 @@ export const parts = {
         await openMenu.locator('[data-value="c2"]').click();
         await t.page.getByText("from-c2.txt").waitFor();
     },
+    async "editor retains refusal notice on changed write with unchanged disk read and protects concurrent check confirmation from late write failure (Step 4 P4A-16 & P4A-17)"(t) {
+        await begin(t);
+        // P4A-16: fileWrite fails with changed while follow-up fileRead reports unchanged revision (no text) -> refusal notice stays visible.
+        await open(t,"a.txt");
+        await text(t).click();
+        await t.page.keyboard.type("x");
+        await t.on("fileWrite",{failure:{code:"changed",kind:"state",text:"바뀜"}});
+        await t.on("fileRead",{answer:"=>({mode:420,revision:globalThis.disk})"});
+        await t.page.locator("[data-action=save]").click();
+        await status(t).locator(".ui-notice").waitFor();
+        assert.equal(await status(t).locator(".ui-notice").count(),1,"refusal notice stays when follow-up check sees unchanged revision");
+
+        // P4A-17: concurrent check() (via unread 다시 시도 while fileWrite is in flight) confirms save -> late fileWrite failure must not clobber confirmed state!
+        await t.on("fileRead",reads);
+        await t.on("fileWrite",writes);
+        await open(t,"b.txt");
+        await text(t).click();
+        await t.page.keyboard.type("y");
+        await t.on("fileRead",{failure:{code:"disk",kind:"outside",text:"디스크 오류"}});
+        await looks(t);
+        const retryCheck = status(t).getByRole("button",{name:"다시 시도"});
+        await retryCheck.waitFor();
+        await t.on("fileWrite",{held:true});
+        await t.page.locator("[data-action=save]").click();
+        const writing = await t.open("fileWrite");
+        await t.on("fileRead",{answer:"=>({mode:420,revision:'r-confirm',text:globalThis.t.calls.filter(c => c.action === 'fileWrite').at(-1).params.text})"});
+        await retryCheck.click();
+        await status(t).getByText("저장하고 디스크 내용을 확인했습니다.").waitFor();
+        await t.fail(writing.number,{code:"offline",kind:"outside",text:"연결 끊김"});
+        await t.settle();
+        await status(t).getByText("저장하고 디스크 내용을 확인했습니다.").waitFor();
+        assert.equal(await status(t).locator(".ui-notice").count(),0,"late fileWrite failure must not overwrite confirmed save");
+        assert.equal(await t.page.locator("[data-action=save]").getAttribute("aria-disabled"),"true");
+    },
 };

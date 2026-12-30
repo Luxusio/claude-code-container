@@ -188,7 +188,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     function watch() {
         clearTimeout(timer);
-        if (visible) timer = window.setTimeout(() => void (loaded ? refresh() : Promise.resolve()).finally(watch),watchMs);
+        if (visible && !document.hidden) timer = window.setTimeout(() => void (!document.hidden && loaded ? refresh() : Promise.resolve()).finally(watch),watchMs);
     }
     function draw() {
         if (!visible) return;
@@ -228,6 +228,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     const off = store.on(draw);
     const back = page().connection.onChange?.(({online}) => { if (online && visible && hasFailed()) void refresh(); });
+    document.addEventListener("visibilitychange",watch);
     return {
         setVisible(next) {
             visible = next;
@@ -246,6 +247,6 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             scope = next;
             draw();
         },
-        dispose() { visible = false; off(); back?.(); clearTimeout(timer); abort.abort(); },
+        dispose() { visible = false; off(); back?.(); document.removeEventListener("visibilitychange",watch); clearTimeout(timer); abort.abort(); },
     };
 };

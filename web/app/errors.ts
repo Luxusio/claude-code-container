@@ -8,9 +8,10 @@ export interface Next { label: string; panel: string; scope?: Scope }
 export function placeOfNext({scope: asked}: Next, scope?: Scope): Scope | undefined {
     if (!asked || !scope) return asked ?? scope;
     if (asked.session !== undefined) return asked.project !== undefined || !scope.project ? asked : {project:scope.project,...asked};
+    const defined = Object.fromEntries(Object.entries(scope).filter(([,v]) => v !== undefined)) as Scope;
     // A folder and a profile mean nothing in another project.
     const {project,checkout: _folder,profile: _profile,...rest} = asked;
-    return {...(project === scope.project ? asked : rest),...scope};
+    return {...(defined.project === undefined || project === defined.project ? asked : rest),...defined};
 }
 /** Whether a step to a tool of the session screen leads anywhere: that is always about a project. `here`: the project on the screen, which a
  *  request that named none was not about. */

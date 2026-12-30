@@ -33,11 +33,15 @@ export function openView(app: App, of: {project: string; session: string}, scree
         context.drawImage(image,x,y,width,height);
         image.close();
     }
+    function dropSpots() {
+        for (const done of spots.values()) done(null);
+        spots.clear();
+    }
     function handle(event: LiveEvent) {
         if (event.type === "ready") shows.ready(event);
         else if (event.type === "question") shows.question(event.question);
         else if (event.type === "spot") { spots.get(event.id)?.(event.spot); spots.delete(event.id); }
-        else if (event.type === "ended") { life.abort(); shows.ended(event.reason); }
+        else if (event.type === "ended") { life.abort(); dropSpots(); shows.ended(event.reason); }
     }
     async function watch() {
         try {
@@ -81,11 +85,14 @@ export function openView(app: App, of: {project: string; session: string}, scree
     function stop() {
         if (life.signal.aborted) return;
         life.abort();
+        dropSpots();
         if (id) release(id);
     }
     void watch();
     return {send,stop,
         /** What is at this place, or null if nobody knows. */
-        inspect: (at: {x: number; y: number}) => new Promise<Spot | null>(done => { spots.set(++asked,done); send({type:"inspect",id:asked,...at}); }),
+        inspect: (at: {x: number; y: number}) => life.signal.aborted
+            ? Promise.resolve(null)
+            : new Promise<Spot | null>(done => { spots.set(++asked,done); send({type:"inspect",id:asked,...at}); }),
     };
 }

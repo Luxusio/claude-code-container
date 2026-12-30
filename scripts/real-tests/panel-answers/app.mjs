@@ -671,4 +671,31 @@ export const parts = {
         assert.notEqual(talkStyles.dropOutline,"none",".session-talk[data-drop] .talk-write must have visible outline in forced-colors");
         await t.page.emulateMedia({forcedColors:"none"});
     },
+    async "settings undo inside closed advanced details focuses summary and sidebar search keeps projectList failure text (Step 4 P4A-2 & P4A-3)"(t) {
+        // P4A-2: Undoing an advanced setting while its <details> is closed focuses the <summary>, not the hidden input.
+        await t.on("pageOptions",{answer:{profiles:[],defaultTool:"claude",missing:[],refreshSeconds:10}});
+        await t.on("pageSettings",{answer:{version:1,defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}}});
+        await t.on("pageSettingsApply",{answer:{version:1,defaultTool:"claude",inbox:{showRead:true,refreshSeconds:10},usage:{warningPercent:20}}});
+        await t.settings();
+        const advSummary = t.page.locator(".general details summary").first();
+        await advSummary.click();
+        await t.page.getByLabel("확인한 알림도 목록에 표시").click();
+        const undo = t.page.locator(".general .saved").getByRole("button",{name:"되돌리기"});
+        await undo.waitFor();
+        await advSummary.click();
+        await t.on("pageSettingsApply",{answer:{version:1,defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}}});
+        await undo.click();
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.tagName),"SUMMARY","undoing a closed advanced setting must focus enclosing details summary");
+
+        // P4A-3: Searching in sidebar while projectList failed shows project-list failure text, not empty search text.
+        await t.close();
+        await t.on("projectList",{failure:{code:"offline",kind:"outside",text:"연결 끊김"}});
+        await t.on("conversationFolders",{answer:{folders:[],failed:[]}});
+        await t.sidebar();
+        await t.settle();
+        await find(t,"가게");
+        await t.page.getByText("프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다.").waitFor();
+        assert.equal(await t.page.getByText("찾는 프로젝트나 세션이 없습니다.").count(),0);
+    },
 };

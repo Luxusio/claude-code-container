@@ -156,9 +156,18 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const all = page().store.project(project)?.checkouts ?? [], own = all.find(c => c.id === checkout);
         return all.length > 1 && own ? {path:own.path,label:copyName(all,own)} : undefined;
     }
+    /** A clean detached doc outside the current view has nothing to recover and cannot be read again. */
+    function dropDetachedClean(key: string, d: Document) {
+        if (d.gone || d === current() || key === place(scope) || unsettled(d) || !detached(d)) return false;
+        discard(d);
+        documents.delete(key);
+        return true;
+    }
     /** The user went elsewhere. The file stays only if something would be lost with it, also what the disk lost meanwhile. */
     async function leave(key: string, d: Document) {
-        if (!await check(d) || d.gone || d === current() || key === place(scope) || unsettled(d)) return;
+        if (dropDetachedClean(key,d)) return;
+        const ok = await check(d);
+        if ((!ok && !detached(d)) || d.gone || d === current() || key === place(scope) || unsettled(d)) return;
         discard(d);
         documents.delete(key);
     }
@@ -182,8 +191,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     function ordinalOf(d: Document): string {
         const kind = detached(d);
         if (!kind) return "";
-        const samePlace = [...documents.values()].filter(o =>
-            unsettled(o) && detached(o) && o.target.path === d.target.path && o.folderPath === d.folderPath);
+        const targetProject = kind === "checkout" ? d.target.project : scope.project;
+        const samePlace = [...documents.values()].filter(o => {
+            const ok = detached(o);
+            return !!ok && unsettled(o) && (ok === "project" || o.target.project === targetProject)
+                && o.target.path === d.target.path && o.folderPath === d.folderPath;
+        });
         return samePlace.length > 1 ? ` (${samePlace.indexOf(d) + 1}/${samePlace.length})` : "";
     }
     async function giveUp(d: Document) {
@@ -216,7 +229,10 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     function drawLeft() {
         const found = [...documents.values()].filter(d => asideKind(d) !== undefined);
-        const now = JSON.stringify(found.map(d => [place(d.target),d.target.path,d.folderPath,folder(d.target)?.label,asideKind(d),reconnected(d),dirty(d),d.saving === undefined,d.outside === null,!!d.lost,!!d.unverified]));
+        const now = JSON.stringify(found.map(d => {
+            const kind = asideKind(d);
+            return [place(d.target),d.target.path,d.folderPath,folder(d.target)?.label,kind,kind === "other-folder" ? "" : ordinalOf(d),reconnected(d),dirty(d),d.saving === undefined,d.outside === null,!!d.lost,!!d.unverified];
+        }));
         if (now === leftOver) return;
         if (leftOver && pressingLeft()) { missedLeft = true; return; }
         leftOver = now;
@@ -487,6 +503,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     /** What becomes of it is kept with the file. */
     async function write(d: Document, snapshot: string, over: string | null | undefined, send: Send) {
         const decided = over !== undefined;
+        let turn = d.turn;
         try {
             // An earlier save may be on the disk after all. Then this one goes on from there.
             if (d.sent.size && !decided) {
@@ -502,20 +519,24 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             }
             const wantedText = encode(d,snapshot);
             d.sent.add(snapshot);
+            turn = d.turn;
             const {revision} = await send<Content>("fileWrite",{...address(d.target),text:wantedText,revision:decided ? over : d.revision,...(over === null ? {mode:d.mode} : {})});
+            if (d.turn !== turn && !d.sent.size) return;
             // Believe the disk, not the answer.
             const after = await read(d.target,undefined,send);
+            if (d.turn !== turn && !d.sent.size) return;
             if (after.revision !== revision || after.text !== wantedText) throw new RequestError("changed","");
             stored(d,revision,snapshot);
         } catch (error) {
+            if (d.turn !== turn && !d.sent.size) return;
             const {code} = error as RequestError;
             const seen = ["changed","file-missing","file-unreadable"].includes(code);
             d.refused = seen ? undefined : reasonOf(error);
             d.reason = code;
             if (seen) {
                 const before = d.outside;
-                const ok = await check(d,decided,send);
-                if (!ok && !d.unread && !d.refused && d.outside === before) d.refused = reasonOf(error);
+                await check(d,decided,send);
+                if (d.sent.size && !d.unread && !d.refused && (d.outside === undefined || d.outside === before)) d.refused = reasonOf(error);
             }
         }
     }
@@ -650,6 +671,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                 refusedOpen.path = own.path;
             }
         }
+        for (const [key,d] of [...documents]) dropDetachedClean(key,d);
         draw();
     }
     const off = onOpen(target => void open(target)), changed = page().store.on(onStore);

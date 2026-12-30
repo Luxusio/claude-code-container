@@ -214,4 +214,36 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.evaluate(() => document.activeElement !== document.body && document.querySelector(".panel-body")?.contains(document.activeElement) !== false),true);
     },
+    async "live restores focus to ground on screen swap during question and isolates messageSend busy/intent per session (Step 4 P4A-6 & P4A-8)"(t) {
+        // P4A-6: Swapping screens while a question dialog button is focused rests focus on .live-ground (never BODY).
+        await begin(t);
+        await open(t);
+        await t.answer((await t.open("liveRead")).number,{items:[{number:2,event:{type:"question",question:{kind:"confirm",message:"계속할까요?",value:""}}}]});
+        const okBtn = t.page.getByRole("button",{name:"확인"});
+        await okBtn.waitFor();
+        await okBtn.focus();
+        await t.on("liveList",{answer:{screens:[{id:"2",kind:"web",title:"둘째 앱",address:"http://y"}]}});
+        await t.on("liveOpen",{held:true});
+        await t.tell("session.changed",{project:"p",session:"a"});
+        await t.open("liveOpen");
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.className),"live-ground","screen swap while question is focused must rest focus on .live-ground");
+
+        // P4A-8: Pending messageSend in session a must not block sending in session b, and each session gets its own requestId.
+        const words = t.page.getByLabel("고칠 점 말하기");
+        const sendBtn = t.page.locator(".live-send");
+        await t.on("messageSend",{held:true});
+        await words.fill("세션 A 메시지");
+        await words.press("Enter");
+        const sentA = await t.open("messageSend");
+        assert.equal(await sendBtn.getAttribute("aria-busy"),"true");
+        await t.scope(at("b"));
+        await t.settle();
+        assert.notEqual(await sendBtn.getAttribute("aria-busy"),"true","session b must not inherit session a busy state");
+        await words.fill("세션 B 메시지");
+        await words.press("Enter");
+        const sentB = await t.open("messageSend",1);
+        assert.equal(sentB.params.session,"b");
+        assert.notEqual(sentA.params.requestId,sentB.params.requestId,"separate sessions must use distinct requestIds");
+    },
 };

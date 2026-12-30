@@ -46,7 +46,8 @@ export function takeInput(surface: HTMLElement, field: HTMLTextAreaElement, {sen
     });
     surface.addEventListener("pointerup",event => {
         if (event.pointerType !== "touch") { if (surface.hasPointerCapture(event.pointerId)) press(event,"release"); return; }
-        if (touch?.id === event.pointerId && !touch.moved) for (const type of ["press","release"] as const) send({type,...at(event),button:"left"});
+        if (touch?.id !== event.pointerId) return;
+        if (!touch.moved) for (const type of ["press","release"] as const) send({type,...at(event),button:"left"});
         touch = undefined;
     });
     surface.addEventListener("pointercancel",event => {

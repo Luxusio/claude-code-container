@@ -237,13 +237,16 @@ function openTool(id: string, scope?: Scope) {
 function loadDock() {
     // Known before the saved arrangement is read. Without them the page works as usual.
     loadingDock ??= Promise.all([load(() => import("./screen")),loadExternal().catch(() => undefined)]).then(async ([screen]) => {
-        const bar = toolbar ??= screen.createToolbar(tools,{open:id => openTool(id),reset:() => dock?.reset(),session() {
-            const {project,session} = store.scope(), s = store.session(project,session);
-            const p = store.project(project);
-            return s ? screen.sessionMenu(app,s) : p && !session ? screen.projectMenu(app,p) : [];
-        },target:() => { const {project = "",session = ""} = store.scope(); return project + "\0" + session; }});
+        if (!toolbar) {
+            toolbar = screen.createToolbar(tools,{open:id => openTool(id),reset:() => dock?.reset(),session() {
+                const {project,session} = store.scope(), s = store.session(project,session);
+                const p = store.project(project);
+                return s ? screen.sessionMenu(app,s) : p && !session ? screen.projectMenu(app,p) : [];
+            },target:() => { const {project = "",session = ""} = store.scope(); return project + "\0" + session; }});
+            toolbar.root.prepend(screen.createTalkToggle());
+        }
+        const bar = toolbar;
         bar.plugins(external);
-        bar.root.prepend(screen.createTalkToggle());
         header.append((task ??= screen.createTaskPlace(app)).root,bar.root);
         if (!usage) footer.append(...(usage = screen.createUsage(app)).nodes);
         const made = screen.mountDock(dockRoot,app,[...tools,...external],id => { bar.front(id); drawNews(); });

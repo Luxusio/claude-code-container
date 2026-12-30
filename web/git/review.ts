@@ -14,7 +14,7 @@ export interface Place {
     removed: boolean;
     code: string;
 }
-interface Note extends Place { words: string }
+interface Note extends Place { words: string; id?: string }
 /** `typing`: is being written, and no note yet. */
 interface Remarks { notes: Note[]; typing?: Note }
 interface Known { session: {id: string; receives: boolean}; others: {id: string; receives: boolean}[] }
@@ -22,6 +22,14 @@ interface Known { session: {id: string; receives: boolean}; others: {id: string;
 /** The server takes no longer message. */
 const longest = 8192, codeShown = 200;
 const same = (a: Place, b: Place) => a.version === b.version && a.path === b.path && a.line === b.line && a.removed === b.removed && a.code === b.code;
+let noteSeq = 0;
+const nextNoteId = () => Date.now().toString(36) + "-" + Math.random().toString(36).slice(2,8) + "-" + (++noteSeq);
+const sameSent = (curr: Note, sent: Note) => {
+    if (curr.words !== sent.words) return false;
+    if (curr === sent) return true;
+    if (sent.id !== undefined || curr.id !== undefined) return curr.id === sent.id;
+    return curr.version === sent.version && curr.path === sent.path && curr.removed === sent.removed && curr.code === sent.code;
+};
 const where = ({path,line,removed}: Place) => `${path} ${line}행${removed ? " (지운 줄)" : ""}`;
 const spotKey = ({removed,line}: Pick<Spot,"removed" | "line">) => `${removed}:${line}`;
 /** Moves remarks of `(version, path)` whose line shifted to the nearest matching line with the same `code`. */
@@ -56,9 +64,12 @@ export function requestText(notes: readonly Note[], place?: {name: string; path:
 export class Review {
     /** By folder. They stay while the user looks at other commits and folders. */
     private readonly drafts = createDrafts<Remarks>({fresh:() => ({notes:[]}),written:r => r.notes.length > 0 || !!r.typing,
-        join:(a,b) => ({notes:[...a.notes,...a.typing && b.typing ? [a.typing] : []].filter(n => !b.notes.some(o => same(n,o))).concat(b.notes),typing:b.typing ?? a.typing}),
+        join:(a,b) => ({notes:[...a.notes,...a.typing && b.typing ? [a.typing] : []].filter(n => !b.notes.some(o => same(n,o))).concat(b.notes).map(n => n.id ? n : {...n,id:nextNoteId()}),typing:b.typing ?? a.typing}),
         moved:(_,to) => { if (to === this.folder) this.draw(); },
-        kept:{name:"review",out:({notes,typing}) => notes.length || typing ? {notes,typing} : undefined,in:value => value as Remarks}});
+        kept:{name:"review",out:({notes,typing}) => notes.length || typing ? {notes,typing} : undefined,in:value => {
+            const r = value as Remarks;
+            return {notes:(r.notes ?? []).map(n => n.id ? n : {...n,id:nextNoteId()}),...(r.typing ? {typing:r.typing} : {})};
+        }}});
     private place: Place | undefined;
     /** The folder of that line. */
     private of = "";
@@ -152,7 +163,9 @@ export class Review {
     private keep(back = true) {
         const {place} = this, words = this.words.value.trim();
         if (!place || !words) return;
-        const {of} = this, notes = this.notesOf(of), at = notes.findIndex(note => same(note,place)), note = {...place,words};
+        const {of} = this, notes = this.notesOf(of), at = notes.findIndex(note => same(note,place));
+        const id = at < 0 ? nextNoteId() : notes[at].id ?? nextNoteId();
+        const note: Note = {...place,words,id};
         this.setNotes(of,at < 0 ? [...notes,note] : notes.map((n,i) => i === at ? note : n));
         this.leave(back);
         void this.refresh();
@@ -256,8 +269,14 @@ export class Review {
         try {
             const {told} = await app.change({about,of:{project,session},shown:() => this.git.folder.visible && this.folder === folder,
                 done:() => said,run:send => this.asking.run([session,text],requestId => send("messageSend",{project,session,text,requestId}))});
-            // The user may have added something meanwhile.
-            this.setNotes(folder,this.notesOf(folder).filter(note => !notes.includes(note)));
+            // The user may have added or edited something meanwhile.
+            const sent = [...notes];
+            this.setNotes(folder,this.notesOf(folder).filter(note => {
+                const at = sent.findIndex(item => sameSent(note,item));
+                if (at < 0) return true;
+                sent.splice(at,1);
+                return false;
+            }));
             if (!told) this.git.message.say(said);
         } catch (error) {
             // In the panel, because a message of the page would lie over the button to send it again.

@@ -762,4 +762,39 @@ export const parts = {
         await t.settle();
         assert.deepEqual(await t.opened(),[["terminal",{project:"p",session:"pm3"}]],"reopening extra shell must open parent terminal panel, never select shell as main session");
     },
+    async "archive refreshes on conversation.archived and extra shells isolate tab pick guards per parent session (Step 4 P4A-12 & P4A-13)"(t) {
+        // P4A-12: archive panel subscribes to conversation.archived and refreshes immediately.
+        await begin(t);
+        await t.on("conversationFolders",{answer:folders([talk("a",3)])});
+        await t.panel("archive",{});
+        await t.page.locator('[data-key="a:a"]').waitFor();
+        await t.on("conversationFolders",{answer:folders([talk("a",3),talk("b",2)])});
+        await t.tell("conversation.archived",{});
+        await t.page.locator('[data-key="a:b"]').waitFor({timeout:3000});
+
+        // P4A-13: clicking a shell tab in session s2 must NOT suppress auto-selecting a new shell started in s1.
+        await t.close();
+        const mk = (id,parent,title) => ({id,project:"p",source:"ccc",title,state:"running",mode:"pty",parent,refs:{runtime:"shell",environment:"local",cwdRef:"c"}});
+        const a1 = mk("a1","s1","터미널 1"), a2 = mk("a2","s1","터미널 2"), a3 = mk("a3","s1","터미널 3");
+        const b1 = mk("b1","s2","터미널 B1"), b2 = mk("b2","s2","터미널 B2");
+        await t.on("sessionRead",{held:true});
+        await t.on("sessionStart",{held:true});
+        await t.state({projects:[project],sessions:[a1,a2,b1,b2]});
+        await t.panel("terminal",{project:"p",checkout:"c",session:"s1"});
+        await t.settle();
+        await t.page.locator('[data-action="start"]').click();
+        const started = await t.open("sessionStart");
+        await t.scope({project:"p",checkout:"c",session:"s2"});
+        await t.page.locator('[data-session="b1"]').click();
+        assert.equal(await t.page.locator('[data-session="b1"]').getAttribute("aria-pressed"),"true");
+        await t.scope({project:"p",checkout:"c",session:"s1"});
+        // Focus back on toolbar button so stage focus from clicking b1 does not trigger inTerminal guard.
+        await t.page.locator('[data-action="start"]').focus();
+        await t.state({sessions:[a1,a2,a3,b1,b2]});
+        await t.answer(started.number,a3);
+        await t.changed();
+        await t.page.locator('[data-session="a3"]').waitFor();
+        await t.settle();
+        assert.equal(await t.page.locator('[data-session="a3"]').getAttribute("aria-pressed"),"true","tab pick in s2 must not suppress new shell selection in s1");
+    },
 };

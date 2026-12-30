@@ -91,11 +91,24 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
             panel = module.mount(body,own,wanted);
             // Out of sight it already has its size, so nothing moves when it appears.
             const drawn = body, waiting = h("div",{class:"settling-note"},loadingPart());
-            const say = setTimeout(() => root.append(waiting),quiet);
-            const show = () => { clearTimeout(say); waiting.remove(); drawn.classList.remove("settling"); settled(); };
+            let say: ReturnType<typeof setTimeout> | undefined, ceiling: ReturnType<typeof setTimeout> | undefined;
+            const stopTimers = () => {
+                clearTimeout(say);
+                clearTimeout(ceiling);
+                say = ceiling = undefined;
+                removals.delete(stopTimers);
+            };
+            const show = () => {
+                stopTimers();
+                waiting.remove();
+                drawn.classList.remove("settling");
+                settled();
+            };
             if (panel.ready) {
                 body.classList.add("settling");
-                void Promise.race([panel.ready,new Promise(done => setTimeout(done,limit))]).then(show,show);
+                say = setTimeout(() => { if (!life.signal.aborted) root.append(waiting); },quiet);
+                removals.add(stopTimers);
+                void Promise.race([panel.ready,new Promise<void>(done => { ceiling = setTimeout(done,limit); })]).then(show,show);
             } else show();
             sync();
         } catch (error) {
@@ -134,6 +147,7 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
             visible = false;
             life.abort();
             for (const remove of [...removals]) remove();
+            settled();
             safely(() => panel?.dispose());
             panel = undefined;
             root.replaceChildren();

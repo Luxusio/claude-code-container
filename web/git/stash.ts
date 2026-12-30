@@ -71,7 +71,8 @@ export class Stashes {
                     const all = initial.changes, staged = all.filter(r => r.layer === "staged"), others = staged.filter(r => !paths.has(r.path));
                     // Git would put these aside as well. A file with two parts would lose the border between them, and one that Git ignores its place in the list,
                     // so there Git says why it stops.
-                    const free = !others.some(r => all.some(other => other.path === r.path && other !== r));
+                    const touches = (a: Row, b: Row) => a.path === b.path || a.path === b.from || b.path === a.from || (a.from !== undefined && a.from === b.from);
+                    const free = !others.some(r => all.some(other => other !== r && touches(r,other)));
                     if (others.length && free) {
                         const fixed = await ignoredOnUnstage(others,send,at);
                         if (!fixed.size) {

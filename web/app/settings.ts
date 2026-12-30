@@ -160,7 +160,8 @@ function general(root: HTMLElement, app: App): Panel {
             setTheme(before,true);
             return;
         }
-        inputs.get(name)?.focus();
+        const target = inputs.get(name), inside = target?.closest("details");
+        (inside && !inside.open ? inside.querySelector<HTMLElement>("summary") : target)?.focus();
         void queue(() => save(name,before,true));
     }
     const first = loading(undefined,"form"), controls = h("div",{class:"controls",hidden:true},choice("tool","새 세션에서 쓸 도구"),

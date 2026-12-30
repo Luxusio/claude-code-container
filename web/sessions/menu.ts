@@ -98,7 +98,12 @@ export const folderMenu = (app: App, path: string, acts: {open(): void; create()
     {label:"새 스레드",data:{action:"new"},run:acts.create},{label:"프로젝트로 열기",data:{action:"open"},run:acts.open},copyPath(app,path),
 ];
 const copyPath = (app: App, path: string): MenuItem => ({label:"폴더 경로 복사",data:{action:"path"},
-    run:() => navigator.clipboard.writeText(path).then(() => app.say("폴더 경로를 복사했습니다."),() => app.say("복사하지 못했습니다. 폴더 경로는 " + path + "입니다.","error"))});
+    async run() {
+        try {
+            await navigator.clipboard.writeText(path);
+            app.say("폴더 경로를 복사했습니다.");
+        } catch { app.say("복사하지 못했습니다. 폴더 경로는 " + path + "입니다.","error"); }
+    }});
 /** What can be done with a session itself. The last one ends something. */
 export function sessionMenu(app: App, s: Session): MenuItem[] {
     const own = s.source === "ccc", item = (label: string, action: string, run: () => unknown, rest: Partial<MenuItem> = {}): MenuItem => ({label,run,data:{action},...rest});
