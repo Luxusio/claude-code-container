@@ -578,6 +578,121 @@ try {
     await menuOpener.evaluate(el => { el.style.cssText = ""; });
     pass("reused tooltips and floating menus measure unconstrained after right-edge openings");
 
+    // Step 4 P4C-14: tooltip hides immediately when its target element is hidden.
+    await tipTarget.hover({force:true});
+    await shownTip.waitFor();
+    await tipTarget.evaluate(el => { el.hidden = true; });
+    await shownTip.waitFor({state:"hidden",timeout:1500});
+    await tipTarget.evaluate(el => { el.hidden = false; });
+    await page.mouse.move(0,0);
+
+    // Step 4 P4C-17: movingMenu() (via contextMenu) inside a transformed modal <dialog> places at viewport coordinates without double-offset.
+    await part("dialog").getByRole("button",{name:"목록이 있는 대화상자"}).click();
+    await dialog.waitFor();
+    await settle();
+    await dialog.evaluate(el => { el.style.transform = "translate(40px, 60px)"; });
+    const ctxTarget = dialog.locator('[data-key="dialog-context"]');
+    const ctxTargetBox = await ctxTarget.boundingBox();
+    const cx = Math.round(ctxTargetBox.x + ctxTargetBox.width / 2);
+    const cy = Math.round(ctxTargetBox.y + ctxTargetBox.height / 2);
+    await page.mouse.click(cx,cy,{button:"right"});
+    const dlgMenu = page.locator(".ui-menu:popover-open");
+    await dlgMenu.waitFor();
+    assert.ok(await dlgMenu.getByRole("menuitem",{name:"오른쪽 클릭 항목"}).count() === 1,"movingMenu contextMenu opened inside dialog");
+    const dlgMenuBox = await dlgMenu.boundingBox();
+    assert.ok(Math.abs(dlgMenuBox.x - cx) <= 16,`movingMenu inside transformed dialog must not double-offset x (click=${cx}, menu=${dlgMenuBox.x})`);
+    assert.ok(Math.abs(dlgMenuBox.y - (cy + 4)) <= 16 || Math.abs((dlgMenuBox.y + dlgMenuBox.height) - (cy - 4)) <= 16,
+        `movingMenu inside transformed dialog must align to viewport click y (click=${cy}, menu=${JSON.stringify(dlgMenuBox)})`);
+    await page.keyboard.press("Escape");
+    await dlgMenu.waitFor({state:"hidden"});
+    await page.keyboard.press("Escape");
+    await closed();
+
+    // Step 4 P4C-19: forced-colors rules cover native :disabled checkboxes, disabled .ui-row-main, search/tile/graph/drop/press states.
+    await page.emulateMedia({forcedColors:"active"});
+    const fcExtra = await page.evaluate(() => {
+        const host = document.createElement("div");
+        host.id = "p4c19-host";
+        const chk = document.createElement("label");
+        chk.className = "ui-check";
+        const cb1 = document.createElement("input");
+        cb1.type = "checkbox"; cb1.disabled = true;
+        chk.append(cb1,document.createTextNode("꺼짐"));
+        const chk2 = document.createElement("label");
+        chk2.className = "ui-check";
+        const cb2 = document.createElement("input");
+        cb2.type = "checkbox"; cb2.disabled = true; cb2.checked = true;
+        chk2.append(cb2,document.createTextNode("꺼짐선택"));
+        const rowMain = document.createElement("button");
+        rowMain.className = "ui-row-main";
+        rowMain.setAttribute("aria-disabled","true");
+        rowMain.textContent = "비활성 줄";
+        const talkOpt = document.createElement("button");
+        talkOpt.className = "talk-option";
+        talkOpt.setAttribute("aria-pressed","true");
+        talkOpt.textContent = "선택됨";
+        const cmMatch = document.createElement("span");
+        cmMatch.className = "cm-searchMatch cm-searchMatch-selected";
+        cmMatch.textContent = "hit";
+        const tileSizes = document.createElement("div");
+        tileSizes.className = "tile-sizes";
+        const tileBtn = document.createElement("button");
+        tileBtn.setAttribute("aria-pressed","true");
+        tileSizes.append(tileBtn);
+        const svgNS = "http://www.w3.org/2000/svg";
+        const graphCanvas = document.createElement("div");
+        graphCanvas.className = "graph-canvas";
+        const svg = document.createElementNS(svgNS,"svg");
+        const nodeG = document.createElementNS(svgNS,"g");
+        nodeG.setAttribute("class","node selected");
+        const rect = document.createElementNS(svgNS,"rect");
+        nodeG.append(rect); svg.append(nodeG); graphCanvas.append(svg);
+        const dropBlock = document.createElement("div");
+        dropBlock.className = "auto-block";
+        dropBlock.setAttribute("data-drop","before");
+        host.append(chk,chk2,rowMain,talkOpt,cmMatch,tileSizes,graphCanvas,dropBlock);
+        document.body.append(host);
+        const probe = (color) => {
+            const p = document.createElement("span");
+            p.style.cssText = `forced-color-adjust:none;color:${color};position:fixed;left:-9999px`;
+            document.body.append(p);
+            const c = getComputedStyle(p).color;
+            p.remove();
+            return c;
+        };
+        const out = {
+            grayText:probe("GrayText"),
+            highlight:probe("Highlight"),
+            highlightText:probe("HighlightText"),
+            cb1Border:getComputedStyle(cb1).borderColor,
+            cb1Opacity:getComputedStyle(cb1).opacity,
+            cb2Bg:getComputedStyle(cb2).backgroundColor,
+            rowColor:getComputedStyle(rowMain).color,
+            talkBg:getComputedStyle(talkOpt).backgroundColor,
+            talkColor:getComputedStyle(talkOpt).color,
+            cmBg:getComputedStyle(cmMatch).backgroundColor,
+            cmColor:getComputedStyle(cmMatch).color,
+            tileBg:getComputedStyle(tileBtn).backgroundColor,
+            graphStroke:getComputedStyle(rect).stroke,
+            dropBg:getComputedStyle(dropBlock,"::after").backgroundColor,
+        };
+        host.remove();
+        return out;
+    });
+    assert.equal(fcExtra.cb1Border,fcExtra.grayText,"native :disabled checkbox must use GrayText border");
+    assert.equal(fcExtra.cb1Opacity,"1","native :disabled checkbox must not double-dim");
+    assert.equal(fcExtra.cb2Bg,fcExtra.grayText,"checked native :disabled checkbox must use GrayText fill");
+    assert.equal(fcExtra.rowColor,fcExtra.grayText,"aria-disabled .ui-row-main must use GrayText");
+    assert.equal(fcExtra.talkBg,fcExtra.highlight,"pressed .talk-option must use Highlight background");
+    assert.equal(fcExtra.talkColor,fcExtra.highlightText,"pressed .talk-option must use HighlightText color");
+    assert.equal(fcExtra.cmBg,fcExtra.highlight,"selected .cm-searchMatch must use Highlight background");
+    assert.equal(fcExtra.cmColor,fcExtra.highlightText,"selected .cm-searchMatch must use HighlightText color");
+    assert.equal(fcExtra.tileBg,fcExtra.highlight,"pressed .tile-sizes button must use Highlight background");
+    assert.equal(fcExtra.graphStroke,fcExtra.highlight,"selected graph node rect must use Highlight stroke");
+    assert.equal(fcExtra.dropBg,fcExtra.highlight,".auto-block[data-drop]::after must use Highlight background");
+    await page.emulateMedia({forcedColors:"none"});
+    pass("tooltip hides with hidden target, movingMenu aligns in transformed dialogs, and forced-colors styles disabled/pressed/drop states");
+
     assert.deepEqual(problems,[]);
     pass("nothing is wider than a phone");
 } finally {

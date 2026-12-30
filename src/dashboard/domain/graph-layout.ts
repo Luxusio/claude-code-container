@@ -66,7 +66,8 @@ export function layoutGraph(graph: Graph, view: GraphView): Drawing {
         }
         let right = x + column;
         if (view.kinds.has("uses")) {
-            const used = graph.checkouts.filter(c => c.project === project && graph.edges.some(e => e.kind === "uses" && e.to === c.id && nodes.has(e.from)));
+            const band = new Set(trees.flatMap(t => t.places.map(p => p.id)));
+            const used = graph.checkouts.filter(c => !nodes.has(c.id) && graph.edges.some(e => e.kind === "uses" && e.to === c.id && band.has(e.from)));
             const step = Math.max(node.height + gap.y,bottom / (used.length || 1));
             for (const [i,c] of used.entries()) nodes.set(c.id,{id:c.id,x:right + gap.x * 2,y:start + i * step,checkout:c,faint:false});
             if (used.length) { right += gap.x * 2 + node.width; bottom = Math.max(bottom,(used.length - 1) * step + node.height); }

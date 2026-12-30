@@ -132,19 +132,20 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     };
     function related(title: string, ids: string[]) {
         return ids.length > 0 && h("div",{},h("h3",{},title),...ids.map(id => row({title:nameOf(id),data:{key:`rel ${title} ${id}`},
-            open() { choose(id); find(id)?.focus({preventScroll:true}); find(id)?.scrollIntoView({block:"nearest",inline:"nearest"}); }})));
+            open() { const node = find(id); if (!node) return; choose(id); node.focus({preventScroll:true}); node.scrollIntoView({block:"nearest",inline:"nearest"}); }})));
     }
     function drawSide() {
         const session = graph.sessions.find(s => s.id === selected), checkout = graph.checkouts.find(c => c.id === selected);
         side.hidden = !session && !checkout;
-        const close = iconButton("close","선택 해제",() => { const id = selected; choose(""); find(id)?.focus(); },{data:{key:"close"}});
+        const close = iconButton("close","선택 해제",() => { const id = selected; choose(""); const node = find(id); if (node) node.focus(); else restFocus(canvas); },{data:{key:"close"}});
         const facts = (...lines: [string, Child][]) => h("dl",{},...lines.flatMap(([label,value]) => [h("dt",{},label),h("dd",{},value)]));
         const helpers = (session?.subagents ?? []).map(a => {
             const {tone,label} = helperWords(a);
             return row({title:a.type || "보조 에이전트",tone,detail:label});
         });
+        const visible = new Set(drawn?.drawing.nodes.map(n => n.id));
         const pick = (kind: EdgeKind, from: "from" | "to", silent = false) => graph.edges
-            .filter(e => e.kind === kind && Boolean(e.silent) === silent && e[from] === selected).map(e => e[from === "from" ? "to" : "from"]);
+            .filter(e => e.kind === kind && Boolean(e.silent) === silent && e[from] === selected).map(e => e[from === "from" ? "to" : "from"]).filter(id => visible.has(id));
         const content: Child[] = [];
         if (checkout) content.push(h("header",{},h("h2",{},checkout.name),close),
             facts(["저장소",checkout.repository ?? "확인되지 않음"],["위치",checkout.path || "프로젝트에서 연결을 끊었습니다."]),

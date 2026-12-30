@@ -26,7 +26,7 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
     const blocked = !id ? "이 목록의 설정에서 시작할 자동화를 고르세요." : !rule ? "이 컴퓨터에 없는 자동화입니다. 목록의 설정에서 다시 고르세요."
         : rule.enabled ? "" : "꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.";
     const reading = createReading(app), closed = new AbortController();
-    let listed: Listed | undefined, now = new Map<string,Progress>(), disposed = false;
+    let listed: Listed | undefined, now = new Map<string,Progress>(), disposed = false, readSeq = 0, drawnSeq = 0;
     const show = () => { if (!disposed && listed) draw({...listed,issues:listed.issues.map(i => ({...i,progress:now.get(i.key)}))}); };
 
     async function start(issue: Issue, again?: string) {
@@ -36,11 +36,24 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
         if (disposed) return;
         try {
             // Pressing again after a lost answer finds the same run, because the server knows what was started for the issue.
-            const {value} = await following.during(() => app.change({about:issue.key,shown:() => !disposed,done:() => label + ": 시작했습니다.",
-                run:send => send<{progress: Progress}>("boardStart",{connection,key:issue.key,automation:id,...(again === undefined ? {} : {again})})}));
-            if (disposed) return;
-            now.set(issue.key,value.progress);
-            show();
+            let before = readSeq;
+            await following.during(async () => {
+                const {value} = await app.change({about:issue.key,shown:() => !disposed,done:() => label + ": 시작했습니다.",
+                    run:send => send<{progress: Progress}>("boardStart",{connection,key:issue.key,automation:id,...(again === undefined ? {} : {again})})});
+                if (!disposed && listed?.connection === connection) {
+                    now.set(issue.key,value.progress);
+                    show();
+                }
+                // Snapshot readSeq right before during()'s finally runs the post-boardStart refresh, so an earlier in-flight read cannot roll back optimistic state if that refresh fails.
+                before = readSeq;
+            });
+            // If boardProgress returned the same JSON it already held, reading skips draw(); restore that authoritative snapshot over optimistic boardStart.
+            const latest = !disposed && listed?.connection === connection && readSeq > before && drawnSeq < readSeq && following.failure() === undefined ? following.value() : undefined;
+            if (latest) {
+                drawnSeq = readSeq;
+                now = new Map(Object.entries(latest.progress));
+                show();
+            }
         } catch (error) { if (!disposed) app.failed(error,{check:() => following.refresh()}); }
     }
     function open({session,run,task,why}: Progress) {
@@ -69,9 +82,14 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
         }});
     const following = reading.reader({of:() => listed?.issues.length ? {connection:listed.connection,keys:listed.issues.map(i => i.key)} : undefined,place:problem,waiting:"",
         events:["board.changed","automation.run","task.changed","session.*","agent.*","inbox.changed"],every:60000,
-        read:(of,signal) => app.request<{progress: Record<string,Progress>}>("boardProgress",of,signal),
+        async read(of,signal) {
+            const result = await app.request<{progress: Record<string,Progress>}>("boardProgress",of,signal);
+            if (!signal.aborted) readSeq++;
+            return result;
+        },
         draw(found) {
             if (!found) return;
+            drawnSeq = readSeq;
             now = new Map(Object.entries(found.progress));
             show();
         }});

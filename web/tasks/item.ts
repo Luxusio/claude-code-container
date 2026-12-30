@@ -96,7 +96,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         });
     }
     const actions = taskActions(app,found,t => t.id === id);
-    const isQuestion = (n: Pick<Notice,"kind" | "state" | "answerable">) => n.state === "open" && n.answerable && (n.kind === "question" || n.kind === "approval");
+    const isQuestion = (n: Pick<Notice,"kind" | "state" | "answerable">) => n.state === "open" && n.answerable && ["question","approval","conflict","limit"].includes(n.kind);
     const waiting = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!n.session && n.session === found.value()?.task?.session,key:() => found.value()?.task?.session || undefined,
         names:n => n.kind === "question" && n.answerable ? {title:"답을 기다립니다",detail:""} : undefined,count(_number,_sessions,_visible,shown) { hasQuestion = !!shown?.some(isQuestion); drawNeeds(); }});
     menu(options,() => {
@@ -124,7 +124,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         needs.hidden = !why || covered;
         if (!t || !why || covered) return needs.replaceChildren();
         const open = t.session && button("세션 열기",() => app.select({project:t.project,session:t.session}),{kind:"main",data:{key:"open"}});
-        needs.replaceChildren(dot("wait"),h("span",{},whyText[why] + (t.reason ? ": " + t.reason : ".")),...(open ? [open] : []));
+        needs.replaceChildren(dot("wait"),h("span",{},whyText[why] + (why === "blocked" && t.reason ? ": " + t.reason : ".")),...(open ? [open] : []));
     }
     function drawWrite() {
         const {task:t,session} = found.value() ?? {}, life = session ? sessionState(session).life : undefined, runs = life === "running", unknown = life === "unknown";

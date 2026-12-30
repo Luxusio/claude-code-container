@@ -91,7 +91,7 @@ export async function editBoard(app: App, entry?: WidgetEntry, home = homes().cu
             }});
         },
         failed:error => error === silent ? undefined : failure(app,error)});
-    if (!saved && making.left()) await app.change({about:"이슈 목록",done:() => undefined,run:send => making.drop(send)});
+    if (making.left()) await app.change({about:"이슈 목록",done:() => undefined,run:send => making.drop(send)});
 }
 /** The field itself says what is wrong. */
 const silent = new Error("The field says it.");

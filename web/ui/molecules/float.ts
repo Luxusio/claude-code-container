@@ -43,9 +43,11 @@ export function whenMoved(opener: Element, close: () => void, {self = false}: {s
     },{capture:true,passive:true,signal});
     return () => end.abort();
 }
-/** Puts an open list below `opener`, or above it where there is more room, and keeps it inside of the window. */
-export function beside(list: HTMLElement, opener: Element, {wide = false}: {wide?: boolean} = {}) {
-    const place = opener.getBoundingClientRect();
+export type Place = {left: number; top: number; width: number; height: number; right?: number; bottom?: number};
+/** Puts an open list below `opener` (or a viewport rect), or above it where there is more room, and keeps it inside of the window. */
+export function beside(list: HTMLElement, opener: Element | Place, {wide = false}: {wide?: boolean} = {}) {
+    const raw = "getBoundingClientRect" in opener ? opener.getBoundingClientRect() : opener;
+    const place = {left:raw.left,top:raw.top,width:raw.width,height:raw.height,right:raw.right ?? raw.left + raw.width,bottom:raw.bottom ?? raw.top + raw.height};
     // A list of choices is never narrower than what it belongs to.
     if (wide) list.style.minWidth = place.width + "px";
     list.style.left = "0px";

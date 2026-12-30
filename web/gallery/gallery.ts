@@ -27,6 +27,7 @@ import "../home/icons";
 import { badge, bare, button, checkbox, choice, clock, code, confirm, details, dialog, dot, effects, empty, field, fileField, form, h, icon, iconButton, input, lateDrawing, loading, working, menu, meter, notice, row, section,
     select, setButton, setTip, suggest, table, tabs, textarea, time, toast, toggle,
     type Child, type NoticeContent, type Tone } from "../ui";
+import { contextMenu } from "../ui/context";
 
 // Every part in every state, by layer. Only for development: `node scripts/ui-gallery.mjs`.
 startTheme();
@@ -133,8 +134,9 @@ const molecules = [
         button("긴 양식",() => { void form({title:"긴 양식",about:"",action:"저장",body:Array.from({length:16},(_,i) => field("칸 " + (i + 1),input({value:"값"})).root),
             failed:() => notice(failures[2]),submit() { throw new Error("example"); }}); }),
         button("목록이 있는 대화상자",() => { void dialog("목록이 있는 대화상자",() => {
-            const inside = iconButton("more","안의 메뉴"), box = h("div",{},inside,select([{value:"a",label:"하나"},{value:"b",label:"둘"}],{label:"고르기"}));
+            const inside = iconButton("more","안의 메뉴"), box = h("div",{data:{key:"dialog-context"}},inside,select([{value:"a",label:"하나"},{value:"b",label:"둘"}],{label:"고르기"}));
             menu(inside,() => [{label:"이름 바꾸기",run() { /* example */ }}]);
+            contextMenu(box,() => [{label:"오른쪽 클릭 항목",run() { /* example */ }}]);
             return [box];
         }); }),
         input({label:"보낼 말",placeholder:"Enter를 누르면 묻습니다"}),

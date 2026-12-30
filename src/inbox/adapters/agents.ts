@@ -122,7 +122,11 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[], runs: (
         } catch (error) { fail((error as {code?: string}).code === "ended" ? new ServerError("gone",(error as Error).message) : error as Error); }
     // A pickup is stored before it counts. The coordinator recognises an answer that it still holds.
     }),answer => {
-        const state = at(inbox.list().find(n => n.id === answer.notice)?.project)?.delivery(answer.id);
+        const project = inbox.list().find(n => n.id === answer.notice)?.project;
+        if (!project) return "not-done";
+        const registry = at(project);
+        if (!registry) throw new Error("The coordinator of this project is not available yet.");
+        const state = registry.delivery(answer.id);
         return state === "unconfirmed" ? undefined : state === "received" || state === "processed" || state === "failed" ? "done" : "not-done";
     });
     return {

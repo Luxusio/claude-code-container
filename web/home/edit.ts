@@ -77,7 +77,7 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
     }
     function additions(): MenuItem[] {
         const hidden = now().hidden;
-        const back = parts.filter(p => p.id !== "board" && hidden.includes(p.id)).map(({id,title,element}) => ({label:title,run() {
+        const back = parts.filter(p => (p.id !== "board" || doc.widgets.length > 0) && hidden.includes(p.id)).map(({id,title,element}) => ({label:title,run() {
             set({hidden:hidden.filter(h => h !== id)});
             show(element);
         }}));

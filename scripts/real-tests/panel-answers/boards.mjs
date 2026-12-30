@@ -96,4 +96,28 @@ export const parts = {
         await t.tell("integration.changed");
         await t.page.getByText("‘Jira’ 연결이 이 컴퓨터에 없습니다.").waitFor();
     },
+    async "optimistic boardStart does not stick when boardProgress returns unchanged failure state, and stage finder initializes aria-expanded false (Step 4 P4C-4 & P4C-6)"(t) {
+        // P4C-4: boardProgress already holds attention/failed; clicking 다시 시작 optimistically sets doing inside following.during(),
+        // then follow-up boardProgress returns the SAME attention/failed JSON -> must restore attention instead of staying stuck on 진행 중!
+        const failed = {state:"attention",why:"failed",run:"u",over:true};
+        const issue = {key:"A-1",title:"이슈 1",status:"To Do",url:"https://j.example/A-1",progress:failed};
+        await begin(t,{issues:[issue]});
+        await t.on("boardStart",{answer:{progress:{state:"doing",run:"u"}}});
+        await t.on("boardProgress",{answer:{progress:{"A-1":failed}}});
+        await t.page.getByRole("button",{name:"다시 시작"}).click();
+        await t.settle();
+        assert.equal(await t.page.getByText(/A-1 · .*진행 중/).count(),0,"optimistic doing must not stick when refreshed boardProgress keeps unchanged failure state");
+        await t.page.getByRole("button",{name:"다시 시작"}).waitFor();
+
+        // P4C-6: Stage search toggle starts with aria-expanded="false" and toggles cleanly on click.
+        await t.close();
+        await tile(t,[],{issues:[{key:"A-1",title:"이슈 1",status:"To Do",url:"https://j.example/A-1"}]});
+        const finder = t.page.getByRole("button",{name:"이슈 찾기"});
+        await finder.waitFor();
+        assert.equal(await finder.getAttribute("aria-expanded"),"false","finder must initialize aria-expanded=false");
+        await finder.click();
+        assert.equal(await finder.getAttribute("aria-expanded"),"true");
+        await finder.click();
+        assert.equal(await finder.getAttribute("aria-expanded"),"false");
+    },
 };

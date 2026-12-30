@@ -8,14 +8,16 @@ import { h } from "../element";
 export function code(text: string, name: string) {
     const content = h("code",{},text), said = h("span",{class:"ui-said",attrs:{role:"status"}});
     let reset: ReturnType<typeof setTimeout> | undefined;
+    const live = (el: Element) => el.isConnected && el.checkVisibility?.({visibilityProperty:true}) !== false;
     const copy: HTMLButtonElement = iconButton("copy",name + " 복사",async () => {
         clearTimeout(reset);
         let done = true;
         try { await navigator.clipboard.writeText(text); }
         catch {
             done = false;
-            getSelection()?.selectAllChildren(content);
+            if (live(content)) getSelection()?.selectAllChildren(content);
         }
+        if (!live(copy)) return;
         said.textContent = done ? "복사했습니다." : "복사하지 못했습니다. 골라 둔 글을 직접 복사하세요.";
         copy.querySelector("svg")?.replaceWith(icon(done ? "check" : "copy"));
         showTip(copy,said.textContent);

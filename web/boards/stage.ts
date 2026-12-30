@@ -39,6 +39,7 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
         draw();
         if (!search.hidden) words.focus();
     }), options = iconButton("more","목록 메뉴");
+    finder.setAttribute("aria-expanded","false");
     const {reading,label,blocked,start,open,refresh,edit,stop} = createIssues(app,entry,catalog,problem,now => {
         known = !!now && "issues" in now;
         issues = now && "issues" in now ? now.issues : [];

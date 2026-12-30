@@ -29,7 +29,12 @@ const drafts = createDrafts<Record<string,string> | undefined>({fresh:() => unde
 /** An app where it stands: its inputs and one button, then how it goes, then the result in the same place. Opened, it also lists what it did before. */
 export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers,open,edit,remove,tell}: Around): Panel {
     const {rule} = applet, reading = createReading(app), problem = h("div");
-    const same = (values: Record<string,string>) => applet.inputs.every(({name}) => values[name] === (applet.values?.[name] ?? ""));
+    const initial = ({name,kind,choices = [],optional}: Applet["inputs"][number]) => {
+        const saved = applet.values?.[name] ?? "";
+        if (kind !== "choice") return saved;
+        return choices.includes(saved) ? saved : optional ? "" : choices[0] ?? "";
+    };
+    const same = (values: Record<string,string>) => applet.inputs.every(i => values[i.name] === initial(i));
     const fields = inputsOf(applet.inputs,{...applet.values,...drafts.known(applet.id)},values => { if (same(values)) drafts.forget(applet.id); else drafts.set(applet.id,values); }), label = applet.action || "실행";
     const come = () => { const values = drafts.known(applet.id); if (values) fields.set(values); };
     shownFields.set(applet.id,come);

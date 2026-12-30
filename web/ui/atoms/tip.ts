@@ -3,7 +3,9 @@ import { h, mark } from "../element";
 let tip: HTMLElement | undefined, owner: Element | undefined, watch: MutationObserver | undefined, following = false;
 /** One line of explanation beside an element, above everything else. For the eye only: the element itself has to carry
  *  the same words for screen readers. */
+const visible = (at: Element) => at.isConnected && at.checkVisibility?.({visibilityProperty:true}) !== false;
 export function showTip(at: Element, text: string) {
+    if (!visible(at)) { if (owner) hideTip(owner); return; }
     tip ??= h("div",{class:"ui-tip",popover:"manual",attrs:{"aria-hidden":"true"}});
     if (!tip.isConnected) document.body.append(tip);
     owner = at;
@@ -11,9 +13,12 @@ export function showTip(at: Element, text: string) {
     // Opened again so that it lies above a dialog that came later.
     if (tip.matches(":popover-open")) tip.hidePopover();
     tip.showPopover();
-    // An element that is removed under the pointer or with the focus tells nobody.
-    watch ??= new MutationObserver(() => { if (owner && !owner.isConnected) hideTip(owner); });
-    watch.observe(document,{childList:true,subtree:true});
+    put(at);
+    // An element that is removed or hidden under the pointer or with the focus tells nobody.
+    watch ??= new MutationObserver((records: MutationRecord[] = []) => {
+        if (owner && (!records.length || records.some(r => r.target !== tip)) && !visible(owner)) hideTip(owner);
+    });
+    watch.observe(document,{childList:true,subtree:true,attributes:true});
     if (!listening) listen();
     if (!following) {
         following = true;
@@ -27,7 +32,6 @@ export function showTip(at: Element, text: string) {
             if (inY && inX) put(owner); else hideTip(owner);
         },{capture:true,passive:true});
     }
-    put(at);
 }
 function put(at: Element) {
     if (!tip) return;
