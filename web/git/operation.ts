@@ -45,15 +45,17 @@ export class Operation {
             [button("Git 전체 보기에서 해결",() => this.git.showFull(true),{data:{key:"full"}})]);
         if (!o) return this.show("충돌",conflicts);
         this.show(operations[o.kind] + " 진행 중",joined(progress(o),conflicts),[
-            button("계속",() => this.step("continue","계속"),{blocked:status.conflicts ? "충돌을 먼저 해결하세요." : "",data:{key:"continue"}}),
-            ...(o.kind === "merge" ? [] : [button("건너뛰기",() => this.step("skip","건너뛰기"),{data:{key:"skip"}})]),
-            button("중단",() => this.step("abort","중단"),{data:{key:"abort"}}),
+            button("계속",() => this.step(o.kind,"continue","계속"),{blocked:status.conflicts ? "충돌을 먼저 해결하세요." : "",data:{key:"continue"}}),
+            ...(o.kind === "merge" ? [] : [button("건너뛰기",() => this.step(o.kind,"skip","건너뛰기"),{data:{key:"skip"}})]),
+            button("중단",() => this.step(o.kind,"abort","중단"),{data:{key:"abort"}}),
         ]);
     }
     private show(title: string, text: string, actions: Node[] = []) { this.root.replaceChildren(h("b",{},title),h("span",{},text),...actions); }
-    private step(kind: "continue" | "skip" | "abort", action: string) {
-        const {index,head,operation} = this.git.folder.status!;
-        return this.git.ask({title:operations[operation!.kind] + " " + action,action,danger:kind !== "continue",request:() => ({kind}),shown:{ids:{index,head}}});
+    private step(expected: Running["kind"], kind: "continue" | "skip" | "abort", action: string) {
+        const status = this.git.folder.status, operation = status?.operation;
+        if (!status || !operation || operation.kind !== expected || status.running || status.untrusted || (kind === "continue" && status.conflicts)) return;
+        const {index,head} = status;
+        return this.git.ask({title:operations[operation.kind] + " " + action,action,danger:kind !== "continue",request:() => ({kind}),shown:{ids:{index,head}}});
     }
     private async forget(id: string) {
         const {folder} = this.git, target = folder.target();

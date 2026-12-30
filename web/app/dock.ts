@@ -392,11 +392,16 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
                 const closeBtn = label?.querySelector<HTMLElement>("button.icon");
                 if (closeBtn) closeBtn.ariaLabel = (title || "탭") + " 닫기";
             }
+            const had = active && root.contains(document.activeElement) ? document.activeElement : null;
             // Not a change of the user: the place of such a panel stays in the saved arrangement.
             changing = true;
             try { for (const id of new Set([...parts.keys(),...dock.panels.map(panel => panel.id)])) if (!known.has(id)) remove(id); } finally { changing = false; }
             if (!narrow) look();
             settle();
+            if (had && !had.isConnected && (!document.activeElement || document.activeElement === document.body || document.activeElement === had)) {
+                const front = dock.activePanel && parts.get(dock.activePanel.id)?.root;
+                if (front) hold(front);
+            }
             arrangement.entries();
         },
         dirty: () => [...parts.values()].some(p => p.host.dirty()),

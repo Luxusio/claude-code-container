@@ -797,4 +797,22 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.locator('[data-session="a3"]').getAttribute("aria-pressed"),"true","tab pick in s2 must not suppress new shell selection in s1");
     },
+    async "extra shells restores focus to empty state when last shell exits while surface .note holds focus (Step 4 P5A-8)"(t) {
+        const sh1 = {id:"sh-p5a8",project:"p",parent:"s1",source:"ccc",title:"터미널 1",state:"running",mode:"pty",refs:{runtime:"shell",environment:"local",cwdRef:"c"}};
+        await t.on("sessionClaim",{failure:{code:"not-owner"}});
+        await t.on("sessionRead",{answer:{screen:"$ ",offset:2,total:2,cols:80,rows:24,running:true,owner:false}});
+        await t.state({projects:[project],sessions:[sh1]});
+        await t.panel("terminal",{project:"p",checkout:"c",session:"s1"});
+        const takeOverBtn = t.page.locator(".term .note button").first();
+        await takeOverBtn.waitFor();
+        await takeOverBtn.focus();
+        // Last shell disappears -> note hides and focus must rest on .ui-empty (never BODY)!
+        await t.state({projects:[project],sessions:[]});
+        await t.changed();
+        await t.page.locator(".ui-empty").waitFor();
+        await t.settle();
+        const active = await t.page.evaluate(() => ({tag:document.activeElement?.tagName,cls:document.activeElement?.className}));
+        assert.notEqual(active.tag,"BODY","hiding focused .note when last shell disappears must not drop focus to BODY");
+        assert.match(active.cls ?? "",/ui-empty/);
+    },
 };

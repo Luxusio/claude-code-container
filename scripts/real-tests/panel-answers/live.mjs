@@ -246,4 +246,53 @@ export const parts = {
         assert.equal(sentB.params.session,"b");
         assert.notEqual(sentA.params.requestId,sentB.params.requestId,"separate sessions must use distinct requestIds");
     },
+    async "live hydrates reopened draft, clears across panel reopen via dropIf, and restores focus to ground on finish()/look() (Step 4 P5A-1, P5A-2, P5A-3)"(t) {
+        await begin(t);
+        await open(t);
+        const words = t.page.getByLabel("고칠 점 말하기");
+        const sendBtn = t.page.locator(".live-send");
+        await t.on("messageSend",{held:true});
+        await words.fill("재열림 초안");
+        await words.press("Enter");
+        const sent = await t.open("messageSend");
+        await t.close();
+
+        // Reopen live panel on same session a with resize:true -> must hydrate "재열림 초안" immediately and enable send!
+        const openResizable = async () => {
+            await t.answer((await t.open("liveOpen")).number,{view:"v"});
+            const read = await t.open("liveRead");
+            await t.answer(read.number,{items:[{number:1,event:{type:"ready",kind:"web",width:1280,height:800,resize:true,inspect:false}}]});
+            await t.settle();
+        };
+        await t.on("liveOpen",{held:true});
+        await t.on("liveRead",{held:true});
+        await t.panel("live",at("a"));
+        await openResizable();
+        assert.equal(await words.inputValue(),"재열림 초안","reopened live panel must hydrate existing draft");
+        assert.equal(await sendBtn.getAttribute("aria-disabled"),null,"reopened send button must be enabled for hydrated draft");
+
+        // Resolve original send -> dropIf clears unchanged draft and disables send!
+        await t.answer(sent.number,{});
+        await t.settle();
+        assert.equal(await words.inputValue(),"","resolved send must clear unchanged hydrated draft across reopen");
+        assert.equal(await sendBtn.getAttribute("aria-disabled"),"true","send button must disable after draft clears");
+
+        // Focus size button (컴퓨터) -> screen ends (finish()) -> hides size controls and rests focus on .live-ground (NOT BODY)!
+        const compBtn = t.page.getByRole("button",{name:"컴퓨터"});
+        await compBtn.focus();
+        await t.answer((await t.open("liveRead")).number,{items:[{number:2,event:{type:"ended",reason:"page-closed"}}]});
+        await t.page.getByRole("button",{name:"다시 열기"}).waitFor();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.className),"live-ground","ending screen while size button focused must rest focus on .live-ground");
+
+        // Reopen, focus .live-keys -> swap screen sc1 -> sc2 (look()) -> rests focus on .live-ground!
+        await t.page.getByRole("button",{name:"다시 열기"}).click();
+        await openResizable();
+        await t.page.locator(".live-keys").focus();
+        await t.on("liveList",{answer:{screens:[{id:"2",kind:"web",title:"둘째 앱",address:"http://y"}]}});
+        await t.on("liveOpen",{held:true});
+        await t.tell("session.changed",{project:"p",session:"a"});
+        await t.open("liveOpen");
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.className),"live-ground","screen swap while .live-keys focused must rest focus on .live-ground");
+    },
 };

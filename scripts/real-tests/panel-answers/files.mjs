@@ -507,4 +507,53 @@ export const parts = {
         assert.equal(await status(t).locator(".ui-notice").count(),0,"late fileWrite failure must not overwrite confirmed save");
         assert.equal(await t.page.locator("[data-action=save]").getAttribute("aria-disabled"),"true");
     },
+    async "editor reread failure includes filename and closes on edit, and covered clean doc keeps polling while viewing detached doc (Step 4 P5A-9 & P5A-10)"(t) {
+        await begin(t);
+        await open(t,"a.txt");
+        await text(t).click();
+        await t.page.keyboard.type("edit");
+        await t.on("fileRead",{answer:{mode:420,revision:"r2",text:"disk-v2"}});
+        await looks(t);
+        const rereadBtn = status(t).locator("[data-action=reread]");
+        await rereadBtn.waitFor();
+        await t.on("fileRead",{failure:{code:"disk",kind:"outside",text:"디스크 오류"}});
+        await rereadBtn.click();
+        await t.page.locator(".ui-toast").getByText(/a\.txt/).waitFor();
+        assert.ok((await t.named()).some(a => a.includes("a.txt")),"reread failure toast must name a.txt");
+        // Typing in editor after reread failure must immediately close the reread failure toast via clearReread!
+        await text(t).click();
+        await t.page.keyboard.type("!");
+        await t.page.locator(".ui-toast").waitFor({state:"detached"});
+        assert.equal(await t.page.locator(".ui-toast").count(),0,"typing after reread failure must close stale reread toast");
+        await t.on("fileRead",{answer:{mode:420,revision:"r2",text:"disk-v2"}});
+        await rereadBtn.click();
+        await status(t).getByText("디스크 내용을 다시 읽었습니다.").waitFor();
+
+        // P5A-10: Open dirty b.txt in c_old, switch back to c (clean a.txt), detach c_old, click "내용 보기" (viewing=b.txt) -> covered a.txt still polls!
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/home/me/shop",state:"ready"},{id:"c_old",path:"/home/me/old",state:"ready"}]}]});
+        await t.projects();
+        await t.page.locator(".files .ui-select").click();
+        await t.page.getByRole("option",{name:"old"}).click();
+        await t.on("fileRead",{answer:{mode:420,revision:"b1",text:"b-orig"}});
+        await row(t,"b.txt").click();
+        await t.page.locator(".editor .file-bar strong").getByText("b.txt").waitFor();
+        await t.page.locator(".document:not([hidden]) .cm-content").click();
+        await t.page.keyboard.type("dirty");
+        await t.page.locator(".files .ui-select").click();
+        await t.page.getByRole("option",{name:"shop"}).click();
+        await t.on("fileRead",{answer:{mode:420,revision:"r2",text:"disk-v2"}});
+        await row(t,"a.txt").click();
+        await t.page.locator(".editor .file-bar strong").getByText("a.txt").waitFor();
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/home/me/shop",state:"ready"}]}]});
+        await t.projects();
+        await t.page.getByRole("button",{name:"내용 보기"}).click();
+        await t.page.locator(".editor .file-bar strong").getByText("b.txt").waitFor();
+        const cReadsBefore = (await t.calls("fileRead")).filter(c => c.params.checkout === "c").length;
+        await t.on("fileRead",{failure:{code:"file-missing",kind:"state",text:"없음"}});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "fileRead" && c.params.checkout === "c").length > n,cReadsBefore,{timeout:7000});
+        await t.agrees(true);
+        await t.page.getByRole("button",{name:"변경 버리기"}).click();
+        await t.page.locator(".editor .file-bar strong").getByText("a.txt").waitFor();
+        await status(t).getByRole("button",{name:"다시 만들기"}).waitFor();
+    },
 };

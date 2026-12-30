@@ -68,7 +68,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const key = scope.project && scope.session ? scope.project + "\0" + scope.session : "";
         setButton(add,{busy:!!key && opening.has(key),blocked:scope.session ? "" : "터미널은 스레드 안에서 열립니다. 스레드의 ⋯ 메뉴에서 ‘터미널로 보기’를 누르세요."});
         const activeEl = document.activeElement;
-        const inStage = !!activeEl && stage.contains(activeEl);
+        const inSurface = !!activeEl && surface.nodes.some(node => node.contains(activeEl));
         empty.hidden = !!current;
         const mode = current ? modeOf(current) : undefined;
         const ownerClosing = !!key && closingOwners.has(key);
@@ -80,7 +80,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         for (const action of actions) setButton(action,{busy:busyAction});
         // If the focused action button went away, changed kind, or its closing shell was replaced by another shell, rest focus off actions.
         if (heldAction && (heldAction.hidden || selected !== undefined && selected !== activeId && closing.has(selected))) restFocus(current ? tabs : empty);
-        else if (inStage && !current) restFocus(empty);
+        else if (inSurface && !current) restFocus(empty);
         surface.show(current,focus);
     }
     async function open() {
@@ -107,7 +107,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             const switchedTab = (tabPicks.get(session) ?? 0) !== beforePicks || (nowChosen !== beforeTab && nowChosen !== started.id);
             const typedSince = (inputSeq.get(session) ?? 0) !== beforeInput || (sameView && !!beforeTab && surface.typing(beforeTab));
             const activeEl = document.activeElement;
-            const inTerminal = sameView && !!activeEl && stage.contains(activeEl);
+            const inTerminal = sameView && !!activeEl && surface.nodes.some(node => node.contains(activeEl));
             const stayPut = switchedTab || typedSince || inTerminal;
             if (!stayPut || !nowChosen) chosen.set(session,started.id);
             const focus = !stayPut && !told && stillHere() && !document.querySelector("dialog[open]") && (!activeEl || activeEl === document.body || root.contains(activeEl));

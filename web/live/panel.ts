@@ -45,7 +45,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }
     });
     /** What to change in the app, by session. */
-    const drafts = createTexts("live",(_,to) => { if (to === scope.session) words.value = drafts.known(to) ?? ""; });
+    const drafts = createTexts("live",(_,to) => { if (to === scope.session) { words.value = drafts.known(to) ?? ""; drawWrite(); } });
     const problem = h("div"), nothing = h("div",{class:"live-nothing",hidden:true});
     const nothingHeld = pressing(nothing,() => {
         if (disposed || !dueList) return;
@@ -66,7 +66,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const question = h("div",{class:"live-question",hidden:true,attrs:{role:"alertdialog","aria-label":"앱의 질문"}});
     const chip = h("span",{class:"live-chip",hidden:true}), chipText = h("span",{class:"ui-clip"});
     chip.append(chipText,iconButton("close","고른 곳 지우기",() => { pick(undefined); restFocus(write); }));
-    const words = textarea({rows:1,label:"고칠 점 말하기",oninput(value) { drafts.set(scope.session ?? "",value); drawWrite(); }}), send = iconButton("up","보내기",() => say());
+    const words = textarea({rows:1,value:scope.session ? drafts.known(scope.session) ?? "" : "",label:"고칠 점 말하기",oninput(value) { drafts.set(scope.session ?? "",value); drawWrite(); }}), send = iconButton("up","보내기",() => say());
     send.classList.add("live-send");
     const write = h("div",{class:"live-write",hidden:true},h("div",{},point,chip,words,send));
     const bar = h("div",{class:"live-bar"},only,screens,h("span",{class:"live-gap"}),size);
@@ -110,6 +110,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function look() {
         const wanted = visible && !over ? chosen : "";
         if (wanted === shown) return drawState();
+        const wasInSurface = surface.contains(document.activeElement), wasInSize = size.contains(document.activeElement), wasInChip = chip.contains(document.activeElement);
         view?.stop();
         view = undefined;
         shown = wanted;
@@ -144,9 +145,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             view = opened;
         }
         drawState();
-        if (droppedQuestion && visible) restFocus(nothing.hidden ? (body.hidden ? root : ground) : nothing);
+        if (visible) {
+            if (droppedQuestion || wasInSurface || wasInSize) restFocus(nothing.hidden ? (body.hidden ? root : ground) : nothing);
+            else if (wasInChip) restFocus(nothing.hidden ? (body.hidden ? root : write.hidden ? ground : write) : nothing);
+        }
     }
     function finish(text: string) {
+        const wasInSurface = surface.contains(document.activeElement), wasInSize = size.contains(document.activeElement), wasInChip = chip.contains(document.activeElement);
         view = undefined;
         shown = "";
         over = text;
@@ -159,7 +164,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const droppedQuestion = ask(null);
         void reading.refresh();
         drawState();
-        if (droppedQuestion) restFocus(ended.hidden ? ground : again);
+        if (visible) {
+            if (droppedQuestion) restFocus(ended.hidden ? ground : again);
+            else if (wasInSurface || wasInSize) restFocus(ground);
+            else if (wasInChip) restFocus(write.hidden ? ground : write);
+        }
     }
     function drawState() {
         const ready = surface.classList.contains("ready") && !!view, agent = ["claude","codex","antigravity"].includes(session()?.refs.runtime ?? "");
@@ -252,7 +261,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const left = at ? undefined : await intent.left() as {project: string; session: string; text: string} | undefined;
             const said = left?.session === session && left.text.startsWith(typed + "\n\n[") ? left : {project,session,text};
             const {told} = await app.change({about:"앱 화면에서 한 말",of:{project,session},done:() => "전달했습니다.",run:run => intent.run(said,requestId => run("messageSend",{...said,requestId}))});
-            if (drafts.known(session)?.trim() === typed) drafts.forget(session);
+            drafts.forget(session,draft => draft.trim() === typed);
             if (!disposed && scope.session === session) { words.value = drafts.known(session) ?? ""; turn(false); }
             if (!told) app.say("AI에게 전달했습니다.");
         } catch (error) { app.failed(error); }
@@ -272,7 +281,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             scope = next;
             chosen = over = "";
             pointing = false;
-            words.value = drafts.known(next.session ?? "") ?? "";
+            words.value = next.session ? drafts.known(next.session) ?? "" : "";
             look();
             reading.moved();
         },

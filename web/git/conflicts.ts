@@ -100,20 +100,27 @@ export class Conflicts {
                     ? `${conflict.path} 파일에 충돌 표시가 남아 있어 확인이 필요하므로 해결하지 않았습니다. Git 화면에서 확인한 뒤 다시 실행하세요.` : undefined,
             },target);
             // The user can have gone to another file or folder, and the edit was put aside.
-            const aside = this.edits.known(key)?.text;
-            if (aside === before) this.edits.forget(key);
-            // The lines of another folder or of another file are nothing to close.
-            if (!here()) return;
-            this.edits.forget(key);
-            const now = shown() ? this.view.edit.text : aside ?? before, later = now === before ? undefined : now;
-            if (shown()) {
+            const aside = this.edits.known(key)?.text, isHere = here();
+            const now = isHere && shown() ? this.view.edit.text : aside ?? before;
+            const later = now !== before ? now : undefined;
+            const returned = later !== undefined
+                ? {text:`${withParticle(conflict.path,"을","를")} 해결하는 동안 결과 칸에서 더 고친 내용은 파일에 들어가지 않았습니다. 필요하면 아래에서 복사하세요.`,words:later}
+                : typed !== undefined
+                    ? {text:`${conflict.path}의 결과 칸에서 고친 내용은 쓰지 않았습니다. 필요하면 아래에서 복사하세요.`,words:typed}
+                    : undefined;
+            if (isHere) this.edits.forget(key);
+            else this.edits.forget(key,edit => !edit || edit.text === (aside ?? before));
+            if (isHere && shown()) {
                 const by = this.root.contains(document.activeElement);
                 this.git.held(() => { this.clear(); compare.close(); });
                 // The work goes on in the next one, unless the user went elsewhere meanwhile.
                 if (by) after = document.activeElement;
             }
-            if (later !== undefined) message.giveBack(`${withParticle(conflict.path,"을","를")} 해결하는 동안 결과 칸에서 더 고친 내용은 파일에 들어가지 않았습니다. 필요하면 아래에서 복사하세요.`,later);
-            else if (typed !== undefined) message.giveBack(`${conflict.path}의 결과 칸에서 고친 내용은 쓰지 않았습니다. 필요하면 아래에서 복사하세요.`,typed);
+            if (returned) {
+                if (folder.isShown(target)) message.giveBack(returned.text,returned.words);
+                else this.git.tell(target,"충돌 해결",returned.text,{output:returned.words,kind:"state"});
+            }
+            if (!isHere) return;
         } catch (error) {
             const marked = error instanceof RequestError && error.code === "confirm";
             if (!marked || !here() || !folder.isShown(target)) this.git.failed(error,target,"충돌 해결");

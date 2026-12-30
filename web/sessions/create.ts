@@ -361,6 +361,11 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         environment.value = possible ? wanted.environment : "local";
         drawTools();
         limitPlaces();
+        const active = document.activeElement, hadFocus = (el: HTMLElement) => !!active && el.contains(active);
+        const wasInProfile = hadFocus(profileRow), wasInSettings = hadFocus(settings);
+        const wasInCheckout = hadFocus(checkoutRow), wasInFolders = hadFocus(folders);
+        const focusedRow = [...others.values()].find(({row}) => hadFocus(row))?.row;
+        const wasInContainer = hadFocus(container.root);
         const local = environment.value === "local", docker = environment.value === "docker";
         profileRow.hidden = settings.hidden = !docker;
         profile.value = docker ? wanted.profile : "default";
@@ -378,10 +383,14 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
             row.hidden = id === checkout.value;
             if (row.hidden || folders.hidden) box.checked = false;
         }
+        if ((wasInProfile && profileRow.hidden) || (wasInSettings && settings.hidden)
+            || (wasInCheckout && checkoutRow.hidden)
+            || (wasInFolders && (folders.hidden || !!focusedRow?.hidden))) restFocus(further);
         setText(summary,inLine());
         note.textContent = notes[local ? "local" : docker ? "docker" : "plugin"];
         // Last: it may choose this computer and draw again.
         container.show(docker && !goneFolder());
+        if (wasInContainer && container.root.hidden && (!document.activeElement || document.activeElement === document.body || document.activeElement === active)) restFocus(further);
         update();
     }
     // A tool was installed or removed while the dialog is open.

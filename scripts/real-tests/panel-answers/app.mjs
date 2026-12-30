@@ -698,4 +698,33 @@ export const parts = {
         await t.page.getByText("프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다.").waitFor();
         assert.equal(await t.page.getByText("찾는 프로젝트나 세션이 없습니다.").count(),0);
     },
+    async "settings preserves newer theme undo across in-flight server save and restores focus when controls become inert (Step 4 P5A-4 & P5A-5)"(t) {
+        const base = {version:1,defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20},sessions:{nameFromPrompt:true,restore:true,commit:true,terminal:true}};
+        await t.on("pageOptions",{answer:{profiles:[],defaultTool:"claude",missing:[],refreshSeconds:10}});
+        await t.on("pageSettings",{answer:base});
+        await t.on("pageSettingsApply",{held:true});
+        await t.settings();
+        const namesBox = t.page.getByLabel("첫 입력으로 세션 이름 붙이기");
+        await namesBox.waitFor();
+        await namesBox.click();
+        const saveCall = await t.open("pageSettingsApply");
+
+        // Change theme while server save is in flight -> resolving server save must NOT overwrite theme undo!
+        await t.page.getByRole("combobox",{name:"화면 테마"}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"어둡게"}).click();
+        await t.page.locator(".general .saved").getByText(/화면 테마/).waitFor();
+        await t.answer(saveCall.number,{...base,sessions:{...base.sessions,nameFromPrompt:false}});
+        await t.settle();
+        assert.match(await t.page.locator(".general .saved").innerText(),/화면 테마/,"in-flight server save must not clobber newer theme undo");
+
+        // Focus control inside .controls -> settings.changed returns stored.problem -> controls.inert=true and focus lands on heading (NOT BODY)!
+        await namesBox.focus();
+        await t.on("pageSettings",{answer:{...base,problem:"설정 파일이 손상되었습니다."}});
+        await t.tell("settings.changed");
+        await t.page.getByText("설정 파일이 손상되었습니다.").waitFor();
+        await t.settle();
+        const afterInert = await t.page.evaluate(() => ({tag:document.activeElement?.tagName,text:document.activeElement?.textContent}));
+        assert.notEqual(afterInert.tag,"BODY","marking focused controls inert must not drop focus to BODY");
+        assert.equal(afterInert.tag,"H2","focus must land on section heading when controls become inert");
+    },
 };

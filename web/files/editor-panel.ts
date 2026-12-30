@@ -48,7 +48,11 @@ interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revi
     /** True once the document's project was observed in the store. */
     knownProject?: boolean;
     /** Last read-only state synced into the editor instance. */
-    readOnly?: boolean }
+    readOnly?: boolean;
+    /** Closes an open reread-failure toast for this document once it becomes stale. */
+    closeReread?: () => void;
+    /** True while `leave()` is checking this document before discarding it. */
+    leaving?: boolean }
 type Why = Omit<Explained,"title"> & {title?: string};
 interface Problem extends Why { steps?: NoticeStep[]; again?(): unknown; check?(): unknown }
 const place = (s: Scope | FileTarget) => s.project + "/" + s.checkout;
@@ -166,10 +170,17 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     /** The user went elsewhere. The file stays only if something would be lost with it, also what the disk lost meanwhile. */
     async function leave(key: string, d: Document) {
         if (dropDetachedClean(key,d)) return;
-        const ok = await check(d);
-        if ((!ok && !detached(d)) || d.gone || d === current() || key === place(scope) || unsettled(d)) return;
-        discard(d);
-        documents.delete(key);
+        if (d.leaving) return;
+        d.leaving = true;
+        try {
+            const ok = await check(d);
+            if ((!ok && !detached(d)) || d.gone || d === current() || key === place(scope) || unsettled(d)) return;
+            discard(d);
+            documents.delete(key);
+        } finally {
+            d.leaving = false;
+            if (!d.gone && polling() && timer === undefined) watch();
+        }
     }
     const leaveOthers = () => {
         for (const [key,d] of documents) if (d !== current() && key !== place(scope) && untouched(d)) void leave(key,d);
@@ -267,8 +278,10 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         }));
         if (focused) rest();
     }
+    const clearReread = (d?: Document) => { d?.closeReread?.(); if (d) d.closeReread = undefined; };
     /** Takes the editor of a file away. */
     function discard(d: Document) {
+        clearReread(d);
         d.gone = true;
         d.editor.dispose();
         d.root.remove();
@@ -329,12 +342,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (!problems.length) status.append(h("p",{class:"ui-quiet"},text));
         if (focused) rest();
     }
-    const cleanWatched = () => [...documents.values()].filter(d => !d.gone && !detached(d) && untouched(d) && !unsettled(d));
+    const cleanWatched = () => [...documents.values()].filter(d => !d.gone && !d.leaving && !detached(d) && untouched(d) && !unsettled(d));
     const polling = () => {
         if (closed.signal.aborted || document.hidden) return false;
-        const d = current();
-        if (visible && !!d && !detached(d)) return true;
-        return !visible && cleanWatched().length > 0;
+        const d = visible ? current() : undefined;
+        return (!!d && !detached(d)) || cleanWatched().length > 0;
     };
     function draw() {
         for (const doc of documents.values()) {
@@ -344,7 +356,10 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         }
         if (viewing && !detached(viewing)) viewing = undefined;
         const d = current(), own = d && folder(d.target), gone = d && detached(d);
-        for (const other of documents.values()) other.root.hidden = other !== d;
+        for (const other of documents.values()) {
+            other.root.hidden = other !== d;
+            if (!visible || other !== d || detached(other)) clearReread(other);
+        }
         const ro = !!gone;
         if (d && Boolean(d.readOnly) !== ro) { d.readOnly = ro; d.editor.setReadOnly?.(ro); }
         bar.hidden = !d;
@@ -377,6 +392,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         return send ? send<Content>("fileRead",what) : app.request<Content>("fileRead",what);
     };
     function adopt(d: Document, content: Content, message: string) {
+        clearReread(d);
         const next = decode(content.text!);
         // First, because the editor reports this like any other change and that sets a message of its own.
         if (!d.gone && textOf(d) !== next.text) d.editor.replace(next.text);
@@ -387,6 +403,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     /** The disk has this text of the editor. What was typed since stays. */
     function stored(d: Document, revision: string, text: string) {
+        clearReread(d);
         Object.assign(d,{revision,saved:text,sent:new Set(),outside:undefined,lost:false,unverified:false,refused:undefined,reason:undefined,unread:undefined,unreadCode:undefined,
             message:textOf(d) === text ? "저장하고 디스크 내용을 확인했습니다." : "저장 후 추가 변경이 있습니다."});
         d.turn++;
@@ -394,7 +411,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     /** The reason of a refusal stays only as long as the disk has what the user decided about. */
     function differs(d: Document, outside: Document["outside"]) {
-        if (d.outside !== outside) { d.refused = undefined; d.reason = undefined; }
+        if (d.outside !== outside) { clearReread(d); d.refused = undefined; d.reason = undefined; }
         d.outside = outside;
         d.unread = undefined;
         d.unreadCode = undefined;
@@ -463,6 +480,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                 sent:new Set(),turn:0,knownProject:!!page().store.project(target.project),folderPath:checkoutOf(target)?.path,
                 message:idle,idle,
                 editor:module.edit(element,target.path,next.text,() => {
+                    clearReread(made);
                     made.message = dirty(made) ? "저장하지 않은 변경" : made.idle;
                     if (!dirty(made)) { made.refused = undefined; made.reason = undefined; }
                     draw();
@@ -487,6 +505,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (!d || d.saving !== undefined || detached(d) || (!decided && (!dirty(d) || d.outside !== undefined))) return;
         const snapshot = d.editor.text();
         const {path,project} = d.target, copy = folder(d.target);
+        clearReread(d);
         d.saving = snapshot;
         d.turn++;
         draw();
@@ -601,21 +620,21 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     /** While a save runs, it looks by itself. Covered open clean files are also checked while the page is visible so beforeunload stays accurate. */
     const look = async () => {
-        if (visible) {
-            const d = current();
-            if (d && d.saving === undefined && !detached(d)) await check(d);
-            return;
-        }
-        if (document.hidden) return;
-        await Promise.all(cleanWatched().map(d => check(d)));
+        if (closed.signal.aborted || document.hidden) return;
+        const shown = visible ? current() : undefined;
+        const targets = new Set<Document>(cleanWatched());
+        if (shown && !shown.gone && !shown.leaving && shown.saving === undefined && !detached(shown)) targets.add(shown);
+        await Promise.all([...targets].map(d => check(d)));
     };
     function watch() {
         if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
         if (polling()) timer = setTimeout(() => void look().finally(watch),watchMs);
     }
-    async function reread(d = current()): Promise<void> {
-        if (!d || d.saving !== undefined || detached(d)) return;
-        const {turn} = d, before = d.editor.text();
+    async function reread(d = current(), expected?: {turn: number; text: string; outside: Document["outside"]}): Promise<void> {
+        if (!d || d.gone || d.saving !== undefined || detached(d)) return;
+        if (expected && (!visible || current() !== d || d.turn !== expected.turn || d.editor.text() !== expected.text || d.outside !== expected.outside)) return;
+        clearReread(d);
+        const {turn,outside} = d, before = d.editor.text();
         try {
             const content = await read(d.target);
             if (d.gone || d.turn !== turn || d.saving !== undefined) return;
@@ -633,7 +652,17 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                 draw();
                 return;
             }
-            if (visible && current() === d) app.failed(error,{again:() => reread(d)});
+            if (visible && current() === d && d.editor.text() === before && d.outside === outside) {
+                const own = folder(d.target);
+                const about = `‘${d.target.path}’${own ? " (" + own.label + ")" : ""} 다시 읽기:`;
+                const retry = {turn,text:before,outside};
+                app.failed(error,{
+                    about,
+                    key:"editor-reread:" + place(d.target) + ":" + d.target.path,
+                    again:() => reread(d,retry),
+                    onTold:close => { d.closeReread = close; },
+                });
+            }
         }
     }
     /** Overwrites exactly the version the user was told about, and no later one. */
@@ -691,6 +720,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     return {
         setVisible(next) {
             visible = next;
+            if (!visible) for (const doc of documents.values()) clearReread(doc);
             if (visible) {
                 if (refusedOpen && !current() && same(refusedOpen.target.from,page().store.scope())
                     && (folderCodes.has(refusedOpen.code) && checkoutOf(refusedOpen.target)?.state === "ready"

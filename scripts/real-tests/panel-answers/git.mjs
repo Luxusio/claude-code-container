@@ -1636,4 +1636,52 @@ export const parts = {
         assert.equal(remaining.length,1,"relocated sent note must be cleared while edited note remains");
         assert.match(remaining[0],/둘째 의견 수정됨/);
     },
+    async "git guards stale Operation/Remotes clicks and preserves discarded conflict draft across folder switches (Step 4 P5A-11, P5A-12, P5A-13)"(t) {
+        // P5A-11: Holding pointerdown on rebase "계속" while status clears operation -> pointerup click must not throw or send gitRun!
+        const {now} = await begin(t,{one:status("one",{operation:{kind:"rebase",branch:"main"},conflicts:0})});
+        const contBtn = t.page.locator('.git-op [data-key="continue"]');
+        await contBtn.waitFor();
+        const box = await contBtn.boundingBox();
+        await t.page.mouse.move(box.x + box.width / 2,box.y + box.height / 2);
+        await t.page.mouse.down();
+        await now({one:status("one",{operation:undefined,conflicts:0})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+        await t.page.mouse.up();
+        await t.settle();
+        assert.equal((await t.calls("gitRun")).length,0,"stale Operation continue click must send no gitRun");
+
+        // P5A-12: Open "Pull 방식 선택" menu while upstream exists, clear upstream via git.changed, click stale menu item -> zero gitRun!
+        await t.on("gitReferences",{answer:{branches:[{name:"main",ref:"refs/heads/main",sha:"1".repeat(40),subject:"m",current:true}],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}});
+        await now({one:status("one",{branch:"main",upstream:"origin/main",operation:undefined,refs:"r-p5a12"})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.waitForFunction(() => document.querySelector('button[aria-label="Pull 방식 선택"]')?.getAttribute("aria-disabled") === null);
+        await t.page.getByRole("button",{name:"Pull 방식 선택"}).click();
+        const pullMenu = t.page.locator(".ui-menu:popover-open");
+        await pullMenu.waitFor();
+        await now({one:status("one",{branch:"main",upstream:undefined,operation:undefined})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+        await pullMenu.locator("button").first().click();
+        await t.settle();
+        assert.equal((await t.calls("gitRun")).length,0,"stale Pull menu item click after upstream cleared must send no gitRun");
+
+        // P5A-13: Conflict draft typed, "이쪽 전체 사용" held while user switches folder -> resolution shows persistent toast with discarded text!
+        await t.close();
+        const conf = row("c.txt","conflict","UU");
+        const {turn} = await begin(t,{one:status("one",{changes:[conf]}),two:status("two",{changes:[]})});
+        await t.on("gitConflict",{answer:{id:"c.txt",seen:"1",path:"c.txt",kind:"양쪽에서 수정",base:{label:"base",exists:true,text:"0\n"},ours:{label:"ours",exists:true,text:"1\n"},theirs:{label:"theirs",exists:true,text:"2\n"},result:{label:"file",exists:true,editable:true,crlf:false,text:"<<<<<<<\n1\n=======\n2\n>>>>>>>\n"}}});
+        await t.on("gitRun",{held:true});
+        await t.agrees(true);
+        await t.page.getByRole("option",{name:/c\.txt/}).click();
+        const area = t.page.locator(".git-conflict textarea");
+        await area.waitFor();
+        await area.fill("내 소중한 병합 편집");
+        await t.page.getByRole("button",{name:"이쪽 전체 사용"}).first().click();
+        const resolveCall = await t.open("gitRun");
+        await turn("two");
+        await t.answer(resolveCall.number,done);
+        await t.page.locator(".ui-toast").getByText(/c\.txt/).waitFor();
+        await t.page.locator(".ui-toast").getByText(/내 소중한 병합 편집/).waitFor();
+    },
 };

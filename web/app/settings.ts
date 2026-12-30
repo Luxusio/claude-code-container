@@ -24,8 +24,9 @@ function general(root: HTMLElement, app: App): Panel {
     const message = h("span",{attrs:{role:"status"}}), undo = button("되돌리기",takeBack), trouble = h("div",{class:"ui-stack"});
     undo.hidden = true;
     /** The last change. Several steps of one field, for example with its arrows, are one change. */
-    let last: {name: Any; before: Value; now: Value} | undefined;
+    let last: {name: Any; before: Value; now: Value} | undefined, themeTurn = 0;
     let work: Promise<void> = Promise.resolve();
+    const heading = () => root.closest(".section-panel")?.querySelector<HTMLElement>("h2") ?? root;
     // What holds until it is repaired. It has lines of its own, because the message only tells of the last change.
     const unkept = h("div",{class:"ui-stack",attrs:{role:"status"}}), problem = h("div",{class:"ui-stack",attrs:{role:"status"}});
 
@@ -79,29 +80,34 @@ function general(root: HTMLElement, app: App): Panel {
         const same = (back ? "되돌렸습니다. " : applied(name)) + of.label + ": " + of.say(value);
         say(last ? changed(last) : same,!!last);
     }
-    async function save(name: Name, value: Value, back = false) {
+    async function save(name: Name, value: Value, back = false, startedTheme = themeTurn) {
         const previous = last;
         try {
             const {before,saved} = await changeSetting(app,name,value);
-            if (back || !waiting) fill(saved,!back);
+            if (back || !waiting) fill(saved,true,back ? name : undefined);
+            const inTrouble = trouble.contains(document.activeElement);
             trouble.replaceChildren();
-            done(name,before,value,back,previous);
+            if (inTrouble) restFocus(heading());
+            if (themeTurn === startedTheme) done(name,before,value,back,previous);
             void page().store.loadOptions().catch(() => undefined);
         } catch (error) {
             // What is shown must be what is stored, without clobbering another focused input.
             await app.request<Settings>("pageSettings").then(stored => fill(stored,true,name),() => undefined);
             // The theme is not kept by the server, so its last change still counts. The notice says that nobody knows.
-            if (last?.name !== "theme") {
+            if (themeTurn === startedTheme && last?.name !== "theme") {
                 last = undefined;
                 say(mayBeDone(error) ? "" : "저장하지 못했습니다.");
             }
+            const inTrouble = trouble.contains(document.activeElement);
             trouble.replaceChildren(failure(app,error,{check:() => queue(load)}) ?? "");
+            if (inTrouble) restFocus(heading());
         }
     }
     const look = select(themes,{value:themeChoice(),onchange:value => setTheme(value)});
     look.name = "theme";
     /** Needs no server, so it waits for none. */
     function setTheme(value: Value, back = false) {
+        themeTurn++;
         const previous = last, before = changeTheme(value);
         done("theme",before,value,back,previous);
     }
@@ -109,9 +115,11 @@ function general(root: HTMLElement, app: App): Panel {
     showKept();
     // Also from another tab. The change that was made here is then no longer the last one.
     const offTheme = onTheme(() => {
-        look.value = themeChoice();
+        const now = themeChoice(), changed = look.value !== now;
+        look.value = now;
         showKept();
-        if (last?.name !== "theme" || last.now === themeChoice()) return;
+        if (last?.name !== "theme" || last.now === now) return;
+        if (changed) themeTurn++;
         last = undefined;
         say("");
     });
@@ -127,29 +135,32 @@ function general(root: HTMLElement, app: App): Panel {
         });
         return work;
     }
-    const change = (name: Name, value: Value) => queue(() => save(name,value));
+    const change = (name: Name, value: Value) => { const startedTheme = themeTurn; return queue(() => save(name,value,false,startedTheme)); };
     /** The last change can be taken back as long as it is still the stored value. */
     async function load() {
+        const startedTheme = themeTurn;
         try {
             const stored = await app.request<Settings>("pageSettings");
             fill(stored);
             controls.hidden = false;
-            const asked = trouble.contains(document.activeElement);
+            const asked = trouble.contains(document.activeElement), inControls = controls.contains(document.activeElement);
             first.remove();
             // The file cannot be written either until the user repairs it.
             setText(problem,stored.problem ?? "");
             controls.inert = !!stored.problem;
             trouble.replaceChildren();
-            if (asked) restFocus(root.closest(".section-panel")?.querySelector<HTMLElement>("h2") ?? root);
+            if (asked || (stored.problem && inControls)) restFocus(heading());
             if (stored.problem && last?.name !== "theme") last = undefined;
             if (last && every[last.name].get(stored) !== last.now) last = undefined;
-            say(last ? changed(last) : "",!!last);
+            if (themeTurn === startedTheme || last) say(last ? changed(last) : "",!!last);
         } catch (error) {
+            const lostFocus = controls.contains(document.activeElement) || trouble.contains(document.activeElement);
             first.remove();
             controls.inert = true;
             // The theme is not kept by the server, so its last change still counts.
-            if (last?.name !== "theme") say("");
+            if (themeTurn === startedTheme && last?.name !== "theme") say("");
             trouble.replaceChildren(failure(app,error) ?? "",button("다시 읽기",() => queue(load)));
+            if (lostFocus) restFocus(heading());
         }
     }
     function takeBack() {
@@ -162,7 +173,8 @@ function general(root: HTMLElement, app: App): Panel {
         }
         const target = inputs.get(name), inside = target?.closest("details");
         (inside && !inside.open ? inside.querySelector<HTMLElement>("summary") : target)?.focus();
-        void queue(() => save(name,before,true));
+        const startedTheme = themeTurn;
+        void queue(() => save(name,before,true,startedTheme));
     }
     const first = loading(undefined,"form"), controls = h("div",{class:"controls",hidden:true},choice("tool","새 세션에서 쓸 도구"),
         onOff("names","첫 입력으로 세션 이름 붙이기"),onOff("restore","다시 시작하면 열려 있던 세션 되살리기"),onOff("terminal","터미널에서 연 ccc 세션을 여기에서도 보고 입력하기"),onOff("commit","AI에게 일을 한 단계 마칠 때마다 변경을 저장하라고 하기 (이 컴퓨터에만)"),

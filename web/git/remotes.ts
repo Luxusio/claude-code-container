@@ -97,9 +97,9 @@ export class Remotes {
         finally { end?.(); }
     }
     /** Pull is what it does: first fetch, then a merge or rebase that is looked at before it runs. */
-    private async pull(way?: string, seen = this.git.folder.status!, {remote} = this.target, target = this.git.folder.target()) {
-        const {folder,branchActions} = this.git, upstream = seen.upstream!;
-        if (!target || !remote) return;
+    private async pull(way?: string, seen = this.git.folder.status, {follows,remote} = this.target, target = this.git.folder.target()) {
+        const {folder,branchActions} = this.git, upstream = seen?.upstream;
+        if (!target || !seen || !upstream || !follows || !remote || seen.operation || folder.locked(seen) || folder.isBusy(target) || folder.waits("fetch",target.checkout).size > 0) return;
         const end = folder.isShown(target) ? this.git.message.progress(remote + "에서 가져오는 중…") : undefined;
         let now: Status | undefined;
         try {
