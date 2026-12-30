@@ -310,4 +310,29 @@ export const parts = {
         await t.settle();
         assert.equal(await rows.nth(1).getAttribute("aria-disabled"),null,"rows unlock after request ends");
     },
+    async "repositoryFork keeps separate unconfirmed requestId per repository instead of overwriting (Step 4 P4D-20)"(t) {
+        await t.on("repositoryList",{answer:{folders:[],repositories:[
+            {id:"r1",kind:"managed",name:"repo-one",url:"https://host/one.git"},
+            {id:"r2",kind:"managed",name:"repo-two",url:"https://host/two.git"},
+        ],others:[]}});
+        await t.on("repositoryProviders",{answer:{providers:[]}});
+        await t.on("repositoryFork",{failure:{code:"unconfirmed",kind:"unsure"}});
+        await t.panel("repositories",{project:"p"});
+        await t.settle();
+        const fork = async idx => {
+            await t.page.getByRole("button",{name:"작업 사본 만들기"}).nth(idx).click();
+            await t.page.getByLabel("기준 브랜치 또는 커밋").fill("main");
+            await t.page.getByRole("button",{name:"만들기",exact:true}).click();
+            await t.settle();
+            await t.page.getByRole("button",{name:"취소"}).click();
+            await t.settle();
+        };
+        await fork(0);
+        await fork(1);
+        await fork(0);
+        const ids = (await t.calls("repositoryFork")).map(c => c.params.requestId);
+        assert.equal(ids.length,3);
+        assert.notEqual(ids[0],ids[1],"distinct repositories must get distinct requestIds");
+        assert.equal(ids[2],ids[0],"retrying first repository must reuse its unconfirmed requestId");
+    },
 };

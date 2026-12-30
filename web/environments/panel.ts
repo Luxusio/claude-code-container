@@ -3,7 +3,7 @@ import { profilePicker, setProfiles } from "../accounts/parts/profile";
 import { questions } from "../accounts/parts/question";
 import type { Answers } from "../app/answers";
 import type { Project } from "../app/store";
-import { createIntent } from "../app/change";
+import { createIntents } from "../app/change";
 import { RequestError, type App, type Panel, type PanelModule, type Scope, type ServerEvent } from "../app/contract";
 import { explain } from "../app/errors";
 import { keepScope } from "../app/last";
@@ -63,6 +63,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const question = questions();
     /** The project that the open question is about. None for a container that has no project any more. */
     let asked: string | undefined, askedLeft: string | undefined, askedEnd: Ending | undefined, visible = false, disposed = false;
+    const onScreen = () => !disposed && (visible || document.hidden);
     const syncScope = () => {
         if (!visible) return;
         keepScope({...(project ? {project} : {}),...(checkout ? {checkout} : {}),...(profile ? {profile} : {})},false);
@@ -127,13 +128,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function openedFolder({path,readonly,leaving}: NonNullable<State["folders"]>[number]) {
         const at = target(), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
         return h("div",{class:"env-left"},h("span",{},path),leaving ? h("span",{class:"ui-quiet"},"컨테이너에서 아직 쓰고 있을 수 있습니다. 컨테이너를 중지하면 끝납니다.") : !!readonly && h("span",{class:"ui-quiet"},"읽기만"),button(leaving ? "다시 거두기" : "거두기",async () => {
-            try { await app.change({about:name + " 폴더 거두기",of:at,shown:() => shows(at),done:() => "폴더를 거뒀습니다.",run:request => request("environmentFolderClose",{...at,path})}); }
+            try { await app.change({about:name + " 폴더 거두기",of:at,shown:() => onScreen() && shows(at),done:() => "폴더를 거뒀습니다.",run:request => request("environmentFolderClose",{...at,path})}); }
             catch (error) { app.failed(error,{check:here(load,at)}); }
             finally { await load(); }
         },{data:{key:"folder-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => ask("stop",at),{data:{key:"folder-stop-" + path}}));
     }
     async function allowSocket(allowed: boolean) {
-        const at = target(), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => shows(at),done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
+        const at = target(), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => onScreen() && shows(at),done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
             run:request => request("environmentSocket",{...at,allowed})});
         try {
             if (!allowed) {
@@ -181,7 +182,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 return load();
             });
             try {
-                await app.change({about:"새 세션의 실행 위치",of:at,shown:() => !own || at.project === project,done:() => "저장했습니다.",
+                await app.change({about:"새 세션의 실행 위치",of:at,shown:() => onScreen() && (!own || at.project === project),done:() => "저장했습니다.",
                     run:send => lists.during(() => send("environmentChoose",{...at,choice}))});
             }
             catch (error) {
@@ -215,7 +216,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (isInside && (!at || !view.contains(at) || at.closest("[hidden]"))) restFocus(box.hidden ? view.querySelector("h3")! : status.text);
     }
     const only = (list: List, profile = "default") => list.profiles.length < 2 && list.profiles.includes(profile);
-    const preparing = createIntent(), renew = new Map<HTMLElement,string>();
+    const preparing = createIntents(), renew = new Map<HTMLElement,string>();
     /** Fills an element only if what it shows changed. An open list would close otherwise. */
     function update(element: HTMLElement, about: unknown, fill: () => void) {
         const next = JSON.stringify(about);
@@ -273,7 +274,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         update(engine,[engineCode,project],() => engine.replaceChildren(...engineCode && project ? [notice(explainCode(engineCode),
             {again:load,...(repairable(engineCode) ? {next:{label:repairLabel,run:() => repair(project!)}} : {})})] : []));
         const operation = state?.operation, {id,state:step} = operation ?? {};
-        if (id && step !== "running") preparing.ended(id);
+        if (id && step !== "running") preparing(JSON.stringify(target())).ended(id);
         update(problem,[!!lists.value(),projects.length,id,step,operation?.action,operation?.code,operation?.phase,operation?.message,
             now?.state,now?.reason,now?.id,now?.socket,state?.newSocket],() => problem.replaceChildren(...problems()));
         update(nothing,!!lists.value() && !projects.length,() => nothing.replaceChildren(...lists.value() && !projects.length ? [h("p",{class:"ui-quiet"},"먼저 프로젝트를 추가하세요.")] : []));
@@ -300,21 +301,24 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         choices.all.draw();
         choices.own.draw();
     }
+    function operationNotice(operation: Operation, check: () => unknown, next?: {label: string; run(): unknown}) {
+        const about = explainCode(operation.code ?? (operation.state === "unconfirmed" ? "unconfirmed" : "prepare-failed"));
+        const ended = about.kind === "unsure" ? about : {...about,title:"지난 " + containerActions[operation.action] + " 작업을 끝내지 못했습니다"};
+        const said = notice(ended,{check,...(next ? {next} : {})});
+        const why = whyFailed(operation);
+        if (why) said.append(h("p",{},why));
+        // What Docker or CCC said, for whoever wants to look for the cause.
+        else if (operation.message) said.append(details("자세히",[h("p",{class:"ui-quiet"},operation.message)]));
+        return said;
+    }
     function problems(): HTMLElement[] {
         const found: HTMLElement[] = [], state = states.value(), operation = state?.operation, now = state?.container;
         // The state of the container says that it has to be replaced, and the button stands there.
         const told = operation?.code === "replace-needed" && state && refused(state);
         if (operation && !told && (operation.state === "failed" || operation.state === "unconfirmed")) {
-            const about = explainCode(operation.code ?? "prepare-failed");
             const next = operation.code === "replace-needed" && now?.id ? {label:"교체 내용 확인",run:() => ask("replace")}
                 : operation.code === "container-restart" && now?.state === "running" ? {label:"컨테이너 중지",run:() => ask("stop")} : undefined;
-            const ended = about.kind === "unsure" ? about : {...about,title:"지난 " + containerActions[operation.action] + " 작업을 끝내지 못했습니다"};
-            const said = notice(ended,{check:load,...(next ? {next} : {})});
-            const why = whyFailed(operation);
-            if (why) said.append(h("p",{},why));
-            // What Docker or CCC said, for whoever wants to look for the cause.
-            else if (operation.message) said.append(details("자세히",[h("p",{class:"ui-quiet"},operation.message)]));
-            found.push(said);
+            found.push(operationNotice(operation,load,next));
         }
         if (now?.state === "unverified") found.push(notice({kind:"state",title:"컨테이너를 확인하지 못했습니다",
             text:"같은 이름의 컨테이너가 있지만 이 프로젝트의 것인지 확인하지 못했습니다. CCC는 이 컨테이너를 바꾸지 않습니다."}));
@@ -350,13 +354,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function drawLeft(left: Left[]) {
         if (isHeld()) { due = true; return; }
         steady(() => update(remains,left,() => {
-            remains.replaceChildren(...left.length ? [section("목록에 없는 폴더의 컨테이너",[h("div",{class:"env-body"},...left.map(leftRow))],
+            remains.replaceChildren(...left.length ? [section("목록에 없는 폴더의 컨테이너",[h("div",{class:"env-body"},...left.flatMap(leftRow))],
             {hint:"폴더의 연결을 해제했거나, 폴더가 이동 또는 삭제됐거나, 프로젝트를 보관했지만 컨테이너는 계속 실행 중이거나 아직 남아 있을 수 있습니다."})] : []);
         }));
     }
-    function leftRow(item: Left) {
+    function leftRow(item: Left): HTMLElement[] {
         const stopping = item.operation?.state === "running";
-        const send = (consent: Consent) => app.change({about:named(item.path,item.profile) + " 컨테이너",done:() => "중지를 시작했습니다.",
+        const send = (consent: Consent) => app.change({about:named(item.path,item.profile) + " 컨테이너",shown:onScreen,done:() => "중지를 시작했습니다.",
             run:request => request("environmentStopLeft",{name:item.name,...consent})});
         const look = async () => {
             await remaining.refresh();
@@ -366,10 +370,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const stop = () => button("중지",() => void askEnd(nextQuestion(undefined,item.name),"stop",named(item.path,item.profile),item,send,look,remaining),
             {data:{key:"left-stop-" + item.name},blocked:stopping ? "이미 중지하는 중입니다." : ""});
         const again = () => button("다시 확인",() => remaining.refresh(),{data:{key:"left-check-" + item.name}});
-        return h("div",{class:"env-left"},h("span",{},item.path + (item.profile === "default" ? "" : " · " + item.profile)),
+        const row = h("div",{class:"env-left"},h("span",{},item.path + (item.profile === "default" ? "" : " · " + item.profile)),
             stopping && h("span",{class:"ui-quiet"},"중지하는 중"),
             !isKnown && !stopping && h("span",{class:"ui-quiet"},containerStates[state][0] + " · 아직 실행 중일 수 있습니다"),
             isKnown || stopping ? stop() : again());
+        const failed = item.operation && (item.operation.state === "failed" || item.operation.state === "unconfirmed")
+            ? operationNotice(item.operation,() => remaining.refresh()) : undefined;
+        return failed ? [row,failed] : [row];
     }
     const own = (event: ServerEvent) => !event.project || event.project === project;
     const lists: Reader<{projects: Project[]; project?: string; list: List}> = reading.reader({of:() => project ?? "",place:wrong,waiting:"",
@@ -446,7 +453,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (!shown.container.id) return load();
         const folders = chosen()?.checkouts ?? [], folder = folders.find(c => c.id === at.checkout) ?? folders[0];
         const place = [chosen()?.name,folders.length > 1 && folder?.path].filter(Boolean).join(" · ");
-        const send = (consent: Consent) => app.change({about:named(place,at.profile) + " 컨테이너",
+        const send = (consent: Consent) => app.change({about:named(place,at.profile) + " 컨테이너",of:at,shown:() => onScreen() && shows(at),
             done:() => (purpose === "stop" ? "중지" : "교체") + "를 시작했습니다.",
             run:request => request(purpose === "stop" ? "environmentStop" : "environmentReplace",{...at,...consent})});
         // Not awaited: the button that opened the question is not busy while the user reads.
@@ -456,8 +463,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const at = target(), check = here(load,at), folder = chosen()?.checkouts.find(c => c.id === at.checkout);
         const about = named(folder?.path ?? "프로젝트 폴더",at.profile) + " 컨테이너 준비";
         try {
-            await app.change({about,of:{project:at.project},shown:() => shows(at),done:() => "시작했습니다.",
-                run:send => states.during(() => preparing.run(at,requestId => send("environmentPrepare",{...at,requestId})))});
+            await app.change({about,of:{project:at.project},shown:() => onScreen() && shows(at),done:() => "시작했습니다.",
+                run:send => states.during(() => preparing(JSON.stringify(at)).run(at,requestId => send("environmentPrepare",{...at,requestId})))});
         }
         catch (error) { app.failed(error,{check}); }
     }

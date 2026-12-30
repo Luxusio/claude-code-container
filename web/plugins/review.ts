@@ -65,10 +65,8 @@ export function projectChoice(projects: {id: string; name: string}[], value: Pro
         const control = box.querySelector("input")!;
         control.name = name;
         // A disabled one would lose the focus.
-        if (busy) {
-            control.setAttribute("aria-disabled","true");
-            control.addEventListener("click",event => { event.preventDefault(); });
-        }
+        if (busy) control.setAttribute("aria-disabled","true");
+        control.addEventListener("click",event => { if (control.getAttribute("aria-disabled") === "true") event.preventDefault(); });
         return box;
     };
     return h("div",{class:"plugin-projects"},each(checkbox("모든 프로젝트",{checked:value === "all",onchange:on => onchange(on ? "all" : [...chosen])}),"project/all"),

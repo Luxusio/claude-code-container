@@ -51,12 +51,16 @@ export interface EditorPorts {
     only?: "trigger" | StepDefinition;
     /** Fields of that step which the view shows itself. */
     hide?: string[];
+    /** Signal that aborts open dialogs when the host hides or switches. */
+    ask?(): AbortSignal;
 }
 
 /** Form for one definition. It changes `d` in place and keeps everything it does not show. */
 export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPorts) {
     const {catalog,changed} = ports;
     const open: {dispose(): void}[] = [];
+    const life = new AbortController();
+    const pickSignal = () => ports.ask ? AbortSignal.any([life.signal,ports.ask()]) : life.signal;
     let ended = false, told: {host: HTMLElement; step?: string}[] = [];
     /** Typing keeps the focus. Only a different structure draws the form again. */
     const redraw = () => { changed(); draw(); };
@@ -94,7 +98,8 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         const type = (next: Json | undefined) => { set(next); changed(); };
         const label = (schema.title ?? name) + (required ? " *" : ""), kind = Array.isArray(schema.type) ? schema.type[0] : schema.type;
         const hint = schema.description, whole = typeof value === "string" ? wholeReference(value) : undefined;
-        const named = schema["x-ccc-choices"], known = schema.enum ? schema.enum.map(v => ({value:String(v),label:fixedNames[name]?.[String(v)] ?? String(v)}))
+        const enumValues = schema.enum ? new Map(schema.enum.map(v => [written(v),v])) : undefined;
+        const named = schema["x-ccc-choices"], known = schema.enum ? schema.enum.map(v => { const text = written(v); return {value:text,label:fixedNames[name]?.[text] ?? text}; })
             : named && !isPluginList(named) ? optionsOf(ports.choices[named]) : undefined;
         let wide = false, content: HTMLElement, area: HTMLTextAreaElement | undefined;
         if (whole) {
@@ -110,11 +115,11 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         } else if (isPluginList(named) && catalog.names) {
             const now = written(value), names = catalog.names;
             const choose = button(now ? names.of(named,given,now) : "고르기",async () => {
-                const chosen = await pick(schema.title ?? name,named,given,names);
+                const chosen = await pick(schema.title ?? name,named,given,names,pickSignal());
                 // Other fields may offer something else now.
                 if (chosen !== undefined && !ended) { set(chosen); redraw(); }
             });
-            const tell = () => { if (now) choose.textContent = names.of(named,given,now); choose.setAttribute("aria-label",label + ": " + choose.textContent); };
+            const tell = () => { if (ended) return; if (now) choose.textContent = names.of(named,given,now); choose.setAttribute("aria-label",label + ": " + choose.textContent); };
             tell();
             if (now) void names.read(named,given).then(tell,tell);
             choose.classList.add("auto-pick");
@@ -123,7 +128,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         } else if (known && (schema.enum || known.length || named === "accounts")) {
             // Nobody types the ID of an account.
             const options = [{value:"",label:required ? "선택" : "기본값"},...known], now = written(value);
-            content = field(label,select(offered(options,now),{value:now,onchange:v => type(v || undefined)}),{hint}).root;
+            content = field(label,select(offered(options,now),{value:now,onchange:v => type(v === "" ? undefined : enumValues?.has(v) ? enumValues.get(v) : v)}),{hint}).root;
         } else if (kind === "boolean") {
             content = h("div",{class:"auto-switch"},toggle(label,{checked:value === true,onchange:type}),hint && h("small",{class:"ui-quiet"},hint));
         } else if (kind === "number" || kind === "integer") {
@@ -355,6 +360,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         renew:draw,
         dispose() {
             ended = true;
+            life.abort();
             for (const item of open.splice(0)) item.dispose();
             root.replaceChildren();
         },

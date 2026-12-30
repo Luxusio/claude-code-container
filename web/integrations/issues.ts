@@ -34,7 +34,7 @@ export function issuesView(host: Host): View {
     /** Of one issue each. They outlive the lines, which are drawn again with every change. */
     const problems = new Map<string,HTMLElement>(), busy = new Set<string>();
     /** How an issue stood when its last action was chosen. */
-    const pressed = new Map<string,string>();
+    const pressed = new Map<string,string>(), migrated = new Map<string,string>();
     let state: State | undefined, draft: Draft | undefined, saved = "";
     let found: Found | undefined, searched: {connection: string; query: string} | undefined, turn = 0, searchFailed = false, limitText: string | undefined;
     const trackers = () => state!.connections.filter(c => c.tracks);
@@ -168,13 +168,16 @@ export function issuesView(host: Host): View {
     async function start(connection: string, key: string, copy?: Copy) {
         const {value:record,told} = await host.change<IssueRecord & {elsewhere?: Elsewhere}>({about:key + " 이슈",done:r => r.elsewhere ? already : r.state === "started" ? "세션을 시작했습니다." : r.text,
             run:send => send<IssueRecord & {elsewhere?: Elsewhere}>("integrationIssueStart",{connection,key,...(copy ? {copy} : {})})});
+        if (record.elsewhere) {
+            const shown = searched?.connection === connection ? found?.issues.find(i => i.key === key) : undefined;
+            if (shown) { shown.elsewhere = record.elsewhere; if (host.alive()) drawList(); }
+        }
         await host.reload();
         // Who looks at something else by then stays there.
         if (told) return;
         if (record.elsewhere) {
             host.say(key + ": " + already);
-            const {session} = record.elsewhere, shown = searched?.connection === connection ? found?.issues.find(i => i.key === key) : undefined;
-            if (shown) shown.elsewhere = record.elsewhere;
+            const {session} = record.elsewhere;
             return session && host.select(session.project,session.session);
         }
         if (record.state === "started" && record.plan && record.session) host.select(record.plan.project,record.session);
@@ -212,7 +215,25 @@ export function issuesView(host: Host): View {
                 pressed.set(id,standing(id));
                 lock();
                 try { await host.act(run,{place:problemOf(id)}); }
-                finally { busy.delete(id); redo(id); drawList(); }
+                finally {
+                    const current = migrated.get(id) ?? id;
+                    migrated.delete(id);
+                    busy.delete(id);
+                    busy.delete(current);
+                    if (!problems.get(current)?.childNodes.length) {
+                        pressed.delete(current);
+                        problems.delete(current);
+                    } else if (current !== id) {
+                        pressed.set(current,standing(current));
+                    }
+                    if (current !== id) {
+                        pressed.delete(id);
+                        problems.delete(id);
+                    }
+                    redo(id);
+                    redo(current);
+                    drawList();
+                }
             },{kind:quiet ? "quiet" : "plain",data:keyOf(label)}));
         }
         // The line may be drawn anew while it runs, and none of its other actions fits then.
@@ -262,8 +283,8 @@ export function issuesView(host: Host): View {
         const box = h("div",{class:"ig-wide"},"확인하는 중");
         merges.set(r.id,box);
         drawList();
-        const answer = await host.act(() => linksOf(r),{place:box,again() { merges.delete(r.id); return links(r,issue); }});
-        if (answer && host.alive()) box.replaceChildren(...answer.repositories.map(l => linked(r,l,issue)));
+        const answer = await host.act(() => linksOf(r),{place:box,current:() => merges.get(r.id) === box,again() { merges.delete(r.id); return links(r,issue); }});
+        if (answer && host.alive() && merges.get(r.id) === box) box.replaceChildren(...answer.repositories.map(l => linked(r,l,issue)));
     }
     function linked(r: IssueRecord, l: Linked, issue?: Issue): HTMLElement {
         const short = !l.kind || isAdded(l.kind) ? "" : l.kind === "gitlab" ? "MR !" : "PR #";
@@ -337,14 +358,24 @@ export function issuesView(host: Host): View {
         if (!state || isDue) return;
         const isInside = [list,others].some(e => e.contains(document.activeElement));
         const records = new Map(state.records.map(r => [r.id,r])), shown = new Set<string>();
+        function adopt(before: string, after: string) {
+            if (before === after) return;
+            const wasBusy = busy.delete(before);
+            if (lines.has(before) && !lines.has(after)) { lines.set(after,lines.get(before)!); lines.delete(before); }
+            if (problems.has(before) && (wasBusy || !problems.get(after)?.childNodes.length)) {
+                problems.set(after,problems.get(before)!);
+                problems.delete(before);
+            }
+            if (wasBusy) { busy.add(after); migrated.set(before,after); }
+            if (pressed.has(before)) { if (wasBusy || !pressed.has(after)) pressed.set(after,pressed.get(before)!); pressed.delete(before); }
+        }
         /** Its record, also one that was made after the list was read. An issue without one is known by its connection and key. */
         function own(issue: Issue, connection: string) {
             const r = records.get(issue.record ?? "") ?? state!.records.find(x => x.connection === connection && x.key === issue.key);
             if (r) {
                 shown.add(r.id);
                 // Its first start gave it a record. It stays the same line, and keeps the focus.
-                const before = connection + " " + issue.key, known = lines.get(before);
-                if (known && !lines.has(r.id)) { lines.set(r.id,known); lines.delete(before); }
+                adopt(connection + " " + issue.key,r.id);
             }
             return line(r?.id ?? connection + " " + issue.key,connection,issue.key,r,issue);
         }
@@ -353,7 +384,7 @@ export function issuesView(host: Host): View {
             !found.issues.length && h("p",{class:"ui-quiet"},"조건에 맞는 이슈가 없습니다.")].filter(e => e !== false) : [];
         const rest = state.records.filter(r => !shown.has(r.id) && r.state !== "dismissed" && r.state !== "left").sort((a,b) => b.at - a.at).slice(0,100);
         const title = found ? "시작했거나 대기 중인 다른 이슈" : "시작했거나 대기 중인 이슈";
-        const second = rest.length ? [h("h3",{},title),...rest.map(r => line(r.id,r.connection,r.key,r))] : [];
+        const second = rest.length ? [h("h3",{},title),...rest.map(r => { adopt(r.connection + " " + r.key,r.id); return line(r.id,r.connection,r.key,r); })] : [];
         // A line can go from one list to the other, and must not be taken out on the way.
         for (const [parent,wanted] of [[list,first],[others,second]] as const) for (const [i,e] of wanted.entries()) if (e.isConnected && e.parentNode !== parent) keepPut(parent,e,parent.children[i] ?? null);
         arrange(list,first);
@@ -368,7 +399,7 @@ export function issuesView(host: Host): View {
             const before = state;
             state = next;
             forgetProblems();
-            const gone = draft && !next.connections.some(c => c.id === draft!.connection);
+            const gone = draft && !next.connections.some(c => c.id === draft!.connection && (c.tracks || !!draft!.id));
             // Changed or removed in another window. What the user has begun to write stays.
             const own = (of: State | undefined) => of?.watches.find(w => w.id === draft?.id), was = own(before), now = own(next);
             const isOutdated = was !== undefined && !dirty() && contentOf(was) !== (now && contentOf(now)) && !(now && contentOf(draft!) === contentOf(now));
@@ -379,7 +410,10 @@ export function issuesView(host: Host): View {
             if (!before || before.limit !== next.limit && limitText === undefined) drawTop(); else drawTopLater();
             drawList();
             // A new connection is there a moment before its token.
-            const usable = (of: State | undefined) => !!of?.connections.find(c => c.id === draft?.connection)?.token;
+            const usable = (of: State | undefined) => {
+                const c = of?.connections.find(c => c.id === draft?.connection);
+                return !!c?.token && c.tracks;
+            };
             if (usable(next) && (fresh || !dirty() && (!usable(before) || reconnected && searchFailed))) void search();
         },
     };

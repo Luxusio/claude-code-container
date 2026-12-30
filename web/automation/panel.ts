@@ -210,11 +210,19 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         alone({...view,draw() { view.draw(); all(); }});
         view.focus();
     }
+    let informTurn = 0;
     /** Whoever answers at once is faster than the first reading, and an answer needs the projects. */
     function informed(act: () => void) {
-        const asked = asking;
-        if (catalog) act();
-        else void reading.then(() => { if (!disposed && asking === asked) act(); });
+        const asked = asking, mine = ++informTurn;
+        if (catalog) return act();
+        const follow = (wait: Promise<void>) => {
+            void wait.then(() => {
+                if (disposed || asking !== asked || mine !== informTurn) return;
+                if (catalog) return act();
+                if (wait !== reading) follow(reading);
+            });
+        };
+        follow(stale ? refresh() : reading);
     }
     const settingUp = createIntent();
     /** An agent makes the rule. Whoever wants none gets a first version from the words alone. */
@@ -453,11 +461,11 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
                 lacks:() => w.draft.trigger.type.startsWith("issue.") && ground.connections === 0 ? "연결 필요: 설정의 연동에서 이슈 서비스를 연결하세요" : undefined,
                 ran:() => rules.find(r => r.id === w.rule?.id)?.last !== undefined,skills:async project => (await app.request<{skills: Skill[]}>("pluginSkills",project ? {project} : {})).skills,
                 moved,open:panel => app.open(panel),advanced:() => { void turnTo("edit"); },history:() => choose("runs"),preview:() => { void turnTo("preview"); },
-                keep:w => actions.keep(w),apply:w => actions.apply(w),attempt:w => actions.attempt(w),ask:question.next,failed});
+                keep:w => actions.keep(w),apply:w => actions.apply(w),attempt:w => actions.attempt(w),ask:question.next,triggerChanged:() => webhook.show(),failed});
             return body.replaceChildren(shown.root,webhook.root);
         }
         body.replaceChildren(webhook.root,catalog ? form : loading(undefined,"form"));
-        if (catalog) editor = visualEditor(form,w.draft,{catalog,choices,problems:w.problems,formats:w.formats,changed:() => undefined});
+        if (catalog) editor = visualEditor(form,w.draft,{catalog,choices,problems:w.problems,formats:w.formats,ask:question.next,changed:() => webhook.show()});
         body.scrollTop = scroll;
     }
     async function loadChoices() {
@@ -485,9 +493,10 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         };
         if (page || links) drawAsking();
     }
-    let reading = Promise.resolve();
+    let reading = Promise.resolve(), readingTurn = 0;
     function refresh() { return reading = read(); }
     async function read() {
+        const mine = ++readingTurn;
         stale = false;
         const keepUnread = () => keepPlace(unreadHost,() => asking ? body.querySelector("h2") ?? body : head.root.checkVisibility() ? head.root : side);
         void loadAccounts();
@@ -496,14 +505,14 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             const [given,known,carried] = await Promise.all([app.request("projectList"),
                 app.request<Catalog>("automationCatalog"),
                 app.request<{automations: PreparedAutomation[]}>("pluginAutomations").catch(() => ({automations:[]})),list()]);
-            if (disposed) return;
+            if (disposed || mine !== readingTurn) return;
+            await loadChoices();
+            await released();
+            if (disposed || mine !== readingTurn) return;
             const first = !catalog;
             projects = given.projects.filter(p => !p.loose);
             catalog = {...known,names};
             prepared = carried.automations;
-            await loadChoices();
-            await released();
-            if (disposed) return;
             const backUnread = keepUnread();
             unreadHost.replaceChildren();
             backUnread();
@@ -519,8 +528,9 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             if (first) head.draw();
             if (!work || view === "runs" || first && (view === "edit" || view === "blocks")) await draw(true);
         } catch (error) {
+            if (disposed || mine !== readingTurn) return;
             stale = true;
-            const shown = !disposed && explain(error);
+            const shown = explain(error);
             if (!shown) return;
             const told = notice(shown,{again:refresh,check:refresh});
             const keepBody = !!asking || !!work || !!opening || importing || run !== undefined || split.dataset.show === "main" || history.shows();

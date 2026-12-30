@@ -41,6 +41,7 @@ export interface FlowPorts {
     /** Draws for a late answer once the user presses nothing. */
     calm(draw: () => void): void;
     ask?(): AbortSignal;
+    triggerChanged?(): void;
     failed(error: unknown): void;
 }
 const placeText = (environment: string) => environment === "docker" ? "Docker 컨테이너에서 실행" : "이 컴퓨터에서 실행, 내 권한 전체";
@@ -225,7 +226,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     }
     function rest(s: StepDefinition, hide: string[] = []) {
         const host = h("div");
-        form = visualEditor(host,d(),{catalog,choices:ports.choices(),problems:[],formats:w.formats,only:s,hide,changed() {}});
+        form = visualEditor(host,d(),{catalog,choices:ports.choices(),problems:[],formats:w.formats,only:s,hide,ask:askSignal,changed() {}});
         return host;
     }
     function fields(s: StepDefinition, place: Place): Child[] {
@@ -329,7 +330,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         return h("div",{},card("when",shown(note),() => {
             const host = h("div"), about = () => blocks.material(d(),[],blocks.known(d(),d().steps[0],"steps",catalog));
             let old = about();
-            form = visualEditor(host,d(),{catalog,choices:ports.choices(),problems:[],formats:w.formats,only:"trigger",changed() {
+            form = visualEditor(host,d(),{catalog,choices:ports.choices(),problems:[],formats:w.formats,only:"trigger",ask:askSignal,changed() {
                 const next = about();
                 w.unclear = undefined;
                 if (next !== old) blocks.followStart(d(),old,next,blocks.crew(d()) ?? ports.crew());
@@ -342,6 +343,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
                     crewFace.replaceChildren(h("span",{class:lack ? "auto-lack" : "ui-quiet"},said));
                 }
                 actions();
+                ports.triggerChanged?.();
             }});
             return [host,only && h("p",{class:"ui-quiet"},"이 조건에 맞을 때만 시작합니다: " + only),h("div",{class:"ui-actions"},button(only ? "조건 고치기" : "조건 추가",async () => {
                 // Another start may have been chosen since this was drawn, and it brings other values.

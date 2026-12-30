@@ -17,9 +17,15 @@ export function webhookPart(w: Work, {moved,renew}: WebhookPorts) {
         return JSON.stringify([w.draft.trigger.type === "webhook",hook?.url,hook?.ready,hook?.before,w.secret?.text]);
     };
     function content(): Child[] {
-        if (w.draft.trigger.type !== "webhook") return [];
+        const {secret} = w;
+        if (w.draft.trigger.type !== "webhook") {
+            if (!secret) return [];
+            secret.shown = true;
+            return [section("Webhook 비밀 값",[code("Authorization: Bearer " + secret.text,"비밀 값"),
+                h("p",{class:"ui-quiet"},"비밀 값은 지금만 표시합니다.")])];
+        }
         if (!w.rule?.webhook) return [section("Webhook 주소",[],{hint:"저장하면 이 컴퓨터에서만 쓸 수 있는 주소가 만들어집니다."})];
-        const {url,ready,before} = w.rule.webhook, {secret} = w;
+        const {url,ready,before} = w.rule.webhook;
         const changed = before && notice({kind:"state",title:"주소가 바뀌었습니다",
             text:"서버가 이전 포트를 쓸 수 없었습니다. 보통 다른 프로그램이 그 포트를 사용 중일 때 생깁니다. 보내는 쪽에 아래의 새 주소를 넣으세요.\n이전 주소: " + before},
         {next:{label:"새 주소로 바꿨음",run:() => moved(w)}});

@@ -28,6 +28,6 @@ export function forgetProfile(name: string) {
     dropEarlierLogin(name);
     forgetToolFolders(name);
     if (recorded(connectionStore.read(),name)) connectionStore.update(state => { Object.assign(state,withoutProfile(state,name)); });
-    if (copiedStore.read()[name]) copiedStore.update(all => { delete all[name]; });
+    if (Object.hasOwn(copiedStore.read(),name)) copiedStore.update(all => { delete all[name]; });
     dropUsage(...loginPlaces(name));
 }

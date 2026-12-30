@@ -182,6 +182,8 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     /** What the server has now, also if somebody else changed it meanwhile. */
     function takeOver() {
         previewTurn++;
+        problem.replaceChildren();
+        previewProblem.replaceChildren();
         saved = JSON.stringify(state!.mapping);
         draft = JSON.parse(saved) as Mapping;
         ({revision} = state!);
@@ -204,8 +206,6 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         if (!draft) return;
         behind = false;
         const m = draft, noWatch = state?.watches.length ? "" : "이슈 탭에서 조건을 먼저 저장하세요.";
-        problem.replaceChildren();
-        previewProblem.replaceChildren();
         drawSamples();
         const scroller = element.closest(".section-panel"), top = scroller?.scrollTop ?? 0;
         element.replaceChildren(h("p",{class:"ui-quiet"},"이슈의 값으로 프로젝트, 저장소, 기준 브랜치를 정합니다. 직접 시작과 자동 시작이 같은 매핑을 씁니다. 하나로 정할 수 없으면 시작하지 않고 기다립니다."),
@@ -246,6 +246,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         },
         sample(solution,cycle) {
             samples.splice(0,samples.length,{solution:solution.join(", "),cycle:cycle.join(", ")});
+            previewProblem.replaceChildren();
             const isInside = element.contains(document.activeElement);
             draw();
             sampleList.scrollIntoView({block:"center"});

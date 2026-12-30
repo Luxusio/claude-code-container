@@ -502,4 +502,87 @@ export const parts = {
         assert.equal((await t.failures()).length,failuresBeforeSearch,"superseded search failure must not show global toast");
         assert.equal(await t.page.getByText("최신 검색").count(),1);
     },
+    async "integrations skips auto-search for non-tracker connections, quiets closed MR errors, marks sessionless elsewhere, adopts mid-flight busy lock, locks partial save service, and preserves mapping error notice on deferred redraw (Step 4 P4D-9..P4D-14)"(t) {
+        // P4D-9: Token arriving on a non-tracking (tracks:false) connection must NOT trigger integrationIssues.
+        const gh = more => connection({id:"gh",kind:"github",name:"GitHub",tracks:false,...more});
+        const {news,tab,press} = await begin(t,state({connections:[gh({token:false})],watches:[]}));
+        const beforeTrack = (await t.calls("integrationIssues")).length;
+        await news(state({connections:[gh({token:true})],watches:[]}));
+        assert.equal((await t.calls("integrationIssues")).length,beforeTrack,"tracks:false connection must never auto-search issues");
+
+        // P4D-10: Closing merge request drawer before integrationMergeRequests rejects keeps rejection quiet.
+        await news(state({connections:[connection()],watches:[watch("one")],records:[record()]}));
+        await t.on("integrationMergeRequests",{held:true});
+        const failuresBeforeMr = (await t.failures()).length;
+        await press("병합 요청");
+        const mrCall = await t.open("integrationMergeRequests");
+        await press("병합 요청");
+        await t.fail(mrCall.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        assert.equal((await t.failures()).length,failuresBeforeMr,"closed merge request lookup error must stay quiet");
+
+        // P4D-11: elsewhere answer without a session still updates the shown issue row.
+        await t.on("integrationIssues",{answer:{issues:[{key:"A-9",title:"세션 없는 외부 작업",status:"open",fields:{},decision:{state:"ready",explanation:[]}}],complete:true}});
+        await press("조회");
+        await t.page.getByText("세션 없는 외부 작업").waitFor();
+        await t.on("integrationIssueStart",{answer:record({key:"A-9",elsewhere:{}})});
+        await t.page.locator(".ig-item",{hasText:"세션 없는 외부 작업"}).getByRole("button",{name:"시작",exact:true}).click();
+        await t.page.locator(".ig-item",{hasText:"세션 없는 외부 작업"}).getByText("홈에서 시작한 작업이 진행 중입니다.").waitFor();
+
+        // P4D-12: Mid-flight record arrival during integrationIssueStart adopts the busy lock onto the new record id.
+        await t.on("integrationIssues",{answer:{issues:[{key:"M-12",title:"중간 기록 도착",status:"open",fields:{},decision:{state:"ready",explanation:[]}}],complete:true}});
+        await press("조회");
+        await t.page.getByText("중간 기록 도착").waitFor();
+        await t.on("integrationIssueStart",{held:true});
+        await t.page.locator(".ig-item",{hasText:"중간 기록 도착"}).getByRole("button",{name:"시작",exact:true}).click();
+        const startCall = await t.open("integrationIssueStart");
+        await news(state({connections:[connection()],watches:[watch("one")],records:[record({id:"rec-m12",key:"M-12",title:"중간 기록 도착",state:"waiting",reason:"limit",text:"대기 중"})]}));
+        const adoptedBtn = t.page.locator(".ig-item",{hasText:"중간 기록 도착"}).getByRole("button",{name:"다시 확인"});
+        await adoptedBtn.waitFor();
+        assert.equal(await adoptedBtn.getAttribute("aria-busy"),"true","mid-flight record adoption must keep busy lock on adopted row");
+        await t.fail(startCall.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        assert.equal(await adoptedBtn.getAttribute("aria-busy"),null,"adopted busy lock clears once start settles");
+        assert.equal(await t.page.locator(".ig-item",{hasText:"중간 기록 도착"}).locator(".ig-problem .ui-notice").count(),1,"adopted row must render inline failure notice");
+
+        // P4D-13: Partial save (connection saved, tokenSet held then fails) adopts created connection id and locks service selector.
+        await tab("연결");
+        await press("연결 추가");
+        await t.page.getByLabel("이름").fill("부분저장");
+        await t.page.getByLabel("주소").fill("https://partial.example");
+        await t.page.getByLabel("계정 이메일").fill("p@b.c");
+        await t.page.getByLabel("토큰").fill("tok-p");
+        await t.on("integrationConnectionSave",{answer:{id:"partial-1",baseUrl:"https://partial.example"}});
+        await t.on("integrationTokenSet",{held:true});
+        await press("저장");
+        const tok = await t.open("integrationTokenSet");
+        await news(state({connections:[connection(),connection({id:"partial-1",name:"부분저장",baseUrl:"https://partial.example",token:false})],watches:[watch("one")]}));
+        await t.fail(tok.number,{code:"invalid",kind:"input",message:"토큰 오류",details:{field:"token"}});
+        await t.settle();
+        assert.equal(await t.page.getByRole("combobox",{name:"서비스"}).isDisabled(),true,"partial save must lock service selector after adopting created connection id");
+        await press("취소");
+
+        // P4D-14: Deferred integrationRepositories redraw after blur must NOT wipe preview/save error notice (previewProblem) on mapping tab!
+        await t.on("integrationRepositories",{held:true});
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"바뀐 가게",checkouts:[]}]}});
+        await tab("솔루션 매핑");
+        await t.tell("project.changed");
+        await t.settle();
+        const sampleVal = t.page.getByLabel("솔루션 필드 값");
+        await sampleVal.fill("5.0");
+        await t.on("integrationPreview",{failure:{code:"offline",kind:"outside",text:"미리보기 실패"}});
+        await press("미리보기");
+        const previewErr = t.page.locator('[data-key="mapping"] .ig-problem .ui-notice');
+        await previewErr.waitFor();
+        // Focus sampleVal and tag it so we prove make() defers until blur and genuinely redraws afterward:
+        await sampleVal.focus();
+        await sampleVal.evaluate(e => { e.dataset.old = "1"; });
+        await t.answer((await t.open("integrationRepositories")).number,{fork:false,repositories:[{id:"g",name:"shop",checkouts:["c"]}]});
+        await t.settle();
+        assert.equal(await t.page.locator('[data-key="mapping"] [data-old]').count(),1,"redraw stays deferred while sampleVal has focus");
+        await sampleVal.blur();
+        await t.settle();
+        assert.equal(await t.page.locator('[data-key="mapping"] [data-old]').count(),0,"deferred repository redraw ran on blur");
+        assert.equal(await previewErr.count(),1,"deferred repository redraw must preserve previewProblem error notice");
+    },
 };

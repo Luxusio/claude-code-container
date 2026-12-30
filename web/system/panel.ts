@@ -34,7 +34,12 @@ function duration(milliseconds: number) {
 }
 /** Unchanged text keeps its node, so a screen reader does not repeat it. */
 function put(element: Element, text: string) { if (element.textContent !== text) element.textContent = text; }
-const pause = (milliseconds: number) => new Promise(done => setTimeout(done,milliseconds));
+const pause = (milliseconds: number, signal?: AbortSignal) => new Promise<void>(done => {
+    if (signal?.aborted) return done();
+    const stop = () => { clearTimeout(timer); done(); };
+    const timer = setTimeout(() => { signal?.removeEventListener("abort",stop); done(); },milliseconds);
+    signal?.addEventListener("abort",stop,{once:true});
+});
 /** The server may have carried out the request although no answer arrived. One that it cannot be reached for was never sent. */
 const lost = (error: unknown) => error instanceof RequestError && error.kind === "unsure";
 const waiting = "앞선 작업이 끝나면 누를 수 있습니다.", startAgain = "프로젝트 폴더에서 ccc agent serve를 실행하세요.";
@@ -50,7 +55,10 @@ function terminalText({owner,release,update}: State) {
 
 export const mount: PanelModule["mount"] = (root, app) => {
     let visible = false, busy = false, disposed = false;
+    const onScreen = () => !disposed && (visible || document.hidden);
     const question = questions();
+    let polling: AbortController | undefined;
+    const stopPolling = () => { polling?.abort(); polling = undefined; };
     /** `told`: the server that the messages are about. */
     let told = "", active: HTMLButtonElement | undefined;
 
@@ -180,14 +188,14 @@ export const mount: PanelModule["mount"] = (root, app) => {
         active = undefined;
         draw();
         try {
-            await app.change({about:"로그인할 때 서버 시작",done:() => on ? "켰습니다." : "껐습니다.",
+            await app.change({about:"로그인할 때 서버 시작",shown:onScreen,done:() => on ? "켰습니다." : "껐습니다.",
                 run:send => server.during(() => send("systemLogin",{on}))});
             clear();
         } catch (error) {
             once(error);
         }
         busy = false;
-        draw();
+        if (!disposed) draw();
     }
     async function stopServer() {
         if (busy) return;
@@ -197,12 +205,12 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (await app.confirm({signal:question.next(),title:"서버를 끌까요?",text,action:"서버 끄기"}) && !disposed && visible) {
             try {
                 // Without a server the footer says so wherever the user is.
-                await app.change({about:"서버 끄기",done:() => undefined,run:send => send("systemStop")});
+                await app.change({about:"서버 끄기",shown:onScreen,done:() => undefined,run:send => send("systemStop")});
                 say("서버를 껐습니다. 다시 열려면 " + startAgain);
             } catch (error) { failed(error); }
         }
         busy = false;
-        draw();
+        if (!disposed) draw();
     }
     async function restart() {
         const state = server.value();
@@ -212,7 +220,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         try { await server.during(() => replaceServer(state)); }
         catch (error) { once(error); }
         busy = false;
-        draw();
+        if (!disposed) draw();
     }
     async function replaceServer({id,release,sessions,update,ended}: State) {
         const text = (sessions.length ? "실행 중인 세션 " + sessions.length + "개는 계속됩니다. " : "")
@@ -222,14 +230,20 @@ export const mount: PanelModule["mount"] = (root, app) => {
         say("다시 시작하는 중입니다.");
         // The footer tells wherever the user is that the server is gone, and that it is back.
         const run = (send: Send) => createIntent().run(id,requestId => send("systemRestart",{requestId}));
-        try { await app.change({about:"서버 다시 시작",done:() => undefined,run}); }
+        try { await app.change({about:"서버 다시 시작",shown:onScreen,done:() => undefined,run}); }
         catch (error) { if (!lost(error)) throw error; }
+        stopPolling();
+        const mine = polling = new AbortController();
         let next: State | undefined;
-        for (const end = Date.now() + 40000; Date.now() < end && visible; await pause(500)) {
-            next = await app.request<State>("systemState").catch(() => undefined);
-            if (next && next.id !== id) break;
+        try {
+            for (const end = Date.now() + 40000; Date.now() < end && visible && !disposed && !mine.signal.aborted; await pause(500,mine.signal)) {
+                next = await app.request<State>("systemState",{},mine.signal).catch(() => undefined);
+                if (mine.signal.aborted || next && next.id !== id) break;
+            }
+        } finally {
+            if (polling === mine) polling = undefined;
         }
-        if (!visible) return clear();
+        if (disposed || !visible || mine.signal.aborted) return disposed ? undefined : clear();
         if (next) told = next.id;
         const newer = next && next.release !== release ? " 새 버전의 화면을 쓰려면 이 페이지를 새로고침하세요." : "";
         if (next && next.id !== id) return say("서버를 다시 시작했습니다." + newer);
@@ -237,10 +251,11 @@ export const mount: PanelModule["mount"] = (root, app) => {
         tell({kind:"unsure",title:"서버가 다시 연결되지 않습니다",text:startAgain + " 그리고 출력된 링크를 여세요. 세션은 계속 실행 중입니다."});
     }
     return reading.panel({
-        setVisible(next) { visible = next; question.setVisible(next); },
+        setVisible(next) { visible = next; question.setVisible(next); if (!next) stopPolling(); },
         dispose() {
             disposed = true;
             visible = false;
+            stopPolling();
             question.dispose();
             root.replaceChildren();
         },

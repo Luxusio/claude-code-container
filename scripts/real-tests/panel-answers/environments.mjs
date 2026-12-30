@@ -241,4 +241,52 @@ export const parts = {
         await t.tell("environment.changed",{project:"p"});
         await keepBtn.waitFor({state:"visible"});
     },
+    async "environments renders leftover stop failures, isolates prepare requestId per target, and notifies off-container stop completion (Step 4 P4D-17, P4D-20, P4D-21)"(t) {
+        const two = [{id:"p",name:"가게",checkouts:[{id:"c",path:"/p",state:"ready"}]},{id:"q",name:"창고",checkouts:[{id:"d",path:"/q",state:"ready"}]}];
+        const running = {state:"running",id:"c".repeat(64),kept:true};
+        await t.on("projectList",{answer:{projects:two}});
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[{name:"left-fail",path:"/gone",profile:"default",container:running,sessions:[],operation:{id:"op-l",action:"stop",state:"failed",phase:"stop",code:"stop-failed",message:"busy"}}]}});
+        await t.on("environmentState",{answer:state(null,{state:"stopped",id:"c",kept:false})});
+        await t.panel("environments",{project:"p"});
+        await t.settle();
+
+        // P4D-17: Failed leftover stop operation renders notice below leftover row.
+        await t.page.getByText(/지난 중지 작업을 끝내지 못했습니다/).waitFor();
+
+        // P4D-20: Unconfirmed environmentPrepare keeps requestId per project target without colliding across projects.
+        await t.on("environmentPrepare",{failure:{code:"unconfirmed",kind:"unsure"}});
+        await t.page.getByRole("button",{name:"시작",exact:true}).click();
+        await t.settle();
+        await t.scope({project:"q"});
+        await t.settle();
+        await t.page.getByRole("button",{name:"시작",exact:true}).click();
+        await t.settle();
+        await t.scope({project:"p"});
+        await t.settle();
+        await t.page.getByRole("button",{name:"시작",exact:true}).click();
+        await t.settle();
+        const prepIds = (await t.calls("environmentPrepare")).map(c => c.params.requestId);
+        assert.equal(prepIds.length,3);
+        assert.notEqual(prepIds[0],prepIds[1],"distinct projects must get distinct prepare requestIds");
+        assert.equal(prepIds[2],prepIds[0],"retrying same project must reuse its unconfirmed requestId");
+
+        // P4D-21: Switching to another container while environmentStop is in flight announces completion via toast.
+        await t.on("environmentState",{answer:state(null,running)});
+        await t.tell("environment.changed",{project:"p"});
+        const stopBtn = t.page.locator('[data-key="stop"]');
+        await stopBtn.waitFor();
+        await t.on("environmentReview",{answer:{container:running,sessions:[]}});
+        await t.on("environmentStop",{held:true});
+        await stopBtn.click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await dlg.getByRole("button",{name:"중지",exact:true}).click();
+        const stopCall = await t.open("environmentStop");
+        await t.scope({project:"q"});
+        await t.settle();
+        await t.answer(stopCall.number,{});
+        await t.settle();
+        assert.ok((await t.said()).some(s => s.includes("중지를 시작했습니다")),"off-container stop completion must be announced");
+    },
 };

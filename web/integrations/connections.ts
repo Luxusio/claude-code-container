@@ -27,7 +27,7 @@ const fresh = (): Draft => ({kind:"jira-cloud",name:"Jira",baseUrl:"",email:"",s
 
 export function connectionsView(host: Host): View {
     const list = resting("list",h("div")), form = resting("form",h("div")), problem = h("div",{class:"ig-problem"});
-    let draft: Draft | undefined, touched = false, kinds: AddedKind[] = [];
+    let draft: Draft | undefined, touched = false, kinds: AddedKind[] = [], serviceControl: HTMLButtonElement | undefined;
     /** By the names that the server uses for what it refuses. */
     const fields = new Map<string,Field>();
     function known(name: string, made: Field) {
@@ -112,6 +112,7 @@ export function connectionsView(host: Host): View {
             // Trying again changes this connection and adds no second one.
             if (!d.id) created = true;
             d.id = id;
+            if (draft === d && serviceControl) serviceControl.disabled = true;
             if (secret) await send("integrationTokenSet",{id,baseUrl,place:lead,...entered});
             return true;
         }).catch(error => {
@@ -142,16 +143,18 @@ export function connectionsView(host: Host): View {
     }
     function makeForm() {
         fields.clear();
-        if (!draft) return form.replaceChildren(h("div",{class:"ig-row"},button("연결 추가",() => edit(fresh()),{kind:"main",data:{key:"add-connection"}})));
+        if (!draft) { serviceControl = undefined; return form.replaceChildren(h("div",{class:"ig-row"},button("연결 추가",() => edit(fresh()),{kind:"main",data:{key:"add-connection"}}))); }
         const d = draft, added = kinds.find(k => k.kind === d.kind), builtin = isAdded(d.kind) ? undefined : d.kind;
         const services = [...Object.entries(kindNames).map(([value,label]) => ({value,label})),
             ...kinds.map(k => ({value:k.kind as string,label:k.title + " (플러그인)"}))];
         const service = select(withValue(services,d.kind),{value:d.kind,onchange(value) {
+            if (d.id) return;
             if (!d.name || d.name === suggested(d.kind)) d.name = suggested(value as Kind);
             Object.assign(d,{kind:value as Kind,settings:{},secrets:{},secret:"",saved:[]});
             touched = true;
             drawForm();
         }});
+        serviceControl = service;
         service.disabled = !!d.id;
         const name = input({value:d.name,max:200,oninput(value) { d.name = value; touched = true; }});
         form.replaceChildren(h("div",{class:"ig-card"},

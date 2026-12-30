@@ -628,4 +628,51 @@ export const parts = {
         assert.equal(await t.page.locator(".auto-list .ui-loading").count(),0,"sidebar spinner must be cleared");
         assert.ok((await t.page.locator(".auto-body").innerText()).trim().length > 0,"active run view in body must not be wiped");
     },
+    async "automation saves numeric enum as number, closes flow picker dialog on hide, and updates webhook section on trigger switch without toasting secret (Step 4 P4D-1, P4D-2, P4D-5)"(t) {
+        // P4D-1: Numeric enum setting in visual editor saves as a real JS number, not a string.
+        const enumOps = [...operations,
+            {id:"plugin/extra",title:"플러그인 작업",effect:"read",input:{type:"object",properties:{}},output:{}},
+            {id:"plugin/num",title:"숫자 선택",effect:"read",input:{type:"object",properties:{retries:{type:"integer",title:"재시도",enum:[1,3,5]}}},output:{}},
+        ];
+        const enumCatalog = {...catalog,operations:enumOps,triggers:[...catalog.triggers,{id:"webhook",title:"웹훅",output:{}}]};
+        const enumRule = rule({
+            definition:{trigger:{type:"manual",settings:{}},limit:3,steps:[{id:"n1",type:"plugin/num",title:"숫자 선택",input:{retries:1}}]},
+            webhook:{url:"http://127.0.0.1:9/hook",ready:false},
+        });
+        await begin(t,{read:enumRule,answers:{automationCatalog:enumCatalog}});
+        await t.on("automationSave",{answer:"=>({...asked,id:'r',revision:4,enabled:true,active:1,problems:[],unread:[],definition:asked.draft,webhook:{url:'http://127.0.0.1:9/hook',ready:false}})"});
+
+        // P4D-2: Flow "다른 블록…" picker dialog closes automatically when panel is hidden.
+        await t.page.getByRole("button",{name:"블록 추가"}).first().click();
+        const othersItem = t.page.getByRole("menuitem",{name:/다른 블록/});
+        await othersItem.waitFor();
+        await othersItem.click();
+        await t.page.locator("dialog[open]").waitFor();
+        await t.visible(false);
+        await t.page.locator("dialog[open]").waitFor({state:"detached"});
+        await t.visible(true);
+
+        // P4D-1: Numeric enum setting in visual editor saves as a real JS number, not a string.
+        await t.page.getByRole("button",{name:"고급",exact:true}).click();
+        await t.page.getByRole("combobox",{name:"재시도",exact:true}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"3",exact:true}).click();
+        await t.page.getByRole("button",{name:"저장",exact:true}).click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "automationSave"));
+        const savedVal = (await t.calls("automationSave")).at(-1).params.draft.steps[0].input.retries;
+        assert.strictEqual(savedVal,3,"numeric enum must be saved as number 3, not string '3'");
+
+        // P4D-5: Switching trigger to/from webhook updates webhook section immediately; in-flight secret still renders after switching away with 0 toasts.
+        await t.page.getByRole("combobox",{name:"시작 조건"}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"웹훅"}).click();
+        await t.page.getByRole("button",{name:"비밀 값 만들기"}).waitFor();
+        await t.on("automationWebhook",{held:true});
+        await t.page.getByRole("button",{name:"비밀 값 만들기"}).click();
+        const secCall = await t.open("automationWebhook");
+        await t.page.getByRole("combobox",{name:"시작 조건"}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"직접"}).click();
+        await t.page.getByRole("button",{name:"비밀 값 만들기"}).waitFor({state:"detached"});
+        await t.answer(secCall.number,{url:"http://127.0.0.1:9/hook",secret:"sec-p4d5"});
+        await t.page.getByText("Authorization: Bearer sec-p4d5").waitFor();
+        assert.equal((await t.said()).length,0,"secret must be displayed inline without leaking into a toast");
+    },
 };

@@ -386,4 +386,39 @@ export const parts = {
         await t.page.getByRole("button",{name:"플러그인 추가"}).focus();
         await t.page.waitForFunction(() => document.querySelector('.plugin-card[data-id="notes"] h3')?.textContent === "메모 변경됨");
     },
+    async "plugins prunes archived projects from review selection and preserves same-card badInput while toggling aria-busy in place (Step 4 P4D-22 & P4D-23)"(t) {
+        // P4D-22: Archived/removed project is pruned from wanted selection before pluginApprove.
+        const {card,news} = await begin(t,list([fresh()]));
+        await card("notes").locator('[name="project/p1"]').check();
+        await news(list([fresh()],{projects:[{id:"p0",name:"가게"}]}));
+        await card("notes").locator('[name="project/p0"]').check();
+        await t.on("pluginApprove",{answer:list([plugin({projects:["p0"]})],{projects:[{id:"p0",name:"가게"}]})});
+        await card("notes").getByRole("button",{name:"확인하고 켜기"}).click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "pluginApprove"));
+        assert.deepEqual((await t.calls("pluginApprove")).at(-1).params.projects,["p0"],"removed project p1 must be pruned before approve");
+
+        // P4D-23: Same-card enable/disable action while number input has badInput keeps "1e" intact and toggles aria-busy in place without getting stuck.
+        const withNum = (state = "running") => list([plugin({state,settings:[{key:"port",title:"포트",type:"number",value:8080}]})]);
+        await news(withNum("running"));
+        const portInput = card("notes").locator('input[name="notes/port"]');
+        await portInput.focus();
+        await portInput.fill("");
+        await t.page.keyboard.type("1e");
+        assert.equal(await portInput.evaluate(el => el.validity.badInput),true);
+        await t.on("pluginEnable",{held:true});
+        const toggleBtn = card("notes").getByRole("button",{name:"끄기"});
+        await toggleBtn.click();
+        const enableCall = await t.open("pluginEnable");
+        assert.equal(await toggleBtn.getAttribute("aria-busy"),"true","same-card action button sets aria-busy in place while badInput defers redraw");
+        assert.equal(await portInput.evaluate(el => el.validity.badInput),true,"badInput survives same-card action start");
+        await t.on("pluginList",{answer:withNum("disabled")});
+        await t.answer(enableCall.number,withNum("disabled"));
+        await t.settle();
+        assert.equal(await toggleBtn.getAttribute("aria-busy"),null,"same-card action button clears aria-busy when finished");
+        assert.equal(await portInput.evaluate(el => el.validity.badInput),true,"badInput survives same-card action completion");
+        await portInput.focus();
+        await portInput.fill("8080");
+        await t.page.getByRole("button",{name:"플러그인 추가"}).focus();
+        await card("notes").getByRole("button",{name:"켜기"}).waitFor();
+    },
 };

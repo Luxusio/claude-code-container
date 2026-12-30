@@ -400,4 +400,35 @@ export const parts = {
         assert.equal(await rowOf("바뀐계정").getByText("첫 답 뒤에 표시").count(),0,"changed account must hide 첫 답 뒤에 표시");
         assert.equal(await rowOf("한도계정").locator(".ui-meter").count(),1,"rate-limited account must keep usage meter");
     },
+    async "rate-limited account names refused profiles, prefers login-blocked profile for re-sign, and system panel aborts restart poll on hide (Step 4 P4D-7, P4D-16)"(t) {
+        // P4D-7: Rate-limited account with a login-blocked profile names the refused profile and targets it for 다시 로그인.
+        const limLogin = {id:"a1",runtime:"claude",alias:"한도로그인",places:["default","work"],blocked:{reason:"limit"}};
+        const workLogin = {...profile("work",["a1"]),blocked:{claude:{reason:"login"}}};
+        await begin(t,{
+            real:[{key:"k1",runtime:"claude",account:"a1",places:["default","work"],identified:true}],
+            accounts:[limLogin],logins:[login("default",{connected:true})],
+            profiles:[profile("default",["a1"]),workLogin],
+        },"docker");
+        await t.page.getByText("프로필 work에서는 쓸 수 없습니다: 로그인 필요.").waitFor();
+        await t.page.getByRole("button",{name:"한도로그인 계정 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"다시 로그인"}).click();
+        await t.page.getByRole("button",{name:"열기",exact:true}).click();
+        const loginCall = await t.page.waitForFunction(() => globalThis.t.calls.find(c => c.action === "sessionStart")).then(h => h.jsonValue());
+        assert.equal(loginCall.params.profile,"work","rate-limited account must prefer login-blocked profile over working profile");
+
+        // P4D-16: System panel aborts in-flight restart polling when hidden so no background systemState loop keeps running.
+        await t.close();
+        const now = Date.now();
+        await t.on("systemState",{answer:{id:"s1",release:"1.0.0",startedAt:now,now,pid:1,node:"24",system:"linux",owner:{state:"running",release:"1.0.0",protocol:1},sessions:[],ended:0,login:"off"}});
+        await t.on("systemRestart",{answer:{}});
+        await t.panel("system",{});
+        await t.agrees(true);
+        await t.page.getByRole("button",{name:"다시 시작",exact:true}).click();
+        await t.page.getByText("다시 시작하는 중입니다.").waitFor();
+        await t.visible(false);
+        await t.settle();
+        const countAfterHide = (await t.calls("systemState")).length;
+        await t.page.waitForTimeout(1000);
+        assert.equal((await t.calls("systemState")).length,countAfterHide,"restart polling must stop once system panel is hidden");
+    },
 };

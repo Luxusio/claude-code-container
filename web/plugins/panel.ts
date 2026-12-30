@@ -41,13 +41,30 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
     // A new card would end the syllable that is being composed in the old one, close its open list and take the click of a press.
     const due = () => { if (later) draw(later === "late"); }, pressed = pressing(cardList,due);
     const blocked = () => composing || pressed() || !!cardList.querySelector(".ui-menu:popover-open");
+    const hasBadInput = (card: HTMLElement) => [...card.querySelectorAll<HTMLInputElement>('input[type="number"]')].some(el => el.validity.badInput);
     const cardWorking = (card: HTMLElement, late: boolean) => {
-        if ([...card.querySelectorAll<HTMLInputElement>('input[type="number"]')].some(el => el.validity.badInput)) return true;
+        if (hasBadInput(card)) return true;
         if (!late) return false;
         const at = document.activeElement;
         return at instanceof HTMLElement && card.contains(at)
             && (at.matches("input:not([type=checkbox],[type=radio],[type=file]),textarea,select") || at.isContentEditable);
     };
+    function syncBusy(card: HTMLElement, id: string) {
+        const off = busy.has(id), reading = busy.has(id + "/reload"), removing = off || busy.has(id + "/remove");
+        for (const el of card.querySelectorAll<HTMLButtonElement>("button")) {
+            const acts = el.dataset.acts;
+            if (!acts) continue;
+            const isBusy = acts === "reload" ? off || reading
+                : acts === "remove" ? removing
+                : acts.startsWith("pack/") ? busy.has(id + "/" + acts)
+                : off;
+            setButton(el,{busy:isBusy});
+        }
+        for (const box of card.querySelectorAll<HTMLInputElement>(".plugin-projects input")) {
+            if (off) box.setAttribute("aria-disabled","true");
+            else box.removeAttribute("aria-disabled");
+        }
+    }
     cardList.addEventListener("compositionstart",() => { composing = true; });
     cardList.addEventListener("compositionend",() => {
         composing = false;
@@ -66,7 +83,14 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         list = next;
         unread.hidden = true;
         // What was chosen for one installation says nothing about another.
-        for (const id of wanted.keys()) if (!next.plugins.some(e => e.id === id && isNew(e))) wanted.delete(id);
+        const live = new Set(next.projects.map(p => p.id));
+        for (const [id,chosen] of wanted) {
+            if (!next.plugins.some(e => e.id === id && isNew(e))) wanted.delete(id);
+            else if (chosen !== "all") {
+                const kept = chosen.filter(p => live.has(p));
+                if (kept.length !== chosen.length) wanted.set(id,kept);
+            }
+        }
         const known = meanings(next);
         drafts.keep((name,draft) => draft?.meant === known.get(name));
     }
@@ -180,7 +204,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
     function settings(id: string, items: Setting[]) {
         const name = (s: Setting) => id + "/" + s.key;
         const unchanged = () => items.some(s => drafts.known(name(s))) ? "" : "바꾼 설정이 없습니다.";
-        const save = button("설정 저장",undefined,{submit:true,blocked:unchanged(),busy:busy.has(id)});
+        const save = button("설정 저장",undefined,{submit:true,blocked:unchanged(),busy:busy.has(id),data:{acts:"save"}});
         const controls = items.map(setting => ({setting,part:settingControl(id,setting,() => setButton(save,{blocked:unchanged()}))}));
         const forget = async (setting: Setting) => {
             const key = name(setting), before = drafts.known(key)?.value;
@@ -308,7 +332,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         const removing = button("제거",() => remove(e),{kind:"quiet",busy:off || busy.has(id + "/remove"),data:{acts:"remove",key:"plugin/remove/" + id}});
         removing.classList.add("plugin-away");
         return h("div",{class:"ui-actions"},
-            source.type !== "file" && state !== "disabled" && button(git ? "업데이트 확인" : "다시 불러오기",reload,{busy:off || reading}),
+            source.type !== "file" && state !== "disabled" && button(git ? "업데이트 확인" : "다시 불러오기",reload,{busy:off || reading,data:{acts:"reload"}}),
             canStart && button(running ? "끄기" : "켜기",() => act(id,"pluginEnable",{plugin:id,enabled:!running}),{busy:off,data:{acts:"switch"}}),
             removing);
     }
@@ -317,7 +341,10 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         const [stateText,tone] = state === "failed" && !e.problem ? ["사용 안 함","off"] as const : states[state];
         const current = e.versions.find(v => v.revision === e.active);
         const offers = current ? gainsText(current) : "", first = isNew(e);
-        const projects = first ? wanted.get(id) ?? (scope.project && list!.projects.some(p => p.id === scope.project) ? [scope.project] : []) : e.projects;
+        const live = new Set(list!.projects.map(p => p.id)), picked = wanted.get(id);
+        const projects: Projects = first
+            ? picked === "all" ? "all" : picked ? picked.filter(p => live.has(p)) : scope.project && live.has(scope.project) ? [scope.project] : []
+            : e.projects;
         const choose = (next: Projects) => { wanted.set(id,next); cards.delete(id); draw(false,id); };
         const stays = e.source.type === "folder" && !e.follow && state !== "disabled";
         const returned = !e.problem || e.problem.revision === e.active || e.problem.revision === undefined;
@@ -330,8 +357,20 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             review(e,off,{
                 projects,choice:first ? projectChoice(list!.projects,projects,off,choose) : undefined,
                 pluginTitle:need => list!.plugins.find(p => p.id === need)?.name ?? list!.shipped.find(s => s.id === need)?.title ?? need,
-                approve:() => act(id,"pluginApprove",{...exact,permissions:waiting!.permissions,...(first ? {projects} : {})},
-                    waiting!.from === undefined ? "플러그인을 켰습니다." : "업데이트를 적용했습니다."),
+                approve:() => {
+                    const liveNow = new Set(list!.projects.map(p => p.id));
+                    const chosenNow: Projects = first
+                        ? projects === "all" ? "all" : projects.filter(p => liveNow.has(p))
+                        : projects;
+                    if (first && isPerProject(waiting!) && chosenNow !== "all" && !chosenNow.length) {
+                        wanted.set(id,[]);
+                        cards.delete(id);
+                        draw(false,id);
+                        return;
+                    }
+                    return act(id,"pluginApprove",{...exact,permissions:waiting!.permissions,...(first ? {projects:chosenNow} : {})},
+                        waiting!.from === undefined ? "플러그인을 켰습니다." : "업데이트를 적용했습니다.");
+                },
                 decline:() => act(id,"pluginDecline",exact!),
             }),
             problem(e),
@@ -403,17 +442,19 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         const after: (() => void)[] = [];
         const add = (id: string, state: unknown, make: () => HTMLElement) => {
             const key = JSON.stringify([state,[...busy].filter(k => k === id || k.startsWith(id + "/")).sort()]), old = cards.get(id);
+            const shown = old?.element ?? cardList.querySelector<HTMLElement>(`:scope>[data-id="${CSS.escape(id)}"]`);
             if (old?.key !== key) {
-                const shown = old?.element ?? cardList.querySelector<HTMLElement>(`:scope>[data-id="${CSS.escape(id)}"]`);
-                if (shown && id !== target && cardWorking(shown,late || target !== undefined)) {
-                    later = later === "now" || !late && target === undefined ? "now" : "late";
+                const bad = !!shown && hasBadInput(shown);
+                if (shown && (bad || id !== target && cardWorking(shown,late || target !== undefined))) {
+                    if (bad) syncBusy(shown,id);
+                    later = later === "now" || !late && target === undefined && !bad ? "now" : "late";
                     wanted.push(shown);
                     return;
                 }
                 const element = make();
                 if (shown) after.push(takeOver(shown,element));
                 cards.set(id,{key,element});
-            }
+            } else if (shown && hasBadInput(shown)) syncBusy(shown,id);
             wanted.push(cards.get(id)!.element);
         };
         for (const e of plugins) add(e.id,[e,list.projects],() => card(e));
