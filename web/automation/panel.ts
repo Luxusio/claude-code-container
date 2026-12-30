@@ -326,8 +326,9 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
     const placeKept = () => keepPlace(split,() => head.root);
     function openWork(value: Opened, at: View = "blocks", back = placeKept()) {
-        question.end();
         const before = work?.rule && work.rule.id === value.rule?.id ? work : undefined;
+        const keepRun = before && at === "runs" ? run : undefined;
+        if (!keepRun) question.end();
         if (!before) ended(work);
         const w = work = begin(value,before);
         opening = undefined;
@@ -335,18 +336,18 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         asking?.dispose?.();
         asking = undefined;
         view = at;
-        run = undefined;
+        run = keepRun;
         turn++;
         syncPlace();
         layOut();
         drawList();
         show("main");
         // What is on screen still belongs to the rule before.
-        main.inert = true;
+        if (!keepRun) main.inert = true;
         void loadChoices().then(() => {
             if (!onScreen(w)) return;
-            head.draw();
-            void draw();
+            head.draw(!!keepRun);
+            void draw(!!keepRun);
             back();
         });
     }

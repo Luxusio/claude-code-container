@@ -374,4 +374,26 @@ export const parts = {
         await t.settle();
         assert.equal((await t.calls("environmentState")).filter(c => c.params.project === "q").length,qReadsBefore,"old project folder close settling must not trigger extra q reload");
     },
+    async "slow post-completion environmentState refresh is never aborted by 1s progress polling (Step 4 P8C projects #1)"(t) {
+        const runningOp = {id:"op-slow",action:"prepare",state:"running",phase:"build"};
+        const doneOp = {id:"op-slow",action:"prepare",state:"done",phase:"done"};
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/p",state:"ready"}]}]}});
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:{container:{state:"stopped",id:"c",kept:false},sessions:[],mise:null,newSocket:false,socketAlways:false,folders:[],operation:runningOp}});
+        await t.on("environmentOperation",{held:true});
+        await t.panel("environments",{project:"p"});
+        const firstOp = await t.open("environmentOperation");
+        // Hold the post-completion environmentState refresh for > 2.2s (longer than two 1s progress ticks!):
+        await t.on("environmentState",{held:true});
+        await t.on("environmentOperation",{answer:{operation:doneOp}});
+        await t.answer(firstOp.number,{operation:doneOp});
+        const slowRefresh = await t.open("environmentState");
+        await t.page.waitForTimeout(2300);
+        const stateCalls = (await t.calls("environmentState")).filter(c => c.number >= slowRefresh.number);
+        assert.equal(stateCalls.length,1,"1s progress polls must not spawn/abort duplicate post-completion environmentState refreshes");
+        assert.equal(stateCalls[0].gone,false,"slow post-completion environmentState must remain un-aborted");
+        await t.answer(slowRefresh.number,{container:{state:"running",id:"c",kept:false},sessions:[],mise:null,newSocket:false,socketAlways:false,folders:[],operation:null});
+        await t.page.locator('[data-key="stop"]').waitFor();
+    },
 };

@@ -400,7 +400,7 @@ describe("Wave P3-C: integrations regressions", () => {
             reload:async () => undefined,
             show:() => undefined,explain:() => undefined,
             projects:() => [{id:"p1",name:"Project 1",checkouts:[]}],
-            say:() => undefined,confirm:async () => true,select:() => undefined,alive:() => true,
+            say:() => undefined,confirm:async () => true,select:() => undefined,alive:() => true,visible:() => true,
         };
         const view = mappingView(host);
         document.body.append(view.element as unknown as Node);

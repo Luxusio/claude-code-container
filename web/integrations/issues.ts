@@ -37,8 +37,10 @@ export function issuesView(host: Host): View {
     const pressed = new Map<string,string>(), migrated = new Map<string,string>();
     let state: State | undefined, draft: Draft | undefined, saved = "";
     let found: Found | undefined, searched: {connection: string; query: string} | undefined, turn = 0, searchFailed = false, limitText: string | undefined, limitBad = false;
+    let everyBad = false, everyInput: HTMLInputElement | undefined, everyDraft: Draft | undefined, everyError: string | undefined;
+    const clearEvery = () => { everyBad = false; everyInput = undefined; everyDraft = undefined; everyError = undefined; };
     const trackers = () => state!.connections.filter(c => c.tracks);
-    const dirty = () => draft !== undefined && JSON.stringify(draft) !== saved;
+    const dirty = () => draft !== undefined && (JSON.stringify(draft) !== saved || everyBad);
 
     /** Tells the button of one draft from that of the next, also before it has an id. */
     let drafts = 0;
@@ -46,6 +48,7 @@ export function issuesView(host: Host): View {
         drafts++;
         turn++;
         problem.replaceChildren();
+        clearEvery();
         const first = trackers()[0];
         found = undefined;
         searched = undefined;
@@ -83,6 +86,7 @@ export function issuesView(host: Host): View {
         if (isShown) {
             own.id = next.id;
             saved = JSON.stringify({...d,id:next.id});
+            if (!everyBad) clearEvery();
         }
         await host.reload();
         if (isShown && draft === own && !dirty()) drawLater();
@@ -100,6 +104,7 @@ export function issuesView(host: Host): View {
     }
     const {now:drawForm,late:drawLater} = lateDrawing(form,() => drawAround(form,makeForm));
     function makeForm() {
+        if (everyDraft !== undefined && draft !== everyDraft) clearEvery();
         if (!state || !draft)
             return form.replaceChildren(empty("연결된 이슈 서비스가 없습니다.",{action:{label:"연결 추가",run:() => host.show("connections")}}));
         const d = draft, {connections,watches} = state;
@@ -111,7 +116,7 @@ export function issuesView(host: Host): View {
             choose(state!.watches.find(w => w.id === id));
             drawForm();
             drawList();
-            if (id) void search();
+            if (draft?.id) void search();
         }});
         const connection = select(withValue(trackers().map(c => ({value:c.id,label:c.name})),d.connection),{value:d.connection,onchange(id) {
             d.connection = id;
@@ -119,12 +124,28 @@ export function issuesView(host: Host): View {
             drawForm();
         }});
         const query = textarea({value:d.query,rows:2,max:4000,code:true,oninput(value) { d.query = value; }});
-        const number = input({type:"number",value:minutes(d.everySeconds),oninput(value) { d.everySeconds = Math.round(Number(value) * 60); every.error(); }});
+        const everyRange = "0.5분에서 1440분 사이로 입력하세요.";
+        const reuse = everyBad && everyDraft === d ? everyInput : undefined;
+        const number = reuse ?? input({type:"number",value:minutes(d.everySeconds)});
         number.step = "0.5";
-        const every = field("확인 간격 (분)",number);
+        const every = field("확인 간격 (분)",keyed("watch-every",number),{error:everyError});
+        number.oninput = () => {
+            const bad = !!number.validity?.badInput;
+            everyBad = bad;
+            everyError = undefined;
+            if (bad) { everyInput = number; everyDraft = d; }
+            else {
+                everyInput = undefined;
+                d.everySeconds = number.value.trim() === "" ? 0 : Math.round(Number(number.value) * 60);
+            }
+            every.error();
+        };
         function checkAndSave() {
-            if (inRange(d.everySeconds)) return host.act(() => save({...d},d),{place:problem,about:() => draft});
-            every.error("0.5분에서 1440분 사이로 입력하세요.");
+            const bad = everyBad || !!number.validity?.badInput;
+            if (bad) { everyBad = true; everyInput = number; everyDraft = d; }
+            if (!bad && (!d.enabled || inRange(d.everySeconds))) return host.act(() => save({...d},d),{place:problem,about:() => draft});
+            everyError = everyRange;
+            every.error(everyRange);
             number.focus();
         }
         const {status} = watches.find(w => w.id === d.id) ?? {};
@@ -136,7 +157,8 @@ export function issuesView(host: Host): View {
                 if (!on) {
                     d.autoStart = false;
                     // Its field goes, so nobody could correct it.
-                    if (!inRange(d.everySeconds)) d.everySeconds = watches.find(w => w.id === d.id)?.everySeconds ?? usualSeconds;
+                    if (everyBad || !inRange(d.everySeconds)) d.everySeconds = watches.find(w => w.id === d.id)?.everySeconds ?? usualSeconds;
+                    clearEvery();
                 }
                 drawForm();
             }})),
@@ -174,7 +196,8 @@ export function issuesView(host: Host): View {
         if (!limitBad && !limitNumber.validity?.badInput && limitText === undefined) limitNumber.value = String(state!.limit);
     }
     async function start(connection: string, key: string, copy?: Copy) {
-        const {value:record,told} = await host.change<IssueRecord & {elsewhere?: Elsewhere}>({about:key + " 이슈",done:r => r.elsewhere ? already : r.state === "started" ? "세션을 시작했습니다." : r.text,
+        const done = (r: IssueRecord & {elsewhere?: Elsewhere}) => r.elsewhere ? already : r.state === "started" ? "세션을 시작했습니다." : r.text;
+        const {value:record,told} = await host.change<IssueRecord & {elsewhere?: Elsewhere}>({about:key + " 이슈",done,
             run:send => send<IssueRecord & {elsewhere?: Elsewhere}>("integrationIssueStart",{connection,key,...(copy ? {copy} : {})})});
         if (record.elsewhere) {
             const shown = searched?.connection === connection ? found?.issues.find(i => i.key === key) : undefined;
@@ -183,6 +206,11 @@ export function issuesView(host: Host): View {
         await host.reload();
         // Who looks at something else by then stays there.
         if (told) return;
+        if (!host.alive() || !host.visible() || element.hidden) {
+            const words = done(record);
+            if (words) host.say(key + " 이슈: " + words);
+            return;
+        }
         if (record.elsewhere) {
             host.say(key + ": " + already);
             const {session} = record.elsewhere;

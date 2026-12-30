@@ -213,10 +213,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         } catch (error) { if (!signal.aborted) app.failed(error,{scope:at,again:again(() => signIn(profile,runtime))}); }
     }
     /** A profile holds one login of each service, so another account of the same service gets a profile of its own. */
-    function placeFor(data: List, runtime: Runtime): {profile: string; made: boolean} {
+    function placeFor(data: List, runtime: Runtime, apart = false): {profile: string; made: boolean} {
         // An account that is signed out keeps its place, or its next sign-in would find another one there.
         const taken = (name: string) => [...data.logins.filter(l => l.source === name),...data.accounts.filter(a => a.places.includes(name))].some(l => l.runtime === runtime), known = data.profiles.map(p => p.name);
-        if (!taken("default")) return {profile:"default",made:!known.includes("default")};
+        if (!apart && !taken("default")) return {profile:"default",made:!known.includes("default")};
         for (let n = 2; ; n++) {
             const profile = runtime + "-" + n;
             if (!known.includes(profile)) return {profile,made:true};
@@ -248,7 +248,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const note = h("p",{class:"ui-quiet"}), own = h("p",{class:"ui-quiet"});
         const chosen = () => service.value as Runtime;
         function drawDialog() {
-            const {profile} = placeFor(accounts.value()?.data ?? data!,chosen());
+            const {profile} = placeFor(accounts.value()?.data ?? data!,chosen(),apart);
             shownProfile = profile;
             setText(note,steps(chosen(),here));
             setText(own,here || profile === "default" ? "" : "지금 쓰는 " + names[chosen()] + " 계정은 그대로 두고, 새 계정은 프로필 " + profile + "에 따로 저장합니다. 새 세션의 고급에서 이 프로필을 고르면 새 계정을 씁니다.");
@@ -260,7 +260,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             submitting = true;
             service.disabled = true;
             try {
-                const runtime = chosen(), {profile,made} = placeFor(accounts.value()?.data ?? data,runtime);
+                const runtime = chosen(), {profile,made} = placeFor(accounts.value()?.data ?? data,runtime,apart);
                 if (!here && profile !== shownProfile) {
                     prepared.end();
                     drawDialog();

@@ -489,4 +489,26 @@ export const parts = {
         assert.equal(layout.containerType,"inline-size",".acct-list must declare container-type: inline-size");
         assert.equal(layout.gridRowStart,"2",".account-left must stack onto grid row 2 when .acct-list container is <= 580px even on 1280px viewport");
     },
+    async "새 프로필에 로그인 skips default even when default has no login for the chosen service (Step 4 P8C accounts #1)"(t) {
+        const account = {id:"a1",runtime:"claude",alias:"회사",places:["work"],blocked:{reason:"changed"}};
+        const work = {...profile("work",["a1"]),blocked:{claude:{reason:"changed"}}};
+        const list = {
+            real:[{key:"k1",runtime:"claude",account:"a1",email:"me@example.com",places:["work"],identified:true}],
+            accounts:[account],
+            logins:[],
+            profiles:[profile("default"),work],
+        };
+        await begin(t,list,"docker");
+        await t.page.getByRole("button",{name:"새 프로필에 로그인"}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        // default has NO Claude login, yet 새 프로필에 로그인 (apart=true) MUST pick claude-2, NOT default!
+        await dlg.getByText(/프로필 claude-2에 따로 저장합니다/).waitFor();
+        await dlg.getByRole("button",{name:"로그인 화면 열기"}).click();
+        await dlg.waitFor({state:"detached"});
+        const applied = await t.calls("accountApply");
+        const started = await t.calls("sessionStart");
+        assert.ok(applied.some(c => c.params.change?.kind === "create" && c.params.change?.profile === "claude-2"),"must create isolated profile claude-2");
+        assert.equal(started.at(-1)?.params?.profile,"claude-2","must start login session in isolated profile claude-2, never default");
+    },
 };

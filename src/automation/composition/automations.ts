@@ -702,7 +702,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         /** What the timer does. */
         round:check,
         describe: () => ({
-            operations:[...controls,...registry.list("steps").map(s => ({id:s.id,title:s.title,effect:s.effect,input:s.input,output:s.output}))],
+            operations:[...controls,...registry.list("steps").map(s => ({id:s.id,title:s.title,effect:s.effect,input:s.input,output:s.output,...(inProject.has(s.id) ? {project:true} : {})}))],
             triggers:[...triggers,...registry.list("triggers").map(t => ({id:t.id,title:t.title,output:t.output,settings:t.settings.filter(s => s.type !== "secret")}))],
             events:offered().map(({type,title,output,note}) => ({type,title,output,...(note ? {note} : {})})),codeError:code.check("export default 1") ?? null,
         }),

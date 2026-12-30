@@ -154,8 +154,9 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         if (t) { gone.delete(t.id); homes.set(t.id,t.project); } else if (now && id) gone.add(id);
         title.textContent = t?.title ?? (now ? "삭제된 작업입니다" : "");
         if (!now || !t) {
-            for (const part of [meta,body,steps,ways,log]) part.replaceChildren();
+            for (const part of [meta,live,body,steps,ways,log]) part.replaceChildren();
             told = "";
+            live.hidden = true;
             steps.hidden = true;
             waiting.setScope?.({});
             return makeNeeds(),drawWrite();

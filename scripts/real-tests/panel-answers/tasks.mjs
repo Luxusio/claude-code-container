@@ -600,4 +600,37 @@ export const parts = {
         await t.settle();
         assert.equal((await t.calls("taskChange")).at(-1)?.params?.revision,2,"작업 메뉴 완료로 표시 must send latest revision 2 after failed taskRead");
     },
+    async "task pieces pre/markdown-table/ui-table scroll inside themselves at 380px without page overflow (Step 4 P8C tasks #2 & #3)"(t) {
+        const wideLine = "const veryLongIdentifierWithoutSpaces = '" + "x".repeat(160) + "';";
+        const mdText = "```ts\n" + wideLine + "\n```\n\n| ColA | ColB | ColC | ColD | ColE |\n| --- | --- | --- | --- | --- |\n| " + "aaaaaaaaaaaaaaa | ".repeat(5);
+        const wideTable = {type:"table",title:"넓은 표",columns:["열1","열2","열3","열4","열5","열6"],rows:[["값하나긴문자열","값둘긴문자열","값셋긴문자열","값넷긴문자열","값다섯긴문자열","값여섯긴문자열"]]};
+        await begin(t,[task(1,{pieces:[{type:"text",title:"코드와 표",text:mdText},wideTable]})]);
+        await t.page.setViewportSize({width:380,height:700});
+        await t.panel("tasks",{task:id(1)});
+        await t.page.locator(".piece-text pre").waitFor();
+        await t.page.locator(".piece-text .talk-table").waitFor();
+        await t.page.locator(".ui-table").waitFor();
+        const metrics = await t.page.evaluate(() => {
+            const place = document.querySelector(".item").parentElement;
+            const pre = document.querySelector(".piece-text pre");
+            const talkTable = document.querySelector(".piece-text .talk-table");
+            const uiTable = document.querySelector(".ui-table");
+            return {
+                pageOverflow:place.scrollWidth > place.clientWidth,
+                preOverflowX:getComputedStyle(pre).overflowX,
+                preScrollsInside:pre.scrollWidth > pre.clientWidth && pre.getBoundingClientRect().right <= place.getBoundingClientRect().right + 1,
+                talkTableOverflowX:getComputedStyle(talkTable).overflowX,
+                talkTableScrollsInside:talkTable.scrollWidth > talkTable.clientWidth && talkTable.getBoundingClientRect().right <= place.getBoundingClientRect().right + 1,
+                uiTableOverflowX:getComputedStyle(uiTable).overflowX,
+                uiTableFits:uiTable.getBoundingClientRect().right <= place.getBoundingClientRect().right + 1,
+            };
+        });
+        assert.equal(metrics.pageOverflow,false,"380px task item must not overflow horizontally: " + JSON.stringify(metrics));
+        assert.equal(metrics.preOverflowX,"auto",".piece-text pre must scroll horizontally");
+        assert.equal(metrics.preScrollsInside,true,".piece-text pre must stay within item bounds while scrolling");
+        assert.equal(metrics.talkTableOverflowX,"auto",".piece-text .talk-table must scroll horizontally");
+        assert.equal(metrics.talkTableScrollsInside,true,".piece-text .talk-table must stay within item bounds while scrolling");
+        assert.equal(metrics.uiTableOverflowX,"auto",".ui-table must scroll horizontally");
+        assert.equal(metrics.uiTableFits,true,".ui-table must stay within item bounds");
+    },
 };

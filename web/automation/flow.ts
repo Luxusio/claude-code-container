@@ -1,4 +1,4 @@
-import { allSteps } from "../../src/automation/domain/rule.js";
+import { allSteps, needsProject } from "../../src/automation/domain/rule.js";
 import { RequestError } from "../app/contract";
 import { runtimes } from "../app/labels";
 import { button, choice, dialog, field, h, icon, iconButton, menu, notice, row, section, select, textarea, toast, toggle, type Child, type MenuItem, bare } from "../ui";
@@ -377,8 +377,12 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         made.classList.add("auto-crew");
         return made;
     }
+    const needsPlace = () => needsProject(d(),{operation:id => {
+        const info = catalog.operations.find(o => o.id === id);
+        return info?.project !== undefined ? info : id === job ? {id,title:"",effect:"write",input:{},output:{},...info,project:true} : info;
+    }}).length > 0 || !!w.rule?.needsProject && !edited(w);
     /** The event or manual start names the project for issues, CCC events and manual runs. */
-    const missingPlace = () => !w.project && agents().length > 0 && !/^(issue\.|event$|manual$)/.test(d().trigger.type);
+    const missingPlace = () => !w.project && needsPlace() && !/^(issue\.|event$|manual$)/.test(d().trigger.type);
 
     const part = (title: string, ...content: Child[]) => { const heading = h("h3",{id:newId()},title); return h("section",{attrs:{"aria-labelledby":heading.id}},heading,...content); };
     function draw() {
@@ -401,7 +405,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     function actions() {
         const {rule} = w, on = !!rule?.enabled, changed = edited(w) || !!rule?.draft, {type} = d().trigger, byHand = type === "manual" || type === "schedule";
         const applyBlocked = !d().steps.length ? "먼저 블록을 추가하세요." : missingPlace() ? "프로젝트를 고르세요." : "";
-        const tryBlocked = applyBlocked || (type === "manual" && !w.project && agents().length > 0
+        const tryBlocked = applyBlocked || (type === "manual" && !w.project && needsPlace()
             ? "프로젝트가 정해지지 않아 여기서 바로 실행할 수 없습니다. 프로젝트를 고르거나 고급의 ‘직접 시작’에서 시작할 프로젝트를 골라 실행하세요." : "");
         const state = JSON.stringify([on,changed,byHand,ports.ran(),applyBlocked,tryBlocked]);
         if (drawn === state) return;

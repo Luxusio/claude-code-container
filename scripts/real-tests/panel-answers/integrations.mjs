@@ -693,4 +693,39 @@ export const parts = {
         await missingSecret.waitFor();
         assert.equal(await missingSecret.evaluate(el => el === document.activeElement),true,"비밀값 다시 입력 must focus the first unsaved secret input");
     },
+    async "issues preserves badInput interval across redraws and does not hijack selection if user switches tab during reload (Step 4 P8C plugins/integrations #1 & #2)"(t) {
+        const issue = {key:"BUG-42",title:"이슈 테스트",status:"open",fields:{},decision:{state:"ready",explanation:[]}};
+        const {tab,press} = await begin(t,state({connections:[connection(),connection({id:"c2",name:"두 번째 Jira"})],watches:[watch("one",{enabled:true})]}));
+        await t.on("integrationIssues",{answer:{issues:[issue],complete:true}});
+        await press("조회");
+        await t.page.getByText("BUG-42").waitFor();
+
+        // #2: Typing malformed "1e" into 확인 간격 (분) survives drawForm() redraw (switching connection) and blocks save!
+        const everyInput = t.page.getByLabel("확인 간격 (분)");
+        await everyInput.click();
+        await everyInput.fill("");
+        await t.page.keyboard.type("1e");
+        assert.equal(await everyInput.evaluate(e => e.validity.badInput),true);
+        await everyInput.evaluate(e => { e.dataset.sameEvery = "1"; });
+        await t.page.getByRole("combobox",{name:"연결"}).click();
+        await t.page.getByRole("option",{name:"두 번째 Jira"}).click();
+        await t.settle();
+        assert.equal(await t.page.locator('input[data-same-every="1"]').count(),1,"확인 간격 input DOM node must survive drawForm() while badInput");
+        assert.equal(await everyInput.evaluate(e => e.validity.badInput),true,"badInput must survive drawForm() redraw");
+        await press("조건 저장");
+        await t.page.getByText("0.5분에서 1440분 사이로 입력하세요.").waitFor();
+        assert.equal((await t.calls("integrationWatchSave")).length,0,"badInput interval must block integrationWatchSave");
+
+        // #1: Start BUG-42 -> switch to 연결 tab while post-start reload is in flight -> must show toast instead of calling app.select!
+        await t.on("integrationIssueStart",{answer:record({key:"BUG-42",state:"started",plan:{project:"p"},session:"s-42"})});
+        await t.on("integrationState",{held:true});
+        await t.page.locator(".ig-item",{hasText:"BUG-42"}).getByRole("button",{name:"시작"}).click();
+        const reloadCall = await t.open("integrationState");
+        await tab("연결");
+        const selectedBefore = (await t.opened()).filter(o => o[0] === "select").length;
+        await t.answer(reloadCall.number,state({connections:[connection(),connection({id:"c2",name:"두 번째 Jira"})],watches:[watch("one",{enabled:true})]}));
+        await t.settle();
+        assert.equal((await t.opened()).filter(o => o[0] === "select").length,selectedBefore,"switching tab during post-start reload must not hijack navigation via app.select");
+        assert.ok((await t.said()).some(s => s.includes("BUG-42 이슈: 세션을 시작했습니다.")),"switched-away start completion must announce via toast");
+    },
 };

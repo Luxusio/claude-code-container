@@ -109,6 +109,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (!set!.size) actionBusy.delete(key);
         };
     }
+    let endingRefresh: {key: string; token: symbol} | undefined;
     let leaveSocket = () => undefined as void;
     const resetSocket = () => { const leave = leaveSocket; leaveSocket = () => undefined; leave(); };
     const move = (change: () => void) => {
@@ -116,6 +117,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         resetSocket();
         change();
         looks = 0;
+        endingRefresh = undefined;
         due = false;
         reading.moved();
         steady(drawAll);
@@ -208,7 +210,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function choiceRow(own: boolean) {
         const key = own ? "own-" : "standard-", now = () => own ? offered?.project : offered?.standard;
         const place = select([],{onchange:id => save(id ? {environment:id} : null)});
-        const picker = profilePicker([],{onchange:name => save({environment:now()!.environment,profile:name || null})});
+        const picker = profilePicker([],{onchange:name => {
+            const current = now();
+            if (!current || current.environment === "local") {
+                renew.delete(picker);
+                if (picker.getAttribute("aria-expanded") === "true") setTimeout(() => { if (!disposed) draw(); });
+                else draw();
+                return;
+            }
+            return save({environment:current.environment,profile:name || null});
+        }});
         place.dataset.key = key + "environment";
         picker.dataset.key = key + "profile";
         const placeField = field(own ? "이 프로젝트의 새 세션" : "모든 프로젝트",place).root, profileField = field("프로필",picker).root;
@@ -433,7 +444,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (now) {
                 const turned = project !== now.project, moved = !profile && offered && usual(offered) !== usual(now.list);
                 // It was about a container that is not shown any more. One without a project stays.
-                if (turned || moved) { resetSocket(); looks = 0; }
+                if (turned || moved) { resetSocket(); looks = 0; endingRefresh = undefined; }
                 if (asked && (turned || moved)) endQuestion();
                 if (turned) {
                     project = now.project;
@@ -445,6 +456,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 if (checkout && !chosen()?.checkouts.some(c => c.id === checkout)) {
                     resetSocket();
                     looks = 0;
+                    endingRefresh = undefined;
                     if (asked) endQuestion();
                     checkout = undefined;
                 }
@@ -471,7 +483,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             return {operation,at:Date.now()};
         },
         draw(now) {
-            if (now && now.operation?.state !== "running") void states.refresh(); else drawStatus();
+            if (!now) { endingRefresh = undefined; return drawStatus(); }
+            if (now.operation?.state !== "running") {
+                const key = JSON.stringify([target(),running()?.id]);
+                if (endingRefresh?.key === key) return;
+                const token = Symbol();
+                endingRefresh = {key,token};
+                void states.refresh().finally(() => { if (endingRefresh?.token === token) endingRefresh = undefined; });
+            } else drawStatus();
         }});
     const remaining = reading.reader({of:() => "all",place:wrong,waiting:"",events:["environment.changed","project.changed"],
         read:async (_all,signal) => (await app.request<{containers: Left[]}>("environmentLeft",{},signal)).containers,

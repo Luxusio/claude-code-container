@@ -49,6 +49,7 @@ export interface Host {
     confirm: App["confirm"];
     select(project: string, session: string): void;
     alive(): boolean;
+    visible(): boolean;
 }
 export type Tab = "issues" | "mapping" | "connections";
 
@@ -80,7 +81,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         wrong:(place,text) => place.replaceChildren(notice({kind:"input",text})),
         reload,show,explain(solution,cycle) { show("mapping"); mapping.sample(solution,cycle); },
         projects:() => projects,say:text => app.say(text),confirm:q => app.confirm({signal:ending.signal,...q}),
-        select:(project,session) => app.select({project,session}),alive,
+        select:(project,session) => app.select({project,session}),alive,visible:() => visible,
     };
     const issues = issuesView(host), mapping = mappingView(host), connections = connectionsView(host);
     const views: Record<Tab,View> = {issues,mapping,connections};
@@ -139,6 +140,6 @@ export const mount: PanelModule["mount"] = (root, app) => {
     return {
         setVisible(next) { visible = next; if (visible && stale) void load(); },
         dirty:() => Object.values(views).some(view => view.dirty?.()),
-        dispose() { closeLoadError?.(); closeLoadError = undefined; ending.abort(); stop(); root.replaceChildren(); },
+        dispose() { visible = false; closeLoadError?.(); closeLoadError = undefined; ending.abort(); stop(); root.replaceChildren(); },
     };
 };
