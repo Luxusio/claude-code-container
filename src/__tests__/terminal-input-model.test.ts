@@ -253,3 +253,95 @@ it("emits 'undelivered' instead of 'offline' on follow-up push after non-offline
     expect(problems3).toEqual(["offline","offline","undelivered"]);
     input3.dispose();
 });
+
+it("deliver() ignores stale failures/duplicates after claimed()/revoke() and push() returns acceptance boolean (Pass 8 terminal #1 & #2)", async () => {
+    // 1) push() returns false when !ready or too-large, true when accepted:
+    const pPush: string[] = [];
+    const inPush = createInput({
+        send:async () => ({}),
+        problem:k => { pPush.push(k); },
+        ask() {},settle:async () => {},image:async () => "",
+    });
+    inPush.claimed(1);
+    expect(inPush.push("hello")).toBe(true);
+    expect(inPush.push("x".repeat(3_000_000))).toBe(false);
+    expect(pPush).toEqual(["too-large"]);
+    inPush.revoke(inPush.mark());
+    expect(inPush.push("blocked")).toBe(false);
+    expect(pPush).toEqual(["too-large","undelivered"]);
+    inPush.dispose();
+
+    // 2) Stale send on lease 1 fails after claimed(2) + queued new input -> preserves lease 2 and delivers new input!
+    let rejectLease1!: (e: Error) => void;
+    const sent2: [string,number,number][] = [];
+    const probs2: string[] = [];
+    const ask2 = vi.fn();
+    const in2 = createInput({
+        send:async (data,lease,seq) => {
+            sent2.push([data,lease,seq]);
+            if (lease === 1) return new Promise((_,rej) => { rejectLease1 = rej; });
+            return {};
+        },
+        problem:k => { probs2.push(k); },
+        ask:ask2,settle:async () => {},image:async () => "",
+    });
+    in2.claimed(1);
+    expect(in2.push("old")).toBe(true);
+    await vi.waitFor(() => expect(sent2).toEqual([["old",1,1]]));
+    in2.claimed(2);
+    expect(in2.push("fresh")).toBe(true);
+    rejectLease1(Object.assign(new Error("stale"),{code:"stale-lease"}));
+    await vi.waitFor(() => expect(sent2).toEqual([["old",1,1],["fresh",2,1]]));
+    expect(in2.lease()).toBe(2);
+    expect(in2.doubt()).toBeUndefined();
+    expect(probs2).toEqual(["undelivered"]);
+    expect(ask2).not.toHaveBeenCalled();
+    in2.dispose();
+
+    // 3) Stale unconfirmed send after revoke() (session exited/drained) reports "undecided", never sets stuck doubt/"unknown" or calls ask():
+    let rejectUncertain!: (e: Error) => void;
+    const probs3: string[] = [];
+    const ask3 = vi.fn();
+    const in3 = createInput({
+        send:() => new Promise((_,rej) => { rejectUncertain = rej; }),
+        problem:k => { probs3.push(k); },
+        ask:ask3,settle:async () => {},image:async () => "",
+    });
+    in3.claimed(1);
+    expect(in3.push("last")).toBe(true);
+    await vi.waitFor(() => expect(rejectUncertain).toBeTypeOf("function"));
+    in3.revoke(in3.mark());
+    rejectUncertain(Object.assign(new Error("lost"),{code:"unconfirmed"}));
+    await new Promise(r => setTimeout(r,15));
+    expect(in3.doubt()).toBeUndefined();
+    expect(probs3).toEqual(["undecided"]);
+    expect(ask3).not.toHaveBeenCalled();
+    in3.dispose();
+
+    // 4) Stale send on lease 1 resolves with {duplicate: true} after claimed(2) + queued "fresh" -> preserves lease 2 and delivers "fresh"!
+    let resolveDup!: (v: {duplicate?: boolean}) => void;
+    const sent4: [string,number,number][] = [];
+    const probs4: string[] = [];
+    const ask4 = vi.fn();
+    const in4 = createInput({
+        send:async (data,lease,seq) => {
+            sent4.push([data,lease,seq]);
+            if (lease === 1) return new Promise<{duplicate?: boolean}>(ok => { resolveDup = ok; });
+            return {};
+        },
+        problem:k => { probs4.push(k); },
+        ask:ask4,settle:async () => {},image:async () => "",
+    });
+    in4.claimed(1);
+    expect(in4.push("old")).toBe(true);
+    await vi.waitFor(() => expect(sent4).toEqual([["old",1,1]]));
+    in4.claimed(2);
+    expect(in4.push("fresh")).toBe(true);
+    resolveDup({duplicate:true});
+    await vi.waitFor(() => expect(sent4).toEqual([["old",1,1],["fresh",2,1]]));
+    expect(in4.lease()).toBe(2);
+    expect(in4.doubt()).toBeUndefined();
+    expect(probs4).toEqual(["undelivered"]);
+    expect(ask4).not.toHaveBeenCalled();
+    in4.dispose();
+});

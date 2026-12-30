@@ -61,3 +61,34 @@ it("never shows or re-shows Codex opening overlay on exited, lost, or gone sessi
     expect(surface.asks("s-stop")).toBe(false);
     statusState = "running";
 });
+
+it("stops opening-prompt look() timer on setVisible(false) and resumes on setVisible(true) (Pass 8 terminal #4)", async () => {
+    const told: boolean[] = [];
+    const surface = createSurface({} as App,undefined,(_,reviews) => { told.push(reviews); });
+    [text,stage] = [question,surface.nodes[0]];
+    surface.setVisible(true);
+    surface.show({id:"s-vis",project:"p",title:"Codex",state:"running",refs:{runtime:"codex"}} as unknown as Session);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(surface.asks("s-vis")).toBe(true);
+
+    // Output switches to start screen, triggering look(), then surface is hidden BEFORE timer fires:
+    text = start;
+    printed();
+    surface.setVisible(false);
+    await vi.advanceTimersByTimeAsync(2000);
+    // Must NOT have mutated view mode (called opened) or cleared question while hidden!
+    expect(told).toEqual([]);
+    expect(surface.asks("s-vis")).toBe(true);
+
+    // Output while hidden also does NOT schedule look():
+    printed();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(told).toEqual([]);
+
+    // Becoming visible again re-kicks look() and resolves cleanly:
+    surface.setVisible(true);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(told).toEqual([false]);
+    expect(surface.asks("s-vis")).toBe(false);
+    surface.dispose();
+});

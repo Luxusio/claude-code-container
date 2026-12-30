@@ -10,6 +10,7 @@ import type { Project, Session } from "../app/store";
 import { put } from "../app/tree";
 import { button, empty, h, input, restFocus, row, section, select, setOptions, time } from "../ui";
 import { icon, toolIcon } from "../ui/atoms/icon";
+import { pressing } from "../ui/organisms/late";
 import { archiveProject, complete } from "./menu";
 import type { FoundTalk } from "./past";
 import { nameOf, sessionState, talkName, toolName } from "./parts/state";
@@ -52,13 +53,18 @@ export function groupsOf(folders: TalkFolder[], projects: Project[], sessions: S
 /** Everything that was archived, to find it again and to bring it back. */
 export const mount: PanelModule["mount"] = (root,app) => {
     const {store} = page(), open = new Set<string>();
-    let answer: Answer | undefined, drawn = "";
+    let answer: Answer | undefined, drawn = "", pending = false, disposed = false;
     const busy = new Set<string>();
-    const search = input({type:"search",label:"보관한 대화 검색",placeholder:"보관한 대화 검색",oninput:() => draw()}), chosen = select([],{label:"프로젝트",onchange:() => draw()});
+    const search = input({type:"search",label:"보관한 대화 검색",placeholder:"보관한 대화 검색",oninput:() => draw(true)}), chosen = select([],{label:"프로젝트",onchange:() => draw(true)});
     const tools = h("div",{class:"put-tools"},search,chosen), problem = h("div",{class:"ui-stack"}), list = h("div",{class:"put-list"});
     // With nothing left to press, the focus stays in this part and does not go back to the beginning of the page.
     const own = h("div",{tabIndex:-1,class:"put-page"},h("p",{class:"ui-quiet"},"보관한 대화는 스레드 목록에 나오지 않습니다. 보관을 해제하면 원래 자리로 돌아갑니다."),tools,problem,list);
     root.append(own);
+    const pressed = pressing(list,() => {
+        if (!pending || disposed) return;
+        pending = false;
+        draw();
+    });
     const reading = createReading(app), talks = reading.reader({of:() => "all",place:problem,waiting:"보관한 대화를 찾는 중",events:["conversation.archived"],every:60_000,
         read:(_all,signal) => app.request("conversationFolders",{},signal),draw(value) { answer = value; draw(); }});
 
@@ -77,30 +83,38 @@ export const mount: PanelModule["mount"] = (root,app) => {
         actions:[button("보관 해제",() => doing(talk.id,() => archiveTalk(app,talk,{},() => void doing("open",() => openTalk(app,folder,{...talk,archived:undefined})))),{data:{key:"a:" + talk.id}})]});
     function groupOf(group: Group, all: boolean) {
         const shown = all || open.has(group.id) ? group.items : group.items.slice(0,first), left = group.items.length - shown.length;
-        const made = section(group.name,[...shown.map(i => "session" in i ? sessionOf(i.session,i.at) : talkOf(i.folder,i.talk)),left > 0 && button("모두 보기 " + group.items.length,() => { open.add(group.id); draw(); },{kind:"quiet",data:{key:"o:" + group.id}})],group.path ? {hint:group.path} : {});
+        const made = section(group.name,[...shown.map(i => "session" in i ? sessionOf(i.session,i.at) : talkOf(i.folder,i.talk)),left > 0 && button("모두 보기 " + group.items.length,() => { open.add(group.id); draw(true); },{kind:"quiet",data:{key:"o:" + group.id}})],group.path ? {hint:group.path} : {});
         made.dataset.group = group.id;
         return made;
     }
     /** What it draws of the page. A list that is drawn anew under the pointer loses the click. */
     const sessions = () => store.projects().flatMap(p => store.sessions(p.id)).filter(put);
     const known = () => JSON.stringify([sessions(),store.projects().map(p => [p.id,p.name,p.archived,p.checkouts.map(c => c.path)])]);
-    function draw() {
+    function draw(immediate = false) {
+        if (!immediate && pressed()) { pending = true; return; }
+        pending = false;
         drawn = known();
+        const inTools = tools.contains(document.activeElement);
+        const at = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
         tools.hidden = !answer;
-        if (!answer) return list.replaceChildren();
+        if (!answer) {
+            list.replaceChildren();
+            if (inTools || at !== undefined) restFocus(own);
+            return;
+        }
         const query = search.value.trim(), {incomplete} = answer, groups = groupsOf(answer.folders,store.projects(),sessions());
         setOptions(chosen,[{value:"",label:"모든 프로젝트"},...groups.map(({id,name}) => ({value:id,label:name}))]);
         const wanted = groups.filter(g => !chosen.value || g.id === chosen.value)
             .map(g => ({...g,items:!query || holds(g.name,query) ? g.items : g.items.filter(({name}) => holds(name,query))})).filter(g => g.items.length);
         const projects = chosen.value ? [] : store.projects().filter(p => p.archived && !p.loose && holds(p.name,query));
         tools.hidden = !groups.length && !store.projects().some(p => p.archived && !p.loose);
-        const at = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
         list.replaceChildren(...(incomplete ? [h("p",{class:"ui-quiet"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다.")] : []),
             ...(answer?.folders.some(f => f.older) ? [h("p",{class:"ui-quiet"},olderWords)] : []),
             ...(projects.length ? [section("보관한 프로젝트",projects.map(p => row({lead:icon("folder"),title:p.name,tip:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},
                 open() { app.select({project:p.id}); void store.loadSessions(p.id); },actions:[button("복원",() => doing(p.id,() => archiveProject(app,p)),{data:{key:"r:" + p.id}})]})))] : []),
             ...wanted.map(g => groupOf(g,!!query)),
             ...(wanted.length || projects.length ? [] : [empty(tools.hidden ? "보관한 대화가 없습니다." : "찾는 대화가 없습니다.")]));
+        if (inTools && tools.hidden) { restFocus(own); return; }
         if (at === undefined) return;
         // The next conversation is not the one that was meant by a second Enter. All of a project are shown: the focus stays there.
         const same = list.querySelector<HTMLElement>(`[data-key="${CSS.escape(at)}"]`), group = at.startsWith("o:") ? list.querySelector<HTMLElement>(`[data-group="${CSS.escape(at.slice(2))}"]`) : null;
@@ -108,6 +122,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
     }
     const stops = [onArchive(() => void talks.refresh()),store.on(() => { if (answer && known() !== drawn) draw(); })];
     return reading.panel({dispose() {
+        disposed = true;
         for (const stop of stops) stop();
         own.remove();
     }});

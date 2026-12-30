@@ -657,14 +657,47 @@ try {
         menuEl.popover = "manual";
         const menuEnabled = document.createElement("button");
         menuEnabled.textContent = "활성 항목";
+        const menuApart = document.createElement("button");
+        menuApart.className = "apart";
+        menuApart.textContent = "구분된 항목";
         const menuDisabled = document.createElement("button");
         menuDisabled.setAttribute("aria-disabled","true");
         const menuSmall = document.createElement("small");
         menuSmall.className = "ui-quiet";
         menuSmall.textContent = "이유";
         menuDisabled.append(document.createTextNode("비활성 항목"),menuSmall);
-        menuEl.append(menuEnabled,menuDisabled);
-        host.append(chk,chk2,rowMain,talkOpt,cmMatch,tileSizes,graphCanvas,dropBlock,menuEl);
+        menuEl.append(menuEnabled,menuApart,menuDisabled);
+        const curRow = document.createElement("button");
+        curRow.className = "ui-row-main";
+        curRow.setAttribute("aria-current","page");
+        curRow.setAttribute("aria-expanded","false");
+        const curDot = document.createElement("span");
+        curDot.className = "ui-dot";
+        const curDotOff = document.createElement("span");
+        curDotOff.className = "ui-dot off";
+        curRow.append(curDot,curDotOff,document.createTextNode("현재 줄"));
+        const cmdDlg = document.createElement("div");
+        cmdDlg.className = "ui-dialog commands";
+        const cmdLi = document.createElement("li");
+        cmdLi.setAttribute("aria-selected","true");
+        cmdLi.textContent = "명령";
+        cmdDlg.append(cmdLi);
+        const sectionsEl = document.createElement("div");
+        sectionsEl.className = "sections";
+        const secBtn = document.createElement("button");
+        secBtn.setAttribute("aria-pressed","true");
+        secBtn.textContent = "설정 섹션";
+        sectionsEl.append(secBtn);
+        const docksEl = document.createElement("div");
+        docksEl.id = "docks";
+        const dvActive = document.createElement("div");
+        dvActive.className = "dv-active-tab";
+        const dvDefault = document.createElement("div");
+        dvDefault.className = "dv-default-tab";
+        dvDefault.textContent = "활성 탭";
+        dvActive.append(dvDefault);
+        docksEl.append(dvActive);
+        host.append(chk,chk2,rowMain,talkOpt,cmMatch,tileSizes,graphCanvas,dropBlock,menuEl,curRow,cmdDlg,sectionsEl,docksEl);
         document.body.append(host);
         menuEl.showPopover();
         const probe = (color) => {
@@ -699,6 +732,18 @@ try {
             graphStroke:getComputedStyle(rect).stroke,
             dropBg:getComputedStyle(dropBlock,"::after").backgroundColor,
             menuDisabledRest,menuSmallRest,menuEnabledRest,menuDisabledFocusBg,menuDisabledFocusColor,menuSmallFocusColor,
+            apartBorderTopStyle:getComputedStyle(menuApart,"::before").borderTopStyle,
+            apartBorderTopWidth:getComputedStyle(menuApart,"::before").borderTopWidth,
+            curRowChevronBorder:getComputedStyle(curRow,"::before").borderRightColor,
+            curDotBg:getComputedStyle(curDot).backgroundColor,
+            curDotBorder:getComputedStyle(curDot).borderColor,
+            curDotOffBg:getComputedStyle(curDotOff).backgroundColor,
+            cmdBg:getComputedStyle(cmdLi).backgroundColor,
+            cmdColor:getComputedStyle(cmdLi).color,
+            secBg:getComputedStyle(secBtn).backgroundColor,
+            secColor:getComputedStyle(secBtn).color,
+            dvTabBg:getComputedStyle(dvDefault).backgroundColor,
+            dvTabColor:getComputedStyle(dvDefault).color,
         };
         host.remove();
         return out;
@@ -720,8 +765,49 @@ try {
     assert.equal(fcExtra.menuDisabledFocusBg,fcExtra.highlight,"focused aria-disabled .ui-menu button must use Highlight background");
     assert.equal(fcExtra.menuDisabledFocusColor,fcExtra.highlightText,"focused aria-disabled .ui-menu button must use HighlightText color");
     assert.equal(fcExtra.menuSmallFocusColor,fcExtra.highlightText,"focused aria-disabled .ui-menu button small must use HighlightText color");
+    assert.equal(fcExtra.apartBorderTopStyle,"solid",".ui-menu button.apart::before must use border-top so divider survives forced-colors (Pass 8 ui #3)");
+    assert.equal(fcExtra.apartBorderTopWidth,"1px",".ui-menu button.apart::before must have 1px border-top width");
+    assert.equal(fcExtra.curRowChevronBorder,fcExtra.highlightText,"current row chevron must use HighlightText in forced-colors (Pass 8 ui #2)");
+    assert.equal(fcExtra.curDotBg,fcExtra.highlightText,"current row dot must use HighlightText fill in forced-colors (Pass 8 ui #2)");
+    assert.equal(fcExtra.curDotBorder,fcExtra.highlightText,"current row dot must use HighlightText border in forced-colors (Pass 8 ui #2)");
+    assert.equal(fcExtra.curDotOffBg,fcExtra.highlight,"current row off dot must use Highlight ground in forced-colors (Pass 8 ui #2)");
+    assert.equal(fcExtra.cmdBg,fcExtra.highlight,"selected command palette item must use Highlight in forced-colors (Pass 8 app #3)");
+    assert.equal(fcExtra.cmdColor,fcExtra.highlightText,"selected command palette item must use HighlightText in forced-colors (Pass 8 app #3)");
+    assert.equal(fcExtra.secBg,fcExtra.highlight,"active settings section button must use Highlight in forced-colors (Pass 8 app #4)");
+    assert.equal(fcExtra.secColor,fcExtra.highlightText,"active settings section button must use HighlightText in forced-colors (Pass 8 app #4)");
+    assert.equal(fcExtra.dvTabBg,fcExtra.highlight,"active dock tab must use Highlight in forced-colors (Pass 8 app #5)");
+    assert.equal(fcExtra.dvTabColor,fcExtra.highlightText,"active dock tab must use HighlightText in forced-colors (Pass 8 app #5)");
     await page.emulateMedia({forcedColors:"none"});
-    pass("tooltip hides with hidden target, movingMenu aligns in transformed dialogs, and forced-colors styles disabled/pressed/drop states");
+    pass("tooltip hides with hidden target, movingMenu aligns in transformed dialogs, and forced-colors styles disabled/pressed/drop/current/apart/dock states");
+
+    // Pass 8 ui #1: active toast already on screen moves into a newly opened modal <dialog> (and back to body when it closes) without stealing focus.
+    await part("toast").getByRole("button",{name:"input",exact:true}).click();
+    await toastRegion.locator(".ui-toast").first().waitFor();
+    assert.equal(await toastRegion.evaluate(el => el.parentElement === document.body),true,"toast starts in document.body");
+    await part("dialog").getByRole("button",{name:"확인"}).click();
+    await dialog.waitFor();
+    await settle();
+    assert.equal(await toastRegion.evaluate(el => el.parentElement === document.querySelector("dialog:modal")),true,"opening modal dialog promotes existing toast into topmost dialog:modal (Pass 8 ui #1)");
+    assert.equal(await toastRegion.evaluate(el => el.matches(":popover-open")),true,"promoted toast stays popover-open above dialog backdrop");
+    assert.equal(await page.evaluate(() => document.querySelector("dialog:modal")?.contains(document.activeElement) && !document.querySelector(".ui-toasts")?.contains(document.activeElement)),true,"dialog keeps focus and toast does not steal it");
+    // Close toast directly inside open modal dialog (proves it is interactive and not inert behind backdrop!):
+    await toastRegion.getByRole("button",{name:"메시지 닫기"}).first().click();
+    await toastRegion.locator(".ui-toast").waitFor({state:"detached"});
+    await page.keyboard.press("Escape");
+    await closed();
+    // Re-open toast, open modal, close modal -> toast moves back to document.body and stays open!
+    await part("toast").getByRole("button",{name:"input",exact:true}).click();
+    await toastRegion.locator(".ui-toast").first().waitFor();
+    await part("dialog").getByRole("button",{name:"확인"}).click();
+    await dialog.waitFor();
+    await settle();
+    assert.equal(await toastRegion.evaluate(el => el.parentElement === document.querySelector("dialog:modal")),true);
+    await page.keyboard.press("Escape");
+    await closed();
+    assert.equal(await toastRegion.evaluate(el => el.parentElement === document.body && el.matches(":popover-open")),true,"closing modal returns active toast to document.body");
+    await toastRegion.getByRole("button",{name:"메시지 닫기"}).first().click();
+    await toastRegion.locator(".ui-toast").waitFor({state:"detached"});
+    pass("Pass 8 ui #1: active toast promotes into newly opened modal dialog without stealing focus and stays interactive");
 
     // Step 4 P6A ui #1: notice copy failure shows selectable fallback code block, selects it, and removes it once retry succeeds.
     const defectNotice = part("notice").locator(".ui-notice.defect").first();

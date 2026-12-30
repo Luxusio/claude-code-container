@@ -11,6 +11,7 @@ import { hold } from "./keyboard";
 import "./icons";
 import { setTip } from "../ui/atoms/tip";
 import { bare } from "../ui/atoms/bare";
+import { onDismiss } from "../ui/molecules/float";
 
 const sessionPanel: Pick<PanelEntry,"id" | "title" | "load"> = {id:"session",title:"대화",load:() => import("../sessions/view")};
 
@@ -156,13 +157,21 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     });
     releaseMeasured(dock);
     // Dockview closes its list of the tabs that have no room only for a press outside of it.
+    function closeOverflow() {
+        if (!root.querySelector(".dv-tabs-overflow-container")) return false;
+        const event = typeof PointerEvent === "function"
+            ? new PointerEvent("pointerdown",{bubbles:true,clientX:-100,clientY:-100})
+            : new Event("pointerdown",{bubbles:true});
+        document.body.dispatchEvent(event);
+        return true;
+    }
+    onDismiss(() => { closeOverflow(); });
     document.addEventListener("keydown",event => {
-        if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+        if (!active || event.key !== "Escape" || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
         if (document.querySelector("dialog[open],[popover=auto]:popover-open,.ui-menu:popover-open,.ui-suggest:popover-open")) return;
-        if (!root.querySelector(".dv-tabs-overflow-container")) return;
+        if (!closeOverflow()) return;
         event.preventDefault();
         event.stopPropagation();
-        root.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}));
     },true);
     /** Brings each panel to its place, once Dockview has put that into the document. */
     function settlePlaces() {
@@ -407,16 +416,18 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         dirty: () => [...parts.values()].some(p => p.host.dirty()),
         /** `front`: the user chose a session, so bring it forward, also when a file covers it. */
         show(next: Scope, front: boolean) {
+            const switched = next.project !== scope.project || next.session !== scope.session;
             scope = next;
             const first = !active;
             active = true;
+            if (switched) closeOverflow();
             if (first) resize(false);
             const session = dock.getPanel(sessionPanel.id);
             // Before the panels learn about the choice: the terminal takes the focus last.
             if (front && session) activate(session);
             settle();
         },
-        hide() { if (active) { active = false; sync(); } },
+        hide() { closeOverflow(); if (active) { active = false; sync(); } },
     };
 }
 export type Dock = ReturnType<typeof mountDock>;

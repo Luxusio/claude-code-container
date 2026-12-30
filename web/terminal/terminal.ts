@@ -94,6 +94,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     const earlyPaste = notNow("아직 연결하는 중이라 붙여넣거나 파일을 넣을 수 없습니다. 화면이 나온 뒤 다시 시도하세요.");
     const pipeOnly = notNow("위임 작업의 출력입니다. 입력할 수 없습니다.");
     const pipePaste = notNow("입력할 수 없는 출력 전용 세션에는 붙여넣을 수 없습니다.");
+    const watchPaste = notNow("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.");
     const awaited = ({state,answered}: TerminalStatus) => !answered && ["connecting","running"].includes(state);
     const inputNote = (note?: NoticeContent) => !!note && (note === checking || note.text === inputProblem("undelivered")?.text || note.text === inputProblem("undecided")?.text);
     /** Keys wait for the first answer and go to the program then, or what follows would arrive there without its beginning. Without a server nothing waits. */
@@ -138,11 +139,12 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (!replaying && interactive && status.owner) input.report(data);
             return;
         }
-        if (status.note) tell({note:undefined});
+        const previousNote = status.note;
+        if (!input.push(data)) return;
+        if (previousNote && status.note === previousNote) tell({note:undefined});
         const before = unsent;
         unsent = lineAfter(unsent,data);
         if (before && !unsent) for (const listener of [...sent]) listener();
-        input.push(data);
     });
     // The question about the cursor. Its answer looks like a key, so an old question is not even asked, and xterm answers a new one right after this.
     for (const prefix of ["","?"]) term.parser.registerCsiHandler({...(prefix ? {prefix} : {}),final:"n"},([about]) => {
@@ -154,7 +156,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     const refused = () => {
         if (!interactive) return tell({note:pipePaste});
         if (awaited(status)) { if (status.connected) tell({note:earlyPaste}); return; }
-        tell({note:notNow("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.")});
+        tell({note:watchPaste});
     };
     /** Pictures reach the program as a path, in the order of the user. Other files have no such way here. */
     function give(files: readonly Blob[]) {
@@ -306,7 +308,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (wasChecking) checking = undefined;
         const wasOffline = !!offlineNote && status.note === offlineNote;
         if (wasOffline) offlineNote = undefined;
-        return wasChecking ? inputProblem("undecided") : wasOffline ? inputProblem("undelivered") : (status.note === early || status.note === earlyPaste) ? undefined : status.note;
+        return wasChecking ? inputProblem("undecided") : wasOffline ? inputProblem("undelivered") : (status.note === early || status.note === earlyPaste || status.note === watchPaste) ? undefined : status.note;
     }
     /** Takes the input if the window that had it is gone. It moves no focus: the user may be typing somewhere else. */
     async function inherit(): Promise<boolean> {

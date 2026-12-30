@@ -18,9 +18,10 @@ let region: HTMLElement | undefined;
 let back: (() => void) | undefined;
 const open = new Map<string,() => void>();
 
+const topHome = () => [...document.querySelectorAll?.<HTMLElement>("dialog:modal") ?? []].at(-1) ?? document.body;
 /** While a dialog is open, everything outside of it is dead. So the messages live in the last one, and move on when it closes. */
 function place(messages: HTMLElement) {
-    const home = [...document.querySelectorAll?.<HTMLElement>("dialog:modal") ?? []].at(-1) ?? document.body;
+    const home = topHome();
     const moved = messages.parentNode !== home;
     if (moved) {
         if (messages.matches(":popover-open")) messages.hidePopover();
@@ -57,6 +58,8 @@ function soon() {
     requestAnimationFrame(() => { drawing = false; keepClear(); });
 }
 function moveOn() { if (region?.childElementCount) place(region); }
+/** Moves active toasts into the topmost modal dialog (or back to `document.body`) so they stay above `::backdrop` and out of `inert`. */
+export const raiseToasts = moveOn;
 
 /** A message beside the work. It never takes the focus. Returns the way to close it. */
 export function toast(content: string | Node, {stay = false,key,onClose}: ToastOptions = {}) {
@@ -72,8 +75,15 @@ export function toast(content: string | Node, {stay = false,key,onClose}: ToastO
         for (const event of ["focusin","input","click"]) document.addEventListener(event,soon,{passive:true});
         addEventListener("resize",keepClear);
         // Another page comes without the user doing anything, for example after its session was closed.
-        const changes = new MutationObserver(all => { if (region?.childElementCount && all.some(c => !region!.contains(c.target))) soon(); });
-        changes.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:["hidden","class","style"]});
+        const changes = new MutationObserver(all => {
+            if (!region?.childElementCount) return;
+            const own = (c: MutationRecord) => region!.contains(c.target)
+                || c.type === "childList" && [...c.addedNodes,...c.removedNodes].every(n => n === region);
+            if (all.every(own)) return;
+            if (topHome() !== region.parentNode) place(region);
+            else soon();
+        });
+        changes.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:["hidden","class","style","open"]});
     }
     if (key !== undefined) open.get(key)?.();
     let timer = 0, closed = false;

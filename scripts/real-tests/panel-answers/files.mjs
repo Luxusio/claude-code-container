@@ -635,4 +635,54 @@ export const parts = {
         assert.equal(writesAfterE.length,writesBeforeE + 1,"concurrent confirm + pre-write non-offline rejection must still send fileWrite for E");
         assert.equal(writesAfterE.at(-1).params.revision,"rD","fileWrite for E must use confirmed revision rD");
     },
+    async "late reread() settling after checkout detachment never overwrites unsaved edits or fires a spurious reread-failure toast (Step 4 P8A files #1)"(t) {
+        await begin(t);
+        await open(t,"a.txt");
+        await text(t).click();
+        await t.page.keyboard.type("unsaved ");
+        // Trigger conflict so "디스크 내용으로 바꾸기" button appears:
+        await t.on("fileWrite",{failure:{code:"changed",kind:"state",text:"바뀜"}});
+        await t.on("fileRead",{answer:{mode:420,revision:"r2",text:"disk v2"}});
+        await t.page.locator("[data-action=save]").click();
+        const rereadBtn = status(t).getByRole("button",{name:"디스크 내용으로 바꾸기"});
+        await rereadBtn.waitFor();
+
+        // Click "디스크 내용으로 바꾸기" while fileRead is held, then detach checkout before it resolves:
+        await t.on("fileRead",{held:true});
+        await rereadBtn.click();
+        const pendingReread = await t.open("fileRead",0);
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"d",path:"/home/me/other"}]}],scope:{project:"p",checkout:"d"}});
+        await t.scope({project:"p",checkout:"d"});
+        await t.projects();
+        await t.page.getByRole("button",{name:"내용 보기"}).click();
+        await status(t).getByText("폴더 연결이 해제되었습니다").waitFor();
+
+        // Late resolve must NOT replace the user's unsaved text in the detached read-only buffer!
+        await t.answer(pendingReread.number,{mode:420,revision:"r2",text:"disk v2"});
+        await t.settle();
+        assert.ok((await text(t).innerText()).includes("unsaved"),"late reread() resolve must not overwrite detached unsaved buffer");
+    },
+    async "late reread() rejection after checkout detachment fires zero spurious failure toasts (Step 4 P8A files #1)"(t) {
+        await begin(t,["b.txt"]);
+        await open(t,"b.txt");
+        await text(t).click();
+        await t.page.keyboard.type("mine ");
+        await t.on("fileWrite",{failure:{code:"changed",kind:"state",text:"바뀜"}});
+        await t.on("fileRead",{answer:{mode:420,revision:"r2",text:"disk b2"}});
+        await t.page.locator("[data-action=save]").click();
+        await status(t).getByRole("button",{name:"디스크 내용으로 바꾸기"}).waitFor();
+        const failsBefore = (await t.failures()).length;
+        await t.on("fileRead",{held:true});
+        await status(t).getByRole("button",{name:"디스크 내용으로 바꾸기"}).click();
+        const pendingFailReread = await t.open("fileRead",0);
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"d",path:"/home/me/other"}]}],scope:{project:"p",checkout:"d"}});
+        await t.scope({project:"p",checkout:"d"});
+        await t.projects();
+        await t.page.getByRole("button",{name:"내용 보기"}).click();
+        await status(t).getByText("폴더 연결이 해제되었습니다").waitFor();
+        await t.fail(pendingFailReread.number,{code:"unknown-checkout",kind:"state",text:"연결 해제됨"});
+        await t.settle();
+        assert.equal((await t.failures()).length,failsBefore,"late reread() failure after detachment must not trigger a spurious error toast");
+        assert.equal(await status(t).getByText("폴더 연결이 해제되었습니다").isVisible(),true,"detached read-only status must stay intact");
+    },
 };

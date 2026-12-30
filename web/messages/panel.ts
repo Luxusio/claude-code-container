@@ -70,7 +70,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const wishes = createIntents("messages");
     /** The last question about each result that is shown. An answer to an earlier one does not count. */
     const asked = new Map<string,object>();
-    const results = new Map<string,string>(), working = new Set<string>();
+    const results = new Map<string,string>(), staleResults = new Set<string>(), working = new Set<string>();
     const key = () => scope.session ?? "";
     const draft = () => drafts.of(key()), edited = () => !!drafts.known(key())?.permit;
 
@@ -153,6 +153,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         message.value = known?.message ?? "";
         task.value = known?.task ?? "";
         if (known?.choice) [runtime.value,mode.value,place.value] = [known.choice.runtime,known.choice.mode,known.choice.environment ?? ""];
+        else [runtime.value,mode.value,place.value] = [agents[0],"job",""];
         if (known?.permit) showPermit(known.permit);
         enable();
     }
@@ -292,6 +293,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (value === undefined) {
                 results.clear();
                 asked.clear();
+                staleResults.clear();
                 restore();
             }
             draw();
@@ -318,8 +320,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** Removes what was sent, unless the user went on writing. */
     function sent(id: string, field: "message" | "task", text: string) {
         const d = drafts.known(id);
-        if (field === "task" && d) d.choice = undefined;
-        if (d?.[field] === text) { d[field] = ""; drafts.save(); }
+        let changed = false;
+        if (field === "task" && d?.choice) { d.choice = undefined; changed = true; }
+        if (d?.[field] === text) { d[field] = ""; changed = true; }
+        if (changed) drafts.save();
         const element = field === "message" ? message : task;
         if (id === key() && element.value === text) element.value = "";
         enable();
@@ -342,14 +346,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     const link = (other: string, enabled: boolean) => act("세션 연결","바꿨습니다.",(send,target) => send("messageLink",{...target,other,enabled}));
     async function result(id: string) {
+        if (disposed) return;
+        staleResults.delete(id);
         const question = {};
         asked.set(id,question);
         try {
             const answer = await app.request<{result?: string; reading?: boolean}>("delegateResult",{project:scope.project,session:id});
-            if (asked.get(id) !== question) return;
+            if (disposed || asked.get(id) !== question) return;
             results.set(id,answer.result || (answer.reading ? "결과를 읽는 중입니다." : "남긴 내용이 없습니다."));
             draw();
-        } catch (error) { if (asked.get(id) === question) app.failed(error,{again:() => result(id)}); }
+        } catch (error) { if (!disposed && asked.get(id) === question) app.failed(error,{again:() => result(id)}); }
     }
     async function cancel(child: Other) {
         const id = key();
@@ -382,7 +388,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         store.on(() => { if (visible) draw(); }),
         app.onEvents(["delegate.changed"],(events,gap) => {
             // The server says so when the text that was still being read is there.
-            for (const id of [...asked.keys()]) if (gap || events.some(e => e.session === id)) void result(id);
+            for (const id of [...asked.keys()]) if (gap || events.some(e => e.session === id)) {
+                if (visible) void result(id);
+                else staleResults.add(id);
+            }
         }),
     ];
     peer.addEventListener("focusout",() => setTimeout(() => { if (!disposed && visible && peer.getAttribute("aria-expanded") !== "true") draw(); }));
@@ -391,8 +400,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         setVisible(next) {
             visible = next;
             question.setVisible(next);
-            // The list may have changed meanwhile, also if the next answer is the same.
-            if (next) draw();
+            if (next) {
+                // The list may have changed meanwhile, also if the next answer is the same.
+                draw();
+                for (const id of [...staleResults]) if (asked.has(id)) void result(id);
+                staleResults.clear();
+            }
         },
         setScope(next) {
             const same = next.project === given.project && next.session === given.session;
@@ -406,6 +419,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         dispose() {
             disposed = true;
             visible = false;
+            asked.clear();
+            results.clear();
+            staleResults.clear();
             question.dispose();
             drafts.end();
             for (const stop of unwatch) stop();

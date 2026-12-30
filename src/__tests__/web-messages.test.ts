@@ -235,3 +235,141 @@ it("passes explicit shown predicate in act() on project overview and enables but
     expect(sendBtn.getAttribute("aria-disabled")).not.toBe("true");
     host.dispose();
 });
+
+it("resets child selects in restore(), persists cleared choice in sent(), guards dispose(), and defers hidden delegate.changed (Pass 8 sessions #1 & #2)", async () => {
+    const {mount} = await import("../../web/messages/panel.js");
+    const {setPage} = await import("../../web/app/page.js");
+    const {lookForLeft,settled} = await import("../../web/app/written.js");
+    const persisted: {key: string; text?: string}[] = [];
+    await lookForLeft("msg-p8a-tab",async () => ({
+        all:async () => [],
+        put:async (_c,items) => { persisted.push(...items); },
+        claim:async () => [],
+        close:() => undefined,
+    }));
+    const origCreate = document.createElement.bind(document);
+    Object.assign(document,{createElement:(tag: string) => {
+        const el = origCreate(tag) as unknown as StandInElement;
+        Object.defineProperty(el,"classList",{get() {
+            const names = () => (el.className || "").split(/\s+/).filter(Boolean);
+            return {contains:(n: string) => names().includes(n),add:(...m: string[]) => { el.className = [...names(),...m].join(" "); },remove:(...l: string[]) => { el.className = names().filter(n => !l.includes(n)).join(" "); }};
+        },configurable:true});
+        return el as unknown as HTMLElement;
+    }});
+    setPage({
+        store:{on:() => () => undefined,projects:() => [{id:"p",name:"가게"}],sessions:() => [],session:(_p: string, id: string) => ({
+            id,title:id,state:"running",mode:id === "c1" ? "pipe" : "pty",agent:id === "c1" ? {phase:"done"} : undefined,refs:{runtime:"claude"},
+        })},
+        connection:{reachable:async () => undefined,onChange:() => () => undefined,online:() => true},
+    } as unknown as Page);
+
+    const eventCbs: ((events: {type: string; session?: string}[], gap?: boolean) => void)[] = [];
+    let resolveResult!: (v: unknown) => void, rejectResult!: (e: unknown) => void;
+    let resolveStart!: (v: unknown) => void;
+    let resultCalls = 0, nextResultMode: "hold-resolve" | "hold-reject" | "immediate" = "immediate";
+    const failed = vi.fn();
+    const request = vi.fn(async (action: string, params?: Record<string,unknown>) => {
+        if (action === "messageList") {
+            return {
+                session:{id:params?.session ?? "sA",receives:true,queued:0,delegates:false,parentMissing:false},
+                others:params?.session === "sA" ? [{id:"c1",relation:"child",linked:false,receives:false}] : [],
+                elsewhere:[],messages:[],
+            };
+        }
+        if (action === "delegateStart") {
+            return new Promise(r => { resolveStart = r; });
+        }
+        if (action === "delegateResult") {
+            resultCalls++;
+            if (nextResultMode === "hold-resolve") return new Promise(r => { resolveResult = r; });
+            if (nextResultMode === "hold-reject") return new Promise((_,rej) => { rejectResult = rej; });
+            return {result:resultCalls === 1 ? "" : "최종 결과",reading:resultCalls === 1};
+        }
+        return {};
+    });
+    const app = {
+        request,change:async ({run}: {run: (send: typeof request) => Promise<unknown>}) => ({value:await run(request),told:false}),
+        failed,say:vi.fn(),open:vi.fn(),select:vi.fn(),
+        onEvents:(_types: string[], cb: (events: {type: string; session?: string}[], gap?: boolean) => void) => { eventCbs.push(cb); return () => undefined; },
+    } as unknown as App;
+
+    const labelOf = (e: StandInElement) => (e as unknown as {ariaLabel?: string}).ariaLabel || e.getAttribute("aria-label") || "";
+    const root = inPage(document.createElement("div"));
+    const panel = mount(root as unknown as HTMLElement,app,{project:"p",session:"sA"});
+    panel.setVisible(true);
+    await vi.waitFor(() => expect(root.all.some(e => e.tag === "button" && e.textContent === "자식 만들기")).toBe(true));
+
+    // #1: Set runtime="antigravity", mode="terminal", place="local" on Session A -> switching to Session B without choice resets all three to defaults & clears warning!
+    const runtimeSel = root.all.find(e => labelOf(e) === "도구")! as StandInElement & {value: string};
+    const modeSel = root.all.find(e => labelOf(e) === "방식")! as StandInElement & {value: string};
+    const placeSel = root.all.find(e => labelOf(e) === "실행 위치")! as StandInElement & {value: string};
+    runtimeSel.value = "antigravity";
+    modeSel.value = "terminal";
+    placeSel.value = "local";
+    panel.setScope?.({project:"p",session:"sB"});
+    await vi.waitFor(() => expect(runtimeSel.value).toBe("claude"));
+    expect(modeSel.value).toBe("job");
+    expect(placeSel.value).toBe("");
+    expect(root.textContent).not.toContain("Antigravity는 한 번 실행만 할 수 있습니다.");
+
+    // #1b: sent() clears d.choice and persists via drafts.save() even when user edited task mid-flight (d.task !== text)!
+    panel.setScope?.({project:"p",session:"sA"});
+    await vi.waitFor(() => expect(root.all.some(e => e.tag === "button" && e.textContent === "자식 만들기")).toBe(true));
+    const taskBox = root.all.find(e => e.tag === "textarea" && labelOf(e) === "자식 세션이 할 일")! as StandInElement & {value: string; oninput?: (ev: Event) => void};
+    const startBtn = root.all.find(e => e.tag === "button" && e.textContent === "자식 만들기")!;
+    runtimeSel.value = "codex";
+    modeSel.value = "terminal";
+    placeSel.value = "local";
+    taskBox.value = "첫 작업";
+    taskBox.oninput?.({target:taskBox} as unknown as Event);
+    startBtn.press();
+    await vi.waitFor(() => expect(resolveStart).toBeTypeOf("function"));
+    // User starts typing a follow-up task while delegateStart is still in flight (so d.task !== "첫 작업"):
+    taskBox.value = "두 번째 작업";
+    taskBox.oninput?.({target:taskBox} as unknown as Event);
+    await settled();
+    persisted.length = 0;
+    // delegateStart finishes -> sent() clears d.choice and MUST persist the cleared choice immediately!
+    resolveStart({});
+    await vi.waitFor(() => expect(persisted.some(r => r.text?.includes("messages sA"))).toBe(true));
+    const savedRow = [...persisted].reverse().find(r => r.text?.includes("messages sA"))!;
+    const [savedName,savedJson] = JSON.parse(savedRow.text!) as [string,string];
+    expect(savedName).toBe("messages sA");
+    expect(JSON.parse(savedJson)).toEqual({message:"",task:"두 번째 작업"});
+    expect(taskBox.value).toBe("두 번째 작업");
+
+    // #2a: Request result for child c1 on Session A, hide panel, receive delegate.changed -> must defer RPC until setVisible(true)!
+    await vi.waitFor(() => expect(root.all.some(e => e.tag === "button" && e.textContent === "결과")).toBe(true));
+    root.all.find(e => e.tag === "button" && e.textContent === "결과")!.press();
+    await vi.waitFor(() => expect(resultCalls).toBe(1));
+    expect(root.textContent).toContain("결과를 읽는 중입니다.");
+    panel.setVisible(false);
+    for (const cb of eventCbs) cb([{type:"delegate.changed",session:"c1"}],false);
+    await settle();
+    expect(resultCalls).toBe(1);
+    panel.setVisible(true);
+    await vi.waitFor(() => expect(resultCalls).toBe(2));
+    await vi.waitFor(() => expect(root.textContent).toContain("최종 결과"));
+
+    // #2b: Dispose while delegateResult is in flight -> neither late reject nor late resolve touches DOM or fires app.failed!
+    nextResultMode = "hold-reject";
+    root.all.find(e => e.tag === "button" && e.textContent === "결과")!.press();
+    await vi.waitFor(() => expect(resultCalls).toBe(3));
+    panel.dispose();
+    rejectResult(new Error("late failure"));
+    await settle();
+    expect(failed).not.toHaveBeenCalled();
+
+    // Same for late resolve after dispose:
+    const root2 = inPage(document.createElement("div"));
+    const panel2 = mount(root2 as unknown as HTMLElement,app,{project:"p",session:"sA"});
+    panel2.setVisible(true);
+    await vi.waitFor(() => expect(root2.all.some(e => e.tag === "button" && e.textContent === "결과")).toBe(true));
+    nextResultMode = "hold-resolve";
+    root2.all.find(e => e.tag === "button" && e.textContent === "결과")!.press();
+    await vi.waitFor(() => expect(resultCalls).toBe(4));
+    panel2.dispose();
+    resolveResult({result:"지각 응답"});
+    await settle();
+    expect(root2.textContent).toBe("");
+});

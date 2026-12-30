@@ -71,9 +71,10 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
     sizes?.observe(stage);
     /** A program that prints all the time does not keep this from happening, nor make it happen all the time. */
     function look(again = false, blank = false) {
-        if (!session || !held() || !liveState(view!.status().state)) return;
+        if (!visible || !session || !held() || !liveState(view!.status().state)) return;
         looking ||= window.setTimeout(() => {
             looking = 0;
+            if (!visible) return;
             if (!session || !held() || !liveState(view!.status().state)) { explain(undefined); return; }
             const {text,end} = view!.screen(), next = openingQuestion(session.refs.runtime,text), reviews = listsHooks(text);
             // Between two screens there can be nothing for a moment.
@@ -155,9 +156,11 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
         asks:(id: string) => session?.id === id && held() && question !== undefined && view!.status().state === "running",
         setVisible(next: boolean) {
             visible = next;
-            if (next && session) attach(session);
+            if (!next) stopLooking();
+            else if (session) attach(session);
             if (held()) view!.setVisible(next);
             draw();
+            if (next && held()) look();
         },
         dispose() { sizes?.disconnect(); detach(); session = undefined; },
     };

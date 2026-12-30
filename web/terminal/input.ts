@@ -64,19 +64,28 @@ export function createInput(ports: InputPorts) {
     }
     async function deliver(data: string, typed: boolean) {
         if (disposed || lease === undefined) return false;
-        const now = {lease,sequence:++sequence};
+        const now = {lease,sequence:++sequence}, atSince = since;
         let isOffline = false;
         try {
             const answer = await ports.send(data,now.lease,now.sequence);
             if (disposed) return false;
-            if (!answer.duplicate) return true;
+            if (!answer.duplicate) return since === atSince;
             // An earlier request that looked lost arrived first and used this number.
+            if (since !== atSince) {
+                if (typed) ports.problem("undelivered");
+                return false;
+            }
             if (typed || typedWaits()) ports.problem("undelivered");
         } catch (error) {
             if (disposed) return false;
             const {code = "",uncertain} = error as {code?: string; uncertain?: boolean};
+            const unsure = uncertain || kindOf(code) === "unsure";
+            if (since !== atSince) {
+                if (typed) ports.problem(unsure ? "undecided" : "undelivered",error);
+                return false;
+            }
             const dropped = typedWaits(), concerned = typed || dropped;
-            if (uncertain || kindOf(code) === "unsure") {
+            if (unsure) {
                 doubt = {...now,typed,dropped};
                 if (concerned) ports.problem("unknown");
             } else {
@@ -149,15 +158,17 @@ export function createInput(ports: InputPorts) {
         void flush();
     }
     return {
-        /** Input of the user. */
-        push(data: string | Blob) {
-            if (disposed) return;
+        /** Input of the user. Returns true when accepted/queued, false when rejected. */
+        push(data: string | Blob): boolean {
+            if (disposed) return false;
             if (!ready) {
-                if (doubt) { doubt.dropped = true; return ports.problem("unknown"); }
-                return ports.problem(offline ? "offline" : "undelivered");
+                if (doubt) { doubt.dropped = true; ports.problem("unknown"); return false; }
+                ports.problem(offline ? "offline" : "undelivered");
+                return false;
             }
-            if (typeof data === "string" && !fits(data)) return ports.problem("too-large");
+            if (typeof data === "string" && !fits(data)) { ports.problem("too-large"); return false; }
             add({data,typed:true});
+            return true;
         },
         /** What the terminal sends by itself. If it cannot be sent, it is dropped without a word. */
         report(data: string) {

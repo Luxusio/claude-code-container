@@ -314,7 +314,7 @@ function draw() {
     const project = "project" in view ? store.project(view.project) : undefined, session = "project" in view ? store.session(view.project,view.session) : undefined;
     const entry = shownPage === "settings" ? {title:"계정 및 설정"} : panels.find(p => p.id === shownPage && isPage(p.id));
     const pageName = starting ? "시작하기" : page !== undefined ? (page === "home" && store.home().title || entry?.title) ?? "" : undefined;
-    const sessionName = session?.source === "external" ? runtimes[session.refs.runtime] : session?.title;
+    const sessionName = session?.source === "external" ? (Object.hasOwn(runtimes,session.refs.runtime) ? runtimes[session.refs.runtime] : "플러그인") : session?.title;
     const state = session && sessionState(session);
     const heading = pageName ?? sessionName ?? (project?.loose ? "최근" : project?.name) ?? "";
     setText(title,heading);

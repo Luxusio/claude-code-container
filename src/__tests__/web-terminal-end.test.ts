@@ -590,4 +590,65 @@ describe("files given to a terminal",() => {
             expect(view4.status()).toMatchObject({owner:true,answered:true});
         } finally { view4.dispose(); }
     });
+
+    it("gates unsent/onSent on input.push acceptance and clears watchPaste notice on claim() (Pass 8 terminal #2 & #3)", async () => {
+        // #2: Typing a line then rejecting Enter while !ready (after delivery failure, before recovery read settles) must NOT fire onSent or clear unsent!
+        let failSend = false, holdRead = false;
+        const sentSpy = vi.fn();
+        const view2 = openTerminal({project:"p",id:"s-p8-2"},{request:(async (name: string, _params?: unknown, signal?: AbortSignal) => {
+            if (name === "sessionRead") {
+                if (holdRead) return new Promise((_r,rej) => {
+                    if (signal?.aborted) rej(new DOMException("aborted","AbortError"));
+                    else signal?.addEventListener("abort",() => rej(new DOMException("aborted","AbortError")),{once:true});
+                });
+                return {data:"$ ",cursor:2,end:2,gap:false,owner:true,lease:1,sequence:0,exited:false,state:"running",cols:80,rows:24};
+            }
+            if (name === "sessionInput") {
+                if (failSend) throw Object.assign(new Error("stale"),{code:"stale-lease"});
+                return {};
+            }
+            return {};
+        }) as never,image:vi.fn(),client:"c",ended:vi.fn()},true);
+        try {
+            Object.assign(view2.root,{clientHeight:100,clientWidth:100});
+            view2.onSent(sentSpy);
+            view2.setVisible(true);
+            await vi.waitFor(() => expect(view2.status()).toMatchObject({owner:true,answered:true}));
+            const term = drawn.at(-1) as Drawn;
+            term.type("hello");
+            expect(view2.typing()).toBe(true);
+            // Make next push fail delivery and hold recovery sessionRead so input stays !ready:
+            failSend = true;
+            holdRead = true;
+            term.type("!");
+            await vi.waitFor(() => expect(view2.status().note?.text).toContain("마지막 입력이 전달되지 않았습니다"));
+            // Now press Enter while !ready -> push("\r") returns false -> must NOT clear unsent or fire onSent!
+            term.type("\r");
+            expect(sentSpy).not.toHaveBeenCalled();
+            expect(view2.typing()).toBe(true);
+            expect(view2.status().note?.text).toContain("마지막 입력이 전달되지 않았습니다");
+        } finally { view2.dispose(); }
+
+        // #3: Pasting while not owner shows watchPaste notice, and claiming ownership clears watchPaste immediately!
+        let owner = false;
+        const view3 = openTerminal({project:"p",id:"s-p8-3"},{request:(async (name: string, params?: {open?: unknown}) => {
+            if (name === "sessionRead") return {data:"$ ",cursor:2,end:2,gap:false,owner,lease:owner ? 2 : undefined,sequence:0,exited:false,state:"running",cols:80,rows:24};
+            if (name === "sessionClaim") {
+                if (params?.open !== undefined) throw Object.assign(new Error("owned"),{code:"already-owned"});
+                owner = true;
+                return {lease:2};
+            }
+            return {};
+        }) as never,image:vi.fn(),client:"c",ended:vi.fn()},true);
+        try {
+            Object.assign(view3.root,{clientHeight:100,clientWidth:100});
+            view3.setVisible(true);
+            await vi.waitFor(() => expect(view3.status()).toMatchObject({answered:true,owner:false}));
+            view3.root.dispatchEvent(Object.assign(new Event("paste"),{clipboardData:{files:[],getData:() => "ls"},preventDefault(){},stopPropagation(){}}));
+            expect(view3.status().note?.text).toBe("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.");
+            await view3.claim();
+            expect(view3.status().owner).toBe(true);
+            expect(view3.status().note).toBeUndefined();
+        } finally { view3.dispose(); }
+    });
 });

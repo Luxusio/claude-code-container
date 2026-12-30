@@ -4,6 +4,7 @@ import { showTip } from "../atoms/tip";
 import { h, newId, type Child } from "../element";
 import { leave } from "../leave";
 import { held, leftFor, sendingNow } from "./held";
+import { raiseToasts } from "./toast";
 import "./dialog.css";
 
 /** An own box above the page, for what is no form and no question. It is shown with `openBox`. */
@@ -89,6 +90,7 @@ export function openBox(box: HTMLDialogElement, closed: (left: boolean) => void,
         for (const e of prevAuto) e.setAttribute("autofocus","");
     }
     if (initial && document.activeElement !== initial) initial.focus({preventScroll:true});
+    raiseToasts();
 }
 export interface DialogOptions {
     wide?: boolean;

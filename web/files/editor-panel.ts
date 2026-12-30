@@ -638,12 +638,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const {turn,outside} = d, before = d.editor.text();
         try {
             const content = await read(d.target);
-            if (d.gone || d.turn !== turn || d.saving !== undefined) return;
+            if (d.gone || d.turn !== turn || d.saving !== undefined || detached(d)) return;
             // The user decided about the text of that moment. What was typed since needs a new decision.
             if (d.editor.text() !== before) differs(d,content.revision);
             else adopt(d,content,"디스크 내용을 다시 읽었습니다.");
         } catch (error) {
-            if (d.gone || d.turn !== turn || d.saving !== undefined) return;
+            if (d.gone || d.turn !== turn || d.saving !== undefined || detached(d)) return;
             const {code} = error as RequestError;
             if (code === "file-missing") { markLost(d); differs(d,null); return; }
             if (lostCodes.has(code) || unverifiedCodes.has(code)) {
