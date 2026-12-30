@@ -30,7 +30,7 @@ vi.mock("../tool/adapters/local.js",async original => ({...await original<typeof
 let home: string, logins: StandinLogins, project: string, context: FeatureContext, feature: Feature, agents: ReturnType<typeof coordinator>, sessions: Sessions;
 let invocation: PreparedDocker["invocation"], container: string;
 let continued: ReturnType<typeof vi.fn>;
-let open: {id: string; pid: number; state: string; refs: object; project: string; args: string[]; env: Record<string,string>}[], confirm: "yes" | "late" | "never", suspended: boolean;
+let open: {id: string; pid: number; state: string; title: string; refs: object; project: string; args: string[]; env: Record<string,string>}[], confirm: "yes" | "late" | "never", suspended: boolean;
 const owner = {leftovers:() => [],call:async (method: string, params: any) => {
     if (method === "settled") return new Promise(() => {});
     if (method === "list") return {sessions:open.map(s => ({mode:"pty",...s}))};
@@ -118,6 +118,37 @@ it("keeps the name that an issue or the user gave when the conversation goes on"
     says(plain.id,randomUUID()); end(plain.id);
     last = await start({resumeOf:plain.id});
     expect([await title(last.id),naming.wanted(last.id)]).toEqual(["Codex 6",true]);
+});
+
+it("does not revive 메인 대화 or drop wanted:true when resuming or forking a fallback-labeled former main (R6 L8)", async () => {
+    await connect();
+    const names = sessionNames({enabled:() => true,report:error => { throw error; }}), naming = names.of(project,() => undefined);
+    const title = async (id: string) => (await sessions.list(project)).sessions.find(s => s.id === id)!.title;
+    const rawTitle = (id: string) => open.find(s => s.id === id)!.title;
+    const main = await start({title:"메인 대화"});
+    expect(rawTitle(main.id)).toBe("메인 대화 · Codex 1");
+    // Demoted before transcript was readable -> fallback label with wanted:true:
+    sessions.autoName(project,main.id,undefined,"Codex 1");
+    expect(await title(main.id)).toBe("Codex 1");
+    says(main.id,randomUUID()); end(main.id);
+
+    // Resuming drops stale raw owner "메인 대화", preserves fallback + wanted:true, and upgrades on real prompt:
+    const resumed = await start({resumeOf:main.id});
+    expect(rawTitle(resumed.id)).not.toContain("메인 대화");
+    expect(await title(resumed.id)).toBe("Codex 1");
+    expect(sessions.wantsAutoName(resumed.id)).toBe(true);
+    expect(naming.wanted(resumed.id)).toBe(true);
+    naming.offer(resumed.id,"재개된 대화 첫 질문");
+    expect(await title(resumed.id)).toBe("재개된 대화 첫 질문");
+    expect(sessions.wantsAutoName(resumed.id)).toBe(false);
+
+    // Forking also drops stale raw owner "메인 대화", preserves wanted:true, and upgrades on real prompt:
+    const forked = await start({forkOf:main.id});
+    expect(rawTitle(forked.id)).not.toContain("메인 대화");
+    expect(await title(forked.id)).toBe("Codex 1");
+    expect(sessions.wantsAutoName(forked.id)).toBe(true);
+    naming.offer(forked.id,"복사된 대화 첫 질문");
+    expect(await title(forked.id)).toBe("복사된 대화 첫 질문");
 });
 
 /** What the prompt hook of a CLI reports, and the end of its process. */

@@ -1119,4 +1119,55 @@ export const parts = {
         await main.getByLabel("세션에 할 말").waitFor();
         assert.equal(await main.getByLabel("세션에 할 말").isVisible(),true,"switching AI from open main unlocks composer");
     },
+    async "R6 L9, L10, L11, L13: beside delegated cards, fixed thread placeholder, closing thread state/reopen, and unlisted card unclipped title"(t) {
+        // L9 + L10: Former main conversation opened as a thread shows delegated thread_start cards (clicking navigates to child) and uses fixed placeholder "이 스레드에 말하기"!
+        const former = thread("former-main",{title:"결제 오류를 찾아 줘",talk:{runtime:"claude",environment:"local",profile:"default",checkout:"c"}});
+        const child = thread("child-1",{title:"장바구니 수정",byMain:true,startedAs:"장바구니 수정",state:"resting"});
+        const {news,open,beside} = await begin(t,read([former,child]));
+        await t.on("threadTalk",{answer:"=>asked.thread === 'former-main' ? {entries:[{id:'st1',at:1,kind:'step',tool:'mcp__ccc_agent__thread_start',about:'장바구니 수정',state:'done'}],more:false,readable:true} : {entries:[],more:false,readable:true}"});
+        await open("former-main");
+        // L10: fixed placeholder without appending particle to a sentence title:
+        assert.equal(await beside.getByLabel("세션에 할 말").getAttribute("placeholder"),"이 스레드에 말하기");
+        // L9: delegated card appears inside .thread-open and clicking opens child-1:
+        const card = beside.locator(".thread-card",{hasText:"장바구니 수정"});
+        await card.waitFor();
+        await card.click();
+        await t.page.locator(".thread-head").getByText("장바구니 수정").waitFor();
+
+        // L11: Working thread marked closed && runs -> heading & list say "닫는 중", "멈추기" hidden, .talk-closed explains + offers "되살리기" without leaving threads view!
+        const liveSession = {id:"s-work",project:"p",source:"ccc",title:"닫는 작업",state:"running",closed:Date.now(),refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c"},activity:{state:"working",since:1}};
+        await t.state({projects:[project("p")],sessions:[liveSession]});
+        await t.changed();
+        await t.on("talkRead",{held:true});
+        await t.on("sessionReopen",{answer:{}});
+        await news(read([thread("t-close",{title:"닫는 작업",session:"s-work",talk:undefined,state:"working",runs:true,closed:true})]));
+        await t.page.locator(".thread-list h2",{hasText:"닫는 중"}).waitFor();
+        await open("t-close");
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "talkRead" && c.open && c.params.session === "s-work"));
+        const workTalk = (await t.calls("talkRead")).findLast(c => c.open && c.params.session === "s-work");
+        await t.answer(workTalk.number,{state:"w1",entries:[{id:"u1",at:1,kind:"user",text:"일해 줘"}],listens:true,busy:true,said:[],entered:[]});
+        await t.settle();
+        await t.page.locator(".thread-head").getByText("닫는 중").waitFor();
+        assert.equal(await beside.getByRole("button",{name:"멈추기"}).isVisible(),false,"closing thread must hide 멈추기");
+        await beside.getByText(/닫는 중인 스레드입니다/).waitFor();
+        const openedBefore = (await t.opened()).length;
+        await beside.getByRole("button",{name:"되살리기",exact:true}).click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "sessionReopen"));
+        assert.equal((await t.opened()).length,openedBefore,"reopening closing thread in-place must not navigate away via app.select");
+
+        // L13: Unlisted thread_start card ("오래 일15", threads:[]) is disabled, says "시작함", and its title <b> is not clipped into the 18px icon column!
+        const mainSession = {id:"s-main",project:"p",source:"ccc",title:"메인 대화",state:"running",refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c"}};
+        await t.state({projects:[project("p")],sessions:[mainSession]});
+        await t.changed();
+        await news(read([],{main:{session:"s-main",tool:"claude",runs:true}}));
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "talkRead" && c.open && c.params.session === "s-main"));
+        const mainTalk = (await t.calls("talkRead")).findLast(c => c.open && c.params.session === "s-main");
+        await t.answer(mainTalk.number,{state:"m1",entries:[{id:"st-unlisted",at:1,kind:"step",tool:"mcp__ccc_agent__thread_start",about:"오래 일15",state:"done"}],listens:true,busy:false,said:[],entered:[]});
+        const unlistedCard = t.page.locator(".thread-main .thread-card",{hasText:"오래 일15"});
+        await unlistedCard.waitFor();
+        assert.equal(await unlistedCard.isDisabled(),true,"unlisted thread card must be disabled");
+        assert.match(await unlistedCard.innerText(),/시작함/);
+        const titleBox = await unlistedCard.locator("b").evaluate(el => ({scroll:el.scrollWidth,client:el.clientWidth,width:el.getBoundingClientRect().width}));
+        assert.ok(titleBox.width > 30 && titleBox.scroll <= titleBox.client + 1,"unlisted card title must not be clipped into the icon column: " + JSON.stringify(titleBox));
+    },
 };

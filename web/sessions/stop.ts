@@ -55,7 +55,7 @@ function openReopened(app: App, project: string, id: string) {
     if (parent && relations(all).shells(parent).some(s => s.id === id)) return app.open("terminal",{project,session:parent});
     app.select({project,session:id});
 }
-export async function reopenSession(app: App, session: Session) {
+export async function reopenSession(app: App, session: Session, {stay = false}: {stay?: boolean} = {}) {
     if (reopening.has(session.id)) return;
     reopening.add(session.id);
     const {project,id} = session, {store} = page(), before = store.visits();
@@ -72,7 +72,7 @@ export async function reopenSession(app: App, session: Session) {
                 await send("sessionReopen",{project,id,along});
                 await store.loadSessions(project);
             }});
-        if (!told && store.visits() === before) openReopened(app,project,id);
+        if (!stay && !told && store.visits() === before) openReopened(app,project,id);
     } catch (error) {
         app.failed(error,{why:why(error)});
         await store.loadSessions(project);
@@ -96,9 +96,29 @@ export async function closeSession(app: App, session: Session) {
         return false;
     } finally { await page().store.loadSessions(project); }
     if (session.state !== "running" && !along) return true;
+    const {store} = page(), targets = [id,...shells.map(s => s.id)];
+    const liveTargets = () => targets.map(tid => store.session(project,tid));
+    const stillClosing = () => liveTargets().some(s => s !== undefined && s.state === "running" && s.closed !== undefined);
+    const initial = liveTargets();
+    if (initial.some(Boolean) && !initial.some(s => s?.state === "running")) return true;
+    let timer: ReturnType<typeof setTimeout> | undefined, off: (() => void) | undefined;
+    const cleanup = () => {
+        if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+        off?.();
+        off = undefined;
+    };
+    const dismiss = () => { cleanup(); close(); };
     const close = toast(notice({kind:"info",text:name + "을 " + (along && along + "와 함께 ") + "닫았습니다."},
-        {next:{label:"되살리기",data:{action:"reopen"},run() { close(); return reopenSession(app,session); }}}),{stay:true,key:"closed " + id});
-    setTimeout(close,closingTime);
+        {next:{label:"되살리기",data:{action:"reopen"},run() { dismiss(); return reopenSession(app,session); }}}),{stay:true,key:"closed " + id,onClose:cleanup});
+    let sawAny = initial.some(Boolean), sawClosed = stillClosing();
+    off = store.on?.(() => {
+        const live = liveTargets();
+        if (live.some(Boolean)) sawAny = true;
+        if (sawAny && !live.some(s => s !== undefined && s.state === "running")) dismiss();
+        else if (stillClosing()) sawClosed = true;
+        else if (sawClosed) dismiss();
+    });
+    timer = setTimeout(dismiss,closingTime);
     return true;
 }
 /** Ends the program, or removes an ended session for good. True if the session is no longer listed. */

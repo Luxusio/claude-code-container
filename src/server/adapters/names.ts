@@ -34,8 +34,8 @@ export function sessionNames(options: {enabled(): boolean; report(error: unknown
     const enabled = () => safely(options.enabled,false);
     function expect(project: string, session: string, earlier?: string, titled = false) {
         safely(() => store.update(names => {
-            const {auto,own} = (earlier && names[earlier]) || {};
-            const known = auto !== undefined || own !== undefined;
+            const {auto,own,wanted} = (earlier && names[earlier]) || {};
+            const known = (auto !== undefined && !wanted) || own !== undefined;
             if (titled && !known) return;
             names[session] = {
                 project,at:now(),
@@ -75,6 +75,41 @@ export function sessionNames(options: {enabled(): boolean; report(error: unknown
             expect(project,session);
             offer(session,firstLine(prompt));
         },
+        /** Records an automatic title without clobbering a manual user rename. Respects `sessions.nameFromPrompt`:
+         *  `promptTitle` is only stored when enabled; otherwise `fallback` is stored with `wanted: true` so a real prompt can replace it later. */
+        auto(project: string, session: string, promptTitle: string | undefined, fallback: string): {changed: boolean; title?: string} {
+            const prompt = enabled() ? cleanName(promptTitle ?? "") : "";
+            const label = cleanName(fallback);
+            let result: {changed: boolean; title?: string} = {changed:false};
+            safely(() => store.update(names => {
+                const known = names[session];
+                if (known?.own) { result = {changed:false,title:known.own}; return; }
+                if (prompt) {
+                    if (known?.auto && !known.wanted) { result = {changed:false,title:known.auto}; return; }
+                    const next = {...known,project,at:now(),auto:prompt};
+                    delete next.wanted;
+                    names[session] = next;
+                    result = {changed:true,title:prompt};
+                    return;
+                }
+                if (known?.auto) { result = {changed:false,title:known.auto}; return; }
+                if (!label) return;
+                names[session] = {...known,project,at:now(),auto:label,wanted:true};
+                result = {changed:true,title:label};
+            }),undefined);
+            return result;
+        },
+        /** Whether the user manually renamed this session (including to "메인 대화"). */
+        hasOwn:(session: string) => safely(() => store.look()[session]?.own !== undefined,false),
+        /** Whether this session has an automatic name in `names.json` (superseding its raw terminal-owner title). */
+        hasAuto:(session: string) => safely(() => store.look()[session]?.auto !== undefined,false),
+        /** Whether this session holds a fallback label awaiting a prompt-derived title while `sessions.nameFromPrompt` is on. */
+        wantsAuto:(session: string) => enabled() && safely(() => {
+            const known = store.look()[session];
+            return known?.wanted === true && known.auto !== undefined && known.own === undefined;
+        },false),
+        /** Whether prompt-derived session naming is currently enabled. */
+        usesPrompt:() => enabled(),
         /** An empty title returns to the automatic name. */
         rename(project: string, session: string, title: string) {
             const own = cleanName(title);

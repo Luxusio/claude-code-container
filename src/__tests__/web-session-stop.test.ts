@@ -4,10 +4,10 @@ import type { Session } from "../../web/app/store.js";
 
 const terminal = vi.hoisted(() => ({stop:vi.fn(async () => undefined),forget:vi.fn()}));
 const shown = vi.hoisted(() => vi.fn(() => () => undefined));
-const listed = vi.hoisted(() => ({now:[] as Session[],one:undefined as Session | undefined,of:undefined as {name: string; loose?: true} | undefined,visits:0,onLoad:undefined as (() => void) | undefined}));
+const listed = vi.hoisted(() => ({now:[] as Session[],one:undefined as Session | undefined,of:undefined as {name: string; loose?: true} | undefined,visits:0,onLoad:undefined as (() => void) | undefined,listeners:new Set<() => void>()}));
 vi.mock("../../web/terminal/pool",() => ({terminalFor:() => ({stop:terminal.stop}),forget:terminal.forget}));
 vi.mock("../../web/ui",() => ({notice:(shown: {text: string}) => shown,toast:shown}));
-vi.mock("../../web/app/page",() => ({page:() => ({terminal:{},store:{visits:() => listed.visits,loadSessions:async () => { listed.onLoad?.(); },session:() => listed.one,sessions:() => listed.now,project:() => listed.of}})}));
+vi.mock("../../web/app/page",() => ({page:() => ({terminal:{},store:{visits:() => listed.visits,loadSessions:async () => { listed.onLoad?.(); },session:(_project: string, id?: string) => id && listed.now.length ? listed.now.find(s => s.id === id) : listed.one,sessions:() => listed.now,project:() => listed.of,on:(fn: () => void) => { listed.listeners.add(fn); return () => { listed.listeners.delete(fn); }; }}})}));
 import { closeSession, reopenSession, stopLabel, stopSession } from "../../web/sessions/stop.js";
 
 const session = (state: string, runtime = "codex") => ({id:"s",title:"작업",project:"p",state,mode:"pty",refs:{runtime}}) as unknown as Session;
@@ -19,6 +19,7 @@ beforeEach(() => {
     listed.one = listed.of = undefined;
     listed.visits = 0;
     listed.onLoad = undefined;
+    listed.listeners.clear();
     const request = vi.fn(async () => ({}));
     app = {confirm:vi.fn(async () => true),request,failed:vi.fn(),change:vi.fn(async ({run}: Run) => ({value:await run(request),told:false}))};
 });
@@ -181,4 +182,77 @@ it("deduplicates concurrent reopenSession calls for the same session and allows 
     // Allowed again after settling.
     await reopenSession({...app,select} as unknown as App,root);
     expect(app.request).toHaveBeenCalledTimes(2);
+});
+
+it("dismisses the closed-session toast as soon as the session exits or is reopened, waiting for extra shells and cleaning up on close (R6 L12)", async () => {
+    const notifyStore = () => { for (const fn of [...listed.listeners]) fn(); };
+    // 1) Session exits early -> toast closes immediately & store listener unsubscribes!
+    const close1 = vi.fn();
+    shown.mockReturnValueOnce(close1);
+    const s1 = {...session("running"),id:"s1",source:"ccc",origin:"user"} as Session;
+    listed.now = [{...s1,closed:10}];
+    await closing(s1);
+    expect(close1).not.toHaveBeenCalled();
+    expect(listed.listeners.size).toBe(1);
+    listed.now = [{...s1,state:"exited",closed:10}];
+    notifyStore();
+    expect(close1).toHaveBeenCalledOnce();
+    expect(listed.listeners.size).toBe(0);
+
+    // 2) Session is reopened in another window (closed cleared while still running) -> toast closes immediately!
+    const close2 = vi.fn();
+    shown.mockReturnValueOnce(close2);
+    const s2 = {...session("running"),id:"s2",source:"ccc",origin:"user"} as Session;
+    listed.now = [{...s2,closed:20}];
+    await closing(s2);
+    listed.now = [{...s2,closed:undefined}];
+    notifyStore();
+    expect(close2).toHaveBeenCalledOnce();
+    expect(listed.listeners.size).toBe(0);
+
+    // 3) Session with running extra shell -> stays open when main exits while shell still running, closes once shell exits too!
+    const close3 = vi.fn();
+    shown.mockReturnValueOnce(close3);
+    const root3 = withShell();
+    const extra3 = listed.now[1];
+    listed.onLoad = () => { listed.now = [{...root3,closed:30},{...extra3,closed:30}]; };
+    await closing(root3);
+    listed.now = [{...root3,state:"exited",closed:30},{...extra3,closed:30}];
+    notifyStore();
+    expect(close3).not.toHaveBeenCalled();
+    listed.now = [{...root3,state:"exited",closed:30},{...extra3,state:"exited",closed:30}];
+    notifyStore();
+    expect(close3).toHaveBeenCalledOnce();
+    expect(listed.listeners.size).toBe(0);
+
+    // 4) Manual toast dismissal (via onClose) unsubscribes store listener cleanly:
+    let capturedOnClose: (() => void) | undefined;
+    shown.mockImplementationOnce(((_content: unknown, opts?: {onClose?: () => void}) => {
+        capturedOnClose = opts?.onClose;
+        return () => { capturedOnClose?.(); };
+    }) as never);
+    const s4 = {...session("running"),id:"s4",source:"ccc",origin:"user"} as Session;
+    listed.now = [{...s4,closed:40}];
+    await closing(s4);
+    expect(listed.listeners.size).toBe(1);
+    expect(typeof capturedOnClose).toBe("function");
+    capturedOnClose!();
+    expect(listed.listeners.size).toBe(0);
+
+    // 5) Delayed loadSessions (initial closed: undefined): does NOT dismiss on unrelated store tick before closed is seen, then dismisses once closed is observed and cleared on reopen:
+    const close5 = vi.fn();
+    shown.mockReturnValueOnce(close5);
+    const s5 = {...session("running"),id:"s5",source:"ccc",origin:"user"} as Session;
+    listed.onLoad = undefined;
+    listed.now = [s5];
+    await closing(s5);
+    notifyStore();
+    expect(close5).not.toHaveBeenCalled();
+    listed.now = [{...s5,closed:50}];
+    notifyStore();
+    expect(close5).not.toHaveBeenCalled();
+    listed.now = [{...s5,closed:undefined}];
+    notifyStore();
+    expect(close5).toHaveBeenCalledOnce();
+    expect(listed.listeners.size).toBe(0);
 });

@@ -1,7 +1,8 @@
-import { wakingWords } from "../../agent/domain/index.js";
+import { firstLine, nameFrom, wakingWords } from "../../agent/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
 import { orderIn } from "../../board/domain/index.js";
-import { saidIn, type KeptTalk, type TalkEntry } from "../../talk/domain/index.js";
+import { withoutWords } from "../../slash/domain/index.js";
+import { filesIn, saidIn, type KeptTalk, type TalkEntry } from "../../talk/domain/index.js";
 import type { Note } from "./notes.js";
 
 /** Turns of the main session that begin without the user. Every prompt of the user there fills them up again. */
@@ -94,6 +95,20 @@ export function wordsOf({entries,unanswered}: Pick<KeptTalk,"entries" | "unanswe
     }
     return {...(said ? {said} : {}),...(saidBy ? {saidBy} : {}),...(answer ? {answer} : {}),...(unanswered ? {unanswered:true} : {})};
 }
+/** A title from the first meaningful user words of a conversation, used when a former main conversation becomes a thread. */
+export function firstTitleOf(entries: readonly TalkEntry[]): string | undefined {
+    let short: string | undefined;
+    for (const entry of entries) {
+        const raw = saidIn(entry);
+        if (raw === undefined || raw === wakingWords) continue;
+        const clean = filesIn(withoutWords(orderIn(raw).text)).text;
+        const name = nameFrom(firstLine(clean));
+        if (!name) continue;
+        if (name.length > 3) return name;
+        short ??= name;
+    }
+    return short;
+}
 /** What was said, the newest last, as much as fits. `before`: how many of the newest to leave out, for an earlier part. */
 export function pageOf(entries: readonly TalkEntry[], before: number) {
     const all = entries.flatMap(e => { const said = saidIn(e), text = e.kind === "answer" ? e.text : said; return text === undefined ? [] : [{who:e.kind === "answer" ? "agent" as const : "user" as const,at:e.at,text}]; });
@@ -111,7 +126,7 @@ export function pageOf(entries: readonly TalkEntry[], before: number) {
 
 const quoted = (text: string) => JSON.stringify(text);
 const states: Record<ThreadState,string> = {waiting:"waits for the user",working:"works now",resting:"can go on",done:"finished"};
-export const inWords = (t: Thread, time: (at: number) => string) => ({id:t.id,title:t.title,tool:t.tool,state:t.empty ? "ended without starting" : t.gone ? "conversation file missing" : states[t.state],last_active:time(t.at),
+export const inWords = (t: Thread, time: (at: number) => string) => ({id:t.id,title:t.title,tool:t.tool,state:t.empty ? "ended without starting" : t.gone ? "conversation file missing" : t.closed && t.runs ? "closing" : states[t.state],last_active:time(t.at),
     ...(t.byMain ? {started_by:"you"} : {}),...(t.text ? {about:t.text} : {}),...(t.cut ? {interrupted:"its program ended in the middle of the work"} : {}),...(t.steps ? {steps:t.steps.done + "/" + t.steps.all} : {}),
     ...(t.app ? {only_in_its_app:true} : {}),...(t.unopenable || t.empty || t.gone ? {cannot_go_on:true} : {}),...(t.open ? {open_in_another_program:true} : {}),...(t.closed ? {closed_by_user:true} : {}),
     ...(t.words?.said ? {user_said_last:t.words.said} : {}),...(t.words?.answer ? {last_answer:t.words.answer} : {})});

@@ -4,7 +4,7 @@ import { forUserOnly, meaningOf, orderIn, quiet, standingOf, startup, type Seen,
 import { CccError } from "../../failure/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
 import { finder, withFiles, type KeptPlace, type KeptTalk } from "../../talk/domain/index.js";
-import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, give, inWords, isBehind, isOver, know, limits, mainTitle, mark, noteOf, owesNothing, pageOf, quietMs, rest, sent, settle, sinceThen, stampOf as wordsNow, takeBack, wordsOf,
+import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, firstTitleOf, give, inWords, isBehind, isOver, know, limits, mainTitle, mark, noteOf, owesNothing, pageOf, quietMs, rest, sent, settle, sinceThen, stampOf as wordsNow, takeBack, wordsOf,
     type Decision, type Note, type Reach, type State, type Thread, type ThreadState, type Wish, type Words, type Work } from "../domain/index.js";
 
 export class ThreadError extends CccError {
@@ -63,6 +63,10 @@ interface Ports {
     rest(project: string, session: string): Promise<boolean>;
     later(ms: number, run: () => void): void;
     changed(project: string): void;
+    formerMainTitle?(project: string, session: ListedSession, promptTitle?: string): string | undefined;
+    hasManualName?(session: string): boolean;
+    wantsAutoTitle?(session: string): boolean;
+    promptTitlesEnabled?(): boolean;
     now(): number;
     /** For an agent, to the minute. */
     time(at: number): string;
@@ -91,7 +95,7 @@ interface Found extends Thread { work?: Work; keys: string[]; from: {session?: L
 interface Look { main?: {tool: string; open?: true} & ({session: ListedSession; conversation?: string; talk?: undefined; runs: boolean; empty?: true; gone?: true} | {session?: undefined; conversation?: undefined; talk: PastTalk; runs: false; empty?: undefined; gone?: undefined}); threads: Found[]; /** Every session, also those that are no threads. */ sessions: ListedSession[]; incomplete: boolean; older: boolean }
 
 export function createThreads(ports: Ports) {
-    const {now,report} = ports, words = new Map<string,{at: number; words: Words}>(), looking = new Map<string,{again: boolean}>(), filling = new Set<string>();
+    const {now,report} = ports, words = new Map<string,{at: number; words: Words; title?: string}>(), looking = new Map<string,{again: boolean}>(), filling = new Set<string>();
     const store = (project: string) => ports.store(project);
     /** Places that a thread was promised while its session opens. `session`: it is noted there now. */
     const promised = new Map<string,Set<{session?: string}>>(), starting = new Map<string,Promise<{thread: string}>>();
@@ -161,14 +165,17 @@ export function createThreads(ports: Ports) {
             const waits = runs(s) && s.closed === undefined && (activity === "waiting" || standing.state === "attention") || standing.state === "attention" && standing.why === "blocked";
             const isEmpty = !runs(s) && !talks.has(s.id), isGone = goneSessions.has(s.id);
             // An abandoned main session that ended before anything was said, or whose file is gone, is not kept as a thread.
-            if ((isEmpty || isGone) && !waits && nameOf(s) === mainTitle && !known?.byMain) return [];
+            if ((isEmpty || isGone) && !waits && nameOf(s) === mainTitle && !ports.hasManualName?.(s.id) && !known?.byMain) return [];
             const done = !isEmpty && !isGone && (known?.done && at <= known.done.at ? known.done.is : known?.byMain === true && standing.state === "done" || now() - at > quietMs);
             const stateNow: ThreadState = waits ? "waiting" : works ? "working" : done ? "done" : "resting";
             const text = waits ? asked.find(n => n.session === s.id)?.text ?? standing.text : standing.state === "done" ? standing.text : works ? standing.next : undefined;
             const said = words.get(key)?.words, isCut = (s.restored !== undefined || s.state === "lost") && said?.unanswered === true && !works && !waits;
             const by = runs(s) ? undefined : held.get(key);
-            return [{id:key,title:nameOf(s),tool:s.refs.runtime,at,state:stateNow,session:s.id,runs:runs(s),keys,from:{session:s},standing,activity:s.activity,...(work ? {work} : {}),...(s.project === undefined ? {} : {project:s.project}),
-                ...(known?.byMain ? {byMain:true} : {}),...startedAs(known,nameOf(s)),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {}),...(isCut ? {cut:true} : {}),...(isShut(s) ? {closed:true} : {}),...(isEmpty ? {empty:true as const} : {}),...(isGone ? {gone:true as const} : {}),...(by ? {open:true,talk:{runtime:by.runtime,environment:by.environment,profile:by.profile,checkout:by.checkout},...(by.folder ? {folder:by.folder} : {})} : {}),...(isRun(s) && runs(s) ? {asked:true} : {}),...(isRun(s) && !runs(s) && s.exitCode ? {failed:true} : {})}];
+            const rawTitle = nameOf(s), isAutoMain = !isEmpty && !isGone && rawTitle === mainTitle && !ports.hasManualName?.(s.id);
+            const promptWord = ports.promptTitlesEnabled?.() === false ? undefined : words.get(key)?.title;
+            const title = isAutoMain ? (promptWord ?? s.label ?? "") : rawTitle;
+            return [{id:key,title,tool:s.refs.runtime,at,state:stateNow,session:s.id,runs:runs(s),keys,from:{session:s},standing,activity:s.activity,...(work ? {work} : {}),...(s.project === undefined ? {} : {project:s.project}),
+                ...(known?.byMain ? {byMain:true} : {}),...startedAs(known,title),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {}),...(isCut ? {cut:true} : {}),...(s.closed !== undefined ? {closed:true} : {}),...(isEmpty ? {empty:true as const} : {}),...(isGone ? {gone:true as const} : {}),...(by ? {open:true,talk:{runtime:by.runtime,environment:by.environment,profile:by.profile,checkout:by.checkout},...(by.folder ? {folder:by.folder} : {})} : {}),...(isRun(s) && runs(s) ? {asked:true} : {}),...(isRun(s) && !runs(s) && s.exitCode ? {failed:true} : {})}];
         });
         for (const talk of past.talks) {
             if (talk.archived || talk.id === mainTalk || open.has(talk.id)) continue;
@@ -203,16 +210,24 @@ export function createThreads(ports: Ports) {
     /** Another one after something was said, and after a run has ended, which has no later time of its own. */
     const stampOf = (t: Found) => t.at * 2 + Number(t.state === "working");
     /** Reads the last words of these conversations where they are not known yet. True if there was something new. */
-    async function fill(threads: Found[]) {
+    async function fill(project: string, threads: Found[]) {
         const missing = threads.filter(t => !t.empty && !t.gone && words.get(t.id)?.at !== stampOf(t)), queue = missing.values();
         await Promise.all(Array.from({length:4},async () => {
             for (const t of queue) try {
                 const talk = await ports.kept.read(placeOf(t.from),t.id);
-                words.set(t.id,{at:stampOf(t),words:talk ? wordsOf(talk) : {}});
+                words.set(t.id,{at:stampOf(t),words:talk ? wordsOf(talk) : {},...(talk ? {title:firstTitleOf(talk.entries)} : {})});
             } catch (error) { report(error); words.set(t.id,{at:stampOf(t),words:{}}); }
         }));
         for (const old of [...words.keys()].slice(0,-2000)) words.delete(old);
-        for (const t of missing) { const known = words.get(t.id)?.words; if (known) t.words = known; }
+        for (const t of missing) {
+            const known = words.get(t.id);
+            if (known) t.words = known.words;
+            const s = t.from.session;
+            if (s && !ports.hasManualName?.(s.id) && (nameOf(s) === mainTitle || ports.wantsAutoTitle?.(s.id))) {
+                const resolved = ports.formerMainTitle?.(t.project ?? project,s,known?.title);
+                if (resolved !== undefined) t.title = resolved;
+            }
+        }
         return missing.length > 0;
     }
     async function find(project: string, id: string) {
@@ -226,7 +241,7 @@ export function createThreads(ports: Ports) {
         const {standing,activity,session} = t, own = ports.registry(t.project ?? project);
         if (!standing || session === undefined) return undefined;
         const run = t.from.session, isAnswered = run !== undefined && isRun(run) && !t.runs;
-        if (isAnswered) { await fill([t]); return {meaning:"quiet|" + run.id,what:t.failed ? "could not answer" : "answered",text:t.words?.answer}; }
+        if (isAnswered) { await fill(project,[t]); return {meaning:"quiet|" + run.id,what:t.failed ? "could not answer" : "answered",text:t.words?.answer}; }
         const order = work.order === undefined ? undefined : own?.reached(work.order);
         if (order === "undeliverable" || order === "unconfirmed")
             return {meaning:"quiet|" + work.order,what:(order === "undeliverable" ? "did not get your last message" : "may not have got your last message") + ", because its session ended first. Look what it did (thread_read) before you send it again"};
@@ -239,7 +254,7 @@ export function createThreads(ports: Ports) {
         // The end of its program is no news if the main session knows how its work ended.
         if (work.rested && isOver(work)) return undefined;
         if (since !== undefined || work.rested && standing.state === "ended") {
-            await fill([t]);
+            await fill(project,[t]);
             return {meaning:"quiet|" + (since ?? work.at),what:since === work.moved && since !== undefined ? "was interrupted, because its program ended. CCC opened it again, and it waits there. Its task may be unfinished. Its last words" : "ended its turn without a report on its task",text:t.words?.answer};
         }
         if (standing.state === "doing") return {meaning};
@@ -352,7 +367,7 @@ export function createThreads(ports: Ports) {
             const {main,threads,incomplete,older} = await look(project), state = refill(project,store(project).read(),main?.session?.project), newest = threads.slice(0,limits.index);
             if (!filling.has(project)) {
                 filling.add(project);
-                void fill(newest).then(isNew => { if (isNew) ports.changed(project); }).catch(report).finally(() => filling.delete(project));
+                void fill(project,newest).then(isNew => { if (isNew) ports.changed(project); }).catch(report).finally(() => filling.delete(project));
             }
             const names = new Map(threads.flatMap(t => t.keys.map(k => [k,t.title] as const)));
             const asks = new Map(threads.flatMap(t => t.state === "waiting" && t.session !== undefined ? [[t.id,ports.asks(t.project ?? project,t.session)] as const] : []));
@@ -365,10 +380,10 @@ export function createThreads(ports: Ports) {
             const {threads} = await look(project), wanted = search.toLocaleLowerCase().split(/\s+/).filter(Boolean);
             // Their last words are read first, because "not found" must be true. Each call reads some more of them.
             const unread = wanted.length ? threads.filter(t => !t.empty && !t.gone && words.get(t.id)?.at !== stampOf(t)) : [];
-            await fill(unread.slice(0,limits.search));
+            await fill(project,unread.slice(0,limits.search));
             const left = unread.length - limits.search;
             const found = threads.filter(t => wanted.every(w => [t.title,t.text,t.words?.said,t.words?.answer].join(" ").toLocaleLowerCase().includes(w))), page = found.slice(skip,skip + limits.index);
-            await fill(page);
+            await fill(project,page);
             return {threads:page.map(t => inWords(t,ports.time)),...(found.length > skip + page.length ? {more:found.length - skip - page.length} : {}),
                 ...(left > 0 ? {not_searched:left + " older threads were only searched by their title. The same call searches more of them."} : {})};
         },
@@ -486,7 +501,7 @@ export function createThreads(ports: Ports) {
             const {threads} = await look(project);
             const idle = threads.filter(t => {
                 const {work} = t;
-                return t.byMain && t.runs && (t.state === "resting" || t.state === "done") && takesMessages(t.tool) && (t.project ?? project) === place && now() - t.at > quiet
+                return t.byMain && t.runs && !t.closed && (t.state === "resting" || t.state === "done") && takesMessages(t.tool) && (t.project ?? project) === place && now() - t.at > quiet
                     // What it did is told first, unless the user went on in it themself. Without a conversation nothing could go on.
                     && t.id !== t.session && (!work || owesNothing(work) || work.told !== undefined && ports.registry(t.project ?? project)?.askedByUser(t.session!) === true);
             });

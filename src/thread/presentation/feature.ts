@@ -16,11 +16,11 @@ import { createHandover } from "../../talk/presentation/attach.js";
 import { localTime } from "../adapters/local-time.js";
 import { threadStore, type ThreadStore } from "../adapters/store.js";
 import { createThreads, type ListedSession, type PastTalk } from "../application/index.js";
-import { fitsCommand, mainTitle, together } from "../domain/index.js";
+import { firstTitleOf, fitsCommand, mainTitle, together } from "../domain/index.js";
 import { registerThreadTools } from "./tools.js";
 
 /** What can change how the work of a thread goes. */
-const facts = new Set(["task.changed","agent.activity","session.ended","session.started","inbox.changed","delegate.changed"]);
+const facts = new Set(["task.changed","agent.activity","session.ended","session.started","session.closed","inbox.changed","delegate.changed"]);
 const project = z.uuid(), thread = z.string().min(1).max(200), size = {cols:120,rows:32};
 const words = typed(z.string().transform(spoken).pipe(z.string().min(1).max(32_000)),"1자부터 32,000자까지 보낼 수 있습니다.");
 /** A CLI that was opened just now first asks for its work after this time at the latest. In Docker its container may have to start. */
@@ -29,9 +29,13 @@ const isOver = (s: {state: string} | undefined) => s?.state === "exited" || s?.s
 /** The number of a request that is made again because the session of the first one ended too early. The same one each time, so that this happens once too. */
 const nextId = (id: string) => createHash("sha256").update("again " + id).digest("hex").replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/,"$1-$2-4$3-8$4-$5");
 
+const runtimeLabel = (runtime: string) => runtime === "claude" ? "Claude" : runtime === "codex" ? "Codex" : runtime === "antigravity" ? "Antigravity" : runtime;
+const sessionNameOf = ({title,label}: ListedSession) => label !== undefined && title.endsWith(" · " + label) ? title.slice(0,-label.length - 3) : title;
+
 /** The main session of each project, and all its other conversations as threads. */
 export const createThreadFeature: FeatureFactory = context => {
     const {projects,sessions,services,events,report} = context, handover = createHandover(projects,project => family(project,known())), stores = new Map<string,ThreadStore>();
+    const kept = keptTalks(), firstMainWords = new Map<string,string>();
     /** Every event asks where its project belongs, and Git tells that from files. Another project or folder counts at once: the user has just opened it. */
     let listed: {at: number; key: string; all: ReturnType<typeof projects.shown>} | undefined;
     const known = () => {
@@ -42,8 +46,16 @@ export const createThreadFeature: FeatureFactory = context => {
     const home = (project: string) => homeId(project,known());
     const store = (project: string) => { const found = stores.get(project) ?? threadStore(project); stores.set(project,found); return found; };
     const registry = (project: string) => services.delegation?.registry(project);
-    const threads = createThreads({store,registry,report,now:Date.now,time:localTime,id:randomUUID,kept:keptTalks(),later:(ms,run) => { setTimeout(run,ms).unref(); },
+    const threads = createThreads({store,registry,report,now:Date.now,time:localTime,id:randomUUID,kept,later:(ms,run) => { setTimeout(run,ms).unref(); },
         changed:project => { events.publish({type:"thread.changed",project}); },
+        formerMainTitle:(ofProject,s,promptTitle) => {
+            const res = sessions.autoName?.(ofProject,s.id,promptTitle,s.label ?? runtimeLabel(s.refs.runtime));
+            if (res?.changed) events.publish({type:"session.renamed",project:ofProject,session:s.id});
+            return res?.title;
+        },
+        hasManualName:id => sessions.hasManualName?.(id) ?? false,
+        wantsAutoTitle:id => sessions.wantsAutoName?.(id) ?? false,
+        promptTitlesEnabled:() => sessions.usesPromptNames?.() ?? true,
         list:async project => (await Promise.all(family(project,known()).map(async id => ((await sessions.list(id)).sessions as ListedSession[]).map(s => id === project ? s : {...s,project:id})))).flat(),
         async past(project) {
             const {folders,incomplete} = await sessions.pastFolders(), all = known();
@@ -125,6 +137,27 @@ export const createThreadFeature: FeatureFactory = context => {
         return (await sessions.start({...place,runtime:"antigravity",conversation:id,origin:"user",...size,requestId,prompt:{text,mode:"job"}})).id;
     }
     const given = (text: string) => fitsCommand(text) ? {prompt:{text,mode:"terminal" as const}} : {};
+    /** Gives a demoted former main session a title from its first words so only the active main is called "메인 대화". */
+    async function demoteMain(project: string, session: ListedSession, conversation?: string) {
+        try {
+            if (sessionNameOf(session) !== mainTitle || sessions.hasManualName?.(session.id)) return;
+            const convId = conversation ?? services.accounts?.conversationsOf?.([session.id]).get(session.id);
+            let title: string | undefined;
+            if (sessions.usesPromptNames?.() !== false) {
+                if (convId !== undefined) {
+                    const talk = await kept.read({runtime:session.refs.runtime,environment:session.refs.environment ?? "local",profile:session.refs.profile ?? "default"},convId).catch(() => undefined);
+                    if (talk) title = firstTitleOf(talk.entries);
+                }
+                if (title === undefined) {
+                    const raw = firstMainWords.get(session.id);
+                    if (raw !== undefined) title = firstTitleOf([{id:"",at:0,kind:"user",text:raw}]);
+                }
+            }
+            const sProject = session.project ?? project;
+            const fallback = session.label ?? runtimeLabel(session.refs.runtime);
+            if (sessions.autoName?.(sProject,session.id,title,fallback).changed) events.publish({type:"session.renamed",project:sProject,session:session.id});
+        } catch (error) { report(error); }
+    }
     /** Opens the main session with the words of the user: the earlier conversation where that is possible, else a new one. */
     async function begin(project: string, tool: "claude" | "codex", words: string, requestId: string, earlier: Awaited<ReturnType<typeof threads.earlier>>, here: boolean, opener?: {from: string; client: string}) {
         const conversation = earlier?.tool !== tool || earlier?.gone ? undefined : earlier.talk?.id ?? earlier.conversation ?? services.accounts?.conversationsOf?.([earlier.session!.id]).get(earlier.session!.id);
@@ -136,8 +169,12 @@ export const createThreadFeature: FeatureFactory = context => {
         else {
             if (environment !== "docker" && environment !== "local") throw new ServerError("unsupported","이 프로젝트의 실행 환경에서는 메인 대화를 할 수 없습니다. 실행 환경을 이 컴퓨터나 Docker로 바꾸세요.");
             ({id} = await opening(project,project,() => sessions.start({project,runtime:tool,origin:"user",...size,requestId,linked:true,...more,environment,...(environment === "docker" ? {profile} : {})})));
+            firstMainWords.set(id,words);
+            for (const old of [...firstMainWords.keys()].slice(0,-200)) firstMainWords.delete(old);
         }
         threads.setMain(project,id,tool,conversation,at.project);
+        if (!goesOn && earlier?.session && earlier.session.id !== id && !earlier.empty && !earlier.gone)
+            await demoteMain(project,earlier.session,earlier.conversation);
         if (opener) openedMain.set(project,{session:id,from:opener.from,tool,client:opener.client});
         else openedMain.delete(project);
         if (!fitsCommand(text)) await enter(at.project,id,text,requestId);
@@ -258,7 +295,11 @@ export const createThreadFeature: FeatureFactory = context => {
                         ? !rawMain || (session.createdAt !== undefined && session.createdAt > rawMain.since)
                         : expectedMain !== undefined && matchesMain(earlier,expectedMain,expectedSession)
                             && session.createdAt !== undefined && earlierAt !== undefined && session.createdAt > earlierAt;
-                if (maySet) threads.setMain(project,session.id,chosen,undefined,made.project);
+                if (maySet) {
+                    threads.setMain(project,session.id,chosen,undefined,made.project);
+                    if (earlier?.session && earlier.session.id !== session.id && !earlier.empty && !earlier.gone)
+                        await demoteMain(project,earlier.session,earlier.conversation);
+                }
             }
             if (session.state === "running" && session.mode !== "pipe" && !fitsCommand(words)) await enter(made.project,session.id,words,requestId);
             return {session:session.id,project:made.project};

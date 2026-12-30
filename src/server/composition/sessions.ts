@@ -214,10 +214,11 @@ export function createSessions(ports: SessionPorts) {
         if (earlier && environment === "local") ports.accounts?.()?.checkComputer?.(earlier,runtime);
         if (resumed?.id && !request.copy) await ports.past?.wake(placeOfTalk(runtime,environment,profile),resumed.id);
         const {id,key} = register(start,host,runtime);
-        nameAgent(start,id,resumed);
+        const inheritedAbout = earlier && names?.hasAuto(earlier) ? undefined : resumed?.about;
+        nameAgent(start,id,resumed && {...resumed,about:inheritedAbout});
         if (resumeOf) hold.take({opened:() => host.coordinator.said.carry(resumeOf,id)});
         const command = await prepared.begin({session:id,key,port:host.port,resume:resumed?.id,resumeOf,signIn,copy:request.copy},hold);
-        return openIn(start,id,command,labelOf(runtime),resumed?.about);
+        return openIn(start,id,command,labelOf(runtime),inheritedAbout);
     }
     /** A conversation that its CLI kept. The page names it, and the files tell whether it belongs here. */
     async function openPast({request:{environment,requestId,copy},project,checkout,folder,profile,hold}: Start, runtime: TalkRuntime, id: string): Promise<Resumed> {
@@ -441,6 +442,10 @@ export function createSessions(ports: SessionPorts) {
         pastFolders,
         remove,
         ...folders,
+        autoName:(project: string, session: string, promptTitle: string | undefined, fallback: string) => names?.auto(project,session,promptTitle,fallback) ?? {changed:false},
+        hasManualName:(session: string) => names?.hasOwn(session) ?? false,
+        wantsAutoName:(session: string) => names?.wantsAuto(session) ?? false,
+        usesPromptNames:() => names?.usesPrompt() ?? false,
         async rename(project: string, session: string, title: string) {
             await checkListed(project,session);
             names?.rename(project,session,title);

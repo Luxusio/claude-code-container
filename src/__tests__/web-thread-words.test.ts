@@ -694,3 +694,28 @@ it("keeps newer own entries and deduplicates files on rooms.join, avoids stale e
         expect((tv2.root as unknown as StandInElement).textContent).not.toContain("덮어쓰면 안됨");
     } finally { tv2.dispose(); }
 });
+
+it("classifies closing running threads as 닫는 중 (R6 L11) and renders delegated thread cards in beside view (R6 L9)", async () => {
+    // R6 L11: model classifies closed && runs (both resting and working) as "closing" / "닫는 중".
+    const closingIdle = thread({id:"c1",runs:true,closed:true,state:"resting"});
+    const closingWork = thread({id:"c2",runs:true,closed:true,state:"working"});
+    expect([wordOf(closingIdle),wordOf(closingWork)]).toEqual(["닫는 중","닫는 중"]);
+    expect(groups([closingIdle,closingWork]).map(g => [g.state,g.threads.map(t => t.id)])).toEqual([["closing",["c1","c2"]]]);
+    expect(lineOf(closingWork)).toBe("잠시 뒤 프로그램이 종료됩니다");
+
+    // R6 L9: opening a former main conversation in `beside` renders its delegated thread_start cards!
+    const formerMain = thread({id:"t",title:"결제 오류",talk:kept});
+    const child = thread({id:"child",title:"장바구니 고치기",byMain:true,startedAs:"장바구니 고치기",state:"working",runs:true});
+    const {root,row,view} = await projectPage([formerMain,child],{
+        talk:async () => ({entries:[{id:"s1",at:1,kind:"step",tool:"mcp__ccc_agent__thread_start",about:"장바구니 고치기",state:"done"}],more:false,readable:true}),
+    });
+    try {
+        row.press();
+        const open = root.querySelector(".thread-open")!;
+        await vi.waitFor(() => {
+            const card = open.all.find(e => e.className.split(" ").includes("thread-card"));
+            expect(card).toBeDefined();
+            expect(card!.textContent).toContain("장바구니 고치기");
+        });
+    } finally { view.dispose(); }
+});

@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Seen } from "../board/domain/index.js";
+import { sessionNames } from "../server/adapters/names.js";
 import { localTime } from "../thread/adapters/local-time.js";
 import { threadStore } from "../thread/adapters/store.js";
 import { createThreads, type ListedSession, type PastTalk } from "../thread/application/index.js";
@@ -1323,4 +1324,171 @@ it("marks non-running main open externally and rejects same-tool threadSay with 
     expect(read3.main?.runs).toBe(true);
     await expect(feat.actions!.threadSay.run({project:pid,main:"conv-open",tool:"codex",text:"안녕",requestId:randomUUID()} as never)).resolves.toMatchObject({session:"m-live"});
     expect(saidIn).toHaveLength(1);
+});
+
+it("renames former main session via real sessionNames respecting nameFromPrompt, manual rename, post-restart kept.read, and fill() upgrade (R6 L8) and exposes closing state + skips makeRoom (R6 L11)", async () => {
+    vi.stubEnv("USERPROFILE",home);
+    const claudeDir = join(home,"claude-dir");
+    vi.stubEnv("CLAUDE_CONFIG_DIR",claudeDir);
+    const pid = randomUUID();
+    let allowPromptNames = true;
+    const names = sessionNames({enabled:() => allowPromptNames,report});
+    const rawSessions: ListedSession[] = [];
+    const talksMap = new Map<string,string>();
+    const eventsPublished: {type: string; project?: string; session?: string}[] = [];
+    const makeFeat = () => createThreadFeature({
+        projects:{list:() => [{id:pid,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}],shown:() => [{id:pid,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}]},
+        report,
+        services:{
+            accounts:{conversationsOf:(ids: string[]) => new Map(ids.flatMap(id => talksMap.has(id) ? [[id,talksMap.get(id)!]] : []))},
+            tasks:{work:async (of: string, ids: string[]) => ids.map(id => ({session:id,project:of,runs:true,asks:false,tasks:[]}))},
+            environments:{standard:() => ({environment:"local",profile:"default"})},
+            delegation:{registry:() => ports().registry(pid),asks:() => undefined,said:() => ({read:() => ({listens:true}),say:() => undefined})},
+        },
+        events:{publish:(ev: {type: string; project?: string; session?: string}) => { eventsPublished.push(ev); },subscribe:() => () => undefined},
+        sessions:{
+            autoName:(ofProject: string, id: string, promptTitle: string | undefined, fallback: string) => names.auto(ofProject,id,promptTitle,fallback),
+            hasManualName:(id: string) => names.hasOwn(id),
+            wantsAutoName:(id: string) => names.wantsAuto(id),
+            usesPromptNames:() => names.usesPrompt(),
+            list:async () => {
+                const known = names.read(pid);
+                return {sessions:rawSessions.map(s => known.has(s.id) ? {...s,title:known.get(s.id)! + (s.label ? " · " + s.label : "")} : s)};
+            },
+            pastFolders:async () => ({incomplete:false,folders:[]}),
+            start:async (req: {runtime: string; title?: string; prompt?: {text: string}}) => {
+                const id = randomUUID();
+                const label = req.runtime === "codex" ? "Codex" : "Claude";
+                rawSessions.push({id,title:(req.title ?? label) + " · " + label,label,state:"running",source:"ccc",createdAt:100 + rawSessions.length * 10,refs:{runtime:req.runtime,environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession);
+                talksMap.set(id,"conv-" + id);
+                return {id};
+            },
+        },
+    } as unknown as FeatureContext);
+    const feat = makeFeat();
+
+    // 1) Start Claude main with first words, then switch to Codex -> Claude former main becomes a thread named by its first words, NOT "메인 대화"!
+    const s1Res = await feat.actions!.threadSay.run({project:pid,main:"",tool:"claude",text:"결제 오류 찾아 줘",requestId:randomUUID()} as never) as {session: string};
+    const s2Res = await feat.actions!.threadSay.run({project:pid,main:"conv-" + s1Res.session,tool:"codex",text:"장바구니 성능 개선해 줘",requestId:randomUUID()} as never) as {session: string};
+    const read1 = await feat.actions!.threadRead.run({project:pid} as never) as {threads: {id: string; title: string}[]};
+    expect(read1.threads).toHaveLength(1);
+    expect(read1.threads[0].title).toBe("결제 오류 찾아 줘");
+    expect(names.read(pid).get(s1Res.session)).toBe("결제 오류 찾아 줘");
+    expect(eventsPublished.some(e => e.type === "session.renamed" && e.session === s1Res.session)).toBe(true);
+
+    // 2) Switch back to Claude -> Codex former main ALSO gets named by its first words (zero duplicate "메인 대화")!
+    const s3Res = await feat.actions!.threadSay.run({project:pid,main:"conv-" + s2Res.session,tool:"claude",text:"새 클로드 작업",requestId:randomUUID()} as never) as {session: string};
+    const read2 = await feat.actions!.threadRead.run({project:pid} as never) as {threads: {id: string; title: string}[]};
+    expect(read2.threads.map(t => t.title).sort()).toEqual(["결제 오류 찾아 줘","장바구니 성능 개선해 줘"]);
+    expect(read2.threads.some(t => t.title === "메인 대화")).toBe(false);
+
+    // 3) Real sessionNames().rename() — EVEN when renamed manually to "메인 대화" — is NEVER clobbered or masked on demotion or read()!
+    names.rename(pid,s3Res.session,"메인 대화");
+    expect(names.hasOwn(s3Res.session)).toBe(true);
+    const s4Res = await feat.actions!.threadSay.run({project:pid,main:"conv-" + s3Res.session,tool:"codex",text:"넷째 작업",requestId:randomUUID()} as never) as {session: string};
+    expect(names.read(pid).get(s3Res.session)).toBe("메인 대화");
+    const read3 = await feat.actions!.threadRead.run({project:pid} as never) as {threads: {session?: string; title: string}[]};
+    expect(read3.threads.find(t => t.session === s3Res.session)?.title).toBe("메인 대화");
+
+    // 4) Privacy setting sessions.nameFromPrompt = false: NEVER writes prompt text to names.json, uses fallback label instead!
+    allowPromptNames = false;
+    const s5Res = await feat.actions!.threadSay.run({project:pid,main:"conv-" + s4Res.session,tool:"claude",text:"비밀 프롬프트",requestId:randomUUID()} as never) as {session: string};
+    expect(names.read(pid).get(s4Res.session)).toBe("Codex");
+    expect(names.read(pid).get(s4Res.session)).not.toContain("넷째");
+    allowPromptNames = true;
+
+    // 5) Post-restart demotion (fresh feature instance with empty firstMainWords) reads transcript via real kept.read!
+    const conv5 = talksMap.get(s5Res.session)!;
+    const jsonlPath = join(claudeDir,"projects","p",conv5 + ".jsonl");
+    mkdirSync(dirname(jsonlPath),{recursive:true});
+    writeFileSync(jsonlPath,JSON.stringify({type:"user",timestamp:"2026-01-01T00:00:00Z",uuid:"u-post",message:{role:"user",content:"재시작 뒤 첫 질문"}}) + "\n");
+    const restarted = makeFeat();
+    await restarted.actions!.threadSay.run({project:pid,main:conv5,tool:"codex",text:"다섯째 전환",requestId:randomUUID()} as never);
+    expect(names.read(pid).get(s5Res.session)).toBe("재시작 뒤 첫 질문");
+
+    // 6) Direct createThreads fill() tests: (a) upgrades wanted:true fallback label once kept.read succeeds, (b) self-heals legacy "메인 대화", (c) preserves manual "메인 대화", (d) ignores ordinary unnamed sessions, and (e) preserves wanted:true across resume/fork!
+    const sidFallback = randomUUID(), sidLegacy = randomUUID(), sidManual = randomUUID(), sidOrdinary = randomUUID(), sidResumed = randomUUID();
+    names.auto(pid,sidFallback,undefined,"Claude 1"); // transcript wasn't ready at demotion -> wanted: true
+    expect(names.wantsAuto(sidFallback)).toBe(true);
+    // Resuming a fallback-labeled session keeps BOTH fallback auto AND wanted:true so its first prompt still upgrades it:
+    names.expect(pid,sidResumed,sidFallback);
+    expect(names.read(pid).get(sidResumed)).toBe("Claude 1");
+    expect(names.wantsAuto(sidResumed)).toBe(true);
+    names.of(pid,() => undefined).offer(sidResumed,"이어받은 첫 질문");
+    expect(names.read(pid).get(sidResumed)).toBe("이어받은 첫 질문");
+    expect(names.wantsAuto(sidResumed)).toBe(false);
+    // Ordinary unnamed session (wanted:true without auto) must NOT be treated as a fallback former-main by wantsAuto() or polluted by fill():
+    names.expect(pid,sidOrdinary);
+    expect(names.wantsAuto(sidOrdinary)).toBe(false);
+    names.rename(pid,sidManual,"메인 대화");
+    const fillSessions: ListedSession[] = [
+        {id:sidFallback,title:"Claude 1 · Claude 1",label:"Claude 1",source:"ccc",state:"exited",createdAt:now - 5000,refs:{runtime:"claude",environment:"local",profile:"default"}},
+        {id:sidLegacy,title:"메인 대화 · Claude 2",label:"Claude 2",source:"ccc",state:"exited",createdAt:now - 4000,refs:{runtime:"claude",environment:"local",profile:"default"}},
+        {id:sidManual,title:"메인 대화 · Claude 3",label:"Claude 3",source:"ccc",state:"exited",createdAt:now - 3000,refs:{runtime:"claude",environment:"local",profile:"default"}},
+        {id:sidOrdinary,title:"Claude 4",label:"Claude 4",source:"ccc",state:"running",createdAt:now - 2000,refs:{runtime:"claude",environment:"local",profile:"default"}},
+    ];
+    const fillTalks = new Map<string,string>([[sidFallback,"c-fb"],[sidLegacy,"c-leg"],[sidManual,"c-man"],[sidOrdinary,"c-ord"]]);
+    const tFill = createThreads({
+        ...ports(),
+        list:async () => {
+            const known = names.read(pid);
+            return fillSessions.map(s => known.has(s.id) ? {...s,title:known.get(s.id)! + " · " + s.label} : s);
+        },
+        past:async () => ({talks:[],incomplete:false}),
+        conversations:ids => new Map(ids.flatMap(id => fillTalks.has(id) ? [[id,fillTalks.get(id)!]] : [])),
+        kept:{read:async (_place,id) => id === "c-ord" ? {entries:[],more:false,unanswered:false} : ({entries:[said("user",id === "c-fb" ? "늦게 읽힌 첫 말" : id === "c-leg" ? "예전 메인 첫 말" : "수동 이름 덮으면 안 됨")],more:false,unanswered:false})},
+        formerMainTitle:(ofP,s,pt) => names.auto(ofP,s.id,pt,s.label ?? "Claude").title,
+        hasManualName:id => names.hasOwn(id),
+        wantsAutoTitle:id => names.wantsAuto(id),
+        promptTitlesEnabled:() => names.usesPrompt(),
+    });
+    const idxFill = await tFill.index(pid,{});
+    expect(idxFill.threads.find(t => t.id === "c-fb")?.title).toBe("늦게 읽힌 첫 말");
+    expect(names.wantsAuto(sidFallback)).toBe(false);
+    expect(idxFill.threads.find(t => t.id === "c-leg")?.title).toBe("예전 메인 첫 말");
+    expect(idxFill.threads.find(t => t.id === "c-man")?.title).toBe("메인 대화");
+    expect(names.read(pid).get(sidManual)).toBe("메인 대화");
+    expect(names.read(pid).has(sidOrdinary)).toBe(false);
+
+    // With nameFromPrompt=false on a fresh createThreads instance, legacy "메인 대화" falls back to label and never stores/exposes prompt text:
+    allowPromptNames = false;
+    const sidPrivate = randomUUID();
+    const tPrivate = createThreads({
+        ...ports(),
+        list:async () => [{id:sidPrivate,title:"메인 대화 · Claude 9",label:"Claude 9",source:"ccc",state:"exited",createdAt:now - 1000,refs:{runtime:"claude",environment:"local",profile:"default"}}],
+        past:async () => ({talks:[],incomplete:false}),
+        conversations:() => new Map([[sidPrivate,"c-priv"]]),
+        kept:{read:async () => ({entries:[said("user","절대 저장되면 안 되는 프롬프트")],more:false,unanswered:false})},
+        formerMainTitle:(ofP,s,pt) => names.auto(ofP,s.id,pt,s.label ?? "Claude").title,
+        hasManualName:id => names.hasOwn(id),
+        wantsAutoTitle:id => names.wantsAuto(id),
+        promptTitlesEnabled:() => names.usesPrompt(),
+    });
+    const idxPriv = await tPrivate.index(pid,{});
+    expect(idxPriv.threads[0].title).toBe("Claude 9");
+    expect(names.read(pid).get(sidPrivate)).toBe("Claude 9");
+    allowPromptNames = true;
+
+    // 7) R6 L11: Running thread with closed timestamp emits closed: true in threadRead(), state:"closing" in index(), AND makeRoom() skips it!
+    const closingSession: ListedSession = {
+        id:"s-closing",title:"닫는 스레드",source:"ccc",state:"running",closed:now,createdAt:now - day,
+        activity:{state:"idle",since:now - day},
+        refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c1"},
+    };
+    const restSpy = vi.fn(async () => true);
+    threadStore(pid).update(state => { state.notes.push({key:"conv-closing",byMain:true}); });
+    const tClosing = createThreads({
+        ...ports(),
+        list:async () => [closingSession],
+        past:async () => ({talks:[],incomplete:false}),
+        conversations:() => new Map([["s-closing","conv-closing"]]),
+        work:async (p,all) => all.map(s => ({session:s.id,project:s.project ?? p,runs:true,asks:false,tasks:[],begun:true})),
+        rest:restSpy,
+    });
+    const rClosing = await tClosing.read(pid);
+    expect(rClosing.threads[0]).toMatchObject({id:"conv-closing",runs:true,closed:true});
+    const idx = await tClosing.index(pid,{});
+    expect(idx.threads[0]).toMatchObject({state:"closing",closed_by_user:true});
+    expect(await tClosing.makeRoom(pid,pid)).toBe(false);
+    expect(restSpy).not.toHaveBeenCalled();
 });

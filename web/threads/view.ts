@@ -19,6 +19,7 @@ import { lacksContainer } from "../sessions/place";
 import { openPrepared } from "../sessions/prepared";
 import { startSession, undecided } from "../sessions/start";
 import { complete, sessionMenu } from "../sessions/menu";
+import { reopenSession } from "../sessions/stop";
 import { answerAsk, askCard } from "../talk/ask";
 import { choose } from "../talk/choice";
 import { createTalk, type Opening } from "../talk/view";
@@ -69,15 +70,17 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
 
     /** One box for each conversation whose container is being prepared. Main cards sit in main; thread cards sit inside the open thread. */
     const preparing = h("div",{class:"thread-preparing"}), threadPreparing = h("div",{class:"thread-preparing"}), asked = h("div",{class:"thread-asks",hidden:true}), warning = h("p",{class:"ui-quiet thread-other",hidden:true});
-    const talk = createTalk(app,{above:h("div",{class:"thread-above"},preparing,asked),below:warning,terminal:() => inTerminal(read?.main?.session),changed() { /* It is always on screen here. */ },session:id => sessionOf(id),cards(steps) {
+    const cardsOf = (steps: Parameters<typeof madeBy>[0]) => {
         const made = madeBy(steps,read?.threads ?? []);
         return made.length ? {key:JSON.stringify(made.map(m => [m.title,m.thread?.id,m.thread?.state,m.thread && wordOf(m.thread)])),elements:() => made.map(({thread,title,how}) => threadCard(title,how,thread))} : undefined;
-    },source(session) {
+    };
+    const sourceOf = (session: string) => {
         const thread = read?.threads.find(t => t.session === session || t.id === session), of = project;
-        return thread && of && talksHere(thread) ? {title:thread.title || toolName(thread.tool),say:(id,text) => app.change({about:"보낸 말",of:{project:of.id},shown:() => project?.id === of.id,done:() => undefined,run:send => say(send,of.id,{thread:thread.id},id,text)})} : undefined;
-    }});
+        return thread && of && talksHere(thread) ? {title:thread.title || toolName(thread.tool),say:(id: string, text: string) => app.change({about:"보낸 말",of:{project:of.id},shown:() => project?.id === of.id,done:() => undefined,run:send => say(send,of.id,{thread:thread.id},id,text)})} : undefined;
+    };
+    const talk = createTalk(app,{above:h("div",{class:"thread-above"},preparing,asked),below:warning,terminal:() => inTerminal(read?.main?.session),changed() { /* It is always on screen here. */ },session:id => sessionOf(id),cards:cardsOf,source:sourceOf});
     const askedNote = h("p",{class:"ui-quiet thread-other",hidden:true},"Antigravity는 여기서 한 번에 한 가지만 답하고, 허락이 필요한 일은 하지 않습니다. 그런 일은 터미널에서 이어가세요.");
-    const beside = createTalk(app,{above:threadPreparing,below:askedNote,terminal:() => inTerminal(current()?.session),changed() { /* as above */ }});
+    const beside = createTalk(app,{above:threadPreparing,below:askedNote,terminal:() => inTerminal(current()?.session),changed() { /* as above */ },session:id => sessionOf(id),cards:cardsOf,source:sourceOf});
     const names: Record<Tool,string> = {claude:"Claude",codex:"Codex"};
     const tool = select((["claude","codex"] as const).map(t => ({value:t,label:names[t],logo:t})),{quiet:true,label:"메인 대화의 AI",onchange(value) {
         const next = value as Tool;
@@ -461,7 +464,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
 
     function threadCard(title: string, how: "started" | "sent", thread?: ShownThread) {
         return bare({class:"thread-card",disabled:!thread,data:thread ? {thread:thread.id} : {},onclick:() => thread && show(thread)},
-            thread ? toolIcon(thread.tool) : h("i"),h("b",{class:"clip"},title),h("small",{class:thread?.state === "waiting" ? "thread-waits" : ""},thread ? (how === "sent" ? "하던 스레드 · " : "") + wordOf(thread) : "시작함"));
+            thread ? toolIcon(thread.tool) : h("i",{attrs:{"aria-hidden":"true"}}),h("b",{class:"clip"},title),h("small",{class:thread?.state === "waiting" ? "thread-waits" : ""},thread ? (how === "sent" ? "하던 스레드 · " : "") + wordOf(thread) : "시작함"));
     }
     /** Goes on in the program itself. */
     function openThere(thread: ShownThread) {
@@ -511,7 +514,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                 : !thread.session ? "지금은 보관할 수 없습니다. 목록을 새로 읽으세요." : ""
             : "";
         return [
-            {label:isDone ? "완료 표시 지우기" : "완료로 표시",blocked:thread.state === "working" ? "일하는 중입니다." : thread.state === "waiting" ? "답변을 기다립니다." : !isDone && thread.empty ? "대화가 시작되기 전에 끝난 세션입니다. 더 쓰지 않으면 보관하세요." : !isDone && thread.gone ? "대화 기록 파일이 없는 스레드입니다. 더 쓰지 않으면 보관하세요." : "",data:{action:"done"},run:() => change("스레드 표시","threadFinish",{thread:thread.id,done:!isDone})},
+            {label:isDone ? "완료 표시 지우기" : "완료로 표시",blocked:thread.closed && thread.runs ? "닫는 중입니다." : thread.state === "working" ? "일하는 중입니다." : thread.state === "waiting" ? "답변을 기다립니다." : !isDone && thread.empty ? "대화가 시작되기 전에 끝난 세션입니다. 더 쓰지 않으면 보관하세요." : !isDone && thread.gone ? "대화 기록 파일이 없는 스레드입니다. 더 쓰지 않으면 보관하세요." : "",data:{action:"done"},run:() => change("스레드 표시","threadFinish",{thread:thread.id,done:!isDone})},
             ...(isAsked(thread) ? [{label:"터미널에서 이어가기",blocked:thread.runs ? "답을 기다리는 중입니다." : "",data:{action:"terminal"},run:() => { openThere(thread); }}] : thread.session ? [{label:"터미널로 보기",data:{action:"terminal"},run:() => { inTerminal(thread.session); }}] : []),
             {label:"보관",blocked:archiveBlocked,data:{action:"archive"},title:"목록에서 빼고 설정의 보관한 대화로 옮깁니다.",run:async () => {
                 const ofProject = thread.project ?? project?.id;
@@ -542,24 +545,24 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         menu(more,() => actions(thread));
         return {element,set(next) {
             thread = next;
-            const {state} = next, prep = prepOf(next), words = lineOf(next), prepText = prep === "held" ? "컨테이너 준비 필요" : prep === "preparing" ? "컨테이너 준비 중" : "";
+            const {state} = next, isClosing = next.runs && (next.closed === true || sessionOf(next.session)?.closed !== undefined), shown: ShownThread = isClosing && !next.closed ? {...next,closed:true as const} : next, prep = prepOf(shown), words = lineOf(shown), prepText = prep === "held" ? "컨테이너 준비 필요" : prep === "preparing" ? "컨테이너 준비 중" : "";
             const shownWords = prepText ? (words ? prepText + " · " + words : prepText) : words;
-            const effectiveState = prep === "held" ? "waiting" : state;
-            const called = next.title || toolName(next.tool) + " 대화", place = placeOf(next), ago = shortAgo(next.at), now = JSON.stringify([next.id,effectiveState,prep,wordOf(next),shownWords,called,place?.text,place?.tip,ago,next.steps]);
+            const effectiveState = isClosing ? "closing" : prep === "held" ? "waiting" : state;
+            const called = next.title || toolName(next.tool) + " 대화", place = placeOf(next), ago = shortAgo(next.at), now = JSON.stringify([next.id,effectiveState,prep,wordOf(shown),shownWords,called,place?.text,place?.tip,ago,next.steps]);
             if (now === own) return;
             own = now;
             element.dataset.state = effectiveState;
             open.dataset.thread = next.id;
             setTip(open,[toolName(next.tool),called,shownWords,place?.tip].filter(Boolean).join("\n"));
-            open.ariaLabel = [called,place?.text,toolName(next.tool),wordOf(next),shownWords].filter(Boolean).join(", ");
+            open.ariaLabel = [called,place?.text,toolName(next.tool),wordOf(shown),shownWords].filter(Boolean).join(", ");
             setButton(more,{label:called + " 더보기"});
             setText(title,called);
             // The title stays where it is, because a click ends where it began.
             arrange(name,[title,...[placeMark(place)].filter(m => m !== undefined)]);
-            const dotState = effectiveState === "waiting" || state === "working" ? effectiveState : prep === "preparing" ? "working" : undefined;
+            const dotState = isClosing ? undefined : effectiveState === "waiting" || state === "working" ? effectiveState : prep === "preparing" ? "working" : undefined;
             const at = dotState ? h("i",{class:"dot " + dotState,attrs:{"aria-hidden":"true"}}) : h("small",{},ago);
             arrange(open,[mark,name,at,line]);
-            setText(line,shownWords + (next.steps && state === "working" ? " · " + next.steps.done + "/" + next.steps.all : ""));
+            setText(line,shownWords + (!isClosing && next.steps && state === "working" ? " · " + next.steps.done + "/" + next.steps.all : ""));
         }};
     }
     const terminals = () => all().flatMap(p => terminalsOf(store.sessions(p),read?.threads ?? []));
@@ -838,14 +841,15 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         if (!thread) { beside.show(undefined,false); if (wasInOverview) restFocus(open); return; }
         const own = isAsked(thread) || !talksHere(thread) || isGone ? undefined : sessionOf(thread.session);
         shownThread = own;
-        const state = isGone ? "" : wordOf(thread), threadPlace = placeOf(thread);
+        const isClosing = thread.runs && (thread.closed === true || own?.closed !== undefined);
+        const state = isGone ? "" : isClosing ? stateWords.closing : wordOf(thread), threadPlace = placeOf(thread);
         const words = JSON.stringify([thread.id,thread.title,thread.tool,state,thread.session,isGone,threadPlace?.text,threadPlace?.tip]);
         if (head.dataset.shown !== words) {
             head.dataset.shown = words;
             while (headBack.nextSibling && headBack.nextSibling !== headMore) headBack.nextSibling.remove();
             headMore.before(toolIcon(thread.tool),h("strong",{class:"clip",tip:thread.title},thread.title || toolName(thread.tool) + " 대화"),...[placeMark(threadPlace)].filter(m => m !== undefined),
-                h("small",{class:state && thread.state === "waiting" ? "thread-waits" : ""},state));
-            const menuList = headMore.popoverTargetElement instanceof HTMLElement ? headMore.popoverTargetElement : undefined;
+                h("small",{class:state && !isClosing && thread.state === "waiting" ? "thread-waits" : ""},state));
+            const menuList = typeof HTMLElement !== "undefined" && headMore.popoverTargetElement instanceof HTMLElement ? headMore.popoverTargetElement : undefined;
             const active = document.activeElement;
             const hadMore = isGone && (active === headMore || headMore.contains(active) || Boolean(menuList?.contains(active)));
             headMore.hidden = isGone;
@@ -856,8 +860,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         // A session that shows it says by itself what is new.
         if (own) readAt.delete(thread.id);
         const said = own || isGone || thread.empty || thread.gone ? kept.get(thread.id) : past(of.id,thread.id,thread.state + thread.at);
-        beside.show(own,true,focus || wasInOverview,{key:"thread " + thread.id,held:isHeld("thread " + thread.id),project:thread.project ?? of.id,placeholder:(thread.title || "이 스레드") + "에 말하기",empty:said?.readable === false ? "이 대화의 기록을 읽지 못했습니다." + (isElsewhere(thread) ? "" : " 말을 보내면 그 도구에서 이어서 열립니다.") : copied.has(thread.session ?? "") ? "앞의 대화를 이어받은 사본입니다. 말을 하면 여기서 이어집니다." : "아직 나눈 대화가 없습니다",
+        beside.show(own,true,focus || wasInOverview,{key:"thread " + thread.id,held:isHeld("thread " + thread.id),project:thread.project ?? of.id,placeholder:"이 스레드에 말하기",empty:said?.readable === false ? "이 대화의 기록을 읽지 못했습니다." + (isElsewhere(thread) ? "" : " 말을 보내면 그 도구에서 이어서 열립니다.") : copied.has(thread.session ?? "") ? "앞의 대화를 이어받은 사본입니다. 말을 하면 여기서 이어집니다." : "아직 나눈 대화가 없습니다",
             ...(isGone ? {cannot:"이 스레드는 닫혔거나 보관되었습니다. 쓰던 글이 필요하면 복사해 두세요."}
+                : isClosing ? {cannot:"닫는 중인 스레드입니다. 잠시 뒤 프로그램이 종료됩니다.",...(own ? {ways:[{label:"되살리기",run:async () => { await reopenSession(app,own,{stay:true}); await threads.refresh(); }}]} : {})}
                 : thread.empty ? {cannot:"대화가 시작되기 전에 프로그램이 종료되어 여기서 이어갈 수 없습니다.",...(own ? {ways:[{label:"터미널로 보기",run:() => { inTerminal(thread.session); }}]} : {})}
                 : thread.gone ? {cannot:"이 대화의 기록 파일이 없어 여기서 이어갈 수 없습니다.",...(own ? {ways:[{label:"터미널로 보기",run:() => { inTerminal(thread.session); }}]} : {})}
                 : !talksHere(thread) ? {cannot:"터미널에서 열려 있는 대화입니다.",ways:[{label:"터미널로 보기",run:() => { openThere(thread); }}]}

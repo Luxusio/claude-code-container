@@ -956,11 +956,11 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             gestured = false;
         }
         seen = reading();
-        setText(status,!runs ? !session || opening ? "" : sessionState(session).label : waits ? now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다. 로그인, 폴더 확인, 도구 설정일 수 있습니다" : (now.listens ? now.busy : session!.activity?.state === "working")
+        setText(status,!runs ? !session || opening ? "" : sessionState(session).label : !takes ? "" : waits ? now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다. 로그인, 폴더 확인, 도구 설정일 수 있습니다" : (now.listens ? now.busy : session!.activity?.state === "working")
             ? doingNow(now.entries?.at(-1)) : "");
-        look.hidden = !waits || !runs || !!now.asks?.length;
+        look.hidden = !waits || !takes || !!now.asks?.length;
         // A helper asks beside the work, which goes on.
-        stop.hidden = !now.busy || !runs || waits && !(now.asks?.length && now.asks.every(a => a.agent !== undefined));
+        stop.hidden = !now.busy || !takes || waits && !(now.asks?.length && now.asks.every(a => a.agent !== undefined));
         // What was typed stays in sight, also if it cannot be sent now.
         compose.hidden = !canSay && !isWritten(mine);
         closed.hidden = opening ? !opening.cannot : now.listens || !takes;

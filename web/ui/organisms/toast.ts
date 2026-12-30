@@ -9,6 +9,8 @@ export interface ToastOptions {
     stay?: boolean;
     /** Takes the place of an earlier one with the same key. */
     key?: string;
+    /** Called once when the toast closes (manually, programmatically, or by replacement). */
+    onClose?(): void;
 }
 const shownFor = 6000;
 let region: HTMLElement | undefined;
@@ -57,7 +59,7 @@ function soon() {
 function moveOn() { if (region?.childElementCount) place(region); }
 
 /** A message beside the work. It never takes the focus. Returns the way to close it. */
-export function toast(content: string | Node, {stay = false,key}: ToastOptions = {}) {
+export function toast(content: string | Node, {stay = false,key,onClose}: ToastOptions = {}) {
     if (!region) {
         region = h("div",{class:"ui-toasts",popover:"manual",attrs:{role:"region","aria-label":"메시지"}});
         // Not for the dialog around it, which may run something with Enter.
@@ -74,8 +76,10 @@ export function toast(content: string | Node, {stay = false,key}: ToastOptions =
         changes.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:["hidden","class","style"]});
     }
     if (key !== undefined) open.get(key)?.();
-    let timer = 0;
+    let timer = 0, closed = false;
     const close = () => {
+        if (closed) return;
+        closed = true;
         clearTimeout(timer);
         if (key !== undefined && open.get(key) === close) open.delete(key);
         // Whoever closed it with the focus in it, also with the mouse while writing, goes on where they were.
@@ -85,6 +89,7 @@ export function toast(content: string | Node, {stay = false,key}: ToastOptions =
             item.remove();
             if (!region?.childElementCount && region?.matches(":popover-open")) region.hidePopover();
         });
+        onClose?.();
     };
     const wait = () => { clearTimeout(timer); if (!stay && !item.matches(":hover,:focus-within")) timer = window.setTimeout(close,shownFor); };
     const item = h("div",{class:"ui-toast",attrs:typeof content === "string" ? {role:"status"} : {}},

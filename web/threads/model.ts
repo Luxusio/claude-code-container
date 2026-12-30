@@ -30,24 +30,26 @@ export const matchesMain = (main: Read["main"], seen: string, seenSession?: stri
     : seen === "";
 export type State = Thread["state"];
 /** `running`: its program is open and waits for the next words. A thread that rests has none, and the next words open one. */
-type Place = State | "elsewhere" | "running" | "lost";
+type Place = State | "elsewhere" | "running" | "closing" | "lost";
 /** The same words as for a session. */
-export const stateWords: Record<Place,string> = {elsewhere:"다른 곳에서 열림",lost:"이어갈 수 없음",running:sessionWords({state:"running"}).label,waiting:sessionWords({state:"running",activity:"waiting"}).label,working:sessionWords({state:"running",activity:"working"}).label,
+export const stateWords: Record<Place,string> = {elsewhere:"다른 곳에서 열림",lost:"이어갈 수 없음",running:sessionWords({state:"running"}).label,closing:"닫는 중",waiting:sessionWords({state:"running",activity:"waiting"}).label,working:sessionWords({state:"running",activity:"working"}).label,
     resting:"이어갈 수 있음",done:sessionWords({state:"exited",job:true,phase:"completed"}).label};
 /** Another program has it open, so nothing can be said to it from here. */
 export const isElsewhere = ({open,runs}: Pick<ShownThread,"open" | "runs">) => !!open && !runs;
 /** What the user is told about a thread, the same wherever it stands. */
 export const placeOfThread = (t: ShownThread): Place => isElsewhere(t) ? "elsewhere"
+    : t.closed && t.runs ? "closing"
     : (t.empty || t.gone) && t.state !== "waiting" && t.state !== "working" ? "lost"
     : t.state === "resting" ? t.runs ? "running" : t.unopenable ? "lost" : "resting" : t.state;
 export const wordOf = (t: ShownThread) => stateWords[placeOfThread(t)];
 /** What needs the user comes first. A group without threads is left out. */
-export const groups = (threads: readonly ShownThread[]) => (["waiting","working","running","resting","elsewhere","lost","done"] as const).flatMap(state => {
+export const groups = (threads: readonly ShownThread[]) => (["waiting","working","running","closing","resting","elsewhere","lost","done"] as const).flatMap(state => {
     const own = threads.filter(t => placeOfThread(t) === state);
     return own.length ? [{state,threads:own}] : [];
 });
 /** One line below the title. */
-export function lineOf({state,text,why,asks,words,app,unopenable,empty,gone,failed,cut}: ShownThread) {
+export function lineOf({state,text,why,asks,words,app,unopenable,empty,gone,failed,cut,closed,runs}: ShownThread) {
+    if (closed && runs) return "잠시 뒤 프로그램이 종료됩니다";
     if (state === "waiting") return text ?? (asks?.length ? asks[0].choices?.[0]?.question ?? "허락을 기다립니다" : why === "stuck" ? "막혔습니다" : "답을 기다립니다");
     if (state === "working") return text ?? "일하는 중";
     if (text) return text;
