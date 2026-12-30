@@ -305,9 +305,14 @@ it("isolates corrupt project task files in taskList({}) while still rejecting si
     } as unknown as FeatureContext);
     const mixed = makeFeat([project,broken]);
     const listAll = mixed.actions!.taskList;
-    const {tasks} = await listAll.run(listAll.input.parse({}) as never) as {tasks: Row[]};
+    const {tasks,unread} = await listAll.run(listAll.input.parse({}) as never) as {tasks: Row[]; unread?: string[]};
     expect(tasks.map(t => t.title)).toEqual(["정상 작업"]);
+    expect(unread).toEqual([broken]);
     expect(report).toHaveBeenCalledOnce();
+    const healthyOnly = makeFeat([project]).actions!.taskList;
+    const healthyRes = await healthyOnly.run(healthyOnly.input.parse({}) as never) as {tasks: Row[]; unread?: string[]};
+    expect(healthyRes.tasks.map(t => t.title)).toEqual(["정상 작업"]);
+    expect(healthyRes.unread).toBeUndefined();
     await expect(listAll.run(listAll.input.parse({project:broken}) as never)).rejects.toMatchObject({code:"state-unreadable"});
     const onlyBroken = makeFeat([broken]).actions!.taskList;
     await expect(onlyBroken.run(onlyBroken.input.parse({}) as never)).rejects.toMatchObject({code:"state-unreadable"});

@@ -44,18 +44,27 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
 
     /** The list of everything leaves out projects that were put away. Their tasks are still there. */
     async function rowOf(id: string, signal: AbortSignal, skip?: string) {
-        const listed = async (of: {project?: string}) => (await app.request("taskList",of,signal)).tasks.find(t => t.id === id);
-        let error: unknown;
+        const listed = async (of: {project?: string}) => app.request("taskList",of,signal);
+        let error: unknown, unread: string[] = [];
         try {
-            const row = await listed({});
+            const answer = await listed({});
+            const row = answer.tasks.find(t => t.id === id);
             if (row) return row;
+            unread = answer.unread ?? [];
         } catch (e) { if (signal.aborted) throw e; error = e; }
         const {projects} = await app.request("projectList",{archived:true},signal);
-        const archived = await Promise.allSettled(projects.filter(p => p.archived && p.id !== skip).map(p => listed({project:p.id})));
+        const archived = await Promise.allSettled(projects.filter(p => p.archived && p.id !== skip).map(async p => (await listed({project:p.id})).tasks.find(t => t.id === id)));
         const found = archived.map(r => r.status === "fulfilled" ? r.value : undefined).find(Boolean);
         if (found) return found;
         const failed = archived.find((r): r is PromiseRejectedResult => r.status === "rejected");
         if (error !== undefined) throw error;
+        if (unread.length) {
+            const probed = await Promise.allSettled(unread.filter(p => p !== skip).map(async p => (await listed({project:p})).tasks.find(t => t.id === id)));
+            const recovered = probed.map(r => r.status === "fulfilled" ? r.value : undefined).find(Boolean);
+            if (recovered) return recovered;
+            const probeFail = probed.find((r): r is PromiseRejectedResult => r.status === "rejected");
+            if (probeFail) throw probeFail.reason;
+        }
         if (failed) throw failed.reason;
         return undefined;
     }
@@ -100,7 +109,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
     const waiting = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!n.session && n.session === found.value()?.task?.session,key:() => found.value()?.task?.session || undefined,
         names:n => n.kind === "question" && n.answerable ? {title:"답을 기다립니다",detail:""} : undefined,count(_number,_sessions,_visible,shown) { hasQuestion = !!shown?.some(isQuestion); drawNeeds(); },left:() => restFocus(title)});
     menu(options,() => {
-        const t = found.value()?.task;
+        const raw = found.value()?.task, t = raw && newerOf(raw,latest.get(raw.id));
         if (!t) return [];
         const done = t.state === "done";
         return [done ? {label:"다시 열기",icon:"undo",run:() => void actions.change(t,{state:"todo"},"다시 열었습니다.")} : {label:"완료로 표시",icon:"check",run:() => void actions.change(t,{state:"done"},"완료로 표시했습니다.")},
@@ -191,7 +200,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         body.replaceChildren(...(t.result ? [h("section",{},h("h3",{},"결과"),h("p",{},t.result))] : []),...(pieces.length ? [h("p",{class:"ui-quiet"},"에이전트가 정리한 내용"),...pieces] : []),
             ...(t.evidence?.length ? [h("section",{},h("h3",{},"확인한 방법"),...drawPieces(app,t.project,[{type:"checks",items:t.evidence.map(text => ({text,ok:true}))}],pictures,life.signal))] : []),
             ...(paths.length ? [h("section",{},h("h3",{},"이 폴더에서 바뀐 파일",h("span",{},String(paths.length))),h("p",{class:"ui-quiet"},"같은 폴더의 다른 세션이나 직접 바꾼 파일도 함께 보입니다."),h("ul",{class:"item-files"},...paths.slice(0,mostFiles).map(p => h("li",{class:"ui-clip",tip:p},p))),more > 0 && h("p",{class:"ui-quiet"},`그 밖에 ${more}개`))] : []),
-            ...(isFree ? [h("section",{},h("p",{class:"ui-quiet"},t.shown.state === "attention" ? "맡기면 새 세션에서 이어서 합니다." : t.session ? "다시 할 일이 되었습니다. 맡기면 새 세션에서 시작합니다." : "아직 아무도 시작하지 않았습니다."),h("div",{class:"ui-actions"},button("맡기기",() => actions.give(found.value()?.task ?? t),{kind:"main",data:{key:"give:" + t.id}})))]
+            ...(isFree ? [h("section",{},h("p",{class:"ui-quiet"},t.shown.state === "attention" ? "맡기면 새 세션에서 이어서 합니다." : t.session ? "다시 할 일이 되었습니다. 맡기면 새 세션에서 시작합니다." : "아직 아무도 시작하지 않았습니다."),h("div",{class:"ui-actions"},button("맡기기",() => { const raw = found.value()?.task ?? t; return actions.give(newerOf(raw,latest.get(raw.id))!); },{kind:"main",data:{key:"give:" + t.id}})))]
                 : !pieces.length && !t.result ? [h("p",{class:"ui-quiet"},!t.session
                     ? (t.shown.state === "done" ? "남긴 결과가 없습니다." : "아직 정리한 내용이 없습니다.")
                     : t.shown.state === "done"

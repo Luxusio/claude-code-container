@@ -21,6 +21,8 @@ export interface Attempt {
     again?(): unknown;
     /** Leads to the place for a new token, where the service refused the stored one. */
     login?(): unknown;
+    /** Label for the `login` action button; defaults to `"토큰 다시 입력"`. */
+    loginLabel?: string;
     /** What tells whether it took effect. By default the state is read again. */
     check?(): unknown;
     /** Receives a closer for a stay-open toast so it can be dismissed on recovery. */
@@ -54,11 +56,11 @@ export const mount: PanelModule["mount"] = (root, app) => {
     const ending = new AbortController();
     let visible = false, stale = true, reconnected = false, reposChanged = false, state: State | undefined, projects: Project[] = [], reading: Promise<void> | undefined, closeLoadError: (() => void) | undefined;
     const alive = () => !ending.signal.aborted;
-    function failed(error: unknown, {place,again,check = reload,login,onTold}: Attempt = {}) {
+    function failed(error: unknown, {place,again,check = reload,login,loginLabel,onTold}: Attempt = {}) {
         if (!alive()) return;
         if (!place?.isConnected) return app.failed(error,{again,check,...(onTold ? {onTold} : {})});
         const shown = explain(error), next = shown?.next, renew = error instanceof RequestError && error.code === "login" && (login ?? (() => show("connections")));
-        if (shown) place.replaceChildren(notice(shown,{again,check,next:renew ? {label:"토큰 다시 입력",run:renew} : next && {label:next.label,run:() => app.open(next.panel,next.scope)}}));
+        if (shown) place.replaceChildren(notice(shown,{again,check,next:renew ? {label:loginLabel ?? "토큰 다시 입력",run:renew} : next && {label:next.label,run:() => app.open(next.panel,next.scope)}}));
     }
     async function reload() { stale = true; await load(); }
     const host: Host = {

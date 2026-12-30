@@ -36,7 +36,7 @@ export interface Answers {
     inboxList: {notices: Notice[]; attention: number};
     pageOptions: Options;
     projectList: {projects: Project[]};
-    taskList: {tasks: TaskRow[]};
+    taskList: {tasks: TaskRow[]; unread?: string[]};
 }
 /** Sends one request. The type of an answer that is not listed is what the caller expects. */
 export interface Requests {

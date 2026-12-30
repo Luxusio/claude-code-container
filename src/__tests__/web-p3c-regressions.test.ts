@@ -535,7 +535,7 @@ describe("Wave P3-C: environments, repositories & plugins regressions", () => {
         expect(css).toContain(".repos .ui-row-main[aria-disabled=true]");
     });
 
-    it("P3C-12: per-card cardWorking preserves badInput number input on Plugin A during Plugin B action + follow-up refresh", async () => {
+    it("P3C-12: per-card redraw preserves exact badInput number DOM node while updating sibling card and deferring focused text edits", async () => {
         const root = document.createElement("div") as unknown as StandInElement;
         document.body.append(root as unknown as Node);
         const makePlugin = (id: string, name: string, state: Plugin["state"], desc: string): Plugin => ({
@@ -548,13 +548,18 @@ describe("Wave P3-C: environments, repositories & plugins regressions", () => {
             builtin:[],projects:[],shipped:[],
             plugins:[makePlugin("pA","플러그인 A","running","desc-1"),makePlugin("pB","플러그인 B","running","desc-b1")],
         };
+        let enableCount = 0;
         const app = {
             request:vi.fn(async (action: string) => {
                 if (action === "pluginList") return structuredClone(listData);
                 if (action === "pluginEnable") {
+                    enableCount++;
                     listData = {
                         ...listData,
-                        plugins:[makePlugin("pA","플러그인 A","running","desc-2"),makePlugin("pB","플러그인 B","disabled","desc-b2")],
+                        plugins:[
+                            makePlugin("pA","플러그인 A","running",enableCount === 1 ? "desc-2" : "desc-3"),
+                            makePlugin("pB","플러그인 B",enableCount === 1 ? "disabled" : "running",enableCount === 1 ? "desc-b2" : "desc-b3"),
+                        ],
                     };
                     return structuredClone(listData);
                 }
@@ -567,31 +572,37 @@ describe("Wave P3-C: environments, repositories & plugins regressions", () => {
         panel.setVisible(true);
         await vi.waitFor(() => expect(root.textContent).toContain("플러그인 A"));
         const cardA = root.all.find(e => e.dataset.id === "pA")!;
-        const numInput = cardA.all.find(e => e.tag === "input" && (e as unknown as {type?: string}).type === "number")! as StandInElement & {validity: {badInput: boolean}};
+        const numInput = cardA.all.find(e => e.tag === "input" && (e as unknown as {type?: string}).type === "number")! as StandInElement & {validity: {badInput: boolean}; value: string; oninput?: (e: Event) => void};
         numInput.validity.badInput = true;
 
-        // Toggle Plugin B -> Plugin B updates immediately to "켜기", while Plugin A's DOM card is preserved (badInput NOT wiped)!
+        // Toggle Plugin B -> Plugin B updates to "켜기", AND Plugin A updates to "desc-2" while reusing the exact badInput numInput DOM node!
         const cardB = root.all.find(e => e.dataset.id === "pB")!;
         cardB.all.find(e => e.tag === "button" && e.dataset.acts === "switch")!.press();
         await vi.waitFor(() => expect(root.all.find(e => e.dataset.id === "pB")!.textContent).toContain("켜기"));
-        expect(root.all.find(e => e.dataset.id === "pA")).toBe(cardA);
-        expect(cardA.textContent).toContain("desc-1");
+        const cardA2 = root.all.find(e => e.dataset.id === "pA")!;
+        expect(cardA2.textContent).toContain("desc-2");
+        expect(cardA2.all.find(e => e.tag === "input" && (e as unknown as {type?: string}).type === "number")).toBe(numInput);
+        expect(numInput.validity.badInput).toBe(true);
 
-        // Once badInput clears, moving focus between text inputs inside Card A must NOT flush deferred update (Cold-Eyes R1: later stays "late", not escalated to "now")!
+        // Focus text input inside Card A during next sibling toggle -> Card A defers update ("desc-3"), and moving focus between text inputs inside Card A must NOT flush deferred update (Cold-Eyes R1: later stays "late", not escalated to "now")!
         numInput.validity.badInput = false;
-        const textInputs = cardA.all.filter(e => e.tag === "input" && (e as unknown as {type?: string}).type !== "number");
+        const textInputs = cardA2.all.filter(e => e.tag === "input" && (e as unknown as {type?: string}).type !== "number");
         textInputs[0].focus();
+        root.all.find(e => e.dataset.id === "pB")!.all.find(e => e.tag === "button" && e.dataset.acts === "switch")!.press();
+        await vi.waitFor(() => expect(root.all.find(e => e.dataset.id === "pB")!.textContent).toContain("끄기"));
+        expect(root.all.find(e => e.dataset.id === "pA")).toBe(cardA2);
+        expect(cardA2.textContent).toContain("desc-2");
         const cardList = root.all.find(e => e.className.includes("plugin-list"))!;
         textInputs[1].focus();
         cardList.dispatchEvent(new Event("focusout"));
         await new Promise(r => setTimeout(r,20));
-        expect(root.all.find(e => e.dataset.id === "pA")).toBe(cardA);
-        expect(cardA.textContent).toContain("desc-1");
+        expect(root.all.find(e => e.dataset.id === "pA")).toBe(cardA2);
+        expect(cardA2.textContent).toContain("desc-2");
 
         // Once focus leaves Card A entirely, deferred update flushes onto Plugin A:
         (document as unknown as {activeElement: unknown}).activeElement = document.body;
         cardList.dispatchEvent(new Event("focusout"));
-        await vi.waitFor(() => expect(root.all.find(e => e.dataset.id === "pA")!.textContent).toContain("desc-2"));
+        await vi.waitFor(() => expect(root.all.find(e => e.dataset.id === "pA")!.textContent).toContain("desc-3"));
         panel.dispose();
     });
 

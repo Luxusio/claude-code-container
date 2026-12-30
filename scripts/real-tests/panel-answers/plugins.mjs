@@ -337,31 +337,35 @@ export const parts = {
         await t.settle();
         assert.equal((await t.calls("pluginSettings")).at(-1)?.params?.values?.label,"updated","Enter inside setting input submits pluginSettings immediately");
     },
-    async "number setting badInput and inline validation error survive background plugin.changed redraws until fixed (Step 4 P2C-15)"(t) {
+    async "number setting badInput and inline validation error survive background plugin.changed redraws while rest of card updates immediately (Step 4 P2C-15 & P7C plugins #3)"(t) {
         const numList = (name = "메모") => list([plugin({name,settings:[{key:"port",title:"포트",type:"number",value:8080}]})]);
         const {card,news} = await begin(t,numList("메모"));
         const portInput = card("notes").locator('input[name="notes/port"]');
         await portInput.waitFor();
+        await portInput.evaluate(el => { el.dataset.samePort = "1"; });
         await portInput.focus();
         await portInput.fill("");
         await t.page.keyboard.type("1e");
         // Focus moves off input onto 저장 button when clicking 설정 저장:
         await card("notes").getByRole("button",{name:"설정 저장"}).click();
         await card("notes").getByText("입력할 수 있는 숫자를 입력하세요.").waitFor();
-        // Emit background plugin.changed renaming plugin -> card MUST NOT redraw while badInput is active!
+        // Emit background plugin.changed renaming plugin -> card updates heading immediately while preserving exact portInput DOM node, badInput, and inline error!
         await news(numList("메모 2"));
-        await t.page.waitForTimeout(300);
-        await t.settle();
+        await t.page.waitForFunction(() => document.querySelector('.plugin-card[data-id="notes"] h3')?.textContent === "메모 2");
+        assert.equal(await card("notes").locator('input[data-same-port="1"]').count(),1,"exact portInput DOM node must be reused across redraw");
         assert.equal(await portInput.evaluate(el => el.validity.badInput),true,"badInput must survive background plugin.changed");
         assert.equal(await card("notes").getByText("입력할 수 있는 숫자를 입력하세요.").count(),1,"inline validation error must survive background plugin.changed");
-        assert.equal(await card("notes").locator("h3").innerText(),"메모","card redraw stays deferred while badInput is present");
-        // Fix input to valid number and blur -> deferred update flushes!
+        // Rebound oninput clears inline error and lets user save once fixed to a valid number!
         await portInput.focus();
         await portInput.fill("80");
-        await t.page.getByRole("button",{name:"플러그인 추가"}).focus();
-        await t.page.waitForFunction(() => document.querySelector('.plugin-card[data-id="notes"] h3')?.textContent === "메모 2");
+        await t.settle();
+        assert.equal(await card("notes").getByText("입력할 수 있는 숫자를 입력하세요.").count(),0,"rebound oninput must clear inline validation error");
+        await t.on("pluginSettings",{answer:list([plugin({name:"메모 2",settings:[{key:"port",title:"포트",type:"number",value:80}]})])});
+        await card("notes").getByRole("button",{name:"설정 저장"}).click();
+        await t.settle();
+        assert.equal((await t.calls("pluginSettings")).at(-1)?.params?.values?.port,80,"rebound oninput must keep draft wired for saving");
     },
-    async "toggling another plugin and its follow-up refresh preserve badInput number field on sibling card (Step 4 P3C-12)"(t) {
+    async "toggling another plugin and its follow-up refresh update sibling card immediately while preserving badInput number field (Step 4 P3C-12 & P7C plugins #3)"(t) {
         const pair = (nameA, stateB) => list([
             plugin({id:"notes",name:nameA,settings:[{key:"port",title:"포트",type:"number",value:8080}]}),
             plugin({id:"other",name:"다른 플러그인",state:stateB}),
@@ -369,6 +373,7 @@ export const parts = {
         const {card} = await begin(t,pair("메모","running"));
         const portInput = card("notes").locator('input[name="notes/port"]');
         await portInput.waitFor();
+        await portInput.evaluate(el => { el.dataset.samePort = "1"; });
         await portInput.focus();
         await portInput.fill("");
         await t.page.keyboard.type("1e");
@@ -378,15 +383,15 @@ export const parts = {
         await t.on("pluginList",{answer:pair("메모 변경됨","disabled")});
         await card("other").getByRole("button",{name:"끄기"}).click();
         await card("other").getByRole("button",{name:"켜기"}).waitFor();
-        await t.settle();
+        await t.page.waitForFunction(() => document.querySelector('.plugin-card[data-id="notes"] h3')?.textContent === "메모 변경됨");
+        assert.equal(await card("notes").locator('input[data-same-port="1"]').count(),1,"exact portInput DOM node must survive sibling toggle + refresh");
         assert.equal(await portInput.evaluate(el => el.validity.badInput),true,"badInput on sibling card must survive act() + follow-up refresh(true)");
-        assert.equal(await card("notes").locator("h3").innerText(),"메모","sibling card redraw stays deferred until badInput clears");
         await portInput.focus();
         await portInput.fill("8080");
-        await t.page.getByRole("button",{name:"플러그인 추가"}).focus();
-        await t.page.waitForFunction(() => document.querySelector('.plugin-card[data-id="notes"] h3')?.textContent === "메모 변경됨");
+        await t.settle();
+        assert.equal(await card("notes").getByRole("button",{name:"설정 저장"}).getAttribute("aria-disabled"),"true","restoring original value via rebound oninput resets save button");
     },
-    async "plugins prunes archived projects from review selection and preserves same-card badInput while toggling aria-busy in place (Step 4 P4D-22 & P4D-23)"(t) {
+    async "plugins prunes archived projects from review selection and updates same-card actions immediately while preserving badInput number input (Step 4 P4D-22, P4D-23 & P7C plugins #3)"(t) {
         // P4D-22: Archived/removed project is pruned from wanted selection before pluginApprove.
         const {card,news} = await begin(t,list([fresh()]));
         await card("notes").locator('[name="project/p1"]').check();
@@ -397,29 +402,37 @@ export const parts = {
         await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "pluginApprove"));
         assert.deepEqual((await t.calls("pluginApprove")).at(-1).params.projects,["p0"],"removed project p1 must be pruned before approve");
 
-        // P4D-23: Same-card enable/disable action while number input has badInput keeps "1e" intact and toggles aria-busy in place without getting stuck.
-        const withNum = (state = "running") => list([plugin({state,settings:[{key:"port",title:"포트",type:"number",value:8080}]})]);
-        await news(withNum("running"));
+        // P4D-23 & P7C plugins #3: Same-card enable/disable and secret 지우기 update immediately while exact badInput number input stays intact!
+        const withNum = (state = "running", secretSaved = true) => list([plugin({state,settings:[
+            {key:"port",title:"포트",type:"number",value:8080},
+            {key:"token",title:"토큰",type:"secret",saved:secretSaved},
+        ]})]);
+        await news(withNum("running",true));
         const portInput = card("notes").locator('input[name="notes/port"]');
+        await portInput.evaluate(el => { el.dataset.samePort = "1"; });
         await portInput.focus();
         await portInput.fill("");
         await t.page.keyboard.type("1e");
         assert.equal(await portInput.evaluate(el => el.validity.badInput),true);
         await t.on("pluginEnable",{held:true});
-        const toggleBtn = card("notes").getByRole("button",{name:"끄기"});
-        await toggleBtn.click();
+        await card("notes").getByRole("button",{name:"끄기"}).click();
         const enableCall = await t.open("pluginEnable");
-        assert.equal(await toggleBtn.getAttribute("aria-busy"),"true","same-card action button sets aria-busy in place while badInput defers redraw");
+        assert.equal(await card("notes").locator('[data-acts="switch"]').getAttribute("aria-busy"),"true","same-card action sets aria-busy while preserving badInput");
+        assert.equal(await card("notes").locator('input[data-same-port="1"]').count(),1,"portInput DOM node preserved on action start");
         assert.equal(await portInput.evaluate(el => el.validity.badInput),true,"badInput survives same-card action start");
-        await t.on("pluginList",{answer:withNum("disabled")});
-        await t.answer(enableCall.number,withNum("disabled"));
-        await t.settle();
-        assert.equal(await toggleBtn.getAttribute("aria-busy"),null,"same-card action button clears aria-busy when finished");
-        assert.equal(await portInput.evaluate(el => el.validity.badInput),true,"badInput survives same-card action completion");
-        await portInput.focus();
-        await portInput.fill("8080");
-        await t.page.getByRole("button",{name:"플러그인 추가"}).focus();
+        await t.on("pluginList",{answer:withNum("disabled",true)});
+        await t.answer(enableCall.number,withNum("disabled",true));
         await card("notes").getByRole("button",{name:"켜기"}).waitFor();
+        assert.equal(await card("notes").locator('[data-acts="switch"]').getAttribute("aria-busy"),null,"same-card action clears aria-busy on completion");
+        assert.equal(await card("notes").locator('input[data-same-port="1"]').count(),1,"portInput DOM node preserved after completion");
+        assert.equal(await portInput.evaluate(el => el.validity.badInput),true,"badInput survives same-card action completion");
+        // Clicking 지우기 on saved secret clears the 지우기 button immediately without freezing or losing portInput!
+        await t.on("pluginSettings",{answer:withNum("disabled",false)});
+        await t.on("pluginList",{answer:withNum("disabled",false)});
+        await card("notes").getByRole("button",{name:"지우기"}).click();
+        await card("notes").getByRole("button",{name:"지우기"}).waitFor({state:"detached"});
+        assert.equal(await card("notes").locator('input[data-same-port="1"]').count(),1,"portInput DOM node preserved after secret clear");
+        assert.equal(await portInput.evaluate(el => el.validity.badInput),true,"badInput survives secret clear");
     },
     async "plugins updates default project pre-selection when cached panel reopens under a new project scope (Step 4 P5C-11)"(t) {
         await t.on("pluginList",{answer:list([fresh()])});

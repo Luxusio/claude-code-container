@@ -53,7 +53,7 @@ export const parts = {
         await show([folder("/a"),folder("/b")]);
         await close(1).focus();
         await show([folder("/a"),folder("/b"),folder("/c")]);
-        assert.equal(await at(),"folder-/b");
+        assert.equal(await at(),'folder-{"project":"p","profile":"default"}-/b');
         await show([folder("/a"),folder("/c")]);
         assert.equal(await at(),"status");
         await close(1).hover();
@@ -313,5 +313,65 @@ export const parts = {
         await t.answer(sock.number,{allowed:false});
         await t.settle();
         assert.equal((await t.calls("environmentState")).filter(c => c.params.project === "q").length,qReadsBefore,"old project socket settling must not trigger extra target reload");
+    },
+    async "environments scopes action busy state and folder close reloads per target and aborts review on scope switch (Step 4 P7C projects #1 & #2)"(t) {
+        const running = {state:"running",id:"c".repeat(64),kept:true};
+        await t.on("projectList",{answer:{projects:[
+            {id:"p",name:"가게",checkouts:[{id:"c",path:"/p",state:"ready"}]},
+            {id:"q",name:"창고",checkouts:[{id:"d",path:"/q",state:"ready"}]},
+        ]}});
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:"=>({container:asked.project === 'p' ? {state:'stopped',id:'c',kept:false} : {state:'stopped',id:'d',kept:false},sessions:[],mise:null,newSocket:false,socketAlways:false,folders:[{path:'/shared'}],operation:null})"});
+        await t.on("environmentPrepare",{held:true});
+        await t.panel("environments",{project:"p"});
+        await t.settle();
+
+        // projects #1a: clicking 시작 on project p sets busy on p, switching to q clears busy immediately, returning to p restores busy!
+        const startBtn = t.page.locator('[data-key="prepare"]');
+        await startBtn.click();
+        const prepCall = await t.open("environmentPrepare");
+        assert.equal(await startBtn.getAttribute("aria-busy"),"true");
+        await t.scope({project:"q"});
+        await t.settle();
+        assert.equal(await startBtn.getAttribute("aria-busy"),null,"target project q must not inherit project p prepare busy state");
+        await t.scope({project:"p"});
+        await t.settle();
+        assert.equal(await startBtn.getAttribute("aria-busy"),"true","returning to project p restores its in-flight prepare busy state");
+        await t.answer(prepCall.number,{});
+        await t.settle();
+        assert.equal(await startBtn.getAttribute("aria-busy"),null);
+
+        // projects #1b: clicking 중지 starts environmentReview with AbortSignal -> switching to q aborts p's review and clears busy!
+        await t.on("environmentState",{answer:{container:running,sessions:[],mise:null,newSocket:false,socketAlways:false,folders:[{path:"/shared"}],operation:null}});
+        await t.tell("environment.changed",{project:"p"});
+        const stopBtn = t.page.locator('[data-key="stop"]');
+        await stopBtn.waitFor();
+        await t.on("environmentReview",{held:true});
+        await stopBtn.click();
+        const revCall = await t.open("environmentReview");
+        assert.equal(await stopBtn.getAttribute("aria-busy"),"true");
+        await t.scope({project:"q"});
+        await t.settle();
+        assert.equal((await t.calls("environmentReview")).find(c => c.number === revCall.number)?.gone,true,"scope switch must abort in-flight environmentReview");
+        assert.equal(await stopBtn.getAttribute("aria-busy"),null,"target project q must not inherit stop busy state");
+
+        // projects #2: switching to q during environmentFolderClose for p avoids cross-project folder key collision and extra q reload.
+        await t.scope({project:"p"});
+        await t.settle();
+        const closeP = t.page.locator('[data-key=\'folder-{"project":"p","profile":"default"}-/shared\']');
+        await closeP.waitFor();
+        await t.on("environmentFolderClose",{held:true});
+        await closeP.click();
+        const closeCall = await t.open("environmentFolderClose");
+        await t.scope({project:"q"});
+        await t.settle();
+        const closeQ = t.page.locator('[data-key=\'folder-{"project":"q","profile":"default"}-/shared\']');
+        await closeQ.waitFor();
+        assert.equal(await closeQ.getAttribute("aria-busy"),null,"project q folder button with same path must have distinct key and not inherit p's busy");
+        const qReadsBefore = (await t.calls("environmentState")).filter(c => c.params.project === "q").length;
+        await t.answer(closeCall.number,{});
+        await t.settle();
+        assert.equal((await t.calls("environmentState")).filter(c => c.params.project === "q").length,qReadsBefore,"old project folder close settling must not trigger extra q reload");
     },
 };

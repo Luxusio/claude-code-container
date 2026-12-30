@@ -111,7 +111,16 @@ export function tried(d: Definition, act: (d: Definition) => boolean, really = t
 /** One place up or down. At the edge of a group it goes in or out. The only block of a group takes the group along. */
 export function step(d: Definition, id: string, by: -1 | 1): boolean {
     const place: Place = d.failed?.some(s => s.id === id) ? "failed" : "steps", steps = [...listOf(d,place)], at = steps.findIndex(s => s.id === id);
-    const one = steps[at], own = groupWith(steps,one), next = steps[at + by] as StepDefinition | undefined, beside = groupWith(steps,next);
+    if (at < 0) return false;
+    const one = steps[at], next = steps[at + by] as StepDefinition | undefined;
+    if (place === "failed") {
+        if (!next) return false;
+        steps.splice(at,1);
+        steps.splice(at + by,0,one);
+        store(d,place,steps);
+        return true;
+    }
+    const own = groupWith(steps,one), beside = groupWith(steps,next);
     if (own?.steps.length === 1) return stepGroup(d,id,by);
     if (own && !own.steps.includes(next!)) { join(one); return true; }
     if (!next) return false;
@@ -135,11 +144,14 @@ export function stepGroup(d: Definition, id: string, by: -1 | 1): boolean {
 }
 /** Dropped above or below another block, it belongs where that one belongs. */
 export function put(d: Definition, id: string, target: string, below: boolean): boolean {
-    const place: Place = d.failed?.some(s => s.id === id) ? "failed" : "steps", steps = [...listOf(d,place)], one = steps.find(s => s.id === id)!, to = steps.find(s => s.id === target);
-    if (!to || one === to || one.type === "condition" && groupWith(steps,to)) return false;
-    const group = groupWith(steps,to);
-    if (group && !group.steps.includes(one)) join(one,named(d,group));
-    else if (!group && groupWith(steps,one)) join(one);
+    const place: Place = d.failed?.some(s => s.id === id) ? "failed" : "steps", steps = [...listOf(d,place)], one = steps.find(s => s.id === id), to = steps.find(s => s.id === target);
+    if (!one || !to || one === to) return false;
+    if (place === "steps") {
+        if (one.type === "condition" && groupWith(steps,to)) return false;
+        const group = groupWith(steps,to);
+        if (group && !group.steps.includes(one)) join(one,named(d,group));
+        else if (!group && groupWith(steps,one)) join(one);
+    }
     steps.splice(steps.indexOf(one),1);
     steps.splice(steps.indexOf(to) + (below ? 1 : 0),0,one);
     store(d,place,steps);

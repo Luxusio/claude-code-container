@@ -98,12 +98,24 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
 
     // Controls stay the same elements for the whole life of the panel, so an update never takes the focus or an open list away.
     const socketBusy = new Set<string>();
+    const actionBusy = new Map<string,Set<symbol>>();
+    function trackBusy(at: Scope, kind: "prepare" | "keep" | "replace" | "stop") {
+        const key = JSON.stringify([at,kind]), token = Symbol();
+        let set = actionBusy.get(key);
+        if (!set) actionBusy.set(key,set = new Set());
+        set.add(token);
+        return () => {
+            if (!set!.delete(token)) return;
+            if (!set!.size) actionBusy.delete(key);
+        };
+    }
     let leaveSocket = () => undefined as void;
     const resetSocket = () => { const leave = leaveSocket; leaveSocket = () => undefined; leave(); };
     const move = (change: () => void) => {
         endQuestion();
         resetSocket();
         change();
+        looks = 0;
         due = false;
         reading.moved();
         steady(drawAll);
@@ -116,8 +128,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const pickProfile = profilePicker([],{onchange:name => { move(() => { profile = name; }); syncScope(); }});
     const status = containerStatus(), problem = h("div",{class:"ui-stack"}), wrong = h("div",{class:"ui-stack"});
     const facts = h("ul",{class:"env-facts"}), calm = h("ul",{class:"env-facts"}), notes = h("div",{class:"env-body"}), engine = h("div",{class:"ui-stack"}), nothing = h("div",{});
-    const prepare = button("준비",() => start(),{kind:"main",data:{key:"prepare"}}), keep = button("세션이 끝나도 계속 실행",() => start(),{data:{key:"keep"}});
-    const replace = button("교체",() => ask("replace"),{data:{key:"replace"}}), stop = button("중지",() => ask("stop"),{data:{key:"stop"}});
+    const prepare = button("준비",() => void start("prepare"),{kind:"main",data:{key:"prepare"}}), keep = button("세션이 끝나도 계속 실행",() => void start("keep"),{data:{key:"keep"}});
+    const replace = button("교체",() => void ask("replace"),{data:{key:"replace"}}), stop = button("중지",() => void ask("stop"),{data:{key:"stop"}});
     const apart = h("span",{class:"env-actions env-apart"},replace,stop), actions = h("div",{class:"env-actions"},prepare,keep,apart);
     const remains = h("div",{}), choices = {all:choiceRow(false),own:choiceRow(true)};
     const folderField = field("폴더",pickCheckout).root, profileField = h("div",{class:"env-row"},field("컨테이너의 프로필",pickProfile).root);
@@ -132,12 +144,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         h("small",{class:"ui-quiet"},"켜면 컨테이너 안의 AI와 프로그램이 이 컴퓨터의 Docker를 쓸 수 있고, Docker를 거쳐 모든 파일에 닿을 수 있습니다."));
     const opened = h("div",{class:"env-opened"});
     function openedFolder({path,readonly,leaving}: NonNullable<State["folders"]>[number]) {
-        const at = target(), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+        const at = target(), scopeKey = JSON.stringify(at), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
         return h("div",{class:"env-left"},h("span",{},path),leaving ? h("span",{class:"ui-quiet"},"컨테이너에서 아직 쓰고 있을 수 있습니다. 컨테이너를 중지하면 끝납니다.") : !!readonly && h("span",{class:"ui-quiet"},"읽기만"),button(leaving ? "다시 거두기" : "거두기",async () => {
             try { await app.change({about:name + " 폴더 거두기",of:at,shown:() => onScreen() && shows(at),done:() => "폴더를 거뒀습니다.",run:request => request("environmentFolderClose",{...at,path})}); }
             catch (error) { app.failed(error,{check:here(load,at)}); }
-            finally { await load(); }
-        },{data:{key:"folder-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => ask("stop",at),{data:{key:"folder-stop-" + path}}));
+            finally { if (!disposed && shows(at)) await load(); }
+        },{data:{key:"folder-" + scopeKey + "-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => ask("stop",at),{data:{key:"folder-stop-" + scopeKey + "-" + path}}));
     }
     async function allowSocket(allowed: boolean) {
         const at = target(), atKey = JSON.stringify(at), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => onScreen() && shows(at),done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
@@ -322,8 +334,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         keep.hidden = !(now?.state === "running" && !now.kept && !now.empty && !refused(state!));
         stop.hidden = now?.state !== "running";
         replace.hidden = !now?.id;
-        const work = running(), blocked = work ? "컨테이너 " + containerActions[work.action] + " 작업이 끝난 뒤 누를 수 있습니다." : "";
-        for (const b of [prepare,keep,replace,stop]) setButton(b,{blocked});
+        const at = target(), work = running(), blocked = work ? "컨테이너 " + containerActions[work.action] + " 작업이 끝난 뒤 누를 수 있습니다." : "";
+        for (const [b,kind] of [[prepare,"prepare"],[keep,"keep"],[replace,"replace"],[stop,"stop"]] as const)
+            setButton(b,{blocked,busy:!!actionBusy.get(JSON.stringify([at,kind]))?.size});
         setButton(prepare,{label:now?.state === "stopped" ? "시작" : "준비"});
         apart.hidden = stop.hidden && replace.hidden;
         actions.hidden = [prepare,keep,apart].every(b => b.hidden);
@@ -420,7 +433,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (now) {
                 const turned = project !== now.project, moved = !profile && offered && usual(offered) !== usual(now.list);
                 // It was about a container that is not shown any more. One without a project stays.
-                if (turned || moved) resetSocket();
+                if (turned || moved) { resetSocket(); looks = 0; }
                 if (asked && (turned || moved)) endQuestion();
                 if (turned) {
                     project = now.project;
@@ -431,6 +444,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 // Disconnected meanwhile. With one folder left there would be no list to choose another one from.
                 if (checkout && !chosen()?.checkouts.some(c => c.id === checkout)) {
                     resetSocket();
+                    looks = 0;
                     if (asked) endQuestion();
                     checkout = undefined;
                 }
@@ -470,14 +484,22 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         look: () => Promise<Review | undefined>, reader: Reader<unknown>, at?: Scope) =>
         confirmEnd(app,{signal,purpose,name,shown,send:consent => reader.during(() => send(consent)),look,check:here(async () => { await reader.refresh(); },at)});
     async function ask(purpose: Ending, at = target()): Promise<void> {
-        const look = () => app.request<Review>("environmentReview",{...at,purpose});
+        const look = (abort?: AbortSignal) => app.request<Review>("environmentReview",{...at,purpose},abort);
         // Docker can take a moment. The question must not open over another container or another page.
         const signal = nextQuestion(at.project,undefined,purpose);
+        const release = trackBusy(at,purpose);
+        const onAbort = () => { release(); if (!disposed) draw(); };
+        signal.addEventListener("abort",onAbort,{once:true});
+        draw();
         let shown: Review;
-        try { shown = await look(); }
+        try { shown = await look(signal); }
         catch (error) {
             if (!signal.aborted) app.failed(error,{again:here(() => ask(purpose,at),at),check:here(load,at)});
             return;
+        } finally {
+            signal.removeEventListener("abort",onAbort);
+            release();
+            if (!disposed) draw();
         }
         if (signal.aborted) return;
         // Removed or out of reach meanwhile. There is nothing to agree to, and the panel says how it is now.
@@ -488,16 +510,20 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             done:() => (purpose === "stop" ? "중지" : "교체") + "를 시작했습니다.",
             run:request => request(purpose === "stop" ? "environmentStop" : "environmentReplace",{...at,...consent})});
         // Not awaited: the button that opened the question is not busy while the user reads.
-        void askEnd(signal,purpose,named(place,at.profile),shown,send,look,states,at);
+        void askEnd(signal,purpose,named(place,at.profile),shown,send,() => look(),states,at);
     }
-    async function start() {
-        const at = target(), check = here(load,at), folder = chosen()?.checkouts.find(c => c.id === at.checkout);
+    async function start(kind: "prepare" | "keep") {
+        const at = target();
+        if (actionBusy.get(JSON.stringify([at,kind]))?.size) return;
+        const release = trackBusy(at,kind), check = here(load,at), folder = chosen()?.checkouts.find(c => c.id === at.checkout);
         const about = named(folder?.path ?? "프로젝트 폴더",at.profile) + " 컨테이너 준비";
+        draw();
         try {
             await app.change({about,of:{project:at.project},shown:() => onScreen() && shows(at),done:() => "시작했습니다.",
                 run:send => states.during(() => preparing(JSON.stringify(at)).run(at,requestId => send("environmentPrepare",{...at,requestId})))});
         }
         catch (error) { app.failed(error,{check}); }
+        finally { release(); if (!disposed) draw(); }
     }
     return reading.panel({
         setVisible(next) { visible = next; question.setVisible(next); },

@@ -872,26 +872,27 @@ describe("Wave P4-D: system, environments, repositories, plugins regressions", (
             expect(c.all.find(e => e.dataset.acts?.startsWith("approve/"))!.getAttribute("aria-disabled")).toBe("true");
         },{timeout:1500});
 
-        // P4D-23: set badInput=true on run-p's port number input, click same-card "끄기" -> card stays intact, switch button gets aria-busy="true", then clears back to non-busy on completion!
+        // P4D-23: set badInput=true on run-p's port number input, click same-card "끄기" -> exact portInput DOM node survives while switch button gets aria-busy="true", then updates immediately to "켜기" on completion without freezing the card!
         const runCard = root.all.find(e => e.dataset.id === "run-p")!;
         const portInput = runCard.all.find(e => e.tag === "input" && (e as unknown as {type?: string}).type === "number") as StandInElement & {validity: {badInput: boolean}};
         portInput.validity.badInput = true;
         const switchBtn = runCard.all.find(e => e.dataset.acts === "switch")!;
         click(switchBtn);
         await vi.waitFor(() => expect(resolveEnable).toBeTypeOf("function"),{timeout:1500});
-        // Same DOM card & input preserved, busy updated in-place!
-        expect(root.all.find(e => e.dataset.id === "run-p")).toBe(runCard);
+        // Exact badInput input node is preserved inside the rebuilt card and busy is shown immediately!
+        const busyCard = root.all.find(e => e.dataset.id === "run-p")!;
+        expect(busyCard.all.find(e => e.tag === "input" && (e as unknown as {type?: string}).type === "number")).toBe(portInput);
         expect(portInput.validity.badInput).toBe(true);
-        expect(switchBtn.getAttribute("aria-busy")).toBe("true");
+        expect(busyCard.all.find(e => e.dataset.acts === "switch")!.getAttribute("aria-busy")).toBe("true");
 
-        // Resolve pluginEnable with disabled state -> busy clears in-place while badInput stays, then clearing badInput & focusout flushes deferred state!
+        // Resolve pluginEnable with disabled state -> card updates immediately to "켜기" while exact badInput portInput stays intact!
         enabledState = false;
         resolveEnable(makeList(false));
-        await vi.waitFor(() => expect(switchBtn.getAttribute("aria-busy")).not.toBe("true"),{timeout:1500});
-        expect(root.all.find(e => e.dataset.id === "run-p")).toBe(runCard);
-        portInput.validity.badInput = false;
-        root.all.find(e => e.className.includes("plugin-list"))!.dispatchEvent(new Event("focusout"));
         await vi.waitFor(() => expect(root.all.find(e => e.dataset.id === "run-p")!.all.find(e => e.dataset.acts === "switch")!.textContent).toBe("켜기"),{timeout:1500});
+        const doneCard = root.all.find(e => e.dataset.id === "run-p")!;
+        expect(doneCard.all.find(e => e.dataset.acts === "switch")!.getAttribute("aria-busy")).not.toBe("true");
+        expect(doneCard.all.find(e => e.tag === "input" && (e as unknown as {type?: string}).type === "number")).toBe(portInput);
+        expect(portInput.validity.badInput).toBe(true);
         panel.dispose();
     });
 });

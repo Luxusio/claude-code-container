@@ -660,4 +660,37 @@ export const parts = {
         await t.page.getByText("유효한 숫자를 입력하세요.").waitFor();
         assert.equal((await t.calls("integrationConnectionSave")).length,0,"badInput must block integrationConnectionSave");
     },
+    async "plugin connection login failure shows 비밀값 다시 입력 focusing missing secret, and narrow container stacks ig-limit vertically (Step 4 P7C plugins #1 & #2)"(t) {
+        const secretKind = {kind:"kit/sec",title:"SecretPlugin",settings:[
+            {key:"apiKey",title:"API 키",type:"secret"},
+            {key:"webhookSecret",title:"웹훅 비밀값",type:"secret"},
+        ]};
+        const pluginConn = connection({id:"psec",kind:"kit/sec",name:"비밀 플러그인",baseUrl:"",token:true,tracks:false,settings:{},saved:["apiKey"]});
+        const {tab} = await begin(t,state({connections:[connection(),pluginConn],kinds:[secretKind],watches:[watch("one")]}));
+
+        // plugins #2: constraining .ccc-integrations container to 280px stacks .ig-limit vertically (flex-direction: column).
+        await t.page.evaluate(() => {
+            const ig = document.querySelector(".ccc-integrations");
+            if (ig) ig.style.width = "280px";
+        });
+        await t.settle();
+        const limitDir = await t.page.locator(".ig-limit").evaluate(el => getComputedStyle(el).flexDirection);
+        assert.equal(limitDir,"column",".ig-limit must switch to flex-direction: column at container <= 300px");
+        await t.page.evaluate(() => {
+            const ig = document.querySelector(".ccc-integrations");
+            if (ig) ig.style.width = "";
+        });
+
+        // plugins #1: testing plugin connection with login error renders "비밀값 다시 입력" and focuses the first missing secret input (웹훅 비밀값).
+        await tab("연결");
+        await t.on("integrationConnectionTest",{failure:{code:"login",kind:"state",message:"인증 실패"}});
+        await t.page.locator(".ig-item",{hasText:"비밀 플러그인"}).getByRole("button",{name:"연결 확인"}).click();
+        const renewBtn = t.page.getByRole("button",{name:"비밀값 다시 입력"});
+        await renewBtn.waitFor();
+        assert.equal(await t.page.getByRole("button",{name:"토큰 다시 입력"}).count(),0,"plugin connection login failure must say 비밀값 다시 입력, not 토큰 다시 입력");
+        await renewBtn.click();
+        const missingSecret = t.page.getByLabel("웹훅 비밀값");
+        await missingSecret.waitFor();
+        assert.equal(await missingSecret.evaluate(el => el === document.activeElement),true,"비밀값 다시 입력 must focus the first unsaved secret input");
+    },
 };

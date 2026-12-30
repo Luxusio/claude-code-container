@@ -188,7 +188,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
                 select(comparisons,{label:"비교",value:test.is,onchange(v) {
                     test.is = v as Comparison["is"];
                     if (v === "exists" || v === "missing") delete test.to;
-                    else if (Array.isArray(test.to) || v === "one-of") test.to = basisOf(test.is,basis(test.to));
+                    else test.to = Array.isArray(test.to) || v === "one-of" ? basisOf(test.is,basis(test.to)) : test.to ?? "";
                     redraw();
                 }}),
                 test.is !== "exists" && test.is !== "missing" && input({label:"기준 값",value:basis(test.to),oninput:v => { test.to = basisOf(test.is,v); changed(); }})];

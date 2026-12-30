@@ -449,4 +449,44 @@ export const parts = {
         assert.equal((await t.failures()).length,failuresBefore,"toolChoose through app.change must survive leaving tools panel without error");
         assert.ok((await t.said()).some(s => s.includes("자동으로 찾도록 바꿨습니다")),"closing tools panel mid-flight must still report completion toast");
     },
+    async "add-account dialog disables service picker during submission, and narrow accounts list stacks usage via container query (Step 4 P7C accounts #1 & #2)"(t) {
+        // accounts #1: changing service picker is disabled while 로그인 화면 열기 submission is in flight.
+        const limAccount = {id:"a1",runtime:"claude",alias:"회사계정",places:["default"],usage:{fiveHour:{used:45,resetsAt:Date.now() + 3600000}}};
+        const list = {
+            real:[{key:"k1",runtime:"claude",account:"a1",email:"me@example.com",places:["default"],identified:true}],
+            accounts:[limAccount],
+            logins:[login("default",{connected:true})],
+            profiles:[profile("default",["a1"])],
+        };
+        await begin(t,list,"docker");
+        await t.on("accountApply",{held:true});
+        await t.page.getByRole("button",{name:"계정 추가"}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        const serviceBtn = dlg.getByRole("combobox",{name:"서비스"});
+        assert.equal(await serviceBtn.isDisabled(),false);
+        await dlg.getByRole("button",{name:"로그인 화면 열기"}).click();
+        const applyCall = await t.open("accountApply");
+        assert.equal(await serviceBtn.isDisabled(),true,"service select must be disabled while add-account submit is in flight");
+        await t.answer(applyCall.number,{});
+        await dlg.waitFor({state:"detached"});
+
+        // accounts #2: constraining .acct-list to 500px inside a wide 1280px viewport stacks .account-left onto row 2 via @container (max-width:580px).
+        await t.page.setViewportSize({width:1280,height:800});
+        await t.page.evaluate(() => {
+            const listEl = document.querySelector(".acct-list");
+            if (listEl) listEl.style.width = "500px";
+        });
+        await t.settle();
+        const layout = await t.page.evaluate(() => {
+            const listEl = document.querySelector(".acct-list");
+            const leftEl = document.querySelector(".account-left");
+            return {
+                containerType:listEl ? getComputedStyle(listEl).containerType : "",
+                gridRowStart:leftEl ? getComputedStyle(leftEl).gridRowStart : "",
+            };
+        });
+        assert.equal(layout.containerType,"inline-size",".acct-list must declare container-type: inline-size");
+        assert.equal(layout.gridRowStart,"2",".account-left must stack onto grid row 2 when .acct-list container is <= 580px even on 1280px viewport");
+    },
 };

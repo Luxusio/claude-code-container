@@ -54,7 +54,7 @@ export function connectionsView(host: Host): View {
         else if (isInside) restFocus(before?.id && controlOf(list,"connection:" + before.id) || list);
     }
     /** What the plugin asks for. An empty field means its default. */
-    function asked({settings,secrets,saved}: Draft, {key,title,type,choices = [],default:initial,description}: Setting) {
+    function asked({settings,secrets,saved}: Draft, {key,title,type,choices = [],default:initial,description}: Setting, primarySecret = false) {
         const value = settings[key], usual = initial === undefined ? "" : "기본값: " + initial, hint = description;
         function put(entered: Value | undefined) {
             if (entered === undefined || entered === "") delete settings[key]; else settings[key] = entered;
@@ -71,6 +71,7 @@ export function connectionsView(host: Host): View {
                 if (entered) secrets[key] = entered; else delete secrets[key];
                 touched = true;
             }});
+            if (primarySecret) keyed("secret",entry);
             return field(title,entry,{hint:[hint,"이 컴퓨터에만 저장합니다. 비워 두면 플러그인 설정에 저장한 값을 씁니다."].filter(Boolean).join(" ")}).root;
         }
         const number = type === "number";
@@ -172,9 +173,11 @@ export function connectionsView(host: Host): View {
         serviceControl = service;
         service.disabled = !!d.id;
         const name = input({value:d.name,max:200,oninput(value) { d.name = value; touched = true; }});
+        const secretSettings = added?.settings.filter(s => s.type === "secret") ?? [];
+        const focusSecret = (secretSettings.find(s => !d.saved.includes(s.key)) ?? secretSettings[0])?.key;
         form.replaceChildren(h("div",{class:"ig-card"},
             h("div",{class:"ig-grid"},field("서비스",keyed("service",service)).root,known("name",field("이름",keyed("name",name))),
-                ...(builtin ? builtinFields(d,builtin) : added?.settings.map(s => asked(d,s)) ?? [])),
+                ...(builtin ? builtinFields(d,builtin) : added?.settings.map(s => asked(d,s,s.key === focusSecret)) ?? [])),
             !builtin && h("p",{class:"ui-quiet"},added ? "이 연결은 플러그인이 처리합니다. 주소를 바꾸면 비밀값을 다시 입력해야 합니다." : turnedOff),
             problem,
             h("div",{class:"ig-row"},button("저장",() => host.act(() => save(d),{place:problem,about:() => draft}),{kind:"main",data:{key:"save-connection:" + forms},blocked:builtin || added ? "" : turnedOff}),
@@ -216,7 +219,7 @@ export function connectionsView(host: Host): View {
     function item(c: Connection) {
         const place = h("div",{class:"ig-wide ig-problem"}), added = isAdded(c.kind), what = added ? "비밀값" : "토큰";
         const mark = h("span",{},stands(c)), stored = added ? (c.saved?.length ?? 0) > 0 : c.token;
-        const check = () => host.act(() => test(c,mark),{place,again:check,login:() => correct("secret")});
+        const check = () => host.act(() => test(c,mark),{place,again:check,login:() => correct("secret"),loginLabel:what + " 다시 입력"});
         const {id,kind,name,baseUrl} = c;
         const correct = async (to = "name") => { if (touched && (!await sure() || !host.alive())) return; place.replaceChildren(); edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []},to); };
         checks.set(id,check);

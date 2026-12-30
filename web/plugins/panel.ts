@@ -33,6 +33,7 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
     /** Chosen for a plugin that is not on yet. */
     const wanted = new Map<string,Projects>();
     const cards = new Map<string,{key: string; element: HTMLElement}>();
+    const keptNumbers = new Map<string,{input: HTMLInputElement; meant: string}>();
     const cardList = h("div",{class:"plugin-list"},loading()), unread = h("div",{hidden:true});
     const adding = button("플러그인 추가",openAdding,{icon:"plus"});
     root.replaceChildren(h("div",{class:"plugins"},h("div",{class:"plugin-bar"},
@@ -41,30 +42,12 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
     // A new card would end the syllable that is being composed in the old one, close its open list and take the click of a press.
     const due = () => { if (later) draw(later === "late"); }, pressed = pressing(cardList,due);
     const blocked = () => composing || pressed() || !!cardList.querySelector(".ui-menu:popover-open");
-    const hasBadInput = (card: HTMLElement) => [...card.querySelectorAll<HTMLInputElement>('input[type="number"]')].some(el => el.validity.badInput);
     const cardWorking = (card: HTMLElement, late: boolean) => {
-        if (hasBadInput(card)) return true;
         if (!late) return false;
         const at = document.activeElement;
         return at instanceof HTMLElement && card.contains(at)
             && (at.matches("input:not([type=checkbox],[type=radio],[type=file]),textarea,select") || at.isContentEditable);
     };
-    function syncBusy(card: HTMLElement, id: string) {
-        const off = busy.has(id), reading = busy.has(id + "/reload"), removing = off || busy.has(id + "/remove");
-        for (const el of card.querySelectorAll<HTMLButtonElement>("button")) {
-            const acts = el.dataset.acts;
-            if (!acts) continue;
-            const isBusy = acts === "reload" ? off || reading
-                : acts === "remove" ? removing
-                : acts.startsWith("pack/") ? busy.has(id + "/" + acts)
-                : off;
-            setButton(el,{busy:isBusy});
-        }
-        for (const box of card.querySelectorAll<HTMLInputElement>(".plugin-projects input")) {
-            if (off) box.setAttribute("aria-disabled","true");
-            else box.removeAttribute("aria-disabled");
-        }
-    }
     cardList.addEventListener("compositionstart",() => { composing = true; });
     cardList.addEventListener("compositionend",() => {
         composing = false;
@@ -93,6 +76,7 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
         }
         const known = meanings(next);
         drafts.keep((name,draft) => draft?.meant === known.get(name));
+        for (const [name,entry] of keptNumbers) if (entry.meant !== known.get(name)) keptNumbers.delete(name);
     }
     /** Every write answers with the new list. */
     async function change(about: string, action: string, params: object, done: (next: List) => string | undefined) {
@@ -185,15 +169,18 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
             root.querySelector("input")!.name = name;
             return {root:h("div",{},root,setting.description && h("p",{class:"ui-quiet"},setting.description)),error:() => undefined,bad:isBad};
         }
-        const known = choices.includes(String(value));
+        const known = choices.includes(String(value)), meant = meanings(list!).get(name)!;
+        const existing = type === "number" ? keptNumbers.get(name) : undefined;
+        const reused = existing && existing.meant === meant && existing.input.validity?.badInput ? existing.input : undefined;
         const control = type === "choice"
             ? select([...(known ? [] : [{value:"",label:"선택"}]),...choices.map(c => ({value:c,label:c}))],{value:known ? String(value) : "",onchange:keep})
-            : input({type:type === "secret" ? "password" : type === "number" ? "number" : "text",value:String(value),oninput:keep,
+            : reused ?? input({type:type === "secret" ? "password" : type === "number" ? "number" : "text",value:String(value),oninput:keep,
                 placeholder:type === "secret" && saved ? "저장됨. 바꾸려면 새 값을 입력하세요" : ""});
         control.name = name;
         if (control instanceof HTMLInputElement) {
             isBad = () => control.validity.badInput;
-            if (type === "number") control.step = "any";
+            if (reused) control.oninput = () => keep(control.value);
+            if (type === "number") { control.step = "any"; keptNumbers.set(name,{input:control,meant}); }
             if (type === "secret") control.autocomplete = "new-password";
         }
         const shown = field(title,control,{hint:setting.description});
@@ -402,7 +389,7 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
     /** By its name, or a button by what it acts on. The label only names a button that is the only one of its kind. */
     const focusName = (element: HTMLElement) => (element as HTMLInputElement).name || element.dataset.acts || (element.matches("summary") ? partName(element.parentElement!) : element.textContent);
     /** What the user opened and where they type survives a new card. */
-    function takeOver(old: HTMLElement, fresh: HTMLElement) {
+    function takeOver(old: HTMLElement, fresh: HTMLElement, focus?: HTMLElement) {
         const opened = (element: HTMLElement) => [...element.querySelectorAll("details")].map(d => [partName(d),d] as const);
         const before = new Map(opened(old).map(([name,d]) => [name,d.open]));
         for (const [name,d] of opened(fresh)) d.open = before.get(name) ?? d.open;
@@ -413,8 +400,7 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
         });
         const places = new Map(long(old).map(([name,e]) => [name,e.scrollTop]));
         const scroll = () => { for (const [name,e] of long(fresh)) e.scrollTop = places.get(name) ?? 0; };
-        const focus = document.activeElement;
-        if (!(focus instanceof HTMLElement) || !old.contains(focus)) return scroll;
+        if (!focus) return scroll;
         let selection: {start: number; end: number; direction: "forward" | "backward" | "none"} | undefined;
         if (focus instanceof HTMLInputElement && ["text","password"].includes(focus.type)) try {
             const {selectionStart: start,selectionEnd: end,selectionDirection: direction} = focus;
@@ -444,17 +430,17 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
             const key = JSON.stringify([state,[...busy].filter(k => k === id || k.startsWith(id + "/")).sort()]), old = cards.get(id);
             const shown = old?.element ?? cardList.querySelector<HTMLElement>(`:scope>[data-id="${CSS.escape(id)}"]`);
             if (old?.key !== key) {
-                const bad = !!shown && hasBadInput(shown);
-                if (shown && (bad || id !== target && cardWorking(shown,late || target !== undefined))) {
-                    if (bad) syncBusy(shown,id);
-                    later = later === "now" || !late && target === undefined && !bad ? "now" : "late";
+                if (shown && id !== target && cardWorking(shown,late || target !== undefined)) {
+                    later = later === "now" || !late && target === undefined ? "now" : "late";
                     nodes.push(shown);
                     return;
                 }
+                const active = document.activeElement;
+                const focused = shown && active instanceof HTMLElement && shown.contains(active) ? active : undefined;
                 const element = make();
-                if (shown) after.push(takeOver(shown,element));
+                if (shown) after.push(takeOver(shown,element,focused));
                 cards.set(id,{key,element});
-            } else if (shown && hasBadInput(shown)) syncBusy(shown,id);
+            }
             nodes.push(cards.get(id)!.element);
         };
         for (const e of plugins) add(e.id,[e,list.projects,isNew(e) && !wanted.has(e.id) ? scope.project : undefined],() => card(e));
@@ -492,6 +478,7 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
             disposed = true;
             ending.abort();
             stopEvents?.();
+            keptNumbers.clear();
             drafts.end();
             root.replaceChildren();
         },

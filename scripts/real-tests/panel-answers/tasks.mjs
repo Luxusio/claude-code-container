@@ -567,4 +567,37 @@ export const parts = {
         assert.equal(collapsed.activeTag,"H2","dismissing last ask must move focus to task heading");
         assert.equal(collapsed.activeText,"작업 1");
     },
+    async "task menu and 맡기기 use latest revision after failed taskRead refresh, and taskList surfaces unread projects banner (Step 4 P7C tasks #1 & #2)"(t) {
+        // tasks #2: taskList with unread project shows notice banner naming failed project while keeping healthy project tasks visible.
+        const t1 = task(1,{state:"todo",session:undefined,revision:1,shown:{state:"todo"},steps:[{id:"s1",title:"하나",done:false}]});
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"},{id:"q",name:"창고"}]}});
+        await t.on("taskList",{answer:{tasks:[t1],unread:["q"]}});
+        await t.on("taskRead",{answer:{task:t1}});
+        await t.on("inboxList",{answer:{notices:[]}});
+        await t.on("boardOf",{answer:{}});
+        await t.on("sessionList",{answer:{sessions:[]}});
+        await t.panel("tasks",{});
+        await t.page.getByText("일부 프로젝트의 작업을 읽지 못했습니다: 창고").waitFor();
+        await t.page.getByText("작업 1").waitFor();
+
+        // tasks #1: toggle step -> revision advances to 2 while taskRead fails -> both 맡기기 and 작업 메뉴 완료로 표시 send revision 2!
+        await t.panel("tasks",{task:id(1)});
+        await t.page.getByRole("heading",{name:"작업 1"}).waitFor();
+        const rev2 = {...t1,revision:2,steps:[{id:"s1",title:"하나",done:true}]};
+        await t.on("taskChange",{answer:{task:rev2}});
+        await t.on("taskRead",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.page.getByLabel("하나").click();
+        await t.settle();
+
+        await t.on("taskGive",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.page.getByRole("button",{name:"맡기기",exact:true}).click();
+        await t.settle();
+        assert.equal((await t.calls("taskGive")).at(-1)?.params?.revision,2,"맡기기 must send latest revision 2 after failed taskRead");
+
+        await t.on("taskChange",{answer:{task:{...rev2,revision:3,state:"done",shown:{state:"done"}}}});
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"완료로 표시"}).click();
+        await t.settle();
+        assert.equal((await t.calls("taskChange")).at(-1)?.params?.revision,2,"작업 메뉴 완료로 표시 must send latest revision 2 after failed taskRead");
+    },
 };

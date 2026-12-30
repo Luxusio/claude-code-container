@@ -237,14 +237,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             return;
         }
         if (signal.aborted) return;
-        let shownProfile = "";
+        let shownProfile = "", submitting = false;
         const prepared = preparer(apart ? undefined : () => {
             here = true;
             drawDialog();
             // The pressed button is gone. This says what happens now instead.
             restFocus(note);
         }), openLogin = opener(prepared);
-        const service = select(all.map(value => ({value,label:names[value]})),{value:wanted,onchange:() => { prepared.end(); drawDialog(); }});
+        const service = select(all.map(value => ({value,label:names[value]})),{value:wanted,onchange:() => { if (submitting) return; prepared.end(); drawDialog(); }});
         const note = h("p",{class:"ui-quiet"}), own = h("p",{class:"ui-quiet"});
         const chosen = () => service.value as Runtime;
         function drawDialog() {
@@ -257,17 +257,24 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         drawDialog();
         // Not awaited, as in `review`.
         void ask({signal,title:"계정 추가",about:"",action:"로그인 화면 열기",body:[field("서비스",service).root,note,own,prepared.root],failed:shownIn(),async submit() {
-            const runtime = chosen(), {profile,made} = placeFor(accounts.value()?.data ?? data,runtime);
-            if (!here && profile !== shownProfile) {
-                prepared.end();
-                drawDialog();
-                throw new RequestError("changed","그 사이 계정 목록이 바뀌어 저장할 프로필이 달라졌습니다. 새 프로필을 확인한 뒤 다시 누르세요.",undefined,{kind:"state"});
+            submitting = true;
+            service.disabled = true;
+            try {
+                const runtime = chosen(), {profile,made} = placeFor(accounts.value()?.data ?? data,runtime);
+                if (!here && profile !== shownProfile) {
+                    prepared.end();
+                    drawDialog();
+                    throw new RequestError("changed","그 사이 계정 목록이 바뀌어 저장할 프로필이 달라졌습니다. 새 프로필을 확인한 뒤 다시 누르세요.",undefined,{kind:"state"});
+                }
+                if (!here && made && profile !== "default") {
+                    const change = {kind:"create",profile};
+                    if (!await apply(change,await look(change),profile + " 프로필 만들기")) return;
+                }
+                await openLogin(profile,runtime,here,project);
+            } finally {
+                submitting = false;
+                service.disabled = false;
             }
-            if (!here && made && profile !== "default") {
-                const change = {kind:"create",profile};
-                if (!await apply(change,await look(change),profile + " 프로필 만들기")) return;
-            }
-            await openLogin(profile,runtime,here,project);
         }}).finally(prepared.end);
     }
 

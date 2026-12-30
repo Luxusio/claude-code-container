@@ -377,8 +377,8 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         made.classList.add("auto-crew");
         return made;
     }
-    /** The event names the project only for issues and for what happens in CCC itself. */
-    const missingPlace = () => !w.project && agents().length > 0 && !/^(issue\.|event$)/.test(d().trigger.type);
+    /** The event or manual start names the project for issues, CCC events and manual runs. */
+    const missingPlace = () => !w.project && agents().length > 0 && !/^(issue\.|event$|manual$)/.test(d().trigger.type);
 
     const part = (title: string, ...content: Child[]) => { const heading = h("h3",{id:newId()},title); return h("section",{attrs:{"aria-labelledby":heading.id}},heading,...content); };
     function draw() {
@@ -400,15 +400,17 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     /** Follows every answer of the server. The blocks stay, because somebody may be typing in them. */
     function actions() {
         const {rule} = w, on = !!rule?.enabled, changed = edited(w) || !!rule?.draft, {type} = d().trigger, byHand = type === "manual" || type === "schedule";
-        const blocked = !d().steps.length ? "먼저 블록을 추가하세요." : missingPlace() ? "프로젝트를 고르세요." : "";
-        const state = JSON.stringify([on,changed,byHand,ports.ran(),blocked]);
+        const applyBlocked = !d().steps.length ? "먼저 블록을 추가하세요." : missingPlace() ? "프로젝트를 고르세요." : "";
+        const tryBlocked = applyBlocked || (type === "manual" && !w.project && agents().length > 0
+            ? "프로젝트가 정해지지 않아 여기서 바로 실행할 수 없습니다. 프로젝트를 고르거나 고급의 ‘직접 시작’에서 시작할 프로젝트를 골라 실행하세요." : "");
+        const state = JSON.stringify([on,changed,byHand,ports.ran(),applyBlocked,tryBlocked]);
         if (drawn === state) return;
         drawn = state;
         const back = [keepPlace(bar,() => bar.closest("header")),keepPlace(foot,() => root)];
         // What is typed in an open block counts, so it is closed first.
         const press = (act: (w: Work) => Promise<unknown>) => () => { open = undefined; draw(); return act(w); };
-        bar.replaceChildren(...[byHand && button("한 번 실행해 보기",press(ports.attempt),{blocked}),!byHand && button("미리보기",() => { turn(undefined); ports.preview(); }),
-            !on ? button("켜기",press(ports.apply),{kind:"main",blocked}) : changed && button("변경 적용",press(ports.apply),{kind:"main",blocked})].filter(n => !!n));
+        bar.replaceChildren(...[byHand && button("한 번 실행해 보기",press(ports.attempt),{blocked:tryBlocked}),!byHand && button("미리보기",() => { turn(undefined); ports.preview(); }),
+            !on ? button("켜기",press(ports.apply),{kind:"main",blocked:applyBlocked}) : changed && button("변경 적용",press(ports.apply),{kind:"main",blocked:applyBlocked})].filter(n => !!n));
         foot.replaceChildren(...[ports.ran() && button("실행 기록",ports.history,{kind:"quiet"}),button("고급",() => { turn(undefined); ports.advanced(); },{kind:"quiet"})].filter(n => !!n));
         for (const put of back) put();
     }

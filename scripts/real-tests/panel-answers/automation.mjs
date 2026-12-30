@@ -729,4 +729,60 @@ export const parts = {
         await t.page.locator('[data-block="wait"] .auto-open').getByRole("button",{name:"확인",exact:true}).click();
         await face.getByText("0분").waitFor();
     },
+    async "manual all-projects rule enables 켜기 while blocking direct run, runs view shows read-only wrapped heading, and switching exists->equals sets default to (Step 4 P7C automation #1, #2 & #4)"(t) {
+        // automation #1: manual all-projects rule with agent step enables 켜기 while blocking 한 번 실행해 보기.
+        const longName = "VeryLongUnbrokenAutomationName_" + "X".repeat(90);
+        const manualAll = rule({
+            id:"r-man",name:longName,project:undefined,enabled:false,active:0,
+            definition:{
+                trigger:{type:"manual",settings:{}},limit:1,
+                steps:[{id:"s1",type:"session.delegate",input:{runtime:"claude",environment:"local",prompt:"요약"}}],
+            },
+        });
+        await begin(t,{rules:[line({id:"r-man",name:longName,project:undefined,enabled:false,active:0})],read:manualAll,scope:{automation:"r-man"}});
+        const enableBtn = t.page.getByRole("button",{name:"켜기",exact:true});
+        const tryBtn = t.page.getByRole("button",{name:"한 번 실행해 보기",exact:true});
+        await enableBtn.waitFor();
+        assert.equal(await enableBtn.getAttribute("aria-disabled"),null,"manual all-projects rule must allow 켜기");
+        assert.equal(await tryBtn.getAttribute("aria-disabled"),"true","manual all-projects rule without project must block 한 번 실행해 보기");
+        assert.match(await tryBtn.getAttribute("aria-description") ?? "",/프로젝트가 정해지지 않아/);
+
+        // automation #2: switching to 실행 기록 renders read-only h2 + 모든 프로젝트 (no editable inputs) and wraps long unbroken name cleanly at 380px.
+        await t.page.getByRole("button",{name:"고급",exact:true}).click();
+        await t.page.getByRole("tab",{name:"실행 기록"}).click();
+        await t.settle();
+        const heading = t.page.locator(".auto-top h2");
+        await heading.waitFor();
+        assert.equal(await heading.innerText(),longName);
+        assert.equal(await t.page.locator(".auto-top input").count(),0,"runs view header must be read-only without name input");
+        assert.equal(await t.page.locator(".auto-top .ui-select").count(),0,"runs view header must be read-only without project select");
+        await t.page.locator(".auto-top").getByText("모든 프로젝트").waitFor();
+        await t.page.setViewportSize({width:380,height:700});
+        await t.settle();
+        const overflow = await t.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        assert.equal(overflow,0,"long unbroken h2 in runs view must wrap without horizontal overflow");
+        await t.page.setViewportSize({width:1280,height:800});
+
+        // automation #4: in visual editor, switching condition comparison from exists -> equals initializes test.to = "" so immediate save passes cleanly.
+        const condRule = rule({
+            id:"r-cond",name:"조건 확인",project:"p",enabled:true,active:1,
+            definition:{
+                trigger:{type:"manual",settings:{}},limit:1,
+                when:[{value:"{{event.type}}",is:"exists"}],
+                steps:[{id:"wait",type:"delay",title:"잠깐 쉬기",input:{minutes:5}}],
+            },
+        });
+        await t.on("automationRead",{answer:condRule});
+        await t.on("automationSave",{answer:"=>({...asked,id:'r-cond',revision:4,enabled:true,active:1,problems:[],unread:[],definition:asked.draft})"});
+        await t.scope({automation:"r-cond"});
+        await t.page.getByRole("button",{name:"고급",exact:true}).click();
+        const cmpSelect = t.page.getByRole("combobox",{name:"비교",exact:true});
+        await cmpSelect.waitFor();
+        await cmpSelect.click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"같음",exact:true}).click();
+        await t.page.getByRole("button",{name:"저장",exact:true}).click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "automationSave"));
+        const savedTest = (await t.calls("automationSave")).at(-1).params.draft.when[0];
+        assert.deepEqual(savedTest,{value:"{{event.type}}",is:"equals",to:""},"switching exists -> equals must initialize test.to to empty string");
+    },
 };

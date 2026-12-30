@@ -1,6 +1,6 @@
 import { badge, button, h, iconButton, input, menu, notice, restFocus, select, tabs, toggle, type Child, type NoticeKind, type NoticeStep } from "../ui";
 import type { RuleDetail } from "./model";
-import { placeOptions } from "./places";
+import { placeName, placeOptions } from "./places";
 import type { View, Work } from "./work";
 
 const views = [{id:"blocks",label:"블록"},{id:"edit",label:"화면 편집"},{id:"code",label:"전체 코드"},{id:"preview",label:"미리보기"},{id:"runs",label:"실행 기록"}];
@@ -68,14 +68,17 @@ export function workHead(ports: HeadPorts) {
         if (!w) return root.replaceChildren(back(),h("h2",{},importing ? "자동화 가져오기" : "전체 실행 기록"));
         const {rule} = w, options = projects.map(p => ({value:p.id,label:p.name}));
         if (!keepNames) {
-            const name = input({label:"자동화 이름",value:w.name,max:200,oninput(v) { w.name = v; }});
-            const place = select(placeOptions(projects,w.project),{label:"프로젝트",value:w.project ?? "",onchange(v) {
-                w.project = v || undefined;
-                ports.moved(w);
-            }});
-            name.addEventListener("change",() => ports.renamed(w));
-            name.classList.toggle("auto-title",view === "blocks");
-            names.replaceChildren(name,...view === "blocks" ? [state] : [place]);
+            if (view === "runs") names.replaceChildren(h("h2",{},w.name),h("span",{class:"ui-quiet"},placeName(projects,w.project)));
+            else {
+                const name = input({label:"자동화 이름",value:w.name,max:200,oninput(v) { w.name = v; }});
+                const place = select(placeOptions(projects,w.project),{label:"프로젝트",value:w.project ?? "",onchange(v) {
+                    w.project = v || undefined;
+                    ports.moved(w);
+                }});
+                name.addEventListener("change",() => ports.renamed(w));
+                name.classList.toggle("auto-title",view === "blocks");
+                names.replaceChildren(name,...view === "blocks" ? [state] : [place]);
+            }
             root.replaceChildren(back(),names,controls);
         }
         const more = rule && iconButton("more","자동화 메뉴");

@@ -2,7 +2,7 @@ import "./panel.css";
 import { createIntent } from "../app/change";
 import type { App, Panel, PanelModule } from "../app/contract";
 import { createReading } from "../app/reading";
-import { button, field, form, h, input, lateDrawing, restFocus, row, select, textarea, timeText } from "../ui";
+import { button, field, form, h, input, lateDrawing, notice, restFocus, row, select, textarea, timeText } from "../ui";
 import { stepsField, titleField } from "./actions";
 import { mountItem } from "./item";
 import { progress, states, whyText, type TaskRow } from "./words";
@@ -21,10 +21,16 @@ function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string
     root.replaceChildren(h("div",{class:"tasks"},h("header",{},heading,add),problem,list));
     const found = reading.reader({of:() => "all",place:problem,events:["task.changed","session.*","agent.*","message.changed","inbox.changed","project.*"],every:30000,
         async read(_all,signal) {
-            const [{tasks},{projects}] = await Promise.all([app.request("taskList",{},signal),app.request("projectList",{},signal)]);
-            return {tasks,projects:projects.map(({id,name,loose}): Named => ({id,name:loose ? "프로젝트 없음" : name,...(loose ? {loose} : {})}))};
+            const [{tasks,unread = []},{projects}] = await Promise.all([app.request("taskList",{},signal),app.request("projectList",{},signal)]);
+            return {tasks,unread,projects:projects.map(({id,name,loose}): Named => ({id,name:loose ? "프로젝트 없음" : name,...(loose ? {loose} : {})}))};
         },
-        draw(now) { if (now) { tell(new Set(now.tasks.map(t => t.id)),new Set(now.projects.map(p => p.id))); drawLater(); } else drawNow(); }});
+        draw(now) {
+            if (now) {
+                const skipped = new Set(now.unread);
+                tell(new Set(now.tasks.map(t => t.id)),new Set(now.projects.map(p => p.id).filter(id => !skipped.has(id))));
+                drawLater();
+            } else drawNow();
+        }});
     const {now:drawNow,late:drawLater} = lateDrawing(list,draw);
 
     async function create() {
@@ -65,7 +71,13 @@ function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string
             // The button is gone. What it showed comes next.
             focusOn(done[listed.length].id);
         },{kind:"quiet",data:{key:"more"}}));
-        list.replaceChildren(...(parts.length ? parts : [h("p",{class:"ui-quiet"},"작업이 없습니다. AI가 여러 단계로 나눈 일을 시작하면 여기에 표시됩니다. 대화는 홈에 있습니다.")]));
+        const unreadNames = [...new Set(now.unread.map(id => names.get(id)).filter((n): n is string => !!n))];
+        const banner = now.unread.length ? [notice({kind:"state",text:unreadNames.length
+            ? `일부 프로젝트의 작업을 읽지 못했습니다: ${unreadNames.join(", ")}`
+            : `프로젝트 ${now.unread.length}개의 작업을 읽지 못했습니다.`})] : [];
+        list.replaceChildren(...banner,...(parts.length ? parts : [h("p",{class:"ui-quiet"},now.unread.length
+            ? "읽은 프로젝트에는 작업이 없습니다."
+            : "작업이 없습니다. AI가 여러 단계로 나눈 일을 시작하면 여기에 표시됩니다. 대화는 홈에 있습니다.")]));
         if (focused) restFocus(rowOf(focused));
     }
     const rowOf = (key: string) => list.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? heading, focusOn = (task: string) => restFocus(rowOf("task-" + task));

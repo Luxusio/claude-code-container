@@ -67,6 +67,36 @@ describe("rows",() => {
         blocks.remove(d,[d.failed[0]]);
         expect(d).toEqual(rule(job("a"),job("b"),job("c")));
     });
+    it("reorders failed steps flatly without stripping when conditions or touching main steps (Pass 7 automation #3)",() => {
+        const when: Test[] = [{value:"{{text}}",is:"contains",to:"err"}];
+        const f1: StepDefinition = {...job("f1"),when};
+        const f2: StepDefinition = job("f2");
+        const f3: StepDefinition = {...job("f3"),when:[{value:"{{text}}",is:"exists"}]};
+        const d = {...rule(job("a"),inGroup(job("b"))),failed:[f1,f2,f3]};
+        const mainBefore = structuredClone(d.steps);
+
+        // Moving f1 down by 1 swaps [f1, f2] and keeps f1.when intact (no ungrouping / no-op step!)
+        expect(blocks.step(d,"f1",1)).toBe(true);
+        expect(d.failed?.map(s => s.id)).toEqual(["f2","f1","f3"]);
+        expect(d.failed?.[1].when).toEqual(when);
+        expect(d.failed?.[1].group).toBeUndefined();
+        expect(d.steps).toEqual(mainBefore);
+
+        // Moving f3 up past f1 swaps [f1, f3] without joining f1's condition/group
+        expect(blocks.step(d,"f3",-1)).toBe(true);
+        expect(d.failed?.map(s => s.id)).toEqual(["f2","f3","f1"]);
+        expect(d.failed?.[1].when).toEqual([{value:"{{text}}",is:"exists"}]);
+        expect(d.failed?.[2].when).toEqual(when);
+        expect(d.failed?.every(s => s.group === undefined)).toBe(true);
+
+        // Drag-dropping f1 above f2 reorders flatly and keeps every failed step's when untouched
+        expect(blocks.put(d,"f1","f2",false)).toBe(true);
+        expect(d.failed?.map(s => s.id)).toEqual(["f1","f2","f3"]);
+        expect(d.failed?.[0].when).toEqual(when);
+        expect(d.failed?.[1].when).toBeUndefined();
+        expect(d.failed?.[2].when).toEqual([{value:"{{text}}",is:"exists"}]);
+        expect(d.steps).toEqual(mainBefore);
+    });
 });
 
 describe("conditions",() => {
