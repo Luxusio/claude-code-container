@@ -10,7 +10,7 @@
 :is(.ui-row-main,.ui-menu button,.session,.archive,.project>button:first-child,.sections button,.folders li button,body>aside>button):active:not([aria-disabled=true]){scale:.985}
 .dv-default-tab{transition:scale .38s var(--spring),background-color .16s}.dv-tab:active>.dv-default-tab{scale:.97;transition-duration:.07s}
 .ui-toggle input{transition:background-color .2s}.ui-toggle input:after{transition:translate .36s var(--spring),width .2s var(--ease-out)}
-.ui-toggle:active input:not(:disabled,[aria-disabled=true],[aria-busy=true]):after{width:15px}.ui-toggle:active input:not(:disabled,[aria-disabled=true],[aria-busy=true]):checked:after{translate:9px}
+.ui-toggle:active input:not(:disabled,[aria-disabled=true],[aria-busy=true]):after{width:15px}.ui-toggle:active input:not(:disabled,[aria-disabled=true],[aria-busy=true]):checked:after{translate:13px}
 .ui-check input{transition:scale .3s var(--spring)}.ui-check:active input:not(:disabled,[aria-disabled=true],[aria-busy=true]){scale:.85}
 .ui-row-main[aria-expanded]:before{transition:rotate .24s var(--ease-out)}
 /* A dialog that is closed is on its way out and lets every click through. It is removed when it has gone. */

@@ -307,4 +307,19 @@ export const parts = {
         await t.tell("delegate.changed",{project:"p"});
         await t.page.waitForFunction(() => document.querySelector('input[type="number"][max="8"]')?.value === "4");
     },
+    async "Pass 15 messages: delegatePermit resolving reduced:true after panel dispose causes zero errors and zero stale announcements (Pass 15 messages #1)"(t) {
+        await begin(t);
+        await t.page.getByText("만들기 권한").click();
+        await t.page.getByLabel("아래로").fill("3");
+        await t.on("delegatePermit",{held:true});
+        await t.page.getByRole("button",{name:"권한 저장"}).click();
+        const call = await t.open("delegatePermit");
+        const saidBefore = (await t.said()).length;
+        await t.close();
+        await t.answer(call.number,{reduced:true});
+        await t.settle();
+        // app.change intentionally reports 1 unseen completion notice (told=true); disposed panel must NOT emit a duplicate app.say or throw any error!
+        assert.ok((await t.said()).length <= saidBefore + 1,"disposed panel must not emit duplicate app.say when delegatePermit resolves: " + JSON.stringify(await t.said()));
+        assert.equal((await t.failures()).length,0,"disposed panel must produce zero errors when delegatePermit resolves");
+    },
 };

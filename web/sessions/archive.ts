@@ -10,6 +10,7 @@ import type { Project, Session } from "../app/store";
 import { put } from "../app/tree";
 import { button, empty, h, input, restFocus, row, section, select, setOptions, time } from "../ui";
 import { icon, toolIcon } from "../ui/atoms/icon";
+import { closePopoverSilently } from "../ui/molecules/float";
 import { pressing } from "../ui/organisms/late";
 import { archiveProject, complete } from "./menu";
 import type { FoundTalk } from "./past";
@@ -66,6 +67,11 @@ export const mount: PanelModule["mount"] = (root,app) => {
         draw();
     });
     const selectBusy = () => chosen.getAttribute("aria-expanded") === "true";
+    function closeChosen() {
+        const popover = chosen.popoverTargetElement as HTMLElement | null;
+        if (popover?.matches?.(":popover-open")) closePopoverSilently(popover);
+        chosen.setAttribute("aria-expanded","false");
+    }
     let pendingOptions = false;
     const flushOptions = () => {
         if (disposed || !pendingOptions || selectBusy()) return;
@@ -108,7 +114,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
         tools.hidden = !answer;
         if (!answer) {
             pendingOptions = false;
-            if (chosen.popoverTargetElement?.matches?.(":popover-open")) (chosen.popoverTargetElement as HTMLElement).hidePopover();
+            closeChosen();
             list.replaceChildren();
             if (inTools || inList) restFocus(own);
             return;
@@ -125,7 +131,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
             .map(g => ({...g,items:!query || holds(g.name,query) ? g.items : g.items.filter(({name}) => holds(name,query))})).filter(g => g.items.length);
         const projects = chosen.value ? [] : store.projects().filter(p => p.archived && !p.loose && holds(p.name,query));
         tools.hidden = !groups.length && !store.projects().some(p => p.archived && !p.loose);
-        if (tools.hidden && chosen.popoverTargetElement?.matches?.(":popover-open")) (chosen.popoverTargetElement as HTMLElement).hidePopover();
+        if (tools.hidden) closeChosen();
         list.replaceChildren(...(incomplete ? [h("p",{class:"ui-quiet"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다.")] : []),
             ...(answer?.folders.some(f => f.older) ? [h("p",{class:"ui-quiet"},olderWords)] : []),
             ...(projects.length ? [section("보관한 프로젝트",projects.map(p => row({lead:icon("folder"),title:p.name,tip:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},
@@ -144,6 +150,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
     const stops = [onArchive(() => void talks.refresh()),store.on(() => { if (answer && known() !== drawn) draw(); })];
     return reading.panel({dispose() {
         disposed = true;
+        closeChosen();
         for (const stop of stops) stop();
         own.remove();
     }});

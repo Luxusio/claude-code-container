@@ -107,22 +107,23 @@ export function leave(name: string, owner?: object): string | undefined {
 }
 /** Leaves a draft directly for whoever shows `name` now or next, without overwriting a live owner's entry in `mine`.
  *  `onlyOwned`: only replace/remove an existing row still owned by `owner` in `left` (no-op if a live store already took it). */
-export function leaveValue(name: string, value: unknown, owner?: object, onlyOwned = false) {
+export function leaveValue(name: string, value: unknown, owner?: object, onlyOwned = false): boolean {
     const existing = left.get(name) ?? [];
     const replaced = owner ? existing.filter(entry => entry.owner === owner) : [];
     const kept = owner ? existing.filter(entry => entry.owner !== owner) : existing;
-    if (onlyOwned && !replaced.length) return;
+    if (onlyOwned && !replaced.length) return false;
     for (const old of replaced) waiting.set(old.key,{at:0,text:undefined});
     if (value === undefined) {
         if (kept.length) left.set(name,kept); else left.delete(name);
         if (replaced.length) void write();
-        return;
+        return replaced.length > 0;
     }
     const entry: Kept = {key:own + " " + count++,at:Date.now(),value:JSON.stringify(value),owner};
     left.set(name,[...kept,entry]);
     put(name,entry);
     void write();
     if (!onlyOwned) tell();
+    return true;
 }
 /** Removes handed-over rows matching `match` regardless of which ended store left them. */
 export function dropLeftIf(name: string, match: (value: unknown) => boolean) {
@@ -140,6 +141,20 @@ export function dropLeftIf(name: string, match: (value: unknown) => boolean) {
     if (kept.length) left.set(name,kept); else left.delete(name);
     void write();
 }
+/** Moves only the handed-over rows owned by `owner` from `from` to `to`, leaving other owners' rows at `from` intact. */
+export function renameOwned(from: string, to: string, owner: object) {
+    if (from === to) return false;
+    const list = left.get(from);
+    if (!list?.length) return false;
+    const moved = list.filter(entry => entry.owner === owner);
+    if (!moved.length) return false;
+    const stayed = list.filter(entry => entry.owner !== owner);
+    if (stayed.length) left.set(from,stayed); else left.delete(from);
+    left.set(to,[...left.get(to) ?? [],...moved]);
+    for (const one of moved) put(to,one);
+    void write();
+    return true;
+}
 /** What was left for a thing that has another name now, and that nobody has looked at yet. */
 export function rename(from: string, to: string) {
     void claim(from,to);
@@ -153,6 +168,8 @@ export function rename(from: string, to: string) {
 }
 /** Runs when there may be something to take that wasn't there before. */
 export function onLeft(run: () => void) { listeners.add(run); return () => { listeners.delete(run); }; }
+/** Notifies live stores after relocating an already-owned handed-over row to a new key. */
+export function notifyLeft() { tell(); }
 function tell() { for (const run of listeners) run(); }
 
 function parsed(text: string): [name: string, value: string] | undefined {

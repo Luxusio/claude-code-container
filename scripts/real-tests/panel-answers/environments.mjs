@@ -639,4 +639,55 @@ export const parts = {
         assert.equal(kept.sameNotice,true,"finishing repair must update repair button in place without recreating role=status engine notice");
         assert.equal(kept.activeText,"다시 시도","finishing repair must preserve focus on 다시 시도 inside engine notice");
     },
+    async "Pass 15 environments: implicit-vs-explicit first checkout shares busy/repair, socketBusy spans profiles on same folder, and socket waits for load before unlocking (Pass 15 env #1-#3)"(t) {
+        const projects = [
+            {id:"p",name:"가게",checkouts:[{id:"c1",path:"/p/1",state:"ready"},{id:"c2",path:"/p/2",state:"ready"}]},
+            {id:"q",name:"창고",checkouts:[{id:"q1",path:"/q/1",state:"ready"}]},
+        ];
+        await t.on("projectList",{answer:{projects}});
+        await t.on("environmentList",{answer:{...list,profiles:["default","work"]}});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:{...state(null,{state:"stopped",id:"ct1",kept:false}),newSocket:true}});
+        await t.on("environmentPrepare",{held:true});
+        await t.panel("environments",{project:"p"});
+        const prepBtn = t.page.locator('[data-key="prepare"]');
+        await prepBtn.waitFor();
+        await prepBtn.click();
+        const prepCall = await t.open("environmentPrepare");
+        assert.equal(await prepBtn.getAttribute("aria-busy"),"true");
+        // Switch c1(implicit) -> c2 -> c1(explicit) via checkout picker:
+        const folderPicker = t.page.locator('[data-key="checkout"]');
+        await folderPicker.click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:/\/p\/2|2/}).click();
+        await t.settle();
+        assert.equal(await prepBtn.getAttribute("aria-busy"),null,"c2 must stay idle while c1 prepares");
+        await folderPicker.click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:/\/p\/1|1/}).click();
+        await t.settle();
+        assert.equal(await prepBtn.getAttribute("aria-busy"),"true","explicit c1 must restore aria-busy started under implicit checkout");
+        await t.answer(prepCall.number,{});
+        await t.settle();
+
+        // #2 & #3: toggle Docker OFF on (p, c1, default) -> switch profile to "work" stays disabled -> return to default, hold environmentState -> resolve environmentSocket -> stays disabled until load completes!
+        await t.on("environmentSocket",{held:true});
+        const dockerSwitch = t.page.locator('.env-access input[type="checkbox"]');
+        await dockerSwitch.click();
+        const sockCall = await t.open("environmentSocket");
+        const profPicker = t.page.locator('[data-key="profile"]');
+        await profPicker.click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"work"}).click();
+        await t.settle();
+        assert.equal(await dockerSwitch.isDisabled(),true,"socketBusy must span profiles of the same checkout folder");
+        await profPicker.click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"기본"}).click();
+        await t.settle();
+        await t.on("environmentState",{held:true});
+        await t.answer(sockCall.number,{});
+        const reloadCall = await t.open("environmentState");
+        await t.settle();
+        assert.equal(await dockerSwitch.isDisabled(),true,"socket switch must remain disabled while post-write environmentState is in flight");
+        await t.answer(reloadCall.number,{...state(null,{state:"stopped",id:"ct1",kept:false}),newSocket:false});
+        await t.page.waitForFunction(() => !document.querySelector('.env-access input[type="checkbox"]')?.disabled);
+        assert.equal(await dockerSwitch.isChecked(),false);
+    },
 };

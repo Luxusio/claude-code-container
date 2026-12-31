@@ -5,7 +5,7 @@ import { createSurface } from "../terminal/surface";
 import { button, empty as nothing, h, restFocus, setButton } from "../ui";
 import { pressing } from "../ui/organisms/late";
 import { sessionState } from "./parts/state";
-import { startSession } from "./start";
+import { startSession, undecided } from "./start";
 import { archived } from "../app/tree";
 import { closes, closeSession, stopLabel, stopSession } from "./stop";
 
@@ -17,7 +17,7 @@ function ending(s: Session) {
 /** Extra shells next to a session. They are ordinary sessions that the list on the left leaves out. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, disposed = false, due = false, drawn = "";
-    const chosen = new Map<string,string>(), wanted = new Map<string,() => Promise<Session>>();
+    const chosen = new Map<string,string>(), wanted = new Map<string,{checkout: string | undefined; run: () => Promise<Session>}>();
     const opening = new Set<string>(), closing = new Set<string>();
     const closingOwners = new Map<string,string>(), inputSeq = new Map<string,number>();
     const closed = new AbortController();
@@ -91,16 +91,17 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         opening.add(key);
         draw();
         // Pressing again after a lost answer repeats the same request instead of opening another shell.
-        let run = wanted.get(key);
-        if (!run) {
-            run = startSession({project,checkout,environment:"local",runtime:"shell",parent:session});
-            wanted.set(key,run);
+        let entry = wanted.get(key);
+        if (!entry || entry.checkout !== checkout) {
+            entry = {checkout,run:startSession({project,checkout,environment:"local",runtime:"shell",parent:session})};
+            wanted.set(key,entry);
         }
+        const {run} = entry;
         const before = store.visits(), beforeTab = chosen.get(session), beforePicks = tabPicks.get(session) ?? 0, beforeInput = inputSeq.get(session) ?? 0;
         const stillHere = () => !disposed && visible && scope.project === project && scope.session === session && store.visits() === before;
         try {
             const {value:started,told} = await app.change({about:"새 터미널",of:{project,session},shown:stillHere,done:() => "열었습니다.",run});
-            if (wanted.get(key) === run) wanted.delete(key);
+            if (wanted.get(key) === entry) wanted.delete(key);
             if (disposed) return;
             const sameView = scope.project === project && scope.session === session;
             const nowChosen = chosen.get(session);
@@ -112,7 +113,10 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (!stayPut || !nowChosen) chosen.set(session,started.id);
             const focus = !stayPut && !told && stillHere() && !document.querySelector("dialog[open]") && (!activeEl || activeEl === document.body || root.contains(activeEl));
             if (sameView) draw(focus);
-        } catch (error) { if (!disposed) app.failed(error); }
+        } catch (error) {
+            if (!undecided(error) && wanted.get(key) === entry) wanted.delete(key);
+            if (!disposed) app.failed(error);
+        }
         finally { opening.delete(key); draw(); }
     }
     async function stop(expected: "close" | "stop" | "remove", event?: MouseEvent) {

@@ -50,6 +50,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const usual = ({effective,profiles}: List) => effective.environment === "local" && !profiles.includes(effective.profile)
         ? profiles.includes("default") ? "default" : profiles[0] ?? "default"
         : effective.profile;
+    const chosen = () => projects.find(p => p.id === project);
+    const checkoutOf = (proj: string | undefined = project, co: string | undefined = checkout) =>
+        co ?? projects.find(p => p.id === proj)?.checkouts[0]?.id;
     function shownProfile() {
         const known = lists.value();
         return profile ?? (known && usual(known.list));
@@ -58,14 +61,22 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const shown = shownProfile();
         return {project,...(checkout ? {checkout} : {}),...(shown ? {profile:shown} : {})};
     }
+    const canonical = (at: Scope = target()): Scope => {
+        const co = checkoutOf(at.project,at.checkout);
+        return {project:at.project,...(co ? {checkout:co} : {}),...(at.profile ? {profile:at.profile} : {})};
+    };
+    const canonicalKey = (at: Scope = target()) => JSON.stringify(canonical(at));
+    const socketKey = (at: Scope = target()) => {
+        const co = checkoutOf(at.project,at.checkout);
+        return JSON.stringify({project:at.project,...(co ? {checkout:co} : {})});
+    };
     /** Whether the panel still shows this container. The page only knows what it was opened with, and not what was chosen here. */
-    const shows = (at: Scope) => JSON.stringify(target()) === JSON.stringify(at);
-    const chosen = () => projects.find(p => p.id === project);
+    const shows = (at: Scope) => canonicalKey() === canonicalKey(at);
     const question = questions();
     /** The project that the open question is about. None for a container that has no project any more. */
     let asked: string | undefined, askedLeft: string | undefined, askedEnd: Ending | undefined, visible = false, disposed = false;
     const onScreen = () => !disposed && (visible || document.hidden);
-    const repair = repairs(app,at => onScreen() && project === at.project && checkout === at.checkout,() => { if (!disposed) draw(); });
+    const repair = repairs(app,at => onScreen() && project === at.project && checkoutOf() === checkoutOf(at.project,at.checkout),() => { if (!disposed) draw(); });
     const syncScope = () => {
         if (!visible) return;
         keepScope({...(project ? {project} : {}),...(checkout ? {checkout} : {}),...(profile ? {profile} : {})},false);
@@ -82,7 +93,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     };
     function turnTo(scope: Scope) {
         if (!scope.project) return;
-        const sameFolder = scope.project === project && scope.checkout === checkout;
+        const sameFolder = scope.project === project && checkoutOf(scope.project,scope.checkout) === checkoutOf();
         // Without a profile it is about the container of new sessions, not about the one the user looked at before.
         const sameProfile = scope.profile ? scope.profile === shownProfile() : !profile;
         if (sameFolder && sameProfile) return;
@@ -100,7 +111,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const socketBusy = new Set<string>();
     const actionBusy = new Map<string,Set<symbol>>();
     function trackBusy(at: Scope, kind: "prepare" | "keep" | "replace" | "stop") {
-        const key = JSON.stringify([at,kind]), token = Symbol();
+        const key = JSON.stringify([canonical(at),kind]), token = Symbol();
         let set = actionBusy.get(key);
         if (!set) actionBusy.set(key,set = new Set());
         set.add(token);
@@ -154,7 +165,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         },{data:{key:"folder-" + scopeKey + "-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => void ask("stop",at),{blocked:stopBlocked,busy:stopBusy,data:{key:"folder-stop-" + scopeKey + "-" + path}}));
     }
     async function allowSocket(allowed: boolean) {
-        const at = target(), atKey = JSON.stringify(at), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => onScreen() && shows(at),done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
+        const at = target(), atKey = socketKey(at), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => onScreen() && shows(at),done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
             run:request => request("environmentSocket",{...at,allowed})});
         try {
             if (!allowed) {
@@ -169,10 +180,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                     try { await send(); ok = true; }
                     catch (error) { app.failed(error,{check:here(load,at)}); }
                     finally {
-                        socketBusy.delete(atKey);
-                        if (!disposed) {
-                            draw();
-                            if (shows(at)) await load();
+                        try {
+                            if (!disposed && socketKey() === atKey) await load();
+                        } finally {
+                            socketBusy.delete(atKey);
+                            if (!disposed) draw();
                         }
                     }
                     return ok;
@@ -320,13 +332,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         ownMeaning.show(here === all ? undefined : here);
         // Docker is missing for every project, and only whoever wants to use it has to know.
         const engineCode = trouble && (all === "docker" || here === "docker" || profile !== undefined) ? now.reason?.startsWith("engine-") ? now.reason : "engine-unavailable" : undefined;
-        const repairBusy = !!project && repair.busy(project,checkout);
-        update(engine,[engineCode,project,checkout],() => engine.replaceChildren(...engineCode && project ? [notice(explainCode(engineCode),
-            {again:load,...(repairable(engineCode) ? {next:{label:repairLabel,busy:repairBusy,data:{key:"repair:" + project + ":" + (checkout ?? "")},run:() => { void repair(project!,checkout); }}} : {})})] : []));
-        const repairBtn = project ? engine.querySelector<HTMLButtonElement>(`[data-key="${CSS.escape("repair:" + project + ":" + (checkout ?? ""))}"]`) : null;
+        const co = checkoutOf();
+        const repairBusy = !!project && repair.busy(project,co);
+        update(engine,[engineCode,project,co],() => engine.replaceChildren(...engineCode && project ? [notice(explainCode(engineCode),
+            {again:load,...(repairable(engineCode) ? {next:{label:repairLabel,busy:repairBusy,data:{key:"repair:" + project + ":" + (co ?? "")},run:() => { void repair(project!,co); }}} : {})})] : []));
+        const repairBtn = project ? engine.querySelector<HTMLButtonElement>(`[data-key="${CSS.escape("repair:" + project + ":" + (co ?? ""))}"]`) : null;
         if (repairBtn) setButton(repairBtn,{busy:repairBusy});
         const operation = state?.operation, {id,state:step} = operation ?? {};
-        if (id && step !== "running") preparing(JSON.stringify(target())).ended(id);
+        if (id && step !== "running") preparing(canonicalKey()).ended(id);
         update(problem,[!!lists.value(),projects.length,id,step,operation?.action,operation?.code,operation?.phase,operation?.message,
             now?.state,now?.reason,now?.id,now?.socket,state?.newSocket],() => problem.replaceChildren(...problems()));
         update(nothing,!!lists.value() && !projects.length,() => nothing.replaceChildren(...lists.value() && !projects.length ? [h("p",{class:"ui-quiet"},"먼저 프로젝트를 추가하세요.")] : []));
@@ -339,19 +352,19 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         prepare.hidden = !(now?.state === "none" || (now?.empty || now?.state === "stopped") && !refused(state!));
         access.hidden = !state;
         const at = target(), work = running(), blocked = work ? "컨테이너 " + containerActions[work.action] + " 작업이 끝난 뒤 누를 수 있습니다." : "";
-        const stopBusy = !!actionBusy.get(JSON.stringify([at,"stop"]))?.size;
+        const stopBusy = !!actionBusy.get(JSON.stringify([canonical(at),"stop"]))?.size;
         const openedNow = state?.folders ?? [];
         update(opened,[openedNow,at,now?.state === "running",blocked,stopBusy],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(f => openedFolder(f,blocked,stopBusy))] : []));
         const choice = docker.querySelector("input")!;
         if (state && choice.getAttribute("aria-busy") !== "true") {
             choice.checked = state.newSocket;
-            choice.disabled = state.socketAlways || socketBusy.has(JSON.stringify(target()));
+            choice.disabled = state.socketAlways || socketBusy.has(socketKey());
         }
         keep.hidden = !(now?.state === "running" && !now.kept && !now.empty && !refused(state!));
         stop.hidden = now?.state !== "running";
         replace.hidden = !now?.id;
         for (const [b,kind] of [[prepare,"prepare"],[keep,"keep"],[replace,"replace"],[stop,"stop"]] as const)
-            setButton(b,{blocked,busy:!!actionBusy.get(JSON.stringify([at,kind]))?.size});
+            setButton(b,{blocked,busy:!!actionBusy.get(JSON.stringify([canonical(at),kind]))?.size});
         setButton(prepare,{label:now?.state === "stopped" ? "시작" : "준비"});
         apart.hidden = stop.hidden && replace.hidden;
         actions.hidden = [prepare,keep,apart].every(b => b.hidden);
@@ -491,7 +504,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         draw(now) {
             if (!now) { endingRefresh = undefined; return drawStatus(); }
             if (now.operation?.state !== "running") {
-                const key = JSON.stringify([target(),running()?.id]);
+                const key = JSON.stringify([canonical(),running()?.id]);
                 if (endingRefresh?.key === key) return;
                 const token = Symbol();
                 endingRefresh = {key,token};
@@ -539,14 +552,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     async function start(kind: "prepare" | "keep") {
         const at = target();
-        if (actionBusy.get(JSON.stringify([at,kind]))?.size) return;
+        if (actionBusy.get(JSON.stringify([canonical(at),kind]))?.size) return;
         const folders = chosen()?.checkouts ?? [], folder = folders.find(c => c.id === at.checkout) ?? folders[0];
         const release = trackBusy(at,kind), check = here(load,at);
         const about = named(folder?.path ?? "프로젝트 폴더",at.profile) + " 컨테이너 준비";
         draw();
         try {
             await app.change({about,of:at,shown:() => onScreen() && shows(at),done:() => "시작했습니다.",
-                run:send => states.during(() => preparing(JSON.stringify(at)).run(at,requestId => send("environmentPrepare",{...at,requestId})))});
+                run:send => states.during(() => preparing(canonicalKey(at)).run(canonical(at),requestId => send("environmentPrepare",{...at,requestId})))});
         }
         catch (error) { app.failed(error,{check}); }
         finally { release(); if (!disposed) draw(); }

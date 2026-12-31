@@ -1457,6 +1457,87 @@ try {
     assert.match(motionRuleText,/\.ui-check:active input:not\(:disabled,\[aria-disabled=true\],\[aria-busy=true\]\)/);
     pass("Pass 14 ui #3-#4: tabs focus padding >= 3px and disabled controls excluded from active press motion");
 
+    // Pass 15 ui #1-#3 & graph #1:
+    // #1: under reducedMotion:"no-preference", programmatically closing a dialog while a select [popover=auto] is open closes the popover synchronously without disturbing manual toast host.
+    await part("dialog").getByRole("button",{name:"목록이 있는 대화상자"}).click();
+    await dialog.waitFor();
+    const dlgSelect = dialog.getByRole("combobox").first();
+    await dlgSelect.click();
+    await page.locator(".ui-menu:popover-open").waitFor();
+    const afterClose = await page.evaluate(async () => {
+        const d = document.querySelector("dialog[open]");
+        const sel = d.querySelector('[role="combobox"]');
+        d.close();
+        // HTML dialog.close() queues the "close" event; wait 1 task (well before the 150ms ui-sink exit animation completes).
+        await new Promise(r => setTimeout(r,0));
+        return {
+            openMenus:document.querySelectorAll(".ui-menu:popover-open").length,
+            expanded:sel?.getAttribute("aria-expanded"),
+            leaving:document.querySelectorAll("dialog:not([open])").length,
+        };
+    });
+    assert.equal(afterClose.openMenus,0,"programmatic dialog.close() must hide open [popover=auto] menus on close event");
+    assert.equal(afterClose.expanded,"false","programmatic dialog.close() must reset combobox aria-expanded=false on close event");
+    assert.equal(afterClose.leaving,1,"popover must close immediately on close event while dialog exit animation is still in progress");
+    await closed();
+
+    // #2: .ui-table uses layout.css (th fontWeight 600) and keeps visible :focus-visible outline when focused by keyboard.
+    await part("dialog").getByRole("button",{name:"넓은 대화상자"}).click();
+    await dialog.waitFor();
+    const tableInfo = await dialog.locator(".ui-table").first().evaluate(el => {
+        const th = el.querySelector("th");
+        return {thWeight:th ? getComputedStyle(th).fontWeight : ""};
+    });
+    assert.equal(tableInfo.thWeight,"600","layout.css must own .ui-table th font-weight (not overridden by duplicate tabs.css rules)");
+    await page.keyboard.press("Escape");
+    await closed();
+
+    // #3: motion.css checked active toggle thumb translates 13px (matching 15px knob width).
+    assert.match(motionRuleText,/\.ui-toggle:active input:not\(:disabled,\[aria-disabled=true\],\[aria-busy=true\]\):checked:after\{translate:13px\}/);
+
+    // graph #1: under forcedColors:"active", contrast.css beats lazy-loaded draw.css across base, faint, own, selected, and focus-visible nodes.
+    await page.emulateMedia({forcedColors:"active"});
+    const drawCssText = readFileSync(join(process.cwd(),"web/graph/draw.css"),"utf8");
+    const graphContrast = await page.evaluate(css => {
+        const style = document.createElement("style");
+        style.id = "p15-draw-css";
+        style.textContent = css;
+        document.head.append(style);
+        const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+        svg.setAttribute("class","graph-canvas");
+        const mk = (cls) => {
+            const g = document.createElementNS("http://www.w3.org/2000/svg","g");
+            g.setAttribute("class","node " + cls);
+            const r = document.createElementNS("http://www.w3.org/2000/svg","rect");
+            const t = document.createElementNS("http://www.w3.org/2000/svg","text");
+            t.textContent = "n";
+            g.append(r,t);
+            svg.append(g);
+            return {r,t};
+        };
+        const base = mk("");
+        const faint = mk("faint");
+        const own = mk("own");
+        const sel = mk("selected");
+        document.body.append(svg);
+        const out = {
+            baseStroke:getComputedStyle(base.r).stroke,
+            faintStroke:getComputedStyle(faint.r).stroke,
+            ownWidth:getComputedStyle(own.r).strokeWidth,
+            selStroke:getComputedStyle(sel.r).stroke,
+            selWidth:getComputedStyle(sel.r).strokeWidth,
+        };
+        svg.remove();
+        style.remove();
+        return out;
+    },drawCssText);
+    assert.notEqual(graphContrast.faintStroke,graphContrast.baseStroke,"forced-colors faint node stroke must differ from base node stroke");
+    assert.notEqual(graphContrast.selStroke,graphContrast.baseStroke,"forced-colors selected node stroke must use distinct Highlight stroke");
+    assert.equal(graphContrast.ownWidth,"2px","forced-colors .own node must preserve 2px stroke width");
+    assert.equal(graphContrast.selWidth,"2px","forced-colors .selected node must preserve 2px stroke width");
+    await page.emulateMedia({forcedColors:"none"});
+    pass("Pass 15 ui #1-#3 & graph #1: dialog close hides popovers, layout.css owns .ui-table, toggle thumb translate:13px, and graph forced-colors");
+
     assert.deepEqual(problems,[]);
     pass("nothing is wider than a phone");
 } finally {

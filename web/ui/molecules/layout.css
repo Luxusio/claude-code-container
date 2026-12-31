@@ -14,7 +14,7 @@
 /* Its actions go below a title that would have no room for a few words beside them. */
 .ui-section h3{flex:1 1 7em;min-width:0;overflow-wrap:break-word;margin:0;font-size:var(--size);font-weight:600}.ui-section>p{margin:0 0 8px}
 .ui-details>summary{display:flex;align-items:center;gap:9px;list-style:none;min-height:var(--target);padding:4px 2px;border-radius:var(--radius-small);cursor:pointer;color:var(--text-soft)}
-.ui-table{overflow:auto;max-width:100%}
+.ui-table{overflow:auto;max-width:100%}.ui-table:focus-visible{outline:2px solid var(--focus)}
 .ui-table table{width:100%;border-collapse:collapse}
 .ui-table :is(th,td){padding:6px 12px 6px 0;border-bottom:1px solid var(--border-faint);text-align:left;vertical-align:top;word-break:keep-all;overflow-wrap:break-word}
 .ui-table th{border-bottom-color:var(--border);color:var(--text-soft);font-weight:600;white-space:nowrap}

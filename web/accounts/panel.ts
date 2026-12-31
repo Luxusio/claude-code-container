@@ -186,27 +186,36 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const statusText = (blocked: Ready) => !blocked.ready && blocked.reason === "profile-missing"
                 ? "이 프로필이 없습니다. 계정 목록을 새로 확인한 뒤 다시 시도하세요."
                 : containerOf(blocked).text;
-            const mine = ++turn;
-            const tried = new Set<string>();
-            let profile = candidates[0], answer: Ready | undefined;
-            const tryCandidates = async (names: string[]) => {
-                for (const name of names) {
-                    if (tried.has(name)) continue;
-                    tried.add(name);
-                    profile = name;
-                    answer = await app.request<Ready>("environmentReady",{project:id,checkout,profile:name,environment:"docker"});
-                    if (mine !== turn) throw said;
-                    if (answer.ready !== false || answer.reason !== "profile-missing") return;
+            const ordered = (names: string[]) => names.includes("default") ? ["default",...names.filter(n => n !== "default")] : names;
+            let profile = candidates[0];
+            async function probeCandidates(initial: string[], checkTurn: number): Promise<Ready | undefined> {
+                const tried = new Set<string>();
+                let answer: Ready | undefined;
+                const tryNames = async (names: string[]) => {
+                    for (const name of names) {
+                        if (tried.has(name)) continue;
+                        tried.add(name);
+                        profile = name;
+                        answer = await app.request<Ready>("environmentReady",{project:id,checkout,profile:name,environment:"docker"});
+                        if (checkTurn !== turn) return;
+                        if (answer.ready !== false || answer.reason !== "profile-missing") return;
+                    }
+                };
+                await tryNames(initial);
+                if (checkTurn !== turn) return undefined;
+                if (answer?.ready === false && answer.reason === "profile-missing") {
+                    const ok = await accounts.refresh();
+                    if (checkTurn !== turn) return undefined;
+                    const live = ordered(accounts.value()?.data.profiles.map(p => p.name) ?? []);
+                    if (ok && !live.length) return undefined;
+                    await tryNames(live);
+                    if (checkTurn !== turn) return undefined;
                 }
-            };
-            await tryCandidates(candidates);
-            if (answer?.ready === false && answer.reason === "profile-missing") {
-                await accounts.refresh();
-                if (mine !== turn) throw said;
-                const live = accounts.value()?.data.profiles.map(p => p.name) ?? [];
-                const refreshed = live.includes("default") ? ["default",...live.filter(n => n !== "default")] : live;
-                await tryCandidates(refreshed);
+                return answer;
             }
+            const mine = ++turn;
+            const answer = await probeCandidates(candidates,mine);
+            if (mine !== turn) throw said;
             if (!answer || dockerReachable(answer)) { end(); return; }
             end();
             const shownTurn = turn;
@@ -234,14 +243,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 actions.replaceChildren();
                 if (fromBox) restFocus(status);
                 try {
-                    const known = accounts.value()?.data.profiles.map(p => p.name) ?? [];
-                    const probeProfile = known.includes(profile) ? profile : known.includes("default") ? "default" : known[0] ?? profile;
-                    const asked = app.request<Ready>("environmentReady",{project:id,checkout,profile:probeProfile,environment:"docker"});
+                    const known = ordered(accounts.value()?.data.profiles.map(p => p.name) ?? []);
+                    const initial = known.includes(profile)
+                        ? [profile,...known.filter(n => n !== profile)]
+                        : known.length ? known : [profile];
+                    const asked = probeCandidates(initial,checkTurn);
                     await Promise.allSettled([asked,new Promise(done => setTimeout(done,600))]);
                     const next = await asked;
                     if (checkTurn !== turn) return;
-                    if (dockerReachable(next)) {
-                        status.textContent = "Docker를 사용할 수 있습니다.";
+                    if (!next || dockerReachable(next)) {
+                        status.textContent = !next ? "확인할 프로필이 없습니다. 다시 눌러 새 프로필을 만들 수 있습니다." : "Docker를 사용할 수 있습니다.";
                         trouble.replaceChildren();
                         actions.replaceChildren();
                         if (keepFocus()) restFocus(status);

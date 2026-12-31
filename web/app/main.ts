@@ -445,7 +445,7 @@ const readWaiting = () => {
 };
 events.on(["inbox.changed"],readAttention);
 events.on(["inbox.changed","task.changed","agent.activity","session.ended"],readWaiting);
-events.on(["plugin.changed"],() => { resetExternal(); if (dock && !dockRoot.hidden) void loadExternal(true).catch(() => undefined); else externalOf = undefined; });
+events.on(["plugin.changed"],() => { resetExternal(); if (dock && !dockRoot.hidden) void loadExternal(true).catch(() => undefined); else { externalTurn++; externalOf = undefined; } });
 document.addEventListener("visibilitychange",draw);
 const reconnected = "CCC 서버에 다시 연결했습니다.";
 connection.onChange(({online,replaced,outdated,missing}) => {
@@ -461,7 +461,7 @@ connection.onChange(({online,replaced,outdated,missing}) => {
         return;
     }
     resetExternal();
-    if (replaced) externalOf = undefined;
+    if (replaced) { externalTurn++; externalOf = undefined; }
     if (!dock) draw(); // it could not be loaded without the server
     else if (!dockRoot.hidden && store.scope().project !== externalOf) void loadExternal(replaced).catch(() => undefined);
     if (!store.ready() || replaced) { void store.load(); void store.loadOptions().catch(() => undefined); readAttention(); readWaiting(); }

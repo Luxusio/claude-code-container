@@ -3,6 +3,7 @@ import { focusKeeper } from "../atoms/rest";
 import { showTip } from "../atoms/tip";
 import { h, newId, type Child } from "../element";
 import { leave } from "../leave";
+import { closePopoverSilently } from "../molecules/float";
 import { held, leftFor, sendingNow } from "./held";
 import { raiseToasts } from "./toast";
 import "./dialog.css";
@@ -101,6 +102,7 @@ export function openBox(box: HTMLDialogElement, closed: (left: boolean) => void,
     });
     box.addEventListener("close",event => {
         if (event.target !== box) return;
+        for (const popover of box.querySelectorAll<HTMLElement>("[popover=auto]:popover-open")) closePopoverSilently(popover);
         leave(box);
         closed(left || box.returnValue === leftFor);
     });

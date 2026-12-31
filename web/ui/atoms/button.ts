@@ -24,7 +24,7 @@ export interface ButtonOptions extends ButtonState {
     data?: Record<string,string>;
 }
 /** The buttons of what runs, by their `data.key`. */
-const runs = new Map<string,Set<HTMLButtonElement>>();
+const runs = new Map<string,{all: Set<HTMLButtonElement>; live: boolean}>();
 const locked = (button: Element) => button.getAttribute("aria-disabled") === "true" || button.getAttribute("aria-busy") === "true";
 
 /** What a button says that cannot be pressed now. */
@@ -43,13 +43,23 @@ function build(name: string, content: Child[], onpress: Press | undefined, {subm
             explain();
             return;
         }
-        const running = onpress?.(event);
-        if (!(running instanceof Promise)) return;
-        const key = data?.key, all = new Set([button]);
-        if (key !== undefined) runs.set(key,all);
-        setButton(button,{busy:true});
+        const key = data?.key, entry = key !== undefined && !runs.has(key) ? {all:new Set([button]),live:false} : undefined;
+        if (entry) runs.set(key!,entry);
+        let running: unknown;
+        try { running = onpress?.(event); }
+        catch (error) {
+            if (entry && runs.get(key!) === entry) runs.delete(key!);
+            throw error;
+        }
+        if (!(running instanceof Promise)) {
+            if (entry && runs.get(key!) === entry) runs.delete(key!);
+            return;
+        }
+        const all = entry?.all ?? new Set([button]);
+        if (entry) entry.live = true;
+        for (const each of all) setButton(each,{busy:true});
         void running.finally(() => {
-            if (key !== undefined) runs.delete(key);
+            if (entry && runs.get(key!) === entry) runs.delete(key!);
             for (const each of all) setButton(each,{busy:false});
         });
     }},...content);
@@ -65,9 +75,10 @@ function build(name: string, content: Child[], onpress: Press | undefined, {subm
 }
 /** One of the same key may run already. */
 function join(button: HTMLButtonElement, {data}: ButtonOptions) {
-    const all = data?.key === undefined ? undefined : runs.get(data.key);
-    if (all) setButton(button,{busy:true});
-    all?.add(button);
+    const entry = data?.key === undefined ? undefined : runs.get(data.key);
+    if (!entry) return;
+    if (entry.live) setButton(button,{busy:true});
+    entry.all.add(button);
 }
 export function button(label: string, onpress?: Press, options: ButtonOptions = {}) {
     const made = build("ui-button " + (options.kind ?? "plain"),[options.icon && icon(options.icon),h("span",{class:"ui-label"},label)],onpress,options);

@@ -803,4 +803,38 @@ export const parts = {
         await t.page.waitForTimeout(300);
         assert.equal((await t.calls("systemState")).length,statesBeforeNav,"hidden-tab navigation away must cancel restart polling cleanly");
     },
+    async "Pass 15 accounts: empty profile refresh unblocks probe() and recheck() falls back on profile-missing (Pass 15 accounts #1 & #2)"(t) {
+        // #1: single stale profile "work", apart=true ("새 프로필에 로그인") -> environmentReady returns profile-missing on "work", accountList refreshes to [] -> proceeds to create claude-2!
+        const account1 = {id:"a1",runtime:"claude",alias:"회사계정",places:["work"],blocked:{reason:"changed"}};
+        const work1 = {...profile("work",["a1"]),blocked:{claude:{reason:"changed"}}};
+        const list1 = {real:[{key:"k1",runtime:"claude",account:"a1",email:"me@example.com",places:["work"],identified:true}],accounts:[account1],logins:[],profiles:[work1]};
+        await begin(t,list1,"docker");
+        await t.on("environmentReady",{answer:"=>asked.profile==='work'?{ready:false,reason:'profile-missing'}:{ready:true}"});
+        await t.on("accountPreview",{answer:{stamp:"1",effects:[]}});
+        await t.on("accountApply",{answer:{}});
+        await t.on("sessionStart",{answer:{id:"s-p15"}});
+        await t.page.getByRole("button",{name:"새 프로필에 로그인"}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await t.on("accountList",{answer:{real:[],accounts:[],logins:[],profiles:[]}});
+        await dlg.getByRole("button",{name:"로그인 화면 열기"}).click();
+        await dlg.waitFor({state:"detached"});
+        assert.equal((await t.calls("accountApply")).length,1,"empty refresh after profile-missing must proceed to create new profile");
+        await t.close();
+
+        // #2: unavailable Docker on "default" -> default deleted, "work" remains -> clicking "다시 확인" falls back to "work" and shows Docker available!
+        const list2 = {real:[{key:"k",runtime:"claude",email:"me@example.com",places:["default"],identified:true}],accounts:[],logins:[login("default")],profiles:[profile("default"),profile("work")]};
+        await begin(t,list2,"docker");
+        await t.on("environmentReady",{answer:{ready:false,reason:"unavailable",code:"engine-unavailable"}});
+        await t.page.getByRole("button",{name:"계정 추가"}).click();
+        await dlg.waitFor();
+        await dlg.getByRole("button",{name:"로그인 화면 열기"}).click();
+        await dlg.getByRole("button",{name:"다시 확인"}).waitFor();
+        await t.on("accountList",{answer:{...list2,profiles:[profile("work")]}});
+        await t.on("environmentReady",{answer:"=>asked.profile==='default'?{ready:false,reason:'profile-missing'}:{ready:true}"});
+        await dlg.getByRole("button",{name:"다시 확인"}).click();
+        await dlg.getByText("Docker를 사용할 수 있습니다.").waitFor();
+        await t.page.keyboard.press("Escape");
+        await dlg.waitFor({state:"detached"});
+    },
 };

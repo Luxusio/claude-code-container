@@ -207,7 +207,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const pressed = pressing(content,() => { draw(); });
     function draw() {
         // What is made anew under a press never gets its click.
-        if (pressed()) return;
+        if (disposed || pressed()) return;
         const view = conversation.value(), self = view && store.session(scope.project,key());
         // Before the first answer `problem` says what happens. A session that was removed has nothing to say.
         if (!view || !self) return showBelow(!scope.session ? (given.project && !given.session ? main.value() && noTalk : noSession) : view !== undefined ? noSession : undefined);
@@ -315,7 +315,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         events:["thread.changed","session.started","session.ended"],
         about:e => !e.project || e.project === given.project,
         draw(value) {
-            scope = given.session ? given : {...given,session:value?.session};
+            const next = given.session ? given : {...given,session:value?.session};
+            if (next.project !== scope.project || next.session !== scope.session) question.end();
+            scope = next;
             reading.moved();
             draw();
         },
@@ -370,7 +372,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             app.failed(error,{about:"‘" + what + "’:",check:conversation.refresh});
             return undefined;
         }
-        finally { draw(); }
+        finally { if (!disposed) draw(); }
     }
     /** Removes what was sent, unless the user went on writing. */
     function sent(id: string, field: "message" | "task", text: string) {
@@ -379,6 +381,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (field === "task" && d?.choice) { d.choice = undefined; changed = true; }
         if (d?.[field] === text) { d[field] = ""; changed = true; }
         if (changed) drafts.save();
+        if (disposed) return;
         const element = field === "message" ? message : task;
         if (id === key() && element.value === text) element.value = "";
         enable();
@@ -445,7 +448,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const done = ({reduced}: {reduced: boolean}) => reduced ? lessSaved : "저장했습니다.";
         const saved = await act("위임 권한",done,async (send,target) => {
             const answer = await send<{reduced: boolean}>("delegatePermit",{...target,create});
-            if (!answer.reduced) {
+            if (!disposed && !answer.reduced) {
                 stalePermit.delete(id);
                 const current = conversation.value();
                 if (current && current.session.id === id) conversation.know({...current,session:{...current.session,create}});
@@ -453,10 +456,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             return answer;
         });
         if (!saved) return;
-        if (saved.value.reduced && !saved.told) app.say(lessSaved);
-        if (saved.value.reduced && (conversation.failure() !== undefined || !visible || id !== key())) stalePermit.add(id);
         // What was changed meanwhile is not saved.
         if (own().permit === meant) own().permit = undefined;
+        if (disposed) return;
+        if (saved.value.reduced && !saved.told) app.say(lessSaved);
+        if (saved.value.reduced && (conversation.failure() !== undefined || !visible || id !== key())) stalePermit.add(id);
         if (id === key()) draw();
     }
     const unwatch = [

@@ -878,4 +878,40 @@ export const parts = {
         assert.equal(await tabsBar.getAttribute("role"),"group","shells .tabs must carry role=group for aria-label");
         assert.equal(await tabsBar.getAttribute("aria-label"),"이 세션의 터미널");
     },
+    async "Pass 15 sessions: shells clears wanted checkout after decided failure and archive silently closes open select when tools hide (Pass 15 sessions #1 & minor)"(t) {
+        // #1: decided failure (folder-missing) on checkout c1 -> switching to c2 sends c2 on retry!
+        const p1 = {id:"p1",name:"가게",archived:false,checkouts:[{id:"c1",path:"/p1/1",state:"ready"},{id:"c2",path:"/p1/2",state:"ready"}]};
+        const parent = {id:"parent1",project:"p1",title:"메인",state:"running",source:"ccc",refs:{runtime:"claude",cwdRef:"c1"}};
+        await t.state({projects:[p1],sessions:[parent]});
+        await t.on("sessionStart",{failure:{code:"folder-missing",kind:"state",text:"폴더 없음"}});
+        await t.panel("terminal",{project:"p1",checkout:"c1",session:"parent1"});
+        const addBtn = t.page.locator('[data-action="start"]');
+        await addBtn.waitFor();
+        await addBtn.click();
+        await t.page.waitForFunction(() => globalThis.t.calls.filter(c => c.action === "sessionStart").length === 1);
+        assert.equal((await t.calls("sessionStart"))[0].params.checkout,"c1");
+
+        await t.on("sessionStart",{answer:{session:{id:"sh-c2",project:"p1",parent:"parent1",title:"터미널",state:"running",mode:"pty",source:"ccc",refs:{runtime:"shell",environment:"local",cwdRef:"c2"}}}});
+        await t.scope({project:"p1",checkout:"c2",session:"parent1"});
+        await addBtn.click();
+        await t.page.waitForFunction(() => globalThis.t.calls.filter(c => c.action === "sessionStart").length === 2);
+        assert.equal((await t.calls("sessionStart"))[1].params.checkout,"c2","retry after decided error must send updated checkout c2");
+        await t.close();
+
+        // minor: archive silently closes open project select and resets aria-expanded when tools hide!
+        const s1 = {id:"s1",project:"p1",title:"가게 대화",state:"exited",completed:true,source:"ccc",refs:{runtime:"claude",cwdRef:"c1"}};
+        await t.state({projects:[p1],sessions:[s1]});
+        await t.on("conversationFolders",{answer:{folders:[],incomplete:false}});
+        await t.panel("archive",{});
+        const picker = t.page.getByRole("combobox",{name:"프로젝트"});
+        await picker.waitFor();
+        await picker.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await t.state({projects:[p1],sessions:[]});
+        await t.changed();
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"hiding archive tools must close open project popover");
+        assert.equal(await t.page.locator(".put-tools .ui-select").getAttribute("aria-expanded"),"false","hiding archive tools must reset aria-expanded=false synchronously");
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","hiding archive tools must not drop focus to BODY");
+    },
 };

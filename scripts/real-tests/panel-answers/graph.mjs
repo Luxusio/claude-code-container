@@ -244,4 +244,39 @@ export const parts = {
         assert.equal(await n1.getAttribute("aria-pressed"),"false");
         assert.equal(await n2.getAttribute("aria-pressed"),"false","clearing selection resets aria-pressed=false");
     },
+    async "Pass 15 graph: forced-colors distinguishes selected, own, and dimmed non-near nodes on real SVG canvas (Pass 15 graph #1)"(t) {
+        await t.page.emulateMedia({forcedColors:"active"});
+        try {
+            const three = "c0000000-0000-4000-8000-000000000003";
+            const four = "d0000000-0000-4000-8000-000000000004";
+            await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+            await t.on("dashboardQuery",{answer:{
+                sessions:[session(one,"현재"),session(two,"연결"),session(three,"멀리"),session(four,"멀리2")],
+                checkouts:[],
+                edges:[{kind:"created",from:one,to:two},{kind:"created",from:two,to:three},{kind:"created",from:three,to:four}],
+                unread:[],
+            }});
+            await t.panel("graph",{project:"p",session:one});
+            const n1 = t.page.locator(`.node[data-id="${one}"]`);
+            const n2 = t.page.locator(`.node[data-id="${two}"]`);
+            const n4 = t.page.locator(`.node[data-id="${four}"]`);
+            await n1.waitFor();
+            await n4.waitFor();
+            await n2.click();
+            const styles = await t.page.evaluate(([id1,id2,id4]) => {
+                const s = id => {
+                    const r = document.querySelector(`.node[data-id="${id}"] rect`);
+                    const cs = getComputedStyle(r);
+                    return {stroke:cs.stroke,width:cs.strokeWidth,adjust:cs.forcedColorAdjust};
+                };
+                return {own:s(id1),sel:s(id2),far:s(id4)};
+            },[one,two,four]);
+            assert.equal(styles.sel.adjust,"none","selected node rect uses forced-color-adjust:none");
+            assert.notEqual(styles.sel.stroke,styles.own.stroke,"selected node stroke must differ from .own node stroke under forced-colors");
+            assert.notEqual(styles.far.stroke,styles.own.stroke,"non-near dimmed node stroke must differ from .own node stroke under forced-colors");
+            assert.equal(styles.own.width,"2px");
+        } finally {
+            await t.page.emulateMedia({forcedColors:"none"});
+        }
+    },
 };
