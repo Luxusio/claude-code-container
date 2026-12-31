@@ -119,6 +119,7 @@ export function ruleActions(ports: ActionPorts) {
             finally { creating.delete(made); }
         }
         if (has !== now.text) {
+            w.sent = now.text;
             rule = await send<RuleDetail>("automationSave",{rule:rule.id,revision:rule.revision,...now.value});
             stored(w,rule,now.text);
         }
@@ -261,7 +262,6 @@ export function ruleActions(ports: ActionPorts) {
     /** With a complete draft only. */
     const whole = (act: (w: Work, send: Send) => Promise<End | undefined>, quiet: false | "all" = false) => (w: Work) => once(w,async send => refused(w) ? undefined : act(w,send),quiet);
     const stores = async (w: Work, send: Send, base?: RuleDetail) => {
-        w.sent = snapshot(w).text;
         await save(w,send,base);
         return {there:"저장했습니다."};
     };

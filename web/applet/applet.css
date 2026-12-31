@@ -29,4 +29,4 @@
 .applet-making>.applet-picture{flex:none;min-height:0;padding:0;border-radius:0;background:none;box-shadow:none}.applet-making>.applet-picture>.applet-foot{display:none}.applet-making>.applet-picture>header{padding:0}.applet-making>.applet-picture>header>.tile-icon{display:none}
 .applet-work{flex:1 0 auto}.applet-work>*{margin:0}.applet-work>h3{color:var(--muted);font-size:12.5px;font-weight:600}.applet-work>p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--size)}
 .applet-examples{display:flex;flex-wrap:wrap;gap:8px}.applet-skills{max-height:280px;overflow:auto}.applet-skills>h3{margin:14px 0 4px;color:var(--muted);font-size:var(--size)}
-.applet-edit{display:grid;grid-template-columns:minmax(0,1fr) 120px auto;gap:6px 8px;align-items:center}.applet-more{grid-column:1/-1;display:grid;gap:6px}.applet-pair{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.applet-edit{display:grid;grid-template-columns:minmax(0,1fr) 120px auto;gap:6px 8px;align-items:center}.applet-more{grid-column:1/-1;display:grid;gap:6px}.applet-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr));gap:12px}

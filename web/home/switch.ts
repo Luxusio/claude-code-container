@@ -26,7 +26,7 @@ export function needsOf(notices: Pick<Notice,"id" | "session">[], jobs: Pick<Job
 /** The name of the home in the header. It leads to the others and says what waits there. */
 export function mountSwitch(app: App) {
     const homes = shared(), reading = createReading(app), problem = h("div",{hidden:true});
-    let counts = new Map<string,Count>(), shown = false;
+    let counts = new Map<string,Count>(), shown = false, openingNew = false;
     const name = button("홈",undefined,{kind:"quiet",icon:"open"}), others = button("",() => name.click(),{kind:"quiet"});
     others.classList.add("home-others");
     const plus = iconButton("plus","위젯 추가");
@@ -65,8 +65,12 @@ export function mountSwitch(app: App) {
         const all = homes.all(), chosen = homes.current();
         const said = (id: string) => { const c = counts.get(id); return c ? [c.needs.length && `확인 필요 ${c.needs.length}개`,c.doing && `진행 중 ${c.doing}개`].filter(Boolean).join(" · ") || "진행 중인 일 없음" : undefined; };
         return [...all.map((home): MenuItem => ({label:home.doc.title ?? home.id,detail:said(home.id),checked:home === chosen,blocked:home === chosen ? "" : blocked,data:{home:home.id},run() { homes.use(home.id); app.open("home"); }})),
-            {label:"새 홈",icon:"plus",apart:all.length > 0,blocked,data:{action:"new-home"},async run() {
-                try { await (await import("./setup")).newHome(app); } catch (error) { app.failed(error); }
+            {label:"새 홈",icon:"plus",apart:all.length > 0,blocked:blocked || (openingNew ? "새 홈을 여는 중입니다." : ""),data:{action:"new-home"},async run() {
+                if (openingNew) return;
+                openingNew = true;
+                try { await (await import("./setup")).newHome(app); }
+                catch (error) { app.failed(error); }
+                finally { openingNew = false; }
             }},
             {label:"이 홈 편집",icon:"edit",blocked,data:{action:"edit-home"},run() { app.open("home"); homes.edit(); }},
             ...(hasAutomation() ? [{label:"지난 알림",icon:"bell",data:{action:"notices"},run() { app.open("inbox"); }}] : [])];

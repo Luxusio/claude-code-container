@@ -96,7 +96,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         clear();
         draw();
         const of = {kind,id};
-        void app.change({about:"고른 " + area[kind],done:() => undefined,run:send => send("dashboardSelect",of)}).catch(error => app.failed(error));
+        void app.change({about:"고른 " + area[kind],done:() => undefined,run:send => send("dashboardSelect",of)}).catch(error => { if (!disposed) app.failed(error); });
     }
     function moreItems(): MenuItem[] {
         const now = item(), waiting = now ? "" : "아직 불러오는 중입니다.";
@@ -221,7 +221,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const d = draft;
         if (d.broken) return refuse(app,missingText);
         let problems: Problem[];
-        try { ({problems} = await app.request<{problems: Problem[]}>("dashboardCheck",{kind,doc:d.doc})); }
+        try { ({problems} = await app.request<{problems: Problem[]}>("dashboardCheck",{kind,doc:d.doc},closed.signal)); }
         catch (error) { if (!disposed) app.failed(error,{again:review}); return; }
         if (disposed || draft !== d) return;
         const blocked = problems.some(p => p.level === "error") ? missingText : "", fresh = isNew(d.item);

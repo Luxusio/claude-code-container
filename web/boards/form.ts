@@ -65,7 +65,7 @@ export async function editBoard(app: App, entry?: WidgetEntry, home = homes().cu
     const making = createRuleMaker();
     async function made(send: Send) {
         const at = projects.find(p => p.id === project.value)!, [{effective},{repositories}] = await Promise.all([
-            app.request("environmentList",{project:at.id}),app.request<{repositories: {id: string}[]}>("repositoryList",{project:at.id})]);
+            app.request("environmentList",{project:at.id},signal),app.request<{repositories: {id: string}[]}>("repositoryList",{project:at.id},signal)]);
         const rule = startRule({project:at,runtime:action.value.slice(newWork.length) as "claude" | "codex",environment:effective.environment,prompt:prompt.value.trim()},repositories.map(r => r.id));
         return making.make(send,rule);
     }

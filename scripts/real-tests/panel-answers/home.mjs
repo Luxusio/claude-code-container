@@ -1842,4 +1842,69 @@ export const parts = {
         await t.close();
         assert.equal(await t.page.locator("dialog[open]").count(),0,"disposing Home must close open editBoard dialog");
     },
+    async "Pass 14 home, applet & dashboard: applet rename updates aria-labels & 320px pair fits; badInput number setting blocks submit; multi-home applet delete cleans remaining homes (Pass 14 #3, #4, #5, #9)"(t) {
+        // #5 & #9: editApplet input rename updates sibling aria-labels (종류/고를 값/빼기), and 320px viewport keeps AI select "Claude" unclipped!
+        await t.page.setViewportSize({width:320,height:700});
+        const appWithInput = {...applet,inputs:[{name:"글",kind:"choice",choices:["a","b"]}]};
+        await begin(t,{homes:[home("one")],applets:[appWithInput],answers:{projectList:{projects:[{id:"p",name:"가게"}]}}});
+        await t.page.getByRole("button",{name:"요약 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"앱 설정"}).click();
+        const appDlg = t.page.locator("dialog[open]");
+        await appDlg.waitFor();
+        await appDlg.getByLabel("입력칸 이름").fill("브랜치");
+        assert.equal(await appDlg.getByRole("combobox",{name:"브랜치 종류"}).count(),1,"renaming input must update kind select aria-label");
+        assert.equal(await appDlg.getByRole("textbox",{name:"브랜치 고를 값"}).count(),1,"renaming input must update choices input aria-label");
+        assert.equal(await appDlg.getByRole("button",{name:"브랜치 빼기"}).count(),1,"renaming input must update remove button aria-label");
+        const claudeClipped = await appDlg.locator(".applet-pair .ui-select .ui-label",{hasText:"Claude"}).evaluate(el => el.scrollWidth > el.clientWidth + 1);
+        assert.equal(claudeClipped,false,"320px .applet-pair must not clip 'Claude' select label");
+        await t.page.keyboard.press("Escape");
+        await appDlg.waitFor({state:"detached"});
+        await t.page.setViewportSize({width:1280,height:800});
+
+        // #3: deleting an applet across 3 homes where home 1 throws not-found and home 2 throws offline STILL cleans home 3 and surfaces partial-cleanup notice!
+        await t.close();
+        await begin(t,{homes:[home("h1"),home("h2"),home("h3")],applets:[applet]});
+        await t.on("appletRemove",{answer:{}});
+        await t.on("dashboardSave",{held:true});
+        const failsBefore = (await t.failures()).length;
+        await t.agrees(true);
+        await t.page.getByRole("button",{name:"요약 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"앱 삭제"}).click();
+        const savedHomes = [];
+        for (let i = 0; i < 3; i++) {
+            const call = await t.open("dashboardSave");
+            savedHomes.push(call.params.id);
+            if (call.params.id === "h1") await t.fail(call.number,{code:"not-found",kind:"state"});
+            else if (call.params.id === "h2") await t.fail(call.number,{code:"offline",kind:"outside",text:"끊김"});
+            else await t.answer(call.number,{revision:2});
+        }
+        await t.page.waitForFunction(n => globalThis.t.failures.length > n,failsBefore);
+        await t.settle();
+        assert.ok(savedHomes.includes("h3"),"applet delete must continue cleaning h3 after h1 not-found and h2 failure: " + JSON.stringify(savedHomes));
+        assert.match((await t.failures())[failsBefore] ?? "",/앞선 단계/,"must report partial cleanup after earlier appletRemove succeeded");
+
+        // #4: widget-form plugin number setting blocks invalid numeric input ("1e") with inline error instead of silently reverting to undefined!
+        await t.close();
+        const numWidget = {id:"plg.num",title:"숫자 위젯",minimum:[3,2],settings:[{key:"threshold",title:"기준치",type:"number",default:10}],source:{view:{plugin:"plg",view:"v"}},available:true};
+        const numDoc = doc("one",{widgets:[{id:"w-num",type:"plg.num",rect:[0,0,6,3],settings:{threshold:10}}]});
+        await begin(t,{homes:[home("one",{doc:numDoc})],applets:[],widgets:[numWidget],answers:{
+            projectList:{projects:[{id:"p",name:"가게"}]},
+            pluginOpen:{html:"<p>ok</p>",tool:{name:"t"},result:{},state:[],reading:[],revision:"r1",title:"숫자",address:"about:blank"},
+        }});
+        await t.edit();
+        await t.page.locator('.tile-cover button[aria-label*="설정"]').first().click();
+        const wDlg = t.page.locator("dialog[open]");
+        await wDlg.waitFor();
+        const numInput = wDlg.getByLabel("기준치");
+        await numInput.click();
+        await numInput.selectText();
+        await t.page.keyboard.type("1e");
+        await wDlg.getByRole("button",{name:"적용",exact:true}).click();
+        await wDlg.getByText("유효한 숫자를 입력하세요.").waitFor();
+        assert.equal(await wDlg.count(),1,"invalid plugin number setting must block form submit");
+        await numInput.fill("25");
+        assert.equal(await wDlg.getByText("유효한 숫자를 입력하세요.").count(),0,"typing valid number must clear inline error");
+        await wDlg.getByRole("button",{name:"적용",exact:true}).click();
+        await wDlg.waitFor({state:"detached"});
+    },
 };

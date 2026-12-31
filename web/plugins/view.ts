@@ -230,7 +230,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         root.replaceChildren(frame);
     }
     /** The plugin as it was when this was opened, without what only tells how it goes. */
-    let version: string | undefined;
+    let version: string | undefined, viewEpoch = 0, checkSeq = 0, appliedSeq = 0;
     let looked: Promise<unknown> = Promise.resolve();
     /** The server counts how often a plugin could not start. Only the user, or another version, takes one more of these attempts. */
     let stopped = false;
@@ -245,14 +245,17 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
     }
     /** Opening starts the server of the plugin, and a failed start is a change of the plugin too. Opened again for that, it would use up
      *  its attempts at once. So only another version, other settings or a switch count. */
-    async function renew(force = false) {
+    async function renew() {
+        const epoch = viewEpoch, seq = ++checkSeq;
         // What it was before has to be known first, or the first failure looks like a change.
         await looked;
+        if (disposed || !visible || epoch !== viewEpoch || seq !== checkSeq) return;
         const now = await installed().catch(() => undefined);
-        if (now === undefined || disposed || !visible) return;
+        if (now === undefined || disposed || !visible || epoch !== viewEpoch || seq !== checkSeq || seq < appliedSeq) return;
+        appliedSeq = seq;
         if (version === undefined) {
             version = now.version;
-            if (force || (!loading && (!stopped || !now.crashed))) void load();
+            if (!loading && (!stopped || !now.crashed)) void load();
             return;
         }
         if (now.version === version) return;
@@ -319,18 +322,23 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             visible = next;
             stopEvents?.();
             stopEvents = undefined;
-            if (!visible) { clearTimeout(slow); return looking.abort(); }
+            if (!visible) { viewEpoch++; clearTimeout(slow); return looking.abort(); }
             looking = new AbortController();
             armSlow();
             stopEvents = app.onEvents(["plugin.state","plugin.changed"],(events,gap) => {
-                if (gap) return void (stopped ? renew(true) : load());
+                if (gap) return void (stopped ? renew() : load());
                 if (events.some(e => e.type === "plugin.changed" && (e.data?.plugin === undefined || e.data.plugin === plugin))) void renew();
                 const uris = new Set(events.filter(e => e.type === "plugin.state" && e.data?.plugin === plugin).map(e => String(e.data?.uri)));
                 for (const uri of uris) if (current?.state.includes(uri)) tell("io.github.luxusio.ccc/notifications/state-changed",{uri});
             });
             // Something may have changed while nobody looked.
-            if (stopped) return void renew(true);
-            looked = installed().then(now => { version = now.version; },() => undefined);
+            if (stopped) return void renew();
+            const epoch = viewEpoch, seq = ++checkSeq;
+            looked = installed().then(now => {
+                if (disposed || !visible || epoch !== viewEpoch || seq < appliedSeq) return;
+                appliedSeq = seq;
+                version = now.version;
+            },() => undefined);
             void load();
         },
         setScope(next) {
@@ -342,6 +350,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             // Best effort: the page takes the frame away at once.
             if (ready) post({id:--asked,method:"ui/resource-teardown",params:{reason:"closed"}});
             disposed = true;
+            viewEpoch++;
             ending.abort();
             looking.abort();
             for (const end of [...answers.values()]) end();

@@ -41,7 +41,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     let work: Work | undefined, view: View = "runs", run: string | undefined, importing = false;
     /** The rule that the user chose, until it was read. What finishes meanwhile must not take its place. */
     let opening: {id: string} | undefined;
-    let editor: {dispose(): void; show?(problems: Problem[]): void; renew?(): void; follow?(): void} | undefined, hook: {root: HTMLElement; show(): void} | undefined;
+    let editor: {dispose(): void; show?(problems: Problem[]): void; renew?(): void; follow?(): void} | undefined, editorOf: Work | undefined, hook: {root: HTMLElement; show(): void} | undefined;
     /** The first question, before there is a rule. */
     let asking: {draw(): void; dirty(): boolean; dispose?(): void} | undefined;
     /** What a new rule can build on. Nothing for what could not be read: then the rule says itself what it lacks. */
@@ -148,7 +148,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
     /** Makes a copy of an automation that a plugin carries. */
     function use(item: PreparedAutomation) {
-        void prepare(item,{app,projects,project,names,choices:offers.of,signal:ending.signal,made:rule => { if (!disposed) void leave(() => { close(); void open(rule); }); }}).catch(failed);
+        void prepare(item,{app,projects,project,names,choices:offers.of,onAccounts:offers.onAccounts,signal:ending.signal,made:rule => { if (!disposed) void leave(() => { close(); void open(rule); }); }}).catch(failed);
     }
     function now() {
         return {work,view,run,importing,projects,trouble:rules.find(r => r.id === work?.rule?.id)?.trouble};
@@ -314,7 +314,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     function close() {
         question.end();
         editor?.dispose();
-        editor = undefined;
+        editor = editorOf = undefined;
         ended(work);
         work = undefined;
         choicesWaiting = undefined;
@@ -463,7 +463,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (disposed || importing || asking) return;
         const mine = ++turn, current = () => !disposed && mine === turn;
         editor?.dispose();
-        editor = hook = undefined;
+        editor = editorOf = hook = undefined;
         main.inert = !!opening;
         body.inert = view === "edit" && !!work && !choicesReady(work);
         if (work && (view === "edit" || view === "blocks")) {
@@ -477,6 +477,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (view === "preview") return body.replaceChildren(...previewView(w,app,{title,ready:() => !actions.refused(w),failed}));
         const form = h("div"), webhook = hook = webhookPart(w,actions);
         if (view === "blocks" && catalog) {
+            editorOf = w;
             const shown = editor = flowView(w,head.bar,{catalog,choices:() => choices,choicesReady:() => choicesReady(w),projects,title:startedBy,calm,crew:() => ({runtime:ground.tool,environment:ground.environment ?? "docker"}),
                 lacks:() => w.draft.trigger.type.startsWith("issue.") && ground.connections === 0 ? "연결 필요: 설정의 연동에서 이슈 서비스를 연결하세요" : undefined,
                 ran:() => rules.find(r => r.id === w.rule?.id)?.last !== undefined,skills:async project => (await app.request<{skills: Skill[]}>("pluginSkills",project ? {project} : {})).skills,
@@ -485,7 +486,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             return body.replaceChildren(shown.root,webhook.root);
         }
         body.replaceChildren(webhook.root,catalog ? form : loading(undefined,"form"));
-        if (catalog) editor = visualEditor(form,w.draft,{catalog,choices,problems:w.problems,formats:w.formats,ask:question.next,changed:() => webhook.show()});
+        if (catalog) { editorOf = w; editor = visualEditor(form,w.draft,{catalog,choices,problems:w.problems,formats:w.formats,ask:question.next,changed:() => webhook.show()}); }
         body.scrollTop = scroll;
     }
     async function loadChoices() {
@@ -500,16 +501,20 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         ground.environment = standard ? (standard.effective.environment === "docker" ? "docker" : "local") : undefined;
         choicesOf = place;
         choicesSettled = mine;
-        const waiting = choicesWaiting;
-        if (waiting && onScreen(waiting)) {
+        const active = work, waiting = choicesWaiting;
+        if (!active || !onScreen(active)) return;
+        const needsEdit = waiting === active && view === "edit";
+        const needsBlocks = view === "blocks" && editorOf === active;
+        if (waiting === active) choicesWaiting = undefined;
+        if (needsEdit || needsBlocks) {
             calm(() => {
-                if (choicesWaiting !== waiting || !onScreen(waiting) || !choicesReady(waiting)) return;
-                choicesWaiting = undefined;
-                if (view === "edit") void draw(); else if (view === "blocks") editor?.renew?.();
+                if (!onScreen(active) || !choicesReady(active)) return;
+                if (view === "edit" && needsEdit) void draw();
+                else if (view === "blocks" && editorOf === active) editor?.renew?.();
             });
         }
     }
-    const renewal = lateDrawing(main,() => { if (!disposed) editor?.renew?.(); });
+    const renewal = lateDrawing(main,() => { if (!disposed && work && editorOf === work) editor?.renew?.(); });
     async function loadAccounts() {
         const more = await offers.loadAccounts();
         if (more) renewal.late();

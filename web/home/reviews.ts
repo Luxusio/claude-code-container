@@ -16,7 +16,7 @@ const shown = 6;
 /** Merge requests that wait for the user. A session reads one and writes down what it finds. It posts nothing. */
 export function mount(root: HTMLElement, app: App, covers: (sessions: string[]) => void, tell?: Tell): Panel {
     const homes = shared(), count = h("span",{class:"home-count"}), problem = h("div"), list = h("div"), heading = h("h2",{},"리뷰 요청"), reading = createReading(app);
-    let rows: Node[] = [];
+    let rows: Node[] = [], disposed = false;
     const drawn = lasting(list,heading,() => list.replaceChildren(...rows));
     root.replaceChildren(h("header",{},heading,count),problem,list);
     const found = reading.reader<string,Service[]>({of:() => homes.key(),place:problem,waiting:"",events:["integration.changed","board.changed"],every:300000,
@@ -25,6 +25,7 @@ export function mount(root: HTMLElement, app: App, covers: (sessions: string[]) 
             return services.map(s => ({...s,reviews:s.reviews.filter(r => homes.shows(r.project))}));
         },
         draw(read) {
+            if (disposed) return;
             const now = read ?? [], all = now.flatMap(s => s.reviews), failed = now.filter(s => s.failed), more = all.length - shown;
             covers(all.slice(0,shown).flatMap(r => r.progress?.session ? [r.progress.session.session] : []));
             root.toggleAttribute("data-none",!all.length && !failed.length);
@@ -48,7 +49,7 @@ export function mount(root: HTMLElement, app: App, covers: (sessions: string[]) 
     async function start(r: Review, name: string, again?: string) {
         try {
             await app.change({about:name,done:() => "리뷰를 시작했습니다.",run:send => found.during(() => send("boardReviewStart",{item:r.item,...(again === undefined ? {} : {again})}))});
-        } catch (error) { app.failed(error,{check:found.refresh}); }
+        } catch (error) { if (!disposed) app.failed(error,{check:found.refresh}); }
     }
-    return reading.panel({dispose() { root.replaceChildren(); }});
+    return reading.panel({dispose() { disposed = true; root.replaceChildren(); }});
 }

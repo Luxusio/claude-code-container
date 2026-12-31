@@ -38,8 +38,9 @@ export async function askWidget(entry: WidgetEntry, catalog: Catalog, home: stri
     const initialTitle = typeof entry.title === "string" && entry.title.trim() ? entry.title.trim() : undefined;
     const fields: Child[] = [field("이름",input({max:100,value:typeof entry.title === "string" ? entry.title : "",placeholder:info?.title ?? "위젯",
         oninput(value) { setField("title",value.trim() || undefined,initialTitle); }})).root];
-    /** Why the entered number of rows cannot be used. */
-    let limitProblem = () => "";
+    /** Validation checks for numeric inputs before submit. */
+    const validators: (() => HTMLElement | undefined)[] = [];
+    let numberControl: HTMLInputElement | undefined;
     if (info && "automation" in info.source) {
         const rules = [{value:"",label:"선택 안 함"},...catalog.automations.map(a => ({value:a.id,label:a.title + (a.enabled ? "" : " (꺼짐)")}))];
         const value = typeof entry.automationId === "string" ? entry.automationId : "";
@@ -70,13 +71,15 @@ export async function askWidget(entry: WidgetEntry, catalog: Catalog, home: stri
                 shown.error();
             }});
             const shown = field("표시할 개수",rows,{hint:"1에서 100까지. 비우면 20개입니다."});
-            limitProblem = () => {
-                const n = rows.valueAsNumber, fits = rows.validity.valid && (Number.isNaN(n) || Number.isInteger(n) && n >= 1 && n <= 100);
+            numberControl ??= rows;
+            validators.push(() => {
+                const n = rows.valueAsNumber;
+                const valid = rows.validity ? rows.validity.valid : true;
+                const fits = valid && (rows.value.trim() === "" || Number.isInteger(n) && n >= 1 && n <= 100);
                 const text = fits ? "" : "1에서 100 사이의 숫자를 입력하세요.";
                 shown.error(text);
-                if (text) rows.focus();
-                return text;
-            };
+                return text ? rows : undefined;
+            });
             fields.push(shown.root);
         }
     }
@@ -96,14 +99,41 @@ export async function askWidget(entry: WidgetEntry, catalog: Catalog, home: stri
             s.description && h("p",{class:"ui-quiet"},s.description));
         else if (s.type === "choice") fields.push(field(s.title,select(withValue(String(value ?? ""),s.default === undefined ? [{value:"",label:""},...choices] : choices),
             {value:String(value ?? ""),onchange:set}),{hint:s.description}).root);
-        else {
-            const box = input({type:s.type === "number" ? "number" : "text",value:String(value ?? ""),
-                oninput:text => set(s.type === "number" ? Number.isNaN(box.valueAsNumber) ? undefined : box.valueAsNumber : text)});
+        else if (s.type === "number") {
+            const box = input({type:"number",value:String(value ?? ""),oninput(text) {
+                shown.error();
+                const bad = !!box.validity?.badInput;
+                const trimmed = text.trim(), parsed = trimmed ? Number(trimmed) : undefined;
+                set(!bad && parsed !== undefined && Number.isFinite(parsed) ? parsed : undefined);
+            }});
+            box.step = "any";
+            numberControl ??= box;
+            const shown = field(s.title,box,{hint:s.description});
+            validators.push(() => {
+                const bad = !!box.validity?.badInput || (box.validity ? !box.validity.valid : false) || (box.value.trim() !== "" && !Number.isFinite(Number(box.value)));
+                const text = bad ? "유효한 숫자를 입력하세요." : "";
+                shown.error(text);
+                return text ? box : undefined;
+            });
+            fields.push(shown.root);
+        } else {
+            const box = input({type:"text",value:String(value ?? ""),oninput:text => set(text)});
             fields.push(field(s.title,box,{hint:s.description}).root);
         }
     }
     const invalid = new Error("The field says it.");
-    const yes = await form({title:"위젯 설정",about:home + " " + entry.id,action:"적용",signal,body:fields,submit() { if (limitProblem()) throw invalid; },failed:() => undefined});
+    if (numberControl) queueMicrotask(() => {
+        const f = numberControl?.form ?? numberControl?.closest?.("form");
+        if (f) f.noValidate = true;
+    });
+    const yes = await form({title:"위젯 설정",about:home + " " + entry.id,action:"적용",signal,body:fields,submit() {
+        let firstBad: HTMLElement | undefined;
+        for (const check of validators) {
+            const bad = check();
+            if (bad && !firstBad) firstBad = bad;
+        }
+        if (firstBad) { firstBad.focus(); throw invalid; }
+    },failed:() => undefined});
     if (!yes) return undefined;
     if (Object.keys(settingsDelta).length) next.settings = settingsDelta;
     return Object.keys(next).length ? next : undefined;

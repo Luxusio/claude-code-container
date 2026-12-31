@@ -4,7 +4,7 @@ import { problemOf, maximumInputs } from "../../src/applet/domain/index.js";
 import { RequestError, type App } from "../app/contract";
 import { failure } from "../app/failure";
 import { skillName } from "../automation/skills";
-import { button, checkbox, details, field, form, h, iconButton, input, restFocus, select, textarea } from "../ui";
+import { button, checkbox, details, field, form, h, iconButton, input, restFocus, select, setButton, textarea } from "../ui";
 import { icon } from "../ui/atoms/icon";
 import { inputsOf } from "./inputs";
 import { looks, type Applet, type AppletDraft, type AppletIcon, type AppletInput } from "./model";
@@ -31,21 +31,29 @@ export function editApplet(app: App, given: AppletDraft, {title,about,action,ope
     },{kind:"quiet",icon:"plus"});
     function drawInputs() {
         list.replaceChildren(...draft.inputs.map((i,at) => {
-            const choices = input({label:i.name + " 고를 값",placeholder:"쉼표로 나눠 적기",value:(i.choices ?? []).join(", "),oninput() { take(); redraw(); }});
+            const labelFor = (suffix: string) => i.name ? i.name + " " + suffix : suffix;
+            const choices = input({label:labelFor("고를 값"),placeholder:"쉼표로 나눠 적기",value:(i.choices ?? []).join(", "),oninput() { take(); redraw(); }});
             const take = () => { i.choices = choices.value.split(",").map(v => v.trim()).filter(Boolean); };
             choices.hidden = i.kind !== "choice";
+            const kind = select(Object.entries(kinds).map(([value,label]) => ({value,label})),{value:i.kind,label:labelFor("종류"),onchange(value) {
+                i.kind = value as AppletInput["kind"];
+                if (i.kind === "choice") take(); else delete i.choices;
+                choices.hidden = i.kind !== "choice";
+                redraw();
+            }});
+            const removeBtn = iconButton("close",labelFor("빼기"),() => {
+                draft.inputs.splice(at,1);
+                drawInputs();
+                restFocus(heading);
+            });
+            const syncLabels = () => {
+                choices.setAttribute("aria-label",labelFor("고를 값"));
+                kind.setAttribute("aria-label",labelFor("종류"));
+                setButton(removeBtn,{label:labelFor("빼기")});
+            };
             const optional = checkbox("비워 둘 수 있음",{checked:!!i.optional,onchange(on) { if (on) i.optional = true; else delete i.optional; redraw(); }});
-            return h("div",{class:"applet-edit"},input({label:"입력칸 이름",value:i.name,max:60,oninput(value) { i.name = value.trim(); redraw(); }}),
-                select(Object.entries(kinds).map(([value,label]) => ({value,label})),{value:i.kind,label:i.name + " 종류",onchange(value) {
-                    i.kind = value as AppletInput["kind"];
-                    if (i.kind === "choice") take(); else delete i.choices;
-                    choices.hidden = i.kind !== "choice";
-                    redraw();
-                }}),iconButton("close",i.name + " 빼기",() => {
-                    draft.inputs.splice(at,1);
-                    drawInputs();
-                    restFocus(heading);
-                }),h("div",{class:"applet-more"},choices,optional));
+            return h("div",{class:"applet-edit"},input({label:"입력칸 이름",value:i.name,max:60,oninput(value) { i.name = value.trim(); syncLabels(); redraw(); }}),
+                kind,removeBtn,h("div",{class:"applet-more"},choices,optional));
         }));
         more.hidden = draft.inputs.length >= maximumInputs;
         redraw();

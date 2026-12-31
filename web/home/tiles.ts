@@ -154,13 +154,28 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             .reduce((left,w) => withoutTile(left,tilesOf(left,partsOf(left),sizeOf),widgetTile(w.id)),doc);
         async function remove() {
             if (!await app.confirm({title:"앱을 삭제할까요?",text:"‘" + current.name + "’ 앱을 모든 홈에서 삭제합니다. 되돌릴 수 없습니다. 홈에서만 빼려면 홈 편집에서 빼세요.",action:"삭제",danger:true,signal:tileSignal}) || tileSignal.aborted) return;
-            try { await app.change({about:"앱 ‘" + current.name + "’",done:() => "삭제했습니다.",async run(send) { 
-                await send("appletRemove",{id:current.id});
-                forgetApplet(current.id);
-                for (const home of homes.all()) if (shownApplets(home.doc).has(current.id)) await homes.save(send,cleared,home.id);
-            }}); }
-            catch (error) { if (!disposed) app.failed(error); }
-            draw();
+            try {
+                await app.change({
+                    about:"앱 ‘" + current.name + "’",
+                    done:() => "삭제했습니다.",
+                    async run(send) {
+                        await send("appletRemove",{id:current.id});
+                        forgetApplet(current.id);
+                        applets = applets.filter(a => a.id !== current.id);
+                        const targets = homes.all().filter(h => shownApplets(h.doc).has(current.id)).map(h => h.id);
+                        const errors: unknown[] = [];
+                        for (const homeId of targets) {
+                            try { await homes.save(send,cleared,homeId); }
+                            catch (error) {
+                                if (error instanceof RequestError && error.code === "not-found") continue;
+                                errors.push(error);
+                            }
+                        }
+                        if (errors.length) throw errors[0];
+                    },
+                });
+            } catch (error) { if (!disposed) app.failed(error); }
+            if (!disposed) draw();
         }
         const edit = () => runChunk(() => import("../applet/edit"),({editApplet}) => {
             if (tileSignal.aborted) return;

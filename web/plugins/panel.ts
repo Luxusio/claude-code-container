@@ -133,8 +133,17 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
                 if (!shown) return;
                 // It stays in the panel and goes with the next reading that works.
                 const place = list ? unread : cardList;
+                const active = document.activeElement;
+                const inPlace = active instanceof HTMLElement && place.contains(active);
+                const focusLabel = inPlace && active.tagName === "BUTTON" ? active.textContent?.trim() : undefined;
                 place.replaceChildren(notice(shown,{again:() => refresh(),check:() => refresh()}));
                 place.hidden = false;
+                if (inPlace) {
+                    const buttons = [...place.querySelectorAll<HTMLButtonElement>("button")];
+                    const target = (focusLabel ? buttons.find(b => b.textContent?.trim() === focusLabel) : undefined) ?? buttons[0];
+                    if (target) target.focus({preventScroll:true});
+                    else restFocus(place);
+                }
             } finally {
                 if (reading === run) reading = undefined;
             }
@@ -326,6 +335,7 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
             canStart && button(running ? "끄기" : "켜기",() => act(id,"pluginEnable",{plugin:id,enabled:!running}),{busy:off,data:{acts:"switch"}}),
             removing);
     }
+    const pluginTitle = (need: string) => list!.plugins.find(p => p.id === need)?.name ?? list!.shipped.find(s => s.id === need)?.title ?? need;
     function card(e: Plugin) {
         const {id,state,waiting} = e, off = busy.has(id), reading = busy.has(id + "/reload");
         const [stateText,tone] = state === "failed" && !e.problem ? ["사용 안 함","off"] as const : states[state];
@@ -346,7 +356,7 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
             h("p",{class:"ui-quiet"},sourceText(e)),
             review(e,off,{
                 projects,choice:first ? projectChoice(list!.projects,projects,off,choose) : undefined,
-                pluginTitle:need => list!.plugins.find(p => p.id === need)?.name ?? list!.shipped.find(s => s.id === need)?.title ?? need,
+                pluginTitle,
                 approve:() => {
                     const liveNow = new Set(list!.projects.map(p => p.id));
                     const chosenNow: Projects = first
@@ -446,7 +456,7 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
             }
             nodes.push(cards.get(id)!.element);
         };
-        for (const e of plugins) add(e.id,[e,list.projects,isNew(e) && !wanted.has(e.id) ? scope.project : undefined],() => card(e));
+        for (const e of plugins) add(e.id,[e,list.projects,isNew(e) && !wanted.has(e.id) ? scope.project : undefined,e.waiting?.needs.map(n => pluginTitle(n.plugin))],() => card(e));
         for (const b of builtin) if (b.settings.length) add(b.id,b,() => builtinCard(b));
         const ids = new Set([...plugins,...builtin].map(({id}) => id));
         for (const id of cards.keys()) if (!ids.has(id)) cards.delete(id);

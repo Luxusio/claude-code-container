@@ -563,4 +563,41 @@ export const parts = {
         assert.notEqual(focused.tag,"BODY","hiding focused unread notice on refresh recovery must not drop focus to BODY");
         assert.match(focused.cls ?? "",/plugin-list/);
     },
+    async "Pass 14 plugins: repeated refresh failure keeps focus on retry button and waiting dependency title refreshes on plugin.changed (Pass 14 plugins #18 & #19)"(t) {
+        // #18: repeated initial cardList failure AND subsequent unread failure keep focus on "다시 시도" (never BODY)!
+        await t.on("projectList",{answer:{projects:[{id:"p0",name:"가게"}]}});
+        await t.on("pluginList",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.panel("plugins",{});
+        const retryInit = t.page.locator(".plugin-list .ui-notice").getByRole("button",{name:"다시 시도"});
+        await retryInit.waitFor();
+        await retryInit.focus();
+        await retryInit.click();
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.textContent?.trim()),"다시 시도","repeated initial refresh failure must restore focus to retry button");
+
+        // #19: review card with waiting.needs updates resolved dependency plugin title when dependency plugin arrives!
+        const waiter = fresh({
+            id:"app",name:"앱",versions:[],
+            waiting:version("r1",{approved:false,ran:false,files:[],needs:[{plugin:"dep"}]}),
+        });
+        await t.on("pluginList",{answer:list([waiter])});
+        await retryInit.click();
+        const appCard = t.page.locator('.plugin-card[data-id="app"]');
+        await appCard.waitFor();
+        await appCard.getByText(/\bdep\b/).waitFor();
+        // Now install "dep" with friendly name "의존 플러그인" -> waiter card MUST re-render with "의존 플러그인"!
+        await t.on("pluginList",{answer:list([waiter,plugin({id:"dep",name:"의존 플러그인"})])});
+        await t.tell("plugin.changed",{});
+        await appCard.getByText("의존 플러그인").waitFor();
+
+        // Repeated unread notice failure keeps focus on retry button too:
+        await t.on("pluginList",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.tell("plugin.changed",{});
+        const retryUnread = t.page.locator(".plugins .ui-notice").getByRole("button",{name:"다시 시도"});
+        await retryUnread.waitFor();
+        await retryUnread.focus();
+        await retryUnread.click();
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.textContent?.trim()),"다시 시도","repeated unread refresh failure must keep focus on retry button");
+    },
 };

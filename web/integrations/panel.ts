@@ -57,11 +57,32 @@ export const mount: PanelModule["mount"] = (root, app) => {
     const ending = new AbortController();
     let visible = false, stale = true, reconnected = false, reposChanged = false, state: State | undefined, projects: Project[] = [], reading: Promise<void> | undefined, closeLoadError: (() => void) | undefined;
     const alive = () => !ending.signal.aborted;
-    function failed(error: unknown, {place,again,check = reload,login,loginLabel,onTold}: Attempt = {}) {
+    const restOf = (place: HTMLElement) => place.closest<HTMLElement>(".ig-item,.ig-card,[data-key]") ?? place.parentElement ?? place;
+    function focusLabelIn(place: HTMLElement): string | undefined {
+        const active = document.activeElement;
+        if (!(active instanceof HTMLElement)) return undefined;
+        const inside = place.contains(active);
+        if (!inside) return undefined;
+        return active.tagName === "BUTTON" ? active.textContent?.trim() || "" : "";
+    }
+    function restoreInPlace(place: HTMLElement, label: string) {
+        const buttons = [...place.querySelectorAll<HTMLButtonElement>("button")];
+        const same = label ? buttons.find(b => b.textContent?.trim() === label) : undefined;
+        const target = same ?? buttons[0];
+        if (target) target.focus({preventScroll:true});
+        else restFocus(place);
+    }
+    function failed(error: unknown, {place,again,check = reload,login,loginLabel,onTold}: Attempt = {}, remembered?: string) {
         if (!alive()) return;
         if (!place?.isConnected) return app.failed(error,{again,check,...(onTold ? {onTold} : {})});
         const shown = explain(error), next = shown?.next, renew = error instanceof RequestError && error.code === "login" && (login ?? (() => show("connections")));
-        if (shown) place.replaceChildren(notice(shown,{again,check,next:renew ? {label:loginLabel ?? "토큰 다시 입력",run:renew} : next && {label:next.label,run:() => app.open(next.panel,next.scope)}}));
+        if (!shown) return;
+        const inPlace = focusLabelIn(place);
+        const rest = restOf(place);
+        const atRest = remembered !== undefined && (document.activeElement === rest || document.activeElement === document.body);
+        const focusLabel = inPlace ?? (atRest ? remembered : undefined);
+        place.replaceChildren(notice(shown,{again,check,next:renew ? {label:loginLabel ?? "토큰 다시 입력",run:renew} : next && {label:next.label,run:() => app.open(next.panel,next.scope)}}));
+        if (focusLabel !== undefined) restoreInPlace(place,focusLabel);
     }
     async function reload() { stale = true; await load(); }
     const host: Host = {
@@ -73,10 +94,20 @@ export const mount: PanelModule["mount"] = (root, app) => {
             return value;
         },
         async act(work,attempt) {
-            attempt?.place?.replaceChildren();
+            const place = attempt?.place;
+            const remembered = place ? focusLabelIn(place) : undefined;
+            const rest = place ? restOf(place) : undefined;
+            if (place) {
+                place.replaceChildren();
+                if (remembered !== undefined && rest?.isConnected) restFocus(rest);
+            }
             const about = attempt?.about?.();
             try { return await work(); }
-            catch (error) { if (attempt?.current?.() === false) return; failed(error,attempt?.about?.() === about ? attempt : {}); }
+            catch (error) {
+                if (attempt?.current?.() === false) return;
+                const same = attempt?.about?.() === about;
+                failed(error,same ? attempt : {},same ? remembered : undefined);
+            }
         },
         wrong:(place,text) => place.replaceChildren(notice({kind:"input",text})),
         reload,show,explain(solution,cycle) { show("mapping"); mapping.sample(solution,cycle); },

@@ -8,6 +8,7 @@ export const noChoices: Choices = {checkouts:[],repositories:[],profiles:[],acco
 export function choicesFrom(app: App) {
     /** Shared by all forms and filled later: looking the logins up takes a while, and no form waits for it. */
     const accounts: Choices["accounts"] = [];
+    const accountListeners = new Set<(accounts: Choices["accounts"]) => void>();
     let known = false, epoch = 0;
     return {
         async of(project?: string): Promise<Choices> {
@@ -27,7 +28,13 @@ export function choicesFrom(app: App) {
             const before = JSON.stringify(accounts);
             accounts.splice(0,accounts.length,...found.accounts.map(a => ({id:a.id,
                 label:[a.alias,runtimes[a.runtime] ?? a.runtime,profiles(a.id)].filter(Boolean).join(" · ")})));
-            return JSON.stringify(accounts) !== before;
+            const changed = JSON.stringify(accounts) !== before;
+            if (changed) for (const listener of [...accountListeners]) listener([...accounts]);
+            return changed;
+        },
+        onAccounts(listener: (accounts: Choices["accounts"]) => void) {
+            accountListeners.add(listener);
+            return () => { accountListeners.delete(listener); };
         },
     };
 }

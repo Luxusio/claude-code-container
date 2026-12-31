@@ -381,12 +381,19 @@ export const parts = {
         await t.on("automationRun",{held:true});
         await t.tell("automation.run");
         const call = await t.open("automationRun");
+        // Pass 14 automation #14: focused reply input defers background redraw mid-typing (same DOM node, value preserved) and flushes cleanly on focusout.
         await reply.click();
+        await t.page.evaluate(() => { window.__replyNodeP14 = document.activeElement; });
         await t.page.keyboard.type("AD");
         await t.page.keyboard.press("ArrowLeft");
         await t.answer(call.number,run(2));
-        await t.page.getByRole("heading",{name:"질문 2"}).waitFor();
+        await t.settle();
+        assert.equal(await t.page.getByRole("heading",{name:"질문 2"}).count(),0,"focused reply input defers background run redraw");
+        assert.equal(await t.page.evaluate(() => document.activeElement === window.__replyNodeP14),true,"reply input DOM node stays intact during typing");
         await t.page.keyboard.type("BC");
+        assert.equal(await reply.inputValue(),"ABCD");
+        await t.page.getByRole("button",{name:"← 목록"}).focus();
+        await t.page.getByRole("heading",{name:"질문 2"}).waitFor();
         assert.equal(await t.page.getByRole("textbox",{name:"답변"}).inputValue(),"ABCD");
     },
     async "automation syncs history.state to the open rule or run without create/list flags and ignores same-run re-scope (R5 M13)"(t) {
@@ -472,6 +479,9 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.getByRole("heading",{name:"질문 2"}).count(),0,"compositionstart defers run redraw");
         await t.page.evaluate(() => document.querySelector(".auto-body").dispatchEvent(new CompositionEvent("compositionend",{bubbles:true})));
+        await t.settle();
+        assert.equal(await t.page.getByRole("heading",{name:"질문 2"}).count(),0,"reply input keeps deferring run redraw after compositionend while still focused");
+        await t.page.getByRole("button",{name:"← 목록"}).focus();
         await t.page.getByRole("heading",{name:"질문 2"}).waitFor();
         await t.close();
 
@@ -1078,5 +1088,51 @@ export const parts = {
         await prepDlg.getByRole("combobox",{name:"연결"}).waitFor();
         await t.page.keyboard.press("Escape");
         await prepDlg.waitFor({state:"detached"});
+    },
+    async "Pass 14 automation: background read loadChoices wakes flowView pendingOpen, and open prepare dialog updates accounts select when loadAccounts finishes (Pass 14 #11 & #12)"(t) {
+        // #11: while background read() holds automationChoices, clicking a block sets pendingOpen and opens immediately when loadChoices finishes!
+        const r = rule({definition:{trigger:{type:"manual",settings:{}},limit:3,steps:[{id:"s1",type:"delay",title:"잠깐 쉬기",input:{minutes:5}}]}});
+        await begin(t,{read:r,answers:{automationCatalog:catalog,automationChoices:{checkouts:[],repositories:[],profiles:[],accounts:[]}}});
+        await t.page.locator('[data-block="s1"] .auto-face').waitFor();
+        await t.on("automationChoices",{held:true});
+        await t.tell("automation.rules",{});
+        const bgChoices = await t.open("automationChoices");
+        await t.page.locator('[data-block="s1"] .auto-face').click();
+        await t.settle();
+        // Now resolve background automationChoices -> flowView MUST wake and open s1 editor!
+        await t.answer(bgChoices.number,{checkouts:[],repositories:[],profiles:[],accounts:[]});
+        await t.page.locator('[data-block="s1"] .auto-open').waitFor({timeout:4000});
+
+        // #12: open prepare() dialog with an accounts blank while accountList is still held -> type in text blank -> accountList resolves -> accounts dropdown populates without losing typed text!
+        await t.close();
+        const prepAuto = {
+            plugin:"plg",id:"p1",title:"계정 준비 자동화",from:"플러그인",version:"1.0.0",description:"설명",missing:[],
+            blanks:[
+                {id:"msg",title:"메모",type:"text",optional:true},
+                {id:"acct",title:"계정",type:"accounts",optional:false},
+            ],
+            definition:{trigger:{type:"manual",settings:{}},limit:3,steps:[]},
+        };
+        const allPrepared = {...readings,automationList:{rules:[line()]},automationRead:rule(),projectList:{projects:[{id:"p",name:"가게"}]},automationCatalog:catalog,automationChoices:{checkouts:[],repositories:[],profiles:[],accounts:[]},pluginAutomations:{automations:[prepAuto]}};
+        for (const [action,answer] of Object.entries(allPrepared)) {
+            if (action === "accountList") await t.on(action,{held:true});
+            else await t.on(action,{answer});
+        }
+        await t.panel("automation",{create:true});
+        const acctCall = await t.open("accountList");
+        await t.page.locator(".auto-prepared").getByRole("button",{name:/계정 준비 자동화/}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        const memo = dlg.getByLabel("메모 (선택)");
+        await memo.waitFor();
+        await memo.fill("입력 유지 확인");
+        await t.answer(acctCall.number,{accounts:[{id:"a1",alias:"업무 계정",runtime:"claude"}],profiles:[{name:"work",accounts:["a1"]}]});
+        await t.settle();
+        assert.equal(await memo.inputValue(),"입력 유지 확인","updating accounts options in-place must preserve typed sibling text");
+        await dlg.getByRole("combobox",{name:"계정"}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:/업무 계정/}).click();
+        assert.equal(await dlg.getByRole("button",{name:"만들기",exact:true}).getAttribute("aria-disabled"),null,"selecting newly arrived account must unblock 만들기");
+        await t.page.keyboard.press("Escape");
+        await dlg.waitFor({state:"detached"});
     },
 };

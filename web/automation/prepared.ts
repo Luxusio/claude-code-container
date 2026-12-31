@@ -2,7 +2,7 @@ import { beside, filled, needsPlace, ofProject, type Blank, type Prepared } from
 import { createIntent } from "../app/change";
 import type { App } from "../app/contract";
 import { explain } from "../app/errors";
-import { button, field, form, h, input, loading, notice, row, select, type Child, type Option } from "../ui";
+import { button, field, form, h, input, loading, notice, row, select, setOptions, type Child, type Option, type Select } from "../ui";
 import { keepPlace } from "./focus";
 import type { Choices, RuleDetail } from "./model";
 import { isPluginList, pick, type Names } from "./names";
@@ -22,6 +22,7 @@ export interface PreparedPorts {
     project?: string;
     names: Names;
     choices(project?: string): Promise<Choices>;
+    onAccounts?(listener: (accounts: Choices["accounts"]) => void): () => void;
     made(rule: string): void;
     signal?: AbortSignal;
 }
@@ -94,6 +95,33 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
             const cleared = clearDependents(before,id);
             if (redraw || cleared) draw(); else update();
         };
+        const accountSelects: {id: string; optional?: boolean; control: Select}[] = [];
+        let latestAccounts: Choices["accounts"] | undefined, accountsDirty = false;
+        function syncAccounts(nextAccounts?: Choices["accounts"]) {
+            if (nextAccounts) {
+                latestAccounts = nextAccounts;
+                if (offered) offered = {...offered,accounts:nextAccounts};
+            }
+            if (loadSignal.aborted || fields.inert || !offered || !accountSelects.length) return;
+            if (accountSelects.some(s => s.control.getAttribute("aria-expanded") === "true")) {
+                accountsDirty = true;
+                return;
+            }
+            accountsDirty = false;
+            let needDraw = false;
+            for (const {id,optional,control} of accountSelects) {
+                const prev = values[id] ?? "";
+                setOptions(control,[{value:"",label:optional ? "기본값" : "선택"},...offered.accounts.map(c => ({value:c.id,label:c.label}))],prev);
+                if (control.value !== prev) {
+                    const before = snapDeps();
+                    values[id] = control.value;
+                    if (clearDependents(before,id)) needDraw = true;
+                }
+            }
+            if (needDraw) draw(); else update();
+        }
+        const stopAccounts = blanks.some(b => b.type === "accounts") ? ports.onAccounts?.(syncAccounts) : undefined;
+        if (stopAccounts) loadSignal.addEventListener("abort",stopAccounts,{once:true});
         function control({id,title,type,description,optional}: Blank): HTMLElement {
             const value = values[id] ?? "", label = title + (optional ? " (선택)" : "");
             if (isPluginList(type)) {
@@ -112,9 +140,15 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
             if (type === "text") return field(label,input({value,oninput:v => set(id,v)}),{hint:description}).root;
             const options = type === "connection" ? connections : (offered?.[type as keyof Choices] ?? []).map(c => ({value:c.id,label:c.label}));
             const hint = ofProject.includes(type) && !project ? "프로젝트를 먼저 고르세요." : description;
+            if (type === "accounts") {
+                const sel = select([{value:"",label:optional ? "기본값" : "선택"},...options],{value,onchange:v => set(id,v),onclose:() => { if (accountsDirty) syncAccounts(); }});
+                accountSelects.push({id,optional,control:sel});
+                return field(label,sel,{hint}).root;
+            }
             return field(label,select([{value:"",label:optional ? "기본값" : "선택"},...options],{value,onchange:v => set(id,v)}),{hint}).root;
         }
         function draw() {
+            accountSelects.length = 0;
             const where = select([{value:"",label:place ? "선택" : "모든 프로젝트"},...projects.map(p => ({value:p.id,label:p.name}))],{value:project ?? "",onchange:v => { void move(v || undefined).catch(() => undefined); }});
             where.dataset.key = "project";
             const back = keepPlace(fields);
@@ -142,7 +176,7 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
             }
             if (project !== next || loadSignal.aborted) return;
             fields.inert = false;
-            offered = found;
+            offered = latestAccounts ? {...found,accounts:latestAccounts} : found;
             const after = snapDeps();
             // A single one needs no question.
             for (const {id,type} of blanks) if (ofProject.includes(type) && found[type as keyof Choices].length === 1) values[id] = found[type as keyof Choices][0].id;

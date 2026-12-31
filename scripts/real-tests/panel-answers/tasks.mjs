@@ -830,4 +830,17 @@ export const parts = {
         await t.page.locator(".task-line").waitFor({state:"hidden"});
         assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","hiding focused .task-line must not drop focus to BODY");
     },
+    async "Pass 14 tasks: .item-live text wrapper does not overflow horizontally at 240px narrow viewport (Pass 14 tasks #10)"(t) {
+        await t.page.setViewportSize({width:240,height:600});
+        const t1 = task(1,{session:"s",title:"좁은 화면 작업"});
+        await begin(t,[t1]);
+        await t.on("taskRead",{answer:{task:t1}});
+        await t.on("sessionList",{answer:{sessions:[{id:"s",project:"p",title:"작업 세션",state:"running",source:"ccc",refs:{runtime:"claude"}}]}});
+        await t.on("liveList",{answer:{screens:[{id:"1",title:"아주긴라이브화면이름".repeat(6),address:"http://x"}]}});
+        await t.panel("tasks",{task:id(1)});
+        await t.page.locator(".item-live").waitFor({state:"visible"});
+        const overflow240 = await t.page.locator(".item-live").evaluate(el => el.scrollWidth > el.clientWidth + 1);
+        assert.equal(overflow240,false,".item-live must not overflow horizontally at 240px");
+        await t.page.setViewportSize({width:1280,height:800});
+    },
 };

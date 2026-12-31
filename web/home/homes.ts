@@ -25,17 +25,56 @@ function createHomes(app: App) {
         for (const listener of [...listeners]) listener();
     }
     /** Only the newest answer counts. Whoever asked before waits for it too, so that everyone goes on with the same list. */
-    let newest: Promise<void> = Promise.resolve();
+    function waitSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+        if (!signal) return promise;
+        if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted","AbortError"));
+        return new Promise<T>((resolve,reject) => {
+            const onAbort = () => reject(signal.reason ?? new DOMException("Aborted","AbortError"));
+            signal.addEventListener("abort",onAbort,{once:true});
+            promise.then(
+                value => { signal.removeEventListener("abort",onAbort); resolve(value); },
+                error => { signal.removeEventListener("abort",onAbort); reject(error); },
+            );
+        });
+    }
+    let newest: {id: number; done: Promise<void>; aborted: () => boolean} | undefined;
+    let fallback: Promise<void> | undefined;
     function load(signal?: AbortSignal, send?: Send): Promise<void> {
-        const mine = ++latest, reading = (async () => {
+        const ownSignal = send ? undefined : signal;
+        if (ownSignal?.aborted) return Promise.reject(ownSignal.reason ?? new DOMException("Aborted","AbortError"));
+        const mine = ++latest;
+        const entry = {id:mine,aborted:() => !!ownSignal?.aborted,done:Promise.resolve()};
+        const reading = (async () => {
             const {items,selected} = await (send ? send<Listing>("dashboardList",{kind:"dashboard"}) : app.request<Listing>("dashboardList",{kind:"dashboard"},signal));
-            if (mine !== latest) return newest.catch(() => load(signal,send));
+            if (mine !== latest) {
+                while (mine !== latest) {
+                    if (ownSignal?.aborted) throw ownSignal.reason ?? new DOMException("Aborted","AbortError");
+                    const current = newest;
+                    if (!current || current.id === mine) return;
+                    try {
+                        await waitSignal(current.done,ownSignal);
+                        if (newest === current || !newest) return;
+                    } catch (error) {
+                        if (ownSignal?.aborted) throw ownSignal.reason ?? new DOMException("Aborted","AbortError");
+                        if (newest && newest !== current) continue;
+                        if (!current.aborted()) throw error;
+                        // The superseding caller aborted its own signal; coalesce at most one fresh read without stale send/signal.
+                        fallback ??= load().finally(() => { fallback = undefined; });
+                        await waitSignal(fallback,ownSignal);
+                        return;
+                    }
+                }
+                return;
+            }
             standard = items.find(i => i.builtin);
             // A new device begins with the one that was chosen last on any of them.
             all = items.filter(i => !i.builtin).sort((a,b) => Number(b.id === selected) - Number(a.id === selected) || (a.doc.title ?? a.id).localeCompare(b.doc.title ?? b.id));
             tell();
         })();
-        return newest = reading;
+        reading.catch(() => undefined);
+        entry.done = reading;
+        newest = entry;
+        return reading;
     }
     app.onEvents(["dashboard.changed"],() => void load().catch(() => { /* the page of 홈 reads it as well, and says why it cannot */ }));
 
@@ -71,7 +110,7 @@ function createHomes(app: App) {
     /** Applies a home that was just saved so the page shows it immediately even if the follow-up list read fails. */
     function kept(doc: DashboardDocument, revision: number, select = true) {
         latest++;
-        newest = Promise.resolve();
+        newest = undefined;
         const entry: Home = {id:doc.id,revision,builtin:false,doc};
         const at = all.findIndex(h => h.id === doc.id);
         all = at < 0 ? [entry,...all] : all.map((h,i) => i === at ? entry : h);
@@ -81,7 +120,7 @@ function createHomes(app: App) {
     /** Applies a home that was just deleted so the page leaves it immediately even if the follow-up list read fails. */
     function dropped(id: string) {
         latest++;
-        newest = Promise.resolve();
+        newest = undefined;
         all = all.filter(h => h.id !== id);
         if (wanted === id) wanted = all[0]?.id;
         tell();

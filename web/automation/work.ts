@@ -65,6 +65,7 @@ export function begin(value: Opened, before?: Work): Work {
 export function answered(w: Work, rule: RuleDetail, sent: string) {
     w.rule = rule;
     w.theirs = undefined;
+    w.sent = undefined;
     w.problems = rule.problems;
     w.saved = sent;
 }

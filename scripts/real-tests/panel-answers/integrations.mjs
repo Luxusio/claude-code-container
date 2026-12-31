@@ -882,4 +882,37 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.locator("details",{hasText:"이 솔루션만 다르게 실행"}).first().evaluate(el => el.open),false,"되돌리기 (takeOver) must reset custom-run details back to closed");
     },
+    async "Pass 14 integrations: retrying inline errors preserves focus off BODY while in flight, on repeated failure, and on recovery (Pass 14 integrations #17)"(t) {
+        // 1) Initial load repeated failure keeps focus on "다시 시도":
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게",checkouts:[]}]}});
+        await t.on("integrationState",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.panel("integrations",{});
+        const initRetry = t.page.locator(".ccc-integrations .ui-notice").getByRole("button",{name:"다시 시도"});
+        await initRetry.waitFor();
+        await initRetry.focus();
+        await initRetry.click();
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.textContent?.trim()),"다시 시도","repeated initial load failure must restore focus to retry button");
+
+        // 2) Connection test inline error retry: in-flight rests on .ig-item, repeated failure returns to "다시 시도", success stays off BODY!
+        await t.on("integrationState",{answer:state({connections:[{id:"c1",kind:"jira-cloud",name:"Jira",baseUrl:"https://a.atlassian.net",token:true,tracks:true,settings:{}}]})});
+        await initRetry.click();
+        await t.page.getByRole("tab",{name:"연결"}).click();
+        await t.on("integrationConnectionTest",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.page.getByRole("button",{name:"연결 확인"}).click();
+        const connRetry = t.page.locator(".ig-item .ui-notice").getByRole("button",{name:"다시 시도"});
+        await connRetry.waitFor();
+        await t.on("integrationConnectionTest",{held:true});
+        await connRetry.focus();
+        await connRetry.click();
+        const testCall = await t.open("integrationConnectionTest");
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","in-flight inline retry must rest focus on container, not BODY");
+        await t.fail(testCall.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.textContent?.trim()),"다시 시도","repeated inline failure must restore focus to retry button");
+        await t.on("integrationConnectionTest",{answer:{account:"kim"}});
+        await t.page.locator(".ig-item .ui-notice").getByRole("button",{name:"다시 시도"}).click();
+        await t.settle();
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","inline retry recovery must not drop focus to BODY");
+    },
 };

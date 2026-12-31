@@ -30,7 +30,7 @@ export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,o
     const blocked = () => {
         const at = document.activeElement;
         return composing || at instanceof HTMLElement && body.contains(at)
-            && (at.ariaExpanded === "true" || !!at.closest(".ui-menu:popover-open"));
+            && (at.matches("input:not([type=checkbox],[type=radio],[type=file]),textarea") || at.isContentEditable || at.ariaExpanded === "true" || !!at.closest(".ui-menu:popover-open"));
     };
     const flush = () => { if (!due || blocked()) return; const next = due; due = undefined; next(); };
     body.addEventListener("compositionstart",() => { composing = true; });
@@ -80,7 +80,16 @@ export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,o
                 body.scrollTop = scroll;
                 shown = state;
             };
-            if (same && late && blocked()) { due = () => { if (current() && shown !== state) render(); }; return; }
+            const schedule = () => {
+                due = () => {
+                    void released().then(() => {
+                        if (!current() || shown === state) return;
+                        if (blocked()) { schedule(); return; }
+                        render();
+                    });
+                };
+            };
+            if (same && late && blocked()) { schedule(); return; }
             render();
         } catch (error) {
             if (!current()) return;

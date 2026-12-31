@@ -46,9 +46,9 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
             try {
                 await app.change({about:"자동화 ‘" + r.name + "’",done:() => on ? "켰습니다." : "껐습니다.",run:send => found.during(() => send("automationEnable",{rule:r.id,enabled:on}))});
                 // The row says by its color and its words what the user has just changed, without clobbering another switch still in flight.
-                drawn.late();
+                if (!disposed) drawn.late();
                 return true;
-            } catch (error) { app.failed(error,{check:found.refresh}); return false; }
+            } catch (error) { if (!disposed) app.failed(error,{check:found.refresh}); return false; }
         }});
         const box = made.querySelector("input")!;
         box.ariaLabel = r.name + " 켜기";
