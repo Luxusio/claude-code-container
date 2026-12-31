@@ -76,6 +76,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     let failure = "", lastError: unknown;
     /** The note that the last input is being checked, or that input was blocked while offline. */
     let checking: NoticeContent | undefined, offlineNote: NoticeContent | undefined;
+    let pendingChecking = false, pendingOffline = false;
     /** The user chose this terminal before the page had room for it. It takes the keyboard then, if they are still where they were. */
     let chosen: {from: Element | null} | undefined;
     let visible = false, disposed = false, opened = false, drawing = false, reading = false, drained = false, replaying = true;
@@ -96,7 +97,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     const pipePaste = notNow("입력할 수 없는 출력 전용 세션에는 붙여넣을 수 없습니다.");
     const watchPaste = notNow("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.");
     const awaited = ({state,answered}: TerminalStatus) => !answered && ["connecting","running"].includes(state);
-    const inputNote = (note?: NoticeContent) => !!note && (note === checking || note.text === inputProblem("undelivered")?.text || note.text === inputProblem("undecided")?.text);
+    const inputNote = (note?: NoticeContent) => !!note && (note === checking || note === offlineNote || note.text === inputProblem("undelivered")?.text || note.text === inputProblem("undecided")?.text);
     /** Keys wait for the first answer and go to the program then, or what follows would arrive there without its beginning. Without a server nothing waits. */
     const waits = (s: TerminalStatus) => interactive && s.connected && awaited(s);
     const types = (s: TerminalStatus) => interactive && s.owner && s.state === "running" || waits(s);
@@ -125,8 +126,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         problem(kind,error) {
             const note = inputProblem(kind,error);
             tell({note});
-            checking = kind === "unknown" ? status.note : undefined;
-            offlineNote = kind === "offline" ? status.note : undefined;
+            pendingChecking = kind === "unknown";
+            checking = pendingChecking ? status.note : undefined;
+            pendingOffline = kind === "offline";
+            offlineNote = pendingOffline ? status.note : undefined;
         },
         ask:() => { abort?.abort(); schedule(0); },
     });
@@ -143,6 +146,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         }
         const previousNote = status.note;
         if (!input.push(data)) return;
+        pendingOffline = false;
+        offlineNote = undefined;
         if (previousNote && status.note === previousNote) tell({note:undefined});
         const before = unsent;
         unsent = lineAfter(unsent,data);
@@ -163,15 +168,21 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     /** Pictures reach the program as a path, in the order of the user. Other files have no such way here. */
     function give(files: readonly Blob[]) {
         const images = files.filter(isImage);
-        tell({note:images.length < files.length ? notNow("터미널에는 그림만 넣을 수 있습니다. 다른 파일은 파일의 경로를 입력하세요. AI와 하는 대화라면 대화로 보기에서 첨부할 수도 있습니다.") : undefined});
+        if (images.length < files.length) {
+            if (!pendingChecking) tell({note:notNow("터미널에는 그림만 넣을 수 있습니다. 다른 파일은 파일의 경로를 입력하세요. AI와 하는 대화라면 대화로 보기에서 첨부할 수도 있습니다.")});
+        } else if (!pendingChecking && !pendingOffline) {
+            tell({note:undefined});
+        }
         for (const image of images) input.push(image);
     }
     /** Ctrl+Shift+V, the paste key of terminals, is "paste as plain text" to a browser: the event says nothing of a picture. */
     async function pasteUntold() {
+        if (disposed || !visible) return;
+        const {signal} = looking;
         let images: Blob[];
         try { images = await Promise.all((await navigator.clipboard.read()).flatMap(item => { const type = item.types.find(t => t.startsWith("image/")); return type === undefined ? [] : [item.getType(type)]; })); }
         catch { return; } // The clipboard is empty, or the user does not let the page read it.
-        if (disposed || !images.length) return;
+        if (disposed || !visible || signal.aborted || !images.length) return;
         if (takes()) give(images); else refused();
     }
     root.addEventListener("paste",event => {
@@ -306,10 +317,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (shown() && !drained) timer = window.setTimeout(() => void read(),delay);
     }
     function claimedNote() {
-        const wasChecking = !!checking && status.note === checking;
-        if (wasChecking) checking = undefined;
-        const wasOffline = !!offlineNote && status.note === offlineNote;
-        if (wasOffline) offlineNote = undefined;
+        const wasChecking = pendingChecking;
+        pendingChecking = false; checking = undefined;
+        const wasOffline = pendingOffline;
+        pendingOffline = false; offlineNote = undefined;
         return wasChecking ? inputProblem("undecided") : wasOffline ? inputProblem("undelivered") : (status.note === early || status.note === earlyPaste || status.note === watchPaste) ? undefined : status.note;
     }
     /** Takes the input if the window that had it is gone. It moves no focus: the user may be typing somewhere else. */
@@ -384,7 +395,11 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 const answer = await ports.request<{lease?: number; arrived?: boolean}>("sessionFence",{...holder,lease,sequence},own.signal);
                 if (disposed) return;
                 // Any other note is about something else, and stays.
-                if (input.settle(doubt,answer) && status.note === checking) { checking = undefined; tell({note:undefined}); }
+                if (input.settle(doubt,answer)) {
+                    const prev = checking;
+                    pendingChecking = false; checking = undefined;
+                    if (prev && status.note === prev) tell({note:undefined});
+                }
                 return;
             }
             const focused = document.hasFocus();
@@ -399,8 +414,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             const current = mark === input.mark();
             if (interactive && !output.exited && output.owner && output.lease !== undefined) input.accept(mark,output.lease,output.sequence ?? 0);
             else if (status.answered) input.revoke(mark);
-            const dropOffline = !!offlineNote && status.note === offlineNote;
-            if (dropOffline) offlineNote = undefined;
+            const dropOffline = pendingOffline;
+            if (dropOffline) { pendingOffline = false; offlineNote = undefined; }
             failure = "";
             lastError = undefined;
             tell({connected:true,trouble:undefined,...(dropOffline ? {note:inputProblem("undelivered")} : {}),...(current ? {owner:interactive && output.owner} : {}),...(status.state === "connecting" || status.state === "unknown" || status.state === "lost" ? {state:output.exited && output.state === "running" ? "exited" : output.state} : {})});
@@ -472,8 +487,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             const {code} = error as RequestError;
             if (code === "not-found" || code === "owner-absent") {
                 drained = true;
-                const dropOffline = !!offlineNote && status.note === offlineNote;
-                if (dropOffline) offlineNote = undefined;
+                const dropOffline = pendingOffline;
+                if (dropOffline) { pendingOffline = false; offlineNote = undefined; }
                 const isEmpty = code === "owner-absent" && !cursor;
                 const note: NoticeContent | undefined = dropOffline ? inputProblem("undelivered") : isEmpty && !inputNote(status.note) ? {kind:"info",text:outputGone + "."} : undefined;
                 failure = "";

@@ -32,6 +32,8 @@ interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revi
     turn: number;
     /** What the disk has instead of the version that was read: another revision, or no file at all (null). */
     outside?: string | null;
+    /** The exact non-null outside revision the current conflict banner was built for. */
+    shownOutside?: string;
     /** The disk lost this text (deleted or replaced by a link/different folder) and it has not been confirmed back on disk yet. */
     lost?: boolean;
     /** Disk entry cannot be read as editable UTF-8 text (e.g. unreadable/too large/binary), so CCC cannot confirm whether disk still matches. */
@@ -320,11 +322,14 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const found: Problem[] = [], compare = () => check(d);
         if (d.outside === null) found.push({kind:"state",text:"파일이 디스크에서 삭제되었거나 이름이 바뀌었습니다. 이 내용으로 다시 만들 수 있습니다.",
             steps:[{label:"다시 만들기",run:recreate,data:{action:"recreate"}}]});
-        else if (d.outside !== undefined) found.push(dirty(d)
-            ? {kind:"state",text:"다른 프로그램이 이 파일을 바꿨습니다. 저장하지 않은 편집과 다릅니다.",
-                steps:[{label:"디스크 내용으로 바꾸기",run:() => reread(),data:{action:"reread"}},{label:"내 편집으로 덮어쓰기",run:keep,data:{action:"keep"}}]}
-            : {kind:"state",text:"다른 프로그램이 이 파일을 바꿨습니다. 에디터에는 이전 내용이 남아 있고 디스크에는 새 내용이 있습니다.",
-                steps:[{label:"디스크 내용으로 바꾸기",run:() => reread(),data:{action:"reread"}},{label:"이전 내용으로 덮어쓰기",run:keep,data:{action:"keep"}}]});
+        else if (d.outside !== undefined) {
+            const targetOutside = d.shownOutside ?? d.outside;
+            found.push(dirty(d)
+                ? {kind:"state",text:"다른 프로그램이 이 파일을 바꿨습니다. 저장하지 않은 편집과 다릅니다.",
+                    steps:[{label:"디스크 내용으로 바꾸기",run:() => reread(),data:{action:"reread"}},{label:"내 편집으로 덮어쓰기",run:() => keep(targetOutside),data:{action:"keep"}}]}
+                : {kind:"state",text:"다른 프로그램이 이 파일을 바꿨습니다. 에디터에는 이전 내용이 남아 있고 디스크에는 새 내용이 있습니다.",
+                    steps:[{label:"디스크 내용으로 바꾸기",run:() => reread(),data:{action:"reread"}},{label:"이전 내용으로 덮어쓰기",run:() => keep(targetOutside),data:{action:"keep"}}]});
+        }
         else if (d.lost) found.push({kind:"state",text:"디스크에서 이 파일의 이전 내용이 사라져 에디터에만 남아 있습니다. 디스크의 문제를 해결한 뒤 다시 확인하거나 필요한 내용을 복사해 두세요."});
         else if (d.unverified) found.push({kind:"state",text:"디스크의 이 파일을 읽을 수 없어 에디터의 내용이 디스크에 그대로 있는지 확인하지 못했습니다. 파일이나 폴더 상태를 확인한 뒤 다시 확인하거나 필요한 내용을 복사해 두세요."});
         // Saving the same text over the same version again is harmless. With a decision to make, its buttons do that.
@@ -336,7 +341,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     function tell(d?: Document) {
         const problems = d ? problemsOf(d) : [], text = d?.message ?? "";
         // The information to copy has the time in it, and every defect a new number.
-        const now = JSON.stringify([d && place(d.target),d?.target.path,Boolean(d?.refused),
+        const now = JSON.stringify([d && place(d.target),d?.target.path,d?.shownOutside,Boolean(d?.refused),
             problems.length ? problems.map(p => [p.kind,p.title,p.text,p.output,p.next?.panel,p.next?.label,p.steps?.map(s => s.label)]) : text]);
         if (now === told) return;
         told = now;
@@ -405,14 +410,14 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             finally { adopting = false; }
         }
         Object.assign(d,{revision:content.revision,mode:content.mode,bom:next.bom,newline:next.newline,saved:next.text,idle:idleOf(next.mixed),sent:new Set(),
-            outside:undefined,lost:false,unverified:false,refused:undefined,reason:undefined,unread:undefined,unreadCode:undefined,message});
+            outside:undefined,shownOutside:undefined,lost:false,unverified:false,refused:undefined,reason:undefined,unread:undefined,unreadCode:undefined,message});
         d.turn++;
         if (!d.gone) draw();
     }
     /** The disk has this text of the editor. What was typed since stays. */
     function stored(d: Document, revision: string, text: string) {
         clearReread(d);
-        Object.assign(d,{revision,saved:text,sent:new Set(),outside:undefined,lost:false,unverified:false,refused:undefined,reason:undefined,unread:undefined,unreadCode:undefined,
+        Object.assign(d,{revision,saved:text,sent:new Set(),outside:undefined,shownOutside:undefined,lost:false,unverified:false,refused:undefined,reason:undefined,unread:undefined,unreadCode:undefined,
             message:textOf(d) === text ? "저장하고 디스크 내용을 확인했습니다." : "저장 후 추가 변경이 있습니다."});
         d.turn++;
         if (!d.gone) draw();
@@ -420,6 +425,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     /** The reason of a refusal stays only as long as the disk has what the user decided about. */
     function differs(d: Document, outside: Document["outside"]) {
         if (d.outside !== outside) { clearReread(d); d.refused = undefined; d.reason = undefined; }
+        if (typeof outside !== "string") d.shownOutside = undefined;
+        else if (d.shownOutside === undefined) d.shownOutside = outside;
         d.outside = outside;
         d.unread = undefined;
         d.unreadCode = undefined;
@@ -456,11 +463,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (late()) return;
             // Asked with the answer at hand, so nothing typed meanwhile is missed.
             const before = documents.get(key);
+            let verified = true;
             // The disk may have lost the file since the last look.
-            if (before && untouched(before)) await check(before);
+            if (before && untouched(before)) verified = await check(before);
             if (late()) return;
-            if (before && unsettled(before)) {
-                const {path} = before.target, kind = copyState(before);
+            if (before && !before.gone && (unsettled(before) || (!verified && !detached(before)))) {
+                const {path} = before.target, kind = unsettled(before) ? copyState(before) : "unverified";
                 const title = kind === "missing" ? "디스크에 없는 파일입니다"
                     : kind === "lost" ? "디스크에 이 내용이 없습니다"
                         : kind === "unverified" ? "디스크 내용을 확인하지 못했습니다"
@@ -479,7 +487,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             }
             if (late()) return;
             const next = decode(content.text!);
-            if (before) discard(before);
+            if (before && !before.gone) discard(before);
             const element = h("div",{class:"document"});
             buffer.append(element);
             const idle = idleOf(next.mixed);
@@ -568,7 +576,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (seen) {
                 const before = d.outside;
                 await check(d,decided,send);
-                if (d.sent.size && !d.unread && !d.refused && (d.outside === undefined || d.outside === before)) d.refused = reasonOf(error);
+                if (decided && code === "changed" && typeof d.outside === "string" && d.outside !== before) {
+                    d.shownOutside = d.outside;
+                    d.refused = {kind:"state",text:"그 사이 다른 프로그램이 이 파일을 다시 바꿨습니다. 변경 내용을 확인한 뒤 다시 선택하세요."};
+                } else if (d.sent.size && !d.unread && !d.refused && (d.outside === undefined || d.outside === before)) {
+                    d.refused = reasonOf(error);
+                }
             }
             if (!wrote && !hadSent && !mayBeDone(error) && code !== "offline") d.sent.delete(snapshot);
         }
@@ -626,7 +639,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (lostCodes.has(code) || unverifiedCodes.has(code)) {
                 if (lostCodes.has(code)) markLost(d); else markUnverified(d);
                 clearReread(d);
-                d.outside = undefined; d.refused = undefined; d.reason = undefined;
+                d.outside = undefined; d.shownOutside = undefined; d.refused = undefined; d.reason = undefined;
             }
             d.unread = reasonOf(error);
             d.unreadCode = code;
@@ -666,7 +679,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (lostCodes.has(code) || unverifiedCodes.has(code)) {
                 if (lostCodes.has(code)) markLost(d); else markUnverified(d);
                 clearReread(d);
-                d.outside = undefined; d.refused = undefined; d.reason = undefined;
+                d.outside = undefined; d.shownOutside = undefined; d.refused = undefined; d.reason = undefined;
                 d.unread = reasonOf(error); d.unreadCode = code;
                 draw();
                 return;
@@ -685,9 +698,18 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         }
     }
     /** Overwrites exactly the version the user was told about, and no later one. */
-    async function keep() {
-        const outside = current()?.outside;
-        if (outside) await store(outside);
+    async function keep(expected?: string) {
+        const d = current();
+        const target = expected ?? d?.shownOutside ?? d?.outside;
+        if (!d || !target) return;
+        if (typeof d.outside === "string" && d.outside !== target) {
+            d.shownOutside = d.outside;
+            d.refused = {kind:"state",text:"그 사이 다른 프로그램이 이 파일을 다시 바꿨습니다. 변경 내용을 확인한 뒤 다시 선택하세요."};
+            d.reason = "changed";
+            draw();
+            return;
+        }
+        await store(target);
     }
     /** Only while there is still no such file. Otherwise the user has to compare again. */
     async function recreate() { if (current()?.outside === null) await store(null); }

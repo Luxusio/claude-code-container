@@ -9,7 +9,7 @@ import { createReading } from "../app/reading";
 import { runtimes } from "../app/labels";
 import { button, iconButton, setButton } from "../ui/atoms/button";
 import { input, textarea, tooLong } from "../ui/atoms/input";
-import { h } from "../ui/element";
+import { h, newId } from "../ui/element";
 import { pressing } from "../ui/organisms/late";
 import { draw as drawEntry, result, holdAsked, isAsked, revealAsked, type Acts, type Around } from "./entry";
 import { joined, missedText, statusText, type Conversation, type Entry, type Going, type Page } from "./model";
@@ -85,9 +85,18 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     older.classList.add("talk-older");
     const terminal = iconButton("terminal","터미널에서 보기",() => acts.terminal?.()), finder = iconButton("search","대화에서 찾기",() => find(search.hidden !== false));
     const stop = button("멈추기",() => act("멈추기",send => send("assistantStop")),{kind:"quiet"}), unlock = button("터미널 열기",() => acts.terminal?.(),{kind:"quiet"});
-    let typed: ReturnType<typeof setTimeout> | undefined;
+    let typed: ReturnType<typeof setTimeout> | undefined, searchAbort: AbortController | undefined, searchSeq = 0;
+    function cancelSearch() {
+        clearTimeout(typed);
+        typed = undefined;
+        searchSeq++;
+        searchAbort?.abort();
+        searchAbort = undefined;
+    }
     const words = input({type:"search",label:"대화에서 찾기",placeholder:"찾을 말",oninput() { clearTimeout(typed); typed = setTimeout(() => void look(),250); }});
-    const search = h("div",{class:"talk-search",hidden:true},words);
+    const search = h("div",{class:"talk-search",id:newId(),hidden:true},words);
+    finder.setAttribute("aria-expanded","false");
+    finder.setAttribute("aria-controls",search.id);
     const begin = h("div",{hidden:true},h("p",{class:"ui-quiet"},"할 일을 말하면 알맞은 프로젝트의 스레드에 맡기고, 끝나거나 결정이 필요하면 여기서 먼저 알려 드립니다."),
         h("div",{class:"talk-examples"},...examples.map(text => button(text,() => { pendingDraft = ""; field.value = text; changed(); field.focus(); }))));
     const field = textarea({rows:1,label:"메인 에이전트에게 부탁하기",placeholder:"할 일을 말해 주세요",oninput:changed});
@@ -102,17 +111,36 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     unlock.hidden = stop.hidden = terminal.hidden = true;
     const pressed = pressing(log,() => { draw(); });
 
+    const pageMax = 100;
+    const hasLiveRef = (entries: Entry[]) => entries.some(e => e.kind === "work" || e.kind === "report" || e.kind === "automation");
     const reader = reading.reader({of:() => "all",place:problem,every:() => calm ? 30000 : 5000,
         events:["assistant.changed","task.changed","session.*","agent.*","inbox.changed","project.*","automation.rules"],
         async read(_all,signal) {
             if (readFailed) { readFailed = false; syncSubmit(); }
             try {
-                const [now,{projects}] = await Promise.all([app.request<Conversation>("assistantRead",{},signal),
+                const reqParams = known.length > 40 ? {size:Math.min(known.length,pageMax)} : {};
+                const [now,{projects}] = await Promise.all([app.request<Conversation>("assistantRead",reqParams,signal),
                     app.request("projectList",{archived:true},signal)]);
+                const allWork: Record<string,Going> = {...now.work};
+                const allRules: Record<string,boolean> = {...now.rules};
+                const coveredRuleIds = new Set(now.entries.flatMap(e => e.kind === "automation" ? [e.rule] : []));
+                let splitAt = now.entries.length ? known.findIndex(e => e.id === now.entries[0].id) : -1;
+                let cursor: string | undefined = now.entries[0]?.id;
+                const seenCursors = new Set<string>();
+                while (splitAt > 0 && cursor && !seenCursors.has(cursor) && hasLiveRef(known.slice(0,splitAt))) {
+                    seenCursors.add(cursor);
+                    const olderPage: Page = await app.request<Page>("assistantRead",{before:cursor,size:Math.min(splitAt,pageMax)},signal);
+                    if (!olderPage.entries.length) break;
+                    for (const [k,v] of Object.entries(olderPage.work)) if (!(k in allWork)) allWork[k] = v;
+                    for (const [k,v] of Object.entries(olderPage.rules)) if (!(k in allRules)) allRules[k] = v;
+                    for (const e of olderPage.entries) if (e.kind === "automation") coveredRuleIds.add(e.rule);
+                    cursor = olderPage.entries[0].id;
+                    splitAt = known.findIndex(e => e.id === cursor);
+                }
                 came ??= {...(now.seen === undefined ? {} : {seen:now.seen}),text:missedText(now.missed)};
                 // Which of them the user saw last changes nothing that is drawn.
                 const {seen:_seen,missed:_missed,...shown} = now;
-                return {...shown,came,projects:projects.map(p => [p.id,p.name] as const)};
+                return {...shown,work:allWork,rules:allRules,coveredRules:[...coveredRuleIds],came,projects:projects.map(p => [p.id,p.name] as const)};
             } catch (error) {
                 if (!signal.aborted && !disposed) { readFailed = true; syncSubmit(); }
                 throw error;
@@ -125,9 +153,14 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             const next = joined(known,now.entries);
             if (!next.kept) more = now.more;
             known = next.entries;
-            work = {...work,...now.work};
-            // The newest page tells what is deleted, and an earlier one what it had.
-            rules = {...Object.fromEntries(Object.entries(rules).filter(([id]) => !now.entries.some(e => e.kind === "automation" && e.rule === id))),...now.rules};
+            if (next.kept) {
+                work = {...work,...now.work};
+                const refreshedRules = new Set(now.coveredRules);
+                rules = {...Object.fromEntries(Object.entries(rules).filter(([id]) => !refreshedRules.has(id))),...now.rules};
+            } else {
+                work = {...now.work};
+                rules = {...now.rules};
+            }
             names = new Map(now.projects);
             for (const e of known) sending.delete(e.id);
             // It stands farther up than the page reads.
@@ -150,7 +183,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         }),
         automation:rule => { app.open("automation",{automation:rule}); },
         resume:() => act("계속하기",send => send("assistantResume")),
-        terminal() { const session = reader.value()?.status.session; if (session) app.select(session); },
+        terminal() { const s = reader.value()?.status; if (s?.session && s.state !== "off") app.select(s.session); },
     };
     /** Only the newest page is read again. What was found or loaded before it learns the answer here. */
     function answered(id: string, answer: string, text?: string) {
@@ -267,8 +300,9 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             let dropped = false;
             for (const e of page.entries) dropped = sending.delete(e.id) || dropped;
             if (dropped) save();
-            work = {...page.work,...work};
-            rules = {...page.rules,...rules};
+            const olderRules = new Set(page.entries.flatMap(e => e.kind === "automation" ? [e.rule] : []));
+            work = {...work,...page.work};
+            rules = {...Object.fromEntries(Object.entries(rules).filter(([id]) => !olderRules.has(id))),...page.rules};
             more = page.more;
             keepScroll = true;
             draw();
@@ -283,6 +317,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     }
     function find(open: boolean) {
         if (search.hidden !== open) return;
+        cancelSearch();
         search.hidden = !open;
         found = undefined;
         searchScroll = undefined;
@@ -294,25 +329,41 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         if (open) words.focus();
     }
     async function look() {
+        clearTimeout(typed);
+        typed = undefined;
+        const seq = ++searchSeq;
+        searchAbort?.abort();
+        searchAbort = undefined;
         const wanted = words.value.trim();
+        if (!wanted) {
+            if (disposed || search.hidden) return;
+            found = undefined;
+            searchScroll = "end";
+            draw();
+            return;
+        }
+        const ac = searchAbort = new AbortController();
         try {
-            const page = wanted ? await app.request<Page>("assistantSearch",{words:wanted}) : undefined;
-            if (disposed || words.value.trim() !== wanted || search.hidden) return;
+            const page = await app.request<Page>("assistantSearch",{words:wanted},ac.signal);
+            if (disposed || seq !== searchSeq || ac.signal.aborted || words.value.trim() !== wanted || search.hidden) return;
             found = page;
-            searchScroll = found ? "top" : "end";
+            searchScroll = "top";
             draw();
         } catch (error) {
-            if (disposed || words.value.trim() !== wanted || search.hidden) return;
+            if (disposed || seq !== searchSeq || ac.signal.aborted || words.value.trim() !== wanted || search.hidden) return;
             app.failed(error);
+        } finally {
+            if (searchAbort === ac) searchAbort = undefined;
         }
     }
     const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     function around(entry: Entry, isLast: boolean, going = work, on = rules): Around {
         const place = entry.kind === "work" || entry.kind === "report" ? entry : undefined, sent = sending.get(entry.id);
+        const nowStatus = reader.value()?.status, canTerminal = Boolean(nowStatus?.session && nowStatus.state !== "off");
         // Which CLI it is and its number are of no use here.
         const name = place && (app.sessionName?.(place.project,place.session)?.replace(numbered,"") ?? known.flatMap(e => e.kind === "work" && e.session === place.session ? [e.text.split("\n")[0].slice(0,80)] : [])[0]);
         // What is typed in a question or an offer stays while other entries come.
-        return {isLast:(isLast || entry.id === reader.value()?.status.notice) && !isAsked(entry) && entry.kind !== "offer",busy:busy && entry.kind !== "user" && !isAsked(entry),...(entry.kind === "automation" ? {on:on[entry.rule]} : {}),...(sent ? {sending:sent.failed === undefined ? "now" : {failed:sent.failed,...(sent.next ? {next:sent.next} : {})}} : {}),...(place ? {name,project:names.get(place.project),going:going[place.session]} : {})};
+        return {isLast:(isLast || entry.id === reader.value()?.status.notice) && !isAsked(entry) && entry.kind !== "offer",busy:busy && entry.kind !== "user" && !isAsked(entry),...(entry.kind === "system" ? {canTerminal} : {}),...(entry.kind === "automation" ? {on:on[entry.rule]} : {}),...(sent ? {sending:sent.failed === undefined ? "now" : {failed:sent.failed,...(sent.next ? {next:sent.next} : {})}} : {}),...(place ? {name,project:names.get(place.project),going:going[place.session]} : {})};
     }
     /** What did not change stays in place, with the focus and with what was typed there. `toEnd`: the user did something at the end. */
     function draw(toEnd = false) {
@@ -489,6 +540,6 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             } else if (needDraw) draw(pendingToEnd);
         },
         dirty:() => !isSafe() && !!draftValue().trim() || written.written(id => ![...known,...found?.entries ?? []].some(e => e.id === id && !isAsked(e))) || !isSafe() && [...sending.values()].some(s => s.failed !== undefined),
-        dispose() { disposed = true; visible = false; olderAbort?.abort(); olderAbort = undefined; closed.abort(); clearTimeout(typed); composingIds.clear(); deferredWritten.clear(); written.end(); off(); leave("assistant"); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
+        dispose() { disposed = true; visible = false; olderAbort?.abort(); olderAbort = undefined; cancelSearch(); closed.abort(); composingIds.clear(); deferredWritten.clear(); written.end(); off(); leave("assistant"); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
     }),setAside};
 }

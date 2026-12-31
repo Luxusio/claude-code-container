@@ -56,6 +56,16 @@ async function drawn(url: string, pins: readonly Pin[]) {
     return new Promise<Blob | undefined>(done => { canvas.toBlob(blob => { done(blob ?? undefined); },"image/png"); });
 }
 
+function restoreFocus(back: Element | null, rest?: () => void) {
+    const disabled = back instanceof HTMLElement && ("disabled" in back && Boolean((back as HTMLButtonElement).disabled) || back.hasAttribute("disabled"));
+    if (back instanceof HTMLElement && back.isConnected && !disabled
+        && back.checkVisibility?.() !== false && !back.closest?.("[inert]")) {
+        back.focus();
+        if (typeof back.checkVisibility !== "function" || document.activeElement === back) return;
+    }
+    rest?.();
+}
+
 /** One picture as large as the window allows, and the others of its row. A click on a place begins a comment there. */
 export function openPictures(app: App, all: Picture[], at: number, to: Receiver | undefined, keep: () => void, /** What opened it was drawn anew. */ rest: () => void) {
     let picture = all[at];
@@ -171,18 +181,26 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
             for (const t of targets) sendingPins.delete(t);
             notifySending(of.draft,confirmed,cleared);
         }
-        if (pendingConfirm) void pendingConfirm.then(ok => { if (ok) notifySending(of.draft,pins,false); });
+        if (pendingConfirm) void pendingConfirm.then(ok => {
+            if (ok) {
+                notifySending(of.draft,pins,false);
+                if (box.open) app.say("보냈습니다.");
+            } else if (box.open) {
+                app.say("코멘트를 보내지 못했습니다. 대화에서 다시 보낼 수 있습니다.","error");
+            }
+        });
         if (!cleared || !box.open) return;
+        const done = pendingConfirm ? "대화에 보내는 중입니다." : "보냈습니다.";
         // The user moved to another photo while this one was sending: stay there without closing or stealing focus.
         if (picture !== of) {
-            app.say(of.draft.some(d => d.text.trim()) ? "보냈습니다. 다른 사진에 아직 보내지 않은 코멘트가 남아 있습니다." : "보냈습니다.");
+            app.say(of.draft.some(d => d.text.trim()) ? done + " 다른 사진에 아직 보내지 않은 코멘트가 남아 있습니다." : done);
             return;
         }
         // What was written about the others goes with a press of its own, and is not forgotten here.
         const next = of.draft.some(d => d.text.trim()) ? at : all.findIndex(p => p.draft.some(d => d.text.trim()));
         if (next < 0) {
             if (document.activeElement instanceof HTMLTextAreaElement && list.contains(document.activeElement)) {
-                app.say("보냈습니다.");
+                app.say(done);
                 return;
             }
             return box.close();
@@ -191,7 +209,7 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
         picture = all[at = next];
         if (!same) { draw(); restFocus(name); }
         else if (!(document.activeElement instanceof HTMLTextAreaElement && list.contains(document.activeElement))) restFocus(name);
-        app.say(same ? "보냈습니다. 아직 보내지 않은 코멘트가 남아 있습니다." : "보냈습니다. 이 사진에 쓴 코멘트는 아직 보내지 않았습니다.");
+        app.say(same ? done + " 아직 보내지 않은 코멘트가 남아 있습니다." : done + " 이 사진에 쓴 코멘트는 아직 보내지 않았습니다.");
     }
     box.addEventListener("keydown",event => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target instanceof HTMLTextAreaElement || all.length < 2 || event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -208,7 +226,7 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
             if (listeners && !listeners.size) sendingListeners.delete(draft);
         }
         box.remove();
-        if (back instanceof HTMLElement && back.isConnected) back.focus(); else rest();
+        restoreFocus(back,rest);
     });
     if (to) area.focus(); else restFocus(name);
 }
@@ -223,7 +241,7 @@ export function openFile(app: App, name: string, read: () => Promise<Uint8Array<
     const box = sheet("talk-viewer talk-reader",name,h("header",{},h("strong",{class:"clip"},name),save,iconButton("close","닫기",() => { box.close(); })),place);
     const back = document.activeElement;
     let url: string | undefined;
-    openBox(box,() => { box.remove(); if (url) URL.revokeObjectURL(url); if (back instanceof HTMLElement && back.isConnected) back.focus(); else rest?.(); });
+    openBox(box,() => { box.remove(); if (url) URL.revokeObjectURL(url); restoreFocus(back,rest); });
     void read().then(bytes => {
         if (!box.open) return;
         if (!bytes) return place.replaceChildren(h("p",{class:"ui-quiet"},"이 파일은 더 이상 없습니다."));

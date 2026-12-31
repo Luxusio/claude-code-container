@@ -17,11 +17,12 @@
 .talk-ask{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;justify-items:start;overflow-wrap:anywhere}.talk-ask>.ui-row{flex-wrap:wrap}/* A choice can be a whole sentence. */.talk-ask .ui-actions>.ui-button{max-width:100%;white-space:normal}
 .talk-ask strong{color:var(--text-strong);font-weight:600;white-space:pre-wrap}.talk-why{display:grid;gap:4px;line-height:1.5}.talk-why p{margin:0}.talk-why code{margin-bottom:4px;font-family:var(--mono);font-size:var(--size-small);overflow-wrap:anywhere}.talk-ask .ui-actions{margin:0}
 .talk-other{display:flex;align-items:end;gap:8px;justify-self:stretch}.talk-other[hidden]{display:none}
+.talk-other>textarea{flex:1;min-width:0}.talk-other>.ui-button{flex:none}
 /* Below the text of the row that it belongs to. */
 .talk-entry .ui-details{margin-left:15px;font-size:var(--size-small)}.talk-entry .ui-details ul{padding-left:36px}
 .talk-mark{padding:4px 0;color:var(--muted);font-size:var(--size-small);text-align:center}
 .talk-older{align-self:center}
-.talk-now{display:flex;align-items:center;gap:4px;min-height:var(--target)}
+.talk-now{display:flex;align-items:center;gap:4px;min-height:var(--target)}.talk-now>.ui-button{flex:none}
 .talk-status{min-width:0;overflow:hidden;color:var(--muted);font-size:var(--size-small);text-overflow:ellipsis;white-space:nowrap}
 /* Beside a button that goes to the terminal it says why, so all of it is shown. */.assistant .talk-status{white-space:normal}
 .talk-write{flex:none;display:flex;align-items:center;gap:8px;padding:7px 9px 7px 8px;border:1px solid var(--edge-field);border-radius:23px;background:var(--bg-field)}

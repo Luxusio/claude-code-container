@@ -175,7 +175,11 @@ export class Compare {
         return {remark:line => review.write({version,path,...line}),remarked:line => review.has({version,path,...line})};
     }
     mark() { if (this.shown) this.view.mark(); }
-    focus() { this.view.body.focus({preventScroll:true}); }
+    focus(): boolean {
+        if (!this.shown || this.view.body.hidden || this.root.checkVisibility?.() === false) return false;
+        this.view.body.focus({preventScroll:true});
+        return typeof this.root.checkVisibility !== "function" || document.activeElement === this.view.body;
+    }
     /** `present`: a change that can still be staged. */
     private about(data: DiffResult, present = false) {
         return [data.binary && "바이너리 파일",data.oldMode && `모드 ${data.oldMode} → ${data.newMode}`,

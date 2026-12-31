@@ -65,7 +65,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const again = button("다시 열기",() => { clearFailed(); over = ""; look(); restFocus(ground); },{kind:"main"}), why = h("p"), ended = h("div",{class:"live-ended",hidden:true},why,again);
     const question = h("div",{class:"live-question",hidden:true,attrs:{role:"alertdialog","aria-label":"앱의 질문"}});
     const chip = h("span",{class:"live-chip",hidden:true}), chipText = h("span",{class:"ui-clip"});
-    chip.append(chipText,iconButton("close","고른 곳 지우기",() => { pick(undefined); restFocus(write); }));
+    chip.append(chipText,iconButton("close","고른 곳 지우기",() => { pick(undefined); }));
     const words = textarea({rows:1,value:scope.session ? drafts.known(scope.session) ?? "" : "",label:"고칠 점 말하기",oninput(value) { drafts.set(scope.session ?? "",value); drawWrite(); }}), send = iconButton("up","보내기",() => say());
     send.classList.add("live-send");
     const write = h("div",{class:"live-write",hidden:true},h("div",{},point,chip,words,send));
@@ -119,7 +119,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         canvas.getContext?.("2d")?.clearRect(0,0,canvas.width,canvas.height);
         pointing = false;
         pickEpoch++;
-        pick(undefined);
+        pick(undefined,false);
         const droppedQuestion = ask(null);
         canInspect = false;
         size.hidden = true;
@@ -165,7 +165,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         // Nothing can be pointed at any more, and the button for that is blocked.
         pointing = false;
         pickEpoch++;
-        pick(undefined);
+        pick(undefined,false);
         size.hidden = true;
         surface.classList.remove("ready");
         canInspect = false;
@@ -201,7 +201,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         setButton(phone,{pressed:name === "phone"});
     }
     function turn(on: boolean) { pickEpoch++; pointing = on; pick(undefined); drawState(); }
-    function pick(next: typeof spot) {
+    function pick(next: typeof spot, restore = true) {
+        const wasInChip = !next && chip.contains(document.activeElement);
         spot = next;
         mark.hidden = chip.hidden = !next;
         if (next) {
@@ -210,6 +211,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             chipText.textContent = next.found?.name ? "‘" + next.found.name + "’" : "고른 곳";
         }
         drawWrite();
+        if (wasInChip && restore && visible) restFocus(nothing.hidden ? (body.hidden ? root : write.hidden ? ground : write) : nothing);
     }
     function drawWrite() { setButton(send,{busy:!!scope.session && sending.has(scope.session),blocked:unsendable(words.value,6000,"고칠 점을 입력하세요.")}); }
 

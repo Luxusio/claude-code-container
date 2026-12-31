@@ -20,6 +20,7 @@ export interface Around {
     /** Of the automation that the entry is about. Undefined: it was deleted. */
     on?: boolean;
     busy: boolean;
+    canTerminal?: boolean;
 }
 export interface Acts {
     open(place: {project: string; session: string}): void;
@@ -107,8 +108,8 @@ function automation({rule,text}: Entry & {kind: "automation"}, {on}: Around, act
     return row({title:text,data:{automation:rule},...(on === undefined ? {} : {open:() => acts.automation(rule),state:on ? "켜짐" : "꺼짐",tone:on ? "good" as const : "off" as const}),
         detail:on === undefined ? "삭제한 자동화" : on ? "자동화 켜짐 · 열어서 끄거나 되돌릴 수 있습니다" : "자동화 꺼짐 · 열어서 켤 수 있습니다"});
 }
-function system(entry: Entry & {kind: "system"}, {isLast,busy}: Around, acts: Acts) {
-    const terminal = acts.terminal && button("터미널 열기",acts.terminal,{kind:"quiet"});
+function system(entry: Entry & {kind: "system"}, {isLast,busy,canTerminal}: Around, acts: Acts) {
+    const terminal = canTerminal && acts.terminal && button("터미널 열기",acts.terminal,{kind:"quiet"});
     const cause = entry.code ? explain(new RequestError(entry.code,"",undefined,{action:"assistantSay"})) : undefined;
     const [text,...actions]: [string,...Child[]] = entry.what === "stopped" ? ["멈췄습니다. 이미 맡긴 세션은 계속 일합니다."]
         : entry.what === "fresh" ? ["새로 연 Claude가 이 대화를 이어받았습니다."]

@@ -472,4 +472,52 @@ export const parts = {
         const after = (await t.calls("liveInput")).flatMap(c => c.params.requests).slice(before);
         assert.equal(after.some(r => r.type === "key" && r.key === "Escape"),false,"Shift+Escape must not forward Escape key to remote app");
     },
+    async "Pass 14 live: hiding chip on resized/say restores focus off BODY, and narrow .live-ended/.live-question do not overflow or clip (Pass 14 live #1, #5, #6)"(t) {
+        const words = await begin(t);
+        await open(t);
+        await t.on("liveInput",{answer:{}});
+        await t.on("messageSend",{held:true});
+        // Pick a spot -> focus "고른 곳 지우기" -> resized frame hides chip and restores focus to .live-write (NOT BODY)!
+        await t.page.getByRole("button",{name:"화면에서 고칠 곳 고르기"}).click();
+        await t.page.locator(".live-screen canvas").click({position:{x:20,y:20}});
+        const clearChip = t.page.getByRole("button",{name:"고른 곳 지우기"});
+        await clearChip.waitFor();
+        await clearChip.focus();
+        const png = await t.page.evaluate(() => {
+            const c = document.createElement("canvas");
+            c.width = 4;
+            c.height = 4;
+            return c.toDataURL("image/png").split(",")[1];
+        });
+        await t.answer((await t.open("liveRead")).number,{items:[{number:2,picture:{x:0,y:0,width:4,height:4,screen:{width:800,height:600},mime:"image/png",data:png}}]});
+        await clearChip.waitFor({state:"hidden"});
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","resized hiding chip must not drop focus to BODY");
+
+        // Pick again -> submit say() -> while in flight focus "고른 곳 지우기" -> say() finishes -> focus rests off BODY!
+        await t.page.getByRole("button",{name:"화면에서 고칠 곳 고르기"}).click();
+        await t.page.locator(".live-screen canvas").click({position:{x:20,y:20}});
+        await words.fill("고쳐 줘");
+        await t.page.getByRole("button",{name:"보내기"}).click();
+        const sent = await t.open("messageSend");
+        await clearChip.focus();
+        await t.answer(sent.number,{});
+        await clearChip.waitFor({state:"hidden"});
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","say() hiding chip must not drop focus to BODY");
+
+        // #5 & #6: narrow 240px viewport: .live-question has no horizontal overflow and .live-ended has padding/center/overflow-auto!
+        await t.page.setViewportSize({width:240,height:340});
+        await t.answer((await t.open("liveRead")).number,{items:[{number:3,event:{type:"question",question:{kind:"confirm",message:"매우긴질문내용".repeat(12),value:""}}}]});
+        await t.page.locator(".live-question").waitFor({state:"visible"});
+        const qOverflow = await t.page.locator(".live-question").evaluate(el => el.scrollWidth > el.clientWidth + 1);
+        assert.equal(qOverflow,false,".live-question must not overflow horizontally at 240px");
+        await t.answer((await t.open("liveRead")).number,{items:[{number:4,event:{type:"ended",reason:"page-undrawn"}}]});
+        await t.page.locator(".live-ended").waitFor({state:"visible"});
+        const endedStyle = await t.page.locator(".live-ended").evaluate(el => {
+            const s = getComputedStyle(el);
+            return {pad:parseFloat(s.paddingLeft),align:s.textAlign,overflow:s.overflowY};
+        });
+        assert.ok(endedStyle.pad >= 12,".live-ended must have horizontal padding");
+        assert.equal(endedStyle.align,"center");
+        assert.equal(endedStyle.overflow,"auto");
+    },
 };

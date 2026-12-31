@@ -830,4 +830,52 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.locator(".editor .file-bar strong").textContent(),"● a.txt","late fileRead from superseded open() must not hijack 내용 보기");
     },
+    async "Pass 14 files: open() confirms before discarding unverified clean buffer on check failure, and keep() refuses to overwrite unseen r3 (Pass 14 files #7 & #8)"(t) {
+        // #7: clean a.txt -> open b.txt while a.txt's check() fails with busy -> must prompt confirmation, and cancelling keeps a.txt!
+        await begin(t);
+        await open(t,"a.txt");
+        await t.on("fileRead",{held:true});
+        await t.agrees(false);
+        await row(t,"b.txt").click();
+        const callB = await t.open("fileRead");
+        assert.equal(callB.params.path,"b.txt");
+        await t.answer(callB.number,{mode:420,revision:"b1",text:"b text"});
+        const callA = await t.open("fileRead");
+        assert.equal(callA.params.path,"a.txt");
+        await t.fail(callA.number,{code:"busy",kind:"outside",text:"잠김"});
+        await t.settle();
+        assert.equal(await t.page.locator(".editor .file-bar strong").textContent(),"a.txt","cancelling unverified-check confirmation must keep a.txt open");
+        // Confirming switches to b.txt cleanly:
+        await t.agrees(true);
+        await row(t,"b.txt").click();
+        const callB2 = await t.open("fileRead");
+        assert.equal(callB2.params.path,"b.txt");
+        await t.answer(callB2.number,{mode:420,revision:"b1",text:"b text"});
+        const callA2 = await t.open("fileRead");
+        assert.equal(callA2.params.path,"a.txt");
+        await t.fail(callA2.number,{code:"busy",kind:"outside",text:"잠김"});
+        await t.page.locator(".editor .file-bar strong").getByText("b.txt").waitFor();
+
+        // #8: dirty a.txt -> external edit r2 opens conflict banner -> background poll advances to r3 -> clicking overwrite refuses and warns instead of clobbering r3!
+        await t.on("fileRead",reads);
+        await t.on("fileWrite",writes);
+        await open(t,"a.txt");
+        await text(t).click();
+        await t.page.keyboard.type("local ");
+        await t.page.evaluate(() => { globalThis.disk = "r2\n"; });
+        await looks(t);
+        const keepBtn = status(t).getByRole("button",{name:"내 편집으로 덮어쓰기"});
+        await keepBtn.waitFor();
+        await t.page.evaluate(() => { globalThis.disk = "r3\n"; });
+        await looks(t);
+        const writesBefore = (await t.calls("fileWrite")).length;
+        await keepBtn.click();
+        await status(t).getByText(/그 사이 다른 프로그램이 이 파일을 다시 바꿨습니다/).waitFor();
+        assert.equal((await t.calls("fileWrite")).length,writesBefore,"first keep click must NOT silently clobber unseen r3");
+        // Second click now targets r3 explicitly:
+        await status(t).getByRole("button",{name:"내 편집으로 덮어쓰기"}).click();
+        await status(t).getByText("저장하고 디스크 내용을 확인했습니다.").waitFor();
+        const lastWrite = (await t.calls("fileWrite")).at(-1);
+        assert.equal(lastWrite.params.revision,"r3\n","second keep click overwrites confirmed r3");
+    },
 };

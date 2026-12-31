@@ -185,9 +185,48 @@ function createRooms() {
         names.forget(session);
         return session;
     }
-    const failedToasts = new Map<string,() => void>(), pictures = new Map<string,Promise<string | undefined>>(), extraUrls = new Set<string>();
+    const failedToasts = new Map<string,() => void>(), markToasts = new Map<string,() => void>(), pictures = new Map<string,Promise<string | undefined>>(), extraUrls = new Set<string>();
     const clearFailed = (id: string) => { failedToasts.get(id)?.(); failedToasts.delete(id); };
-    return {rooms,pins,pinWishes,views,keyOfSession,failedToasts,clearFailed,marking,pictures,
+    const clearMarkToast = (file: string) => { markToasts.get(file)?.(); markToasts.delete(file); };
+    function dropMark(mine: () => Room, entry: PendingMark) {
+        const list = mine().marks;
+        if (list) {
+            const idx = list.indexOf(entry);
+            if (idx >= 0) list.splice(idx,1);
+            if (!list.length) delete mine().marks;
+            rooms.save();
+        }
+        if (!(mine().marks ?? []).some(m => m.file === entry.file && m.failed)) clearMarkToast(entry.file);
+    }
+    async function sendMark(app: App, mine: () => Room, entry: PendingMark) {
+        if (ended || marking.has(entry)) return;
+        marking.add(entry);
+        delete entry.failed;
+        clearMarkToast(entry.file);
+        let next = 0;
+        try {
+            for (; next < entry.pins.length; next += shownLimits.pins)
+                await app.change({about:"그림에 단 의견",of:entry.of,done:() => undefined,
+                    run:send => send("talkMark",{project:entry.of.project,file:entry.file,pins:entry.pins.slice(next,next + shownLimits.pins)})});
+            dropMark(mine,entry);
+        } catch (error) {
+            if (next) entry.pins = entry.pins.slice(next);
+            if (error instanceof RequestError && error.code === "not-found") { dropMark(mine,entry); return; }
+            // `talkMark` appends on the server: if the request may have taken effect, do not auto-retry on reload.
+            if (mayBeDone(error)) dropMark(mine,entry);
+            else { entry.failed = true; rooms.save(); }
+            if (ended) return;
+            app.failed(error,{about:"그림에 의견 표시:",scope:entry.of,key:"talk-mark:" + entry.file,
+                onTold:close => { markToasts.set(entry.file,close); },
+                again:mayBeDone(error) ? undefined : () => {
+                    if (ended) return;
+                    for (const one of [...mine().marks ?? []]) if (one.file === entry.file && one.of.project === entry.of.project && one.failed) void sendMark(app,mine,one);
+                }});
+        } finally {
+            marking.delete(entry);
+        }
+    }
+    return {rooms,pins,pinWishes,views,keyOfSession,failedToasts,clearFailed,marking,sendMark,pictures,
         isEnded:() => ended,
         keepPicture(key: string, url: string) {
             if (!pictures.has(key)) pictures.set(key,Promise.resolve(url));
@@ -218,6 +257,7 @@ function createRooms() {
         end() {
             ended = true; checking.clear();
             for (const close of failedToasts.values()) close(); failedToasts.clear();
+            for (const close of markToasts.values()) close(); markToasts.clear();
             rooms.each(r => { r.files.forEach(release); });
             for (const p of pictures.values()) void p.then(url => { if (url) URL.revokeObjectURL(url); });
             pictures.clear();
@@ -264,44 +304,11 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const conversations = shared ??= createRooms(), {rooms,pins:drafts,pinWishes,keyOfSession,failedToasts,clearFailed,marking,pictures} = conversations;
     const shownIds = new Set<string>(), inFlightChecks = new Set<string>(), checkedOnce = new Set<string>(), checkedExited = new Set<string>();
     const lookupSession = (id: string) => acts.session?.(id) ?? (session || opening ? page().store.session(about().project,id) : undefined);
-    function dropMark(mine: () => Room, entry: PendingMark) {
-        const list = mine().marks;
-        if (!list) return;
-        const idx = list.indexOf(entry);
-        if (idx >= 0) list.splice(idx,1);
-        if (!list.length) delete mine().marks;
-        rooms.save();
-    }
-    async function sendMark(mine: () => Room, entry: PendingMark) {
-        if (marking.has(entry)) return;
-        marking.add(entry);
-        delete entry.failed;
-        let next = 0;
-        try {
-            for (; next < entry.pins.length; next += shownLimits.pins)
-                await app.change({about:"그림에 단 의견",of:entry.of,done:() => undefined,
-                    run:send => send("talkMark",{project:entry.of.project,file:entry.file,pins:entry.pins.slice(next,next + shownLimits.pins)})});
-            dropMark(mine,entry);
-        } catch (error) {
-            if (next) entry.pins = entry.pins.slice(next);
-            if (error instanceof RequestError && error.code === "not-found") { dropMark(mine,entry); return; }
-            // `talkMark` appends on the server: if the request may have taken effect, do not auto-retry on reload.
-            if (mayBeDone(error)) dropMark(mine,entry);
-            else { entry.failed = true; rooms.save(); }
-            app.failed(error,{about:"그림에 의견 표시:",scope:entry.of,key:"talk-mark:" + entry.file,
-                again:mayBeDone(error) ? undefined : () => {
-                    if (disposed || shared !== conversations) return;
-                    for (const one of [...mine().marks ?? []]) if (one.file === entry.file && one.of.project === entry.of.project && one.failed) void sendMark(mine,one);
-                }});
-        } finally {
-            marking.delete(entry);
-        }
-    }
     function enqueueMark(mine: () => Room, of: Target["of"], mark: {file: string; pins: Pin[]}) {
         const entry: PendingMark = {of,file:mark.file,pins:[...mark.pins]};
         (mine().marks ??= []).push(entry);
         rooms.save();
-        return sendMark(mine,entry);
+        return conversations.sendMark(app,mine,entry);
     }
     function flushMark(mine: () => Room, own: Own | undefined, of: Target["of"]) {
         const mark = own?.mark;
@@ -312,7 +319,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     function flushMarks(mine: () => Room) {
         const list = mine().marks;
         if (!list?.length) return;
-        for (const entry of [...list]) if (!entry.failed && !marking.has(entry)) void sendMark(mine,entry);
+        for (const entry of [...list]) if (!entry.failed && !marking.has(entry)) void conversations.sendMark(app,mine,entry);
     }
     /** The conversation that is drawn here. */
     let here = "", showing = false, mergedWhileShowing = false, composing = false, pendingDraft: {prefix: string; suffix: string} | undefined;
@@ -470,6 +477,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 for (const id of answer.entered) {
                     const own = mine.own.get(id);
                     if (own && isOtherSession(own,of)) { own.session = of.id; delete own.detached; }
+                    if (own) { own.sent = true; delete own.failed; delete own.unsure; }
                     clearFailed(id);
                     flushMark(held,own,targetOf);
                     if (!answer.said.some(s => s.id === id)) mine.own.delete(id);
@@ -485,7 +493,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 for (const own of same) if (own.opens && beganOtherwise(own,mine.answer)) delete own.opens;
                 const left = new Set(pending(same,mine.answer).map(o => o.id));
                 for (const own of same) if ((own.sent || own.arrived || own.left || own.unsure && own.failed !== undefined && deliveredIn(own,mine.answer)) && !left.has(own.id)) {
-                    if (deliveredIn(own,mine.answer)) flushMark(held,own,targetOf);
+                    if (deliveredIn(own,mine.answer)) { own.sent = true; flushMark(held,own,targetOf); }
                     mine.own.delete(own.id);
                     clearFailed(own.id);
                 }
@@ -642,7 +650,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const aboutText = sessionName ? `세션 ‘${sessionName}’에 보낸 말` : "세션에 보낸 말";
         let failure: ReturnType<typeof explain>, ok = false;
         try {
-            const {value} = await app.change<unknown>({about:aboutText,of,shown:() => !disposed && visible && !root.hidden && room() === mine(),done:() => undefined,
+            const {value} = await app.change<unknown>({about:aboutText,of,shown:() => !disposed && visible && !root.hidden && room() === mine(),quiet:() => mine().own.get(id) !== own || own.sent,done:() => undefined,
                 go:{label:of.session ? "세션 열기" : "프로젝트 열기",run:() => {
                     failedToasts.delete(id);
                     if (of.session) choose(of.session,"talk");
@@ -655,25 +663,32 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                     catch (error) { failure = explain(error); throw error; }
                 }});
             ok = true;
-            own.arrived = true;
-            delete own.unsure;
-            flushMark(mine,own,of);
-            if (open) own.session = value as string;
-            const currentAnswer = mine().answer;
-            if (currentAnswer && (!own.session || mine().answerSession === own.session) && !pending([own],currentAnswer).length) mine().own.delete(id);
-            rooms.save();
-            // The next answer of the server tells where it is, so until then it counts as being sent.
-            // A CLI that was opened for it needs some time until its conversation has it.
-            const timer = setTimeout(() => { sentTimers.delete(timer); own.sent = true; if (!disposed) late(redraw); },open ? 60_000 : 1500);
-            sentTimers.add(timer);
+            if (mine().own.get(id) === own) {
+                own.arrived = true;
+                delete own.unsure;
+                flushMark(mine,own,of);
+                if (open) own.session = value as string;
+                const currentAnswer = mine().answer;
+                if (currentAnswer && (!own.session || mine().answerSession === own.session) && !pending([own],currentAnswer).length) mine().own.delete(id);
+                rooms.save();
+                // The next answer of the server tells where it is, so until then it counts as being sent.
+                // A CLI that was opened for it needs some time until its conversation has it.
+                const timer = setTimeout(() => { sentTimers.delete(timer); own.sent = true; if (!disposed) late(redraw); },open ? 60_000 : 1500);
+                sentTimers.add(timer);
+            }
         } catch (error) {
-            const why = failure ? explainLine(failure) : "", next = failure?.next;
-            if (error instanceof RequestError && error.code === "is-command") own.isCommand = true;
-            if (failure?.kind === "unsure") own.unsure = true;
-            Object.assign(own,{failed:error instanceof RequestError && error.code === "aborted" ? "보내지 않았습니다."
-                // It may have arrived. Then the server knows it by its ID and does not take it a second time.
-                : failure?.kind === "unsure" ? "전달됐는지 확인하지 못했습니다. 다시 보내도 두 번 전달되지 않습니다." : "보내지 못했습니다. " + (why || "연결 상태를 확인한 뒤 다시 보내세요."),next});
-            rooms.save();
+            if (mine().own.get(id) !== own || own.sent) {
+                if (own.sent) ok = true;
+                clearFailed(id);
+            } else {
+                const why = failure ? explainLine(failure) : "", next = failure?.next;
+                if (error instanceof RequestError && error.code === "is-command") own.isCommand = true;
+                if (failure?.kind === "unsure") own.unsure = true;
+                Object.assign(own,{failed:error instanceof RequestError && error.code === "aborted" ? "보내지 않았습니다."
+                    // It may have arrived. Then the server knows it by its ID and does not take it a second time.
+                    : failure?.kind === "unsure" ? "전달됐는지 확인하지 못했습니다. 다시 보내도 두 번 전달되지 않습니다." : "보내지 못했습니다. " + (why || "연결 상태를 확인한 뒤 다시 보내세요."),next});
+                rooms.save();
+            }
         }
         if (!disposed) late(redraw);
         return ok;
@@ -801,7 +816,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 await source.say(id,text);
                 if (pinWishes.known(wishKey!) === current) pinWishes.forget(wishKey!);
                 app.say("‘" + source.title + "’ 스레드에 보냈습니다.");
-                if (mark) await enqueueMark(to.mine,of,mark);
+                if (mark) void enqueueMark(to.mine,of,mark);
             } catch (error) {
                 const stays = mayBeDone(error) && (error as {code?: string}).code !== "uncertain";
                 const offline = error instanceof RequestError && error.code === "offline";
@@ -850,7 +865,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 }
             }
             async function open() {
-                if (loading) return;
+                if (loading || disposed || !visible || root.hidden) return;
                 if (failed) { await loadThumb(true); return; }
                 if (openingPicture) return;
                 openingPicture = true;
@@ -858,7 +873,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                     const forHere = here, ofTarget = target(), targetProject = ofTarget.of.project, to = receiver(from,ofTarget);
                     const urls = await Promise.all(all.map(p => urlOf(p.path,targetProject))), there = all.flatMap((p,i) => urls[i] ? [{...p,url:urls[i]!}] : []);
                     const index = there.findIndex(p => p.path === path);
-                    if (disposed || here !== forHere || index < 0 || document.querySelector?.("dialog.talk-viewer[open]")) return;
+                    if (disposed || !visible || root.hidden || here !== forHere || index < 0 || document.querySelector?.("dialog.talk-viewer[open]")) return;
                     const shown = typeof isShown === "function" ? isShown() : isShown;
                     openPictures(app,there.map(p => {
                         const key = keyOf(p.path), draft = drafts.of(key);
@@ -1137,10 +1152,10 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     // While Korean is composed, Enter ends the composition and sends nothing.
     field.addEventListener("keydown",event => {
         if (event.isComposing || event.keyCode === 229) return;
-        const one = picked();
-        if (one && (event.key === "Enter" || event.key === "Tab")) { event.preventDefault(); return take(one.dataset.path!); }
-        if (one && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); return drop(); }
-        if (one && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        const one = picked(), plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
+        if (one && plain && (event.key === "Enter" || event.key === "Tab")) { event.preventDefault(); return take(one.dataset.path!); }
+        if (one && plain && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); return drop(); }
+        if (one && plain && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
             event.preventDefault();
             const all = [...names.children], next = all[(all.indexOf(one) + (event.key === "ArrowDown" ? 1 : all.length - 1)) % all.length];
             one.setAttribute("aria-selected","false");

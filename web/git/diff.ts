@@ -189,7 +189,7 @@ export class DiffView {
         const pair = this.rows[i], [line] = pair, {apply,verb} = this.actions;
         if (pair.length === 1 && line && (line.type === "hunk" || line.type === "note")) return h("div",{class:line.type === "note" ? "remark" : line.type,attrs:{role:"row"}},
             h("span",{class:"text",attrs:{role:"gridcell"}},...marked(line.text)),
-            line.type === "hunk" && apply && button("이 부분 " + verb,() => apply(this.lines.filter(l => l.hunk === line.hunk).flatMap(changed)),{kind:"quiet"}));
+            line.type === "hunk" && apply && h("span",{class:"hunk-act",attrs:{role:"gridcell"}},button("이 부분 " + verb,() => apply(this.lines.filter(l => l.hunk === line.hunk).flatMap(changed)),{kind:"quiet"})));
         return h("div",{attrs:{role:"row"}},...pair.map((l,side) => this.cell(i,l,pair.length === 1 ? [l?.old,l?.now] : [side ? l?.now : l?.old])));
     }
     private cell(i: number, line: Line | undefined, places: (number | undefined)[]) {

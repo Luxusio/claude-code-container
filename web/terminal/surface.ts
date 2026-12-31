@@ -107,15 +107,16 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
         stop?.();
         if (held()) { view!.root.hidden = true; view!.setVisible(false); }
         stop = view = undefined;
+        told = "";
     }
     function draw() {
-        if (!view || !session) { note.hidden = true; return; }
+        if (!view || !session) { note.hidden = true; note.replaceChildren(); told = ""; return; }
         const s = view.status(), state = standing(s,session), lines: [NoticeContent,NoticeStep?][] = [];
         if (s.trouble && s.state !== "lost") lines.push([s.trouble,again]);
         if (state) lines.push(s.state === "running" && session.mode !== "pipe" ? [state,claim] : [state]);
         if (s.note) lines.push([s.note]);
         // Built anew only for other content, so the focus and a button that is busy stay.
-        const now = JSON.stringify(lines);
+        const now = JSON.stringify([session.id,lines]);
         if (now !== told) {
             const active = document.activeElement;
             const pressed = note.contains(active);

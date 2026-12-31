@@ -92,7 +92,7 @@ export class Branches {
         const item = this.items[i];
         if ("group" in item) {
             const open = !this.closed.has(item.key) || !!this.filter.value.trim();
-            return h("div",{class:"git-group",attrs:{role:"option","aria-selected":"false","aria-expanded":String(open)},onclick:() => {
+            return h("div",{class:"git-group",attrs:{role:"option","aria-selected":"false","aria-label":`${item.group} ${item.count}, ${open ? "펼쳐짐" : "접힘"}`},onclick:() => {
                 this.list.at = i;
                 this.toggle(item.key);
             }},icon(open ? "open" : "closed"),h("span",{class:"name"},`${item.group} ${item.count}`));

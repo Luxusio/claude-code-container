@@ -1,6 +1,6 @@
 import type { CommitDetail, FileChange } from "../../src/git/domain/model";
 import { mac } from "../app/keys";
-import { button, h, iconButton, select, type Select } from "../ui";
+import { button, h, iconButton, restFocus, select, type Select } from "../ui";
 import type { Choice } from "./choices";
 import { codeSign, pathLine } from "./files";
 import type { Git } from "./git";
@@ -96,7 +96,10 @@ export class Detail {
             h("span",{class:"git-space"}),
             iconButton("close","커밋 상세 닫기",() => {
                 this.close();
-                this.git.history.graph.body.focus();
+                const target = this.git.history.body;
+                if (target.checkVisibility?.() !== false) restFocus(target);
+                else if (this.git.changes.body.checkVisibility?.() !== false) restFocus(this.git.changes.body);
+                else restFocus(this.git.main);
             }));
         this.box.replaceChildren(...(c ? this.about(d,c) : [h("p",{class:"ui-quiet"},(mac ? "⌘를" : "Ctrl을") + " 누르고 선택한 두 커밋을 비교합니다.")]));
         this.files.reset(d.files.length);

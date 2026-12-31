@@ -1492,4 +1492,83 @@ export const parts = {
         await t.page.waitForFunction(() => (document.querySelector("dialog.talk-viewer .talk-stage")?.scrollLeft ?? 1) === 0);
         assert.equal(await viewer.locator("header small").textContent(),"1/2","ArrowLeft in overflowing actual-size viewer must pan back instead of switching pictures");
     },
+    async "Pass 14 talk: Shift+Tab/Enter bypass mention, edge pins unclipped, hidden opener restores focus, async open checks visible, and pending comment says 보내는 중 (Pass 14 talk #15-#18, #22)"(t) {
+        const {hear} = await begin(t);
+        // #16: @mention open -> Shift+Tab and Shift+Enter do NOT pick mention!
+        await t.on("talkFind",{answer:{files:["alpha.ts"]}});
+        const box = t.page.getByLabel("세션에 할 말");
+        await box.fill("@al");
+        await t.page.locator(".talk-names [role='option']").first().waitFor();
+        await t.page.keyboard.press("Shift+Enter");
+        assert.ok((await box.inputValue()).includes("\n"),"Shift+Enter must insert newline instead of picking @mention");
+        await box.fill("@al");
+        await t.page.locator(".talk-names [role='option']").first().waitFor();
+        await t.page.keyboard.press("Shift+Tab");
+        assert.equal(await box.inputValue(),"@al","Shift+Tab must not pick @mention");
+
+        // #22: edge pin on .talk-picture is not clipped (overflow: visible on loaded thumbnail button)
+        const png = await t.page.evaluate(() => {
+            const c = document.createElement("canvas");
+            c.width = 40;
+            c.height = 40;
+            return c.toDataURL("image/png").split(",")[1];
+        });
+        await t.on("talkPicture",{answer:{data:png}});
+        await t.on("file",{answer:{path:"/files/1/marked.png"}});
+        await hear({
+            listens:true,
+            entries:[{kind:"answer",id:"a-edge",at:1,text:"결과"}],
+            shown:[{id:"sh1",at:1,caption:"사진",files:[{id:"f1",name:"one.png",pins:[{x:0,y:0,text:"모서리"}]},{id:"f2",name:"two.png",pins:[]}]}],
+        });
+        await t.page.waitForFunction(() => document.querySelectorAll(".talk-picture img").length === 2);
+        const overflowStyle = await t.page.locator(".talk-picture").first().evaluate(el => getComputedStyle(el).overflow);
+        assert.equal(overflowStyle,"visible","loaded .talk-picture button must not clip edge pins with overflow:hidden");
+
+        // #15: local picture comment with held talkSay announces "대화에 보내는 중입니다." (never premature "보냈습니다.") and reports error if talkSay fails while viewer stays open!
+        await t.on("talkSay",{held:true});
+        await t.page.locator(".talk-picture").first().click();
+        const viewer = t.page.locator("dialog.talk-viewer[open]");
+        await viewer.waitFor();
+        await viewer.locator(".talk-area").click({position:{x:20,y:20}});
+        await viewer.locator(".talk-comments textarea").first().fill("첫 사진 코멘트");
+        await viewer.getByRole("button",{name:"다음 사진"}).click();
+        await viewer.locator(".talk-area").click({position:{x:20,y:20}});
+        await viewer.locator(".talk-comments textarea").first().fill("둘째 사진 코멘트");
+        await viewer.getByRole("button",{name:"앞의 사진"}).click();
+        const saidBefore = (await t.said()).length;
+        await viewer.getByRole("button",{name:"보내기",exact:true}).click();
+        const sayCall = await t.open("talkSay");
+        await t.settle();
+        const midSaid = (await t.said()).slice(saidBefore);
+        assert.ok(midSaid.some(s => String(s).includes("대화에 보내는 중입니다.")),"must say 보내는 중 while talkSay is in flight");
+        assert.equal(midSaid.some(s => String(s).includes("보냈습니다.")),false,"must NOT say 보냈습니다 before talkSay confirms");
+        await t.fail(sayCall.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        const afterFailSaid = (await t.said()).slice(saidBefore);
+        assert.ok(afterFailSaid.some(s => String(s).includes("코멘트를 보내지 못했습니다")),"failed talkSay while viewer stays open must announce error");
+
+        // #17: disabling opener while viewer is open -> closing viewer invokes rest() so focus does not drop to BODY!
+        await t.page.locator(".talk-picture").first().evaluate(el => { el.disabled = true; });
+        await t.page.keyboard.press("Escape");
+        await viewer.waitFor({state:"detached"});
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","closing viewer when opener is disabled must fall back to rest(), not BODY");
+
+        // #18: async open() checks !visible || root.hidden before opening viewer!
+        await t.page.locator(".talk-picture").first().evaluate(el => { el.disabled = false; });
+        await t.on("talkPicture",{held:true});
+        await hear({
+            listens:true,
+            entries:[{kind:"user",id:"u-late",at:2,text:"사진들\n\nAttached files:\n- /files/1/a.png\n- /files/2/b.png"}],
+        });
+        await t.page.waitForFunction(() => globalThis.t.calls.filter(c => c.action === "talkPicture" && c.open).length >= 2);
+        const picCalls = (await t.calls("talkPicture")).filter(c => c.open);
+        await t.answer(picCalls[0].number,{data:png});
+        const picA = t.page.locator('.talk-picture[data-key="picture 1/a.png"]:has(img)');
+        await picA.waitFor();
+        await picA.click();
+        await t.page.evaluate(() => { document.querySelector(".session-talk").hidden = true; });
+        await t.answer(picCalls[1].number,{data:png});
+        await t.settle();
+        assert.equal(await t.page.locator("dialog.talk-viewer[open]").count(),0,"async picture open completing while hidden must NOT pop viewer");
+    },
 };

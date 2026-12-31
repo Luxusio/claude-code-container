@@ -175,7 +175,15 @@ export class Review {
         this.place = undefined;
         this.words.value = "";
         this.draw();
-        if (back) this.git.compare.focus();
+        if (!back) return;
+        if (this.git.compare.focus()) return;
+        if (this.notes.length && !this.list.hidden) { restFocus(this.list); return; }
+        const {changes,history,branches} = this.git;
+        const lists = this.git.main.dataset.tab === "graph"
+            ? [history.body,changes.body,branches.body]
+            : [changes.body,history.body,branches.body];
+        const fallback = lists.find(el => el.checkVisibility?.() !== false);
+        if (fallback) restFocus(fallback);
     }
     private remove(note: Note) {
         this.setNotes(this.folder,this.notes.filter(n => n !== note));

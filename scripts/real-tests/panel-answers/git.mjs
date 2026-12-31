@@ -2036,4 +2036,54 @@ export const parts = {
         await t.page.locator(".git-notice").getByText(/작업이 진행 중이라 Pull로 합칠 수 없습니다/).waitFor();
         assert.equal((await t.calls("gitRun")).length,runsBeforePull,"post-dialog live.operation guard must block pull gitRun");
     },
+    async "Pass 14 git: detail/review close focus restoration, valid listbox/gridcell ARIA, and non-tabbable group action button (Pass 14 git #9-#13)"(t) {
+        const sha = "a".repeat(40);
+        const graphRows = [{sha,subject:"첫 커밋",author:"kim",at:1,parents:[],refs:[],through:[],into:[],lane:0,out:[]}];
+        const commitDetail = {sha,subject:"첫 커밋",author:"kim",email:"k@x",at:1,committer:"kim",committedAt:1,body:"",parents:[],files:[{path:"a.txt",code:"M"}],truncated:false};
+        const {now} = await begin(t,{one:status("one",{changes:[row("a.txt","unstaged"),row("b.txt","staged")]})});
+        await t.on("gitGraph",{answer:{graph:"g1",total:1,capped:false,from:0,rows:graphRows}});
+        await t.on("gitCommitDetail",{answer:commitDetail});
+        await t.on("gitDiff",{answer:{...lines,partial:true}});
+        await t.on("gitCommitDiff",{answer:lines});
+        await t.on("gitReflog",{answer:{entries:[]}});
+        await now({one:status("one",{changes:[row("a.txt","unstaged"),row("b.txt","staged")],refs:"r-p14"})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+
+        // #11 & #12: zero [role="option"][aria-expanded] in changes/branches, and group action button has tabIndex === -1!
+        await t.page.locator(".git-work .git-group").first().waitFor();
+        assert.equal(await t.page.locator('[role="option"][aria-expanded]').count(),0,"role=option must never carry invalid aria-expanded");
+        const groupBtnTab = await t.page.locator(".git-work .git-group button").first().evaluate(b => b.tabIndex);
+        assert.equal(groupBtnTab,-1,"group action button inside role=option must have tabIndex=-1");
+
+        // #13: hunk action button inside diff grid is wrapped in role="gridcell" inside role="row"!
+        await t.page.locator(".git-work [role='option']",{hasText:"a.txt"}).click();
+        const hunkBtn = t.page.locator(".git-code .hunk button").first();
+        await hunkBtn.waitFor();
+        const hunkParentRole = await hunkBtn.evaluate(b => b.parentElement?.getAttribute("role"));
+        assert.equal(hunkParentRole,"gridcell","hunk action button must be inside a role=gridcell");
+
+        // #10: open review remark on commit diff -> close diff -> press Escape in remark editor -> focus stays inside panel (NOT BODY)!
+        await t.page.locator(".git-graph [role='option']",{hasText:"첫 커밋"}).click();
+        await t.page.locator(".git-chosen [role='option']",{hasText:"a.txt"}).click();
+        const codeGrid = t.page.locator(".git-code");
+        await codeGrid.waitFor();
+        await codeGrid.focus();
+        await t.page.keyboard.press("ArrowDown");
+        await t.page.keyboard.press("Enter");
+        const remarkArea = t.page.locator(".git-remark textarea");
+        await remarkArea.waitFor();
+        await t.page.getByRole("button",{name:"파일 비교 닫기"}).click();
+        await remarkArea.focus();
+        await t.page.keyboard.press("Escape");
+        await remarkArea.waitFor({state:"hidden"});
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","closing review editor while diff is hidden must not drop focus to BODY");
+
+        // #9: with commit detail still open, switch history mode to 복구 -> click 커밋 상세 닫기 -> focus lands on visible history pane (NOT BODY)!
+        await t.page.getByRole("tab",{name:"복구"}).click();
+        await t.page.getByRole("button",{name:"커밋 상세 닫기"}).click();
+        const activeAfterDetail = await t.page.evaluate(() => ({tag:document.activeElement?.tagName,vis:document.activeElement?.checkVisibility?.()}));
+        assert.notEqual(activeAfterDetail.tag,"BODY","closing commit detail on 복구 tab must not drop focus to BODY");
+        assert.equal(activeAfterDetail.vis,true,"focus target after closing commit detail must be visible");
+    },
 };

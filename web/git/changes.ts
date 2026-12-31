@@ -97,7 +97,7 @@ export class Changes {
             if (part === "conflict" && !rows.length) return [];
             const label = (chosen.length ? `선택 ${chosen.length}개 ` : "모두 ") + (part === "staged" ? "해제" : "스테이징");
             const works = rows.some(isWork), wanted = (r: Row) => partOf(r) === part && (!works || isWork(r));
-            const act = part === "conflict" || !rows.length ? {} : {act:{label,run:() => chosen.length ? this.stage(chosen) : this.stageAll(wanted)}}, open = !this.closed.has(part);
+            const act = part === "conflict" || !rows.length ? {} : {act:{label,run:() => chosen.length ? this.stage(chosen) : this.stageAll(wanted,part === "staged" ? "스테이징 해제" : "스테이징")}}, open = !this.closed.has(part);
             const lines: Line<Row>[] = !open ? [] : this.folders ? tree(rows,path => this.closed.has(part + ":" + path)) : rows.map(row => ({row,depth:0}));
             return [{part,title,count:rows.length,open,...act},...lines.map(line => ({part,...line}))];
         });
@@ -111,12 +111,13 @@ export class Changes {
     private drawItem(i: number) {
         const item = this.items[i];
         if ("row" in item) return this.drawFile(i,item.row,item.depth);
-        const line = h("div",{attrs:{role:"option","aria-selected":"false","aria-expanded":String(item.open)},onclick:() => {
+        const line = h("div",{attrs:{role:"option","aria-selected":"false"},onclick:() => {
             this.list.at = i;
             this.toggle(item);
         }},icon(item.open ? "open" : "closed"));
         if ("folder" in item) {
             line.className = "git-folder";
+            line.setAttribute("aria-label",`${item.folder}, ${item.open ? "펼쳐짐" : "접힘"}`);
             setTip(line,item.path);
             line.style.paddingLeft = this.indent(item.depth);
             line.append(h("span",{class:"name"},item.folder));
@@ -125,6 +126,7 @@ export class Changes {
             return line;
         }
         line.className = "git-group";
+        line.setAttribute("aria-label",`${item.title} ${item.count}, ${item.open ? "펼쳐짐" : "접힘"}`);
         line.append(h("span",{class:"name"},`${item.title} ${item.count}`));
         if (item.act) {
             const {label,run} = item.act, all = button(label,event => {
@@ -132,6 +134,7 @@ export class Changes {
                 return run();
             },{blocked:this.git.folder.blocked});
             all.classList.add(item.part === "staged" ? "git-unstage" : "git-stage");
+            all.tabIndex = -1;
             line.append(all);
         }
         return line;
@@ -223,20 +226,25 @@ export class Changes {
         } else if (event.key === "Enter") {
             if (row) void this.git.compare.openRow(row);
             else if (item && !("row" in item)) this.toggle(item);
-        } else if (event.key === " " && this.git.full) void this.stage(this.picked.size ? this.chosen : row ? [row] : item && "folder" in item ? item.rows : []);
+        } else if (event.key === " " && this.git.full) {
+            if (this.picked.size) void this.stage(this.chosen);
+            else if (row) void this.stage([row]);
+            else if (item && "folder" in item) void this.stage(item.rows);
+            else if (item && "act" in item && item.act) void item.act.run();
+        }
         else if (wantsMenu(event) && row && this.list.row(current!)) this.menu(row,this.list.row(current!)!);
         else return;
         event.preventDefault();
     }
     /** All of these files, also those that the list has no room for: they move up as soon as the ones before them are done. */
-    private async stageAll(wanted: (row: Row) => boolean) {
+    private async stageAll(wanted: (row: Row) => boolean, what: string) {
         const target = this.git.folder.target(), here = this.git.choices.now("folder"), done = new Set<string>();
         if (!target) return;
         let prev: Status | undefined;
         for (let more = true; more;) {
             // The panel can be hidden (or the browser tab hidden, pausing poll) or showing another folder by now, so read the target directly.
             const now = done.size && (!this.git.folder.visible || this.git.folder.status === prev) || !this.git.folder.isAt(target)
-                ? await this.git.folder.now(target).catch(error => { this.git.failed(error,target,"스테이징"); return undefined; })
+                ? await this.git.folder.now(target).catch(error => { this.git.failed(error,target,what); return undefined; })
                 : this.git.folder.status;
             const rows = now?.changes.filter(r => wanted(r) && !done.has(r.id)) ?? [];
             prev = now;
