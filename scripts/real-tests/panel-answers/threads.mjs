@@ -1296,4 +1296,23 @@ export const parts = {
         assert.equal(await doneItem.getAttribute("aria-disabled"),"true","완료로 표시 must be blocked while closing");
         assert.match(await doneItem.textContent(),/닫는 중입니다\./);
     },
+    async "Pass 13 threads: elsewhere thread with state=waiting groups under 다른 곳에서 열림 without waiting dot or blocked 완료로 표시 (Pass 13 threads #1)"(t) {
+        const thElse = thread("th-ew",{
+            title:"외부 막힌 스레드",state:"waiting",runs:false,open:true,
+            text:"허락을 기다립니다",why:"stuck",
+            asks:[{id:"a1",tool:"Bash",about:{command:"ls"}}],
+            words:{answer:"이전 답"},
+        });
+        await begin(t,read([thElse]));
+        await t.page.locator(".thread-list h2",{hasText:"다른 곳에서 열림"}).waitFor();
+        assert.equal(await t.page.locator(".thread-list h2",{hasText:"확인 필요"}).count(),0,"elsewhere thread must not group under 확인 필요");
+        const rowEl = t.page.locator('.thread-row:has([data-thread="th-ew"])');
+        assert.equal(await rowEl.locator(".dot.waiting").count(),0,"elsewhere thread must not render .dot.waiting");
+        assert.equal(await rowEl.getByText("허락을 기다립니다").count(),0,"elsewhere thread must not display waiting text in row subtitle");
+        await rowEl.locator('[data-action="thread-more"]').click();
+        const menu = t.page.locator(".ui-menu:popover-open");
+        await menu.waitFor();
+        const doneItem = menu.getByRole("menuitem",{name:"완료로 표시"});
+        assert.equal(await doneItem.getAttribute("aria-disabled"),null,"elsewhere thread must allow 완료로 표시");
+    },
 };

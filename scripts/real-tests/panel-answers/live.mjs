@@ -378,7 +378,8 @@ export const parts = {
         await t.on("liveList",{answer:{screens:[]}});
         await t.tell("session.changed",{project:"p",session:"a"});
         await t.page.getByText("AI가 브라우저나 리눅스 앱을 켜면 여기에서 같은 화면을 보고 직접 누를 수 있습니다.").waitFor();
-        assert.equal(await t.page.locator(".ui-toast").count(),0,"removing failed screen from liveList must dismiss stale offline toast");
+        assert.equal(await t.page.locator(".ui-toast:not(.leaving)").count(),0,"removing failed screen from liveList must dismiss stale offline toast");
+        await t.page.locator(".ui-toast").waitFor({state:"detached"});
     },
     async "Pass 10 live: focus ring uses inset outline, narrow chip fits, question does not steal composer focus, and screen switch resets pointing mode (Pass 10 live #1-#3)"(t) {
         await t.page.setViewportSize({width:320,height:520});
@@ -456,5 +457,19 @@ export const parts = {
         assert.equal(releases.length,1,"lostpointercapture must send release exactly once");
         assert.equal(releases[0].button,"right","release must preserve held right button");
         assert.deepEqual({x:releases[0].x,y:releases[0].y},{x:moves.at(-1).x,y:moves.at(-1).y},"release must use last tracked pointermove coordinates");
+    },
+    async "Pass 13 live: Shift+Escape exits focused .live-keys trap cleanly to .live-ground without forwarding Escape remotely (Pass 13 live #2)"(t) {
+        await begin(t);
+        await open(t);
+        await t.on("liveInput",{answer:{}});
+        const keys = t.page.locator(".live-keys");
+        await keys.focus();
+        assert.equal(await keys.evaluate(e => e === document.activeElement),true);
+        const before = (await t.calls("liveInput")).flatMap(c => c.params.requests).length;
+        await t.page.keyboard.press("Shift+Escape");
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.className),"live-ground","Shift+Escape must move focus out of .live-keys to .live-ground");
+        const after = (await t.calls("liveInput")).flatMap(c => c.params.requests).slice(before);
+        assert.equal(after.some(r => r.type === "key" && r.key === "Escape"),false,"Shift+Escape must not forward Escape key to remote app");
     },
 };

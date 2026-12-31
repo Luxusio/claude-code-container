@@ -120,7 +120,8 @@ export class Changes {
             setTip(line,item.path);
             line.style.paddingLeft = this.indent(item.depth);
             line.append(h("span",{class:"name"},item.folder));
-            if (item.part !== "conflict") line.append(this.mover(item.part,item.rows));
+            const movable = item.rows.filter(r => r.layer !== "conflict");
+            if (item.part !== "conflict" && movable.length) line.append(this.mover(item.part,movable));
             return line;
         }
         line.className = "git-group";
@@ -175,9 +176,10 @@ export class Changes {
     /** The menu of one of the picked files is about all of them. */
     private menu(row: Row, at: HTMLElement) {
         const rows = this.picked.has(row.id) ? this.chosen : [row], usable = rows.filter(r => r.layer !== "conflict"), many = usable.length > 1 ? `파일 ${usable.length}개 ` : "";
+        const same = usable.filter(r => partOf(r) === partOf(row)), sameMany = same.length > 1 ? `파일 ${same.length}개 ` : "";
         if (this.git.folder.locked()) return;
         this.git.menu(at,[
-            ...(row.layer === "conflict" || !usable.length ? [] : !this.git.full ? [{label:many + "변경 되돌리기",run:() => this.git.stashes.takeBack(usable)}] : [{label:many + (row.layer === "staged" ? "스테이징 해제" : "스테이징"),run:() => this.stage(usable)},
+            ...(row.layer === "conflict" || !usable.length ? [] : !this.git.full ? [{label:many + "변경 되돌리기",run:() => this.git.stashes.takeBack(usable)}] : [{label:sameMany + (row.layer === "staged" ? "스테이징 해제" : "스테이징"),run:() => this.stage(same)},
                 {label:many + "변경 되돌리기",run:() => this.git.stashes.takeBack(usable)},
                 {label:many + "stash에 넣기…",run:() => this.git.stashes.create(usable)}]),
             {label:"변경 내용 보기",run:() => this.git.compare.openRow(row)},

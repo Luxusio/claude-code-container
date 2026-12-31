@@ -179,7 +179,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         event.preventDefault();
         event.stopPropagation();
         if (!takes()) return refused();
-        if ("images" in content) return give(content.images);
+        if ("images" in content) return give(files);
         const text = pastedText(content.text);
         if (text) term.paste(text);
         else if (files.length) give(files);

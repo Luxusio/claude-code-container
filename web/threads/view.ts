@@ -546,8 +546,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             ? raw && raw.source !== "ccc" ? "다른 터미널의 세션은 여기서 보관할 수 없습니다."
                 : !thread.session ? "지금은 보관할 수 없습니다. 목록을 새로 읽으세요." : ""
             : "";
+        const elsewhere = isElsewhere(thread);
         return [
-            {label:isDone ? "완료 표시 지우기" : "완료로 표시",blocked:thread.closed && thread.runs ? "닫는 중입니다." : thread.state === "working" ? "일하는 중입니다." : thread.state === "waiting" ? "답변을 기다립니다." : !isDone && thread.empty ? "대화가 시작되기 전에 끝난 세션입니다. 더 쓰지 않으면 보관하세요." : !isDone && thread.gone ? "대화 기록 파일이 없는 스레드입니다. 더 쓰지 않으면 보관하세요." : "",data:{action:"done"},run:() => change("스레드 표시","threadFinish",{thread:thread.id,done:!isDone})},
+            {label:isDone ? "완료 표시 지우기" : "완료로 표시",blocked:thread.closed && thread.runs ? "닫는 중입니다." : !elsewhere && thread.state === "working" ? "일하는 중입니다." : !elsewhere && thread.state === "waiting" ? "답변을 기다립니다." : !isDone && thread.empty ? "대화가 시작되기 전에 끝난 세션입니다. 더 쓰지 않으면 보관하세요." : !isDone && thread.gone ? "대화 기록 파일이 없는 스레드입니다. 더 쓰지 않으면 보관하세요." : "",data:{action:"done"},run:() => change("스레드 표시","threadFinish",{thread:thread.id,done:!isDone})},
             ...(isAsked(thread) ? [{label:"터미널에서 이어가기",blocked:thread.runs ? "답을 기다리는 중입니다." : "",data:{action:"terminal"},run:() => { openThere(thread); }}] : own ? [{label:"터미널로 보기",data:{action:"terminal"},run:() => { inTerminal(own.id); }}] : []),
             {label:"보관",blocked:archiveBlocked,data:{action:"archive"},title:"목록에서 빼고 설정의 보관한 대화로 옮깁니다.",run:async () => {
                 const ofProject = thread.project ?? project?.id;
@@ -578,9 +579,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         menu(more,() => actions(thread));
         return {element,set(next) {
             thread = next;
-            const shown = withClosing(next), {state} = shown, isClosing = !!(shown.closed && shown.runs), prep = prepOf(shown), words = lineOf(shown), prepText = prep === "held" ? "컨테이너 준비 필요" : prep === "preparing" ? "컨테이너 준비 중" : "";
+            const shown = withClosing(next), {state} = shown, isClosing = !!(shown.closed && shown.runs), elsewhere = isElsewhere(shown), prep = prepOf(shown), words = lineOf(shown), prepText = prep === "held" ? "컨테이너 준비 필요" : prep === "preparing" ? "컨테이너 준비 중" : "";
             const shownWords = prepText ? (words ? prepText + " · " + words : prepText) : words;
-            const effectiveState = isClosing ? "closing" : prep === "held" ? "waiting" : state;
+            const effectiveState = isClosing ? "closing" : elsewhere ? "elsewhere" : prep === "held" ? "waiting" : state;
             const called = next.title || toolName(next.tool) + " 대화", place = placeOf(next), ago = shortAgo(next.at), now = JSON.stringify([next.id,effectiveState,prep,wordOf(shown),shownWords,called,place?.text,place?.tip,ago,next.steps]);
             if (now === own) return;
             own = now;
@@ -592,10 +593,10 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             setText(title,called);
             // The title stays where it is, because a click ends where it began.
             arrange(name,[title,...[placeMark(place)].filter(m => m !== undefined)]);
-            const dotState = isClosing ? undefined : effectiveState === "waiting" || state === "working" ? effectiveState : prep === "preparing" ? "working" : undefined;
+            const dotState = isClosing || elsewhere ? undefined : effectiveState === "waiting" || state === "working" ? effectiveState : prep === "preparing" ? "working" : undefined;
             const at = dotState ? h("i",{class:"dot " + dotState,attrs:{"aria-hidden":"true"}}) : h("small",{},ago);
             arrange(open,[mark,name,at,line]);
-            setText(line,shownWords + (!isClosing && next.steps && state === "working" ? " · " + next.steps.done + "/" + next.steps.all : ""));
+            setText(line,shownWords + (!isClosing && !elsewhere && next.steps && state === "working" ? " · " + next.steps.done + "/" + next.steps.all : ""));
         }};
     }
     const terminals = () => all().flatMap(p => terminalsOf(store.sessions(p),read?.threads ?? []));

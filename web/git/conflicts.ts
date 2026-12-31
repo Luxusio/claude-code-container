@@ -73,7 +73,9 @@ export class Conflicts {
         const {edit,editable} = this.view, fits = editable && kept.seen === edit.seen, rest = [...kept.rest ?? [],...(fits ? [] : [kept.text])];
         if (fits && kept.text !== edit.text) this.view.edit = kept;
         if (rest.length) {
-            if (!fits) this.edits.forget(this.key(this.view.id!));
+            const key = this.key(this.view.id!);
+            if (!fits || !this.view.dirty) this.edits.forget(key);
+            else if (kept.text === edit.text) this.edits.set(key,this.view.edit);
             this.git.message.giveBack(fits ? "이 파일을 다른 창에서도 고치고 있었습니다. 마지막에 고친 내용을 넣었습니다. 나머지는 필요하면 아래에서 복사하세요."
                 : !editable ? "이 파일은 이제 여기서 편집할 수 없어 이전 편집 내용을 자동으로 넣지 않았습니다. 아래에서 복사하세요."
                 : "이 파일이 그 사이 바뀌어 이전 편집 내용을 자동으로 넣지 않았습니다. 아래에서 복사하세요.",rest.join("\n\n"));

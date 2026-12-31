@@ -326,7 +326,7 @@ class GitPanel implements Panel, Git {
     private async begin(inside = false) {
         const {app,folder} = this, target = folder.target();
         if (!target) return;
-        const {project,checkout} = target, shown = () => folder.isAt(target);
+        const {project,checkout} = target, shown = () => folder.isShown(target);
         try {
             await app.change({about:"Git 시작",of:{project,checkout},shown,done:() => "이제 Git이 변경을 기록합니다.",run:send => send("gitInit",{project,checkout,...(inside ? {inside} : {})})});
             if (!folder.isShown(target)) return;
@@ -452,7 +452,7 @@ class GitPanel implements Panel, Git {
             },
             agreed:preview => { if (common) agreedTo(common,preview); },
             allow:(request,wanted) => this.operation.trust(wanted,request,target),
-            author:(name,email) => app.change({about:"커밋에 쓸 이름",of:{project,checkout},shown:() => folder.isAt(target),done:() => "저장했습니다.",run:send => send("gitAuthor",{project,checkout,name,email})}),
+            author:(name,email) => app.change({about:"커밋에 쓸 이름",of:{project,checkout},shown:() => folder.isShown(target),done:() => "저장했습니다.",run:send => send("gitAuthor",{project,checkout,name,email})}),
             after:() => folder.poll(target),
             failed:error => this.failed(error,target,what),
             async diff({id}) {

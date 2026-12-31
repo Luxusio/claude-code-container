@@ -126,7 +126,7 @@ export class Folder {
         return this.app.change<T>({
             about:this.about(what,target),
             of:{project,checkout},
-            shown:() => this.isAt(target),
+            shown:() => this.isShown(target),
             done,
             why,
             run:send => run(send,{project,checkout}),

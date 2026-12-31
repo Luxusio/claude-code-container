@@ -262,9 +262,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                 const own = folder(d.target)?.label ?? d.folderPath;
                 return notice({kind:"state",title,text:"다른 폴더" + (own ? "(" + own + ")" : "") + "에 열려 있는 파일입니다."},
                     {next:[{label:"열기",run() {
+                        wanted++;
+                        opening = undefined;
+                        taken();
                         viewing = undefined;
-                        refuse();
                         scope = {...scope,checkout:d.target.checkout};
+                        refuse();
                         page().open?.("editor",{project:d.target.project,checkout:d.target.checkout});
                         draw();
                     }},{label:onlyCopy ? "내용 버리기" : "변경 버리기",run:() => giveUp(d)}]},{strip:true});
@@ -275,7 +278,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                     : reconnected(d)
                         ? "이 경로의 폴더" + where + "가 프로젝트에 다시 연결되었지만, 이 내용은 이전 연결에서 열었던 파일입니다. 필요한 내용은 열어서 복사해 두세요."
                         : "이 파일이 있던 폴더" + where + "는 더 이상 프로젝트에 없습니다. 필요한 내용은 열어서 복사해 두세요."},
-            {next:[{label:"내용 보기",run() { viewing = d; refuse(); }},{label:onlyCopy ? "내용 버리기" : "변경 버리기",run:() => giveUp(d)}]},{strip:true});
+            {next:[{label:"내용 보기",run() { wanted++; opening = undefined; taken(); viewing = d; refuse(); }},{label:onlyCopy ? "내용 버리기" : "변경 버리기",run:() => giveUp(d)}]},{strip:true});
         }));
         if (focused) rest();
     }
@@ -487,7 +490,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                     if (adopting) return;
                     clearReread(made);
                     made.message = dirty(made) ? "저장하지 않은 변경" : made.idle;
-                    if (!dirty(made)) { made.refused = undefined; made.reason = undefined; }
+                    if (!dirty(made) && !made.sent.size && made.outside !== null) { made.refused = undefined; made.reason = undefined; }
                     draw();
                 })};
             documents.set(key,made);
@@ -531,6 +534,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         try {
             // An earlier save may be on the disk after all. Then this one goes on from there.
             if (d.sent.size && !decided) {
+                const rev = d.revision;
                 const ok = await check(d,false,send);
                 if (!ok) {
                     if (d.turn !== turn && !d.sent.size && (snapshot === d.saved || !dirty(d))) return;
@@ -541,6 +545,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                     return;
                 }
                 if (d.outside !== undefined || snapshot === d.saved || (!d.sent.size && !dirty(d))) return;
+                if (d.revision === rev) d.sent.clear();
             }
             const wantedText = encode(d,snapshot);
             hadSent = d.sent.has(snapshot);
@@ -587,6 +592,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (content.text === undefined) {
                 // The answer to a save was lost, and nothing was saved.
                 if (d.refused?.kind === "unsure") { d.refused = undefined; d.reason = undefined; }
+                if (d.saving === undefined) d.sent.clear();
                 d.lost = false;
                 d.unverified = false;
                 differs(d,undefined);

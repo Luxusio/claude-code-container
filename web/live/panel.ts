@@ -241,6 +241,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         return false;
     }
     const {reset:resetInput} = takeInput(surface,field,{send:(...inputs) => view?.send(...inputs),
+        escape:() => restFocus(ground),
         at(event) {
             const {left,top,width,height} = canvas.getBoundingClientRect(), inside = (n: number, end: number) => Math.max(0,Math.min(end - 1,Math.floor(n)));
             if (!width || !height || !canvas.width || !canvas.height) return {x:0,y:0};

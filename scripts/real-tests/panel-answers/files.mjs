@@ -800,4 +800,34 @@ export const parts = {
         await t.page.locator(".editor .file-bar strong").getByText("a.txt").waitFor();
         assert.equal(await refusalStrip.isHidden(),true,"opening detached file via 내용 보기 must hide stale refusal banner");
     },
+    async "Pass 13 files: 내용 보기 cancels held fileRead and undoing back to saved keeps 상태 확인 while unconfirmed save is pending (Pass 13 files #1 & #2)"(t) {
+        // #2: save fails unconfirmed -> user undoes back to saved text -> 상태 확인 button MUST remain visible (d.sent still non-empty)!
+        await begin(t);
+        await open(t,"a.txt");
+        await text(t).click();
+        await t.page.keyboard.type("x");
+        await t.on("fileWrite",{failure:{code:"unconfirmed",kind:"unsure",text:"확인 필요"}});
+        await t.page.getByRole("button",{name:"저장",exact:true}).click();
+        const checkBtn = status(t).getByRole("button",{name:"상태 확인"});
+        await checkBtn.waitFor();
+        await text(t).click();
+        await t.page.keyboard.press("Backspace");
+        await t.settle();
+        assert.equal(await checkBtn.isVisible(),true,"undoing back to saved text must keep 상태 확인 while unconfirmed save is unresolved");
+
+        // #1: dirty detached a.txt -> switch to project q, click slow b.txt (fileRead held) -> click 내용 보기 -> late b.txt answer must NOT hijack editor!
+        await text(t).click();
+        await t.page.keyboard.type("dirty ");
+        await t.state({projects:[{id:"q",name:"다른",checkouts:[{id:"x",path:"/home/me/other",state:"ready"}]}],scope:{project:"q",checkout:"x"}});
+        await t.scope({project:"q",checkout:"x"});
+        await t.projects();
+        await t.on("fileRead",{held:true});
+        await row(t,"b.txt").click();
+        const slowB = await t.open("fileRead");
+        await t.page.getByRole("button",{name:"내용 보기"}).click();
+        await t.page.locator(".editor .file-bar strong").getByText("a.txt").waitFor();
+        await t.answer(slowB.number,{mode:420,revision:"b1",text:"late b text"});
+        await t.settle();
+        assert.equal(await t.page.locator(".editor .file-bar strong").textContent(),"● a.txt","late fileRead from superseded open() must not hijack 내용 보기");
+    },
 };

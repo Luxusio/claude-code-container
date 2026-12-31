@@ -6,6 +6,7 @@ import type { Send } from "../app/contract";
 import { otherBranch, pullWays } from "./branch-actions";
 import { isCancelled, type Target } from "./folder";
 import type { Git } from "./git";
+import { operations } from "./words";
 
 /** Fetch, pull and push. */
 export class Remotes {
@@ -136,12 +137,24 @@ export class Remotes {
         if (dest.follows && dest.branch !== status.branch && !this.isStandIn(status,standIn) && !status.meant) return this.send(seen,status,{...dest,branch:status.branch},{followed:dest.branch,refs,target:repoTarget});
         // Both sides have commits of their own. Usually the user wants to have both, and only after an amend or a rebase the own ones instead.
         if (!dest.follows || !status.ahead || !status.behind) return this.send(seen,status,dest,{refs,target:repoTarget});
-        if (!here() || !folder.isShown(repoTarget)) return this.git.tell(repoTarget,"Push","원격에 새 커밋이 있어 확인이 필요하므로 보내지 않았습니다. Git 화면에서 확인한 뒤 Push를 다시 누르세요.");
-        const way = select([{value:"pull",label:"Pull로 받아 합친 뒤 다시 Push (권장)"},{value:"replace",label:`원격의 커밋 ${status.behind}개를 지우고 내 커밋으로 바꾸기`}]);
         const {remote,branch} = dest;
+        if (status.operation) { this.git.tell(repoTarget,"Push",`${operations[status.operation.kind]} 작업이 진행 중이고 ${remote}/${branch}에 내 브랜치에 없는 커밋이 ${status.behind}개 있어 Pull로 합칠 수 없습니다. 진행 중인 작업을 먼저 끝낸 뒤 다시 시도하세요.`); return; }
+        if (!here() || !folder.isShown(repoTarget)) { this.git.tell(repoTarget,"Push","원격에 새 커밋이 있어 확인이 필요하므로 보내지 않았습니다. Git 화면에서 확인한 뒤 Push를 다시 누르세요."); return; }
+        const way = select([{value:"pull",label:"Pull로 받아 합친 뒤 다시 Push (권장)"},{value:"replace",label:`원격의 커밋 ${status.behind}개를 지우고 내 커밋으로 바꾸기`}]);
         return form({title:"원격에 새 커밋이 있습니다",about:"",action:"계속",body:[h("p",{},`${remote}/${branch}에 내 브랜치에 없는 커밋이 ${status.behind}개 있습니다.`),field("방법",way).root],
             failed:error => { this.git.failed(error,repoTarget,"Push"); return undefined; },submit:async () => undefined})
-            .then(agreed => { if (agreed && here()) return way.value === "pull" ? this.pull(undefined,status,dest,repoTarget) : this.send(seen,status,dest,{refs,target:repoTarget}); });
+            .then(agreed => {
+                if (!agreed || !here()) return;
+                if (way.value !== "pull") return this.send(seen,status,dest,{refs,target:repoTarget});
+                const live = folder.isAt(repoTarget) ? folder.status : undefined;
+                const current = live && live !== seen && live.stamp !== seen.stamp ? live : status;
+                if (current.operation) { this.git.tell(repoTarget,"Push",`${operations[current.operation.kind]} 작업이 진행 중이라 Pull로 합칠 수 없습니다. 진행 중인 작업을 먼저 끝낸 뒤 다시 시도하세요.`); return; }
+                if (folder.waits("fetch",repoTarget.checkout).size > 0) { this.git.tell(repoTarget,"Push","가져오는 중이라 지금 Pull할 수 없습니다. 끝난 뒤 다시 시도하세요.",{kind:"info",open:false}); return; }
+                if (current.untrusted) { this.git.tell(repoTarget,"Push","허용하지 않은 설정이나 훅이 있어 Pull할 수 없습니다. 먼저 허용한 뒤 다시 시도하세요."); return; }
+                if (folder.locked(current) || folder.isBusy(repoTarget)) { this.git.tell(repoTarget,"Push","다른 Git 작업이 진행 중이라 지금 Pull할 수 없습니다. 끝난 뒤 다시 시도하세요.",{kind:"info",open:false}); return; }
+                if (!current.upstream || current.branch !== status.branch || current.upstream !== status.upstream) { this.git.tell(repoTarget,"Push","그 사이 브랜치나 원격 연결이 바뀌어 Pull할 수 없습니다. 현재 상태를 확인한 뒤 다시 시도하세요."); return; }
+                return this.pull(undefined,current,dest,repoTarget);
+            });
     }
     /** CCC gave the branch its name itself. The user only knows the one that it stands for. */
     private isStandIn({branch,upstream}: Status, own: RepositorySummary["standIn"]) {

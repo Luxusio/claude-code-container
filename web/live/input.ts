@@ -8,13 +8,15 @@ interface Ports {
     at(event: MouseEvent): {x: number; y: number};
     /** Takes a press instead of the app, for example to point at something. */
     picks(at: {x: number; y: number}): boolean;
+    /** Moves keyboard focus out of the live screen when the user presses Shift+Escape. */
+    escape?(): void;
 }
 const buttons = ["left","middle","right"], notch = 100, slop = 8;
 /** These belong to the app. With the command key everything else stays with the browser of the person. */
 const commands = new Set(["a","b","c","i","u","x","y","z","Enter","ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Backspace"]);
 
 /** Turns what a person does on `surface` into input for the app. `field` has the focus, so that the keyboard of the person composes letters such as Korean. */
-export function takeInput(surface: HTMLElement, field: HTMLTextAreaElement, {send,at,picks}: Ports) {
+export function takeInput(surface: HTMLElement, field: HTMLTextAreaElement, {send,at,picks,escape}: Ports) {
     const keys = new Map<string,string>();
     const held = new Map<number,{button: string; at: {x: number; y: number}}>();
     let turned = {x:0,y:0}, touch: {id: number; x: number; y: number; moved: boolean} | undefined;
@@ -101,7 +103,7 @@ export function takeInput(surface: HTMLElement, field: HTMLTextAreaElement, {sen
     }
     field.addEventListener("keydown",event => {
         // The way out for a person without a mouse: every other key belongs to the app.
-        if (event.key === "Escape" && event.shiftKey) { event.preventDefault(); field.blur(); return; }
+        if (event.key === "Escape" && event.shiftKey) { event.preventDefault(); escape?.(); if (document.activeElement === field) field.blur(); return; }
         if (byThird(event) && (event.key.length === 1 || event.key === "Dead")) {
             letGo();
             if (event.key === "Dead") return;

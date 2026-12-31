@@ -1956,4 +1956,84 @@ export const parts = {
         assert.notEqual(rect.pos,"absolute",".git-work .more must stay in normal flex flow");
         assert.ok(rect.moreWidth > 0 && rect.pathRight <= rect.moreLeft + 0.5,"hovered .more must not overlap .git-path: " + JSON.stringify(rect));
     },
+    async "Pass 13 git: diff header avoids clipping at 761-800px, mixed-layer menu acts only on clicked layer, and conflict-only simple folder hides undo (Pass 13 git #2, #3 & #6)"(t) {
+        // #6: At 761px and 800px width, diff header with long filename + .git-picked + .git-view keeps close button inside header!
+        const longPath = "src/components/very/deep/nested/folder/long-component-filename.tsx";
+        await begin(t,{one:status("one",{changes:[row(longPath,"unstaged"),row("other.txt","staged")]})});
+        await t.on("gitDiff",{answer:{...lines,partial:true}});
+        await t.page.getByText("long-component-filename.tsx",{exact:true}).first().click();
+        await t.page.locator(".git-code .gutter.can").first().waitFor();
+        await t.page.locator(".git-code .gutter.can").first().click();
+        await t.page.locator(".git-picked").waitFor({state:"visible"});
+        for (const width of [761,800]) {
+            await t.page.setViewportSize({width,height:700});
+            await t.settle();
+            const bounds = await t.page.evaluate(() => {
+                const head = document.querySelector(".git-diff > .git-head");
+                const close = head.querySelector('button[aria-label="파일 비교 닫기"]');
+                return {headRight:head.getBoundingClientRect().right,closeRight:close.getBoundingClientRect().right,headOverflow:head.scrollWidth > head.clientWidth + 1};
+            });
+            assert.equal(bounds.headOverflow,false,`diff header must not overflow at ${width}px: ${JSON.stringify(bounds)}`);
+            assert.ok(bounds.closeRight <= bounds.headRight + 1,`diff close button must not clip at ${width}px: ${JSON.stringify(bounds)}`);
+        }
+        await t.page.setViewportSize({width:1280,height:800});
+
+        // #3: Multi-select unstaged + staged rows, right-click unstaged row -> 스테이징 sends ONLY the unstaged row id!
+        const unstagedRow = t.page.locator(".git-work .git-row",{hasText:"long-component-filename.tsx"}).first();
+        const stagedRow = t.page.locator(".git-work .git-row",{hasText:"other.txt"}).first();
+        await unstagedRow.click({modifiers:["Control"]});
+        await stagedRow.click({modifiers:["Control"]});
+        assert.equal(await unstagedRow.getAttribute("aria-selected"),"true","unstaged row must be in picked multi-selection");
+        assert.equal(await stagedRow.getAttribute("aria-selected"),"true","staged row must be in picked multi-selection");
+        await t.on("gitRun",{answer:done});
+        const runsBefore = (await t.calls("gitRun")).length;
+        await unstagedRow.click({button:"right"});
+        const openRowMenu = t.page.locator(".ui-menu:popover-open");
+        await openRowMenu.getByRole("menuitem",{name:"파일 2개 변경 되돌리기",exact:true}).waitFor();
+        await openRowMenu.getByRole("menuitem",{name:"스테이징",exact:true}).click();
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "gitRun").length > n,runsBefore);
+        const stageReq = (await t.calls("gitRun")).at(-1).params.request;
+        assert.deepEqual(stageReq,{kind:"stage",files:["unstaged" + longPath]},"mixed-layer stage must include only same-layer unstaged file");
+
+        // #2: Simple-mode folder containing ONLY a conflict file omits undo button; mixed folder passes only non-conflict rows!
+        await t.close();
+        await begin(t,{one:status("one",{changes:[row("onlyconf/c.txt","conflict"),row("mixed/c.txt","conflict"),row("mixed/ok.txt","unstaged")]})});
+        await simple(t);
+        const treeBtn = t.page.getByRole("button",{name:"폴더별로 보기"});
+        await treeBtn.waitFor();
+        if (await treeBtn.getAttribute("aria-pressed") !== "true") await treeBtn.click();
+        const confFolder = t.page.locator(".git-work .git-folder",{hasText:"onlyconf"}).first();
+        await confFolder.waitFor();
+        assert.equal(await confFolder.locator("button").count(),0,"conflict-only folder in simple mode must not render undo button");
+        const mixedFolder = t.page.locator(".git-work .git-folder",{hasText:"mixed"}).first();
+        await mixedFolder.waitFor();
+        assert.equal(await mixedFolder.locator('button[aria-label="이 파일의 변경 되돌리기"]').count(),1,"mixed folder undo button must count only movable non-conflict file");
+
+        // #1 (Cold-Eyes P13-B): diverged push during active operation notifies instead of opening modal or silently failing!
+        await t.close();
+        const refs = {branches:[{name:"main",ref:"refs/heads/main",sha:"1".repeat(40),current:true}],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false};
+        const {now,turn} = await begin(t,{one:status("one",{upstream:"origin/main",ahead:1,behind:2,operation:{kind:"merge",other:"feat"}})});
+        await t.on("gitReferences",{answer:refs});
+        await turn("two");
+        await turn("one");
+        await t.page.getByRole("button",{name:"Push",exact:true}).click();
+        await t.settle();
+        assert.equal(await t.page.locator("dialog[open]").count(),0,"diverged push during active operation must not open pull/replace modal");
+        await t.page.locator(".git-notice").getByText(/진행 중이고.*Pull로 합칠 수 없습니다/).waitFor();
+        // Also when operation starts AFTER modal opens and user confirms Pull -> notifies instead of silent no-op!
+        await now({one:status("one",{upstream:"origin/main",ahead:1,behind:2})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+        await t.page.getByRole("button",{name:"Push",exact:true}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await now({one:status("one",{upstream:"origin/main",ahead:1,behind:2,operation:{kind:"rebase",other:"main"}})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+        const runsBeforePull = (await t.calls("gitRun")).length;
+        await dlg.getByRole("button",{name:"계속",exact:true}).click();
+        await dlg.waitFor({state:"detached"});
+        await t.page.locator(".git-notice").getByText(/작업이 진행 중이라 Pull로 합칠 수 없습니다/).waitFor();
+        assert.equal((await t.calls("gitRun")).length,runsBeforePull,"post-dialog live.operation guard must block pull gitRun");
+    },
 };
