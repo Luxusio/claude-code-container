@@ -43,7 +43,7 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
         stopDismiss = undefined;
         closePopoverSilently(menu);
     }
-    const pick = (run: () => void) => () => { if (root.hidden) return; menu.hidePopover(); run(); };
+    const pick = (run: () => void) => () => { if (root.hidden) return; if (menu.matches(":popover-open")) menu.hidePopover(); run(); };
     for (const id of always) {
         const tool = tools.find(t => t.id === id);
         if (tool) buttons.set(id,toolOf(tool,() => actions.open(id)));
@@ -75,7 +75,7 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
     menu.addEventListener("keydown",event => {
         if (event.isComposing || event.keyCode === 229) return;
         if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey) {
-            menu.hidePopover();
+            if (menu.matches(":popover-open")) menu.hidePopover();
             if (more.isConnected && more.checkVisibility?.() !== false) {
                 if (document.activeElement !== more) more.focus({preventScroll:true});
             } else event.preventDefault();

@@ -21,8 +21,34 @@ function keepDoubleClick(box: HTMLElement) {
     }
     for (const name of names) window.addEventListener(name,drop,true);
 }
-/** Where the focus of a dialog begins: at the first field. */
-export const firstFields = "input:not([hidden]),.ui-select,textarea";
+/** Where the focus of a dialog begins: at the first focusable field. */
+export const firstFields = "input:not([hidden],[type=hidden],:disabled,[aria-disabled=true]),.ui-select:not([hidden],:disabled,[aria-disabled=true]),textarea:not([hidden],:disabled,[aria-disabled=true])";
+const tagOf = (el: Element) => (el.tagName ?? (el as unknown as {tag?: string}).tag ?? "").toLowerCase();
+const firstChildTag = (parent: Element, tag: string) => [...(parent.children ?? [])].find(c => typeof c !== "string" && tagOf(c as Element) === tag);
+function usableField(el: HTMLElement, within: Element): boolean {
+    if (el.hidden || el.hasAttribute("hidden") || el.getAttribute("aria-disabled") === "true" || (el as HTMLInputElement).disabled || el.hasAttribute("disabled")) return false;
+    if (tagOf(el) === "input" && (el as HTMLInputElement).type === "hidden") return false;
+    for (let prev: Element | null = null, cur: Element | null = el; cur && cur !== within; prev = cur, cur = cur.parentElement) {
+        if ((cur as HTMLElement).hidden || cur.hasAttribute("hidden") || (cur as HTMLElement).inert || cur.hasAttribute("inert")) return false;
+        if (tagOf(cur) === "fieldset" && ((cur as HTMLFieldSetElement).disabled || cur.hasAttribute("disabled"))) {
+            if (!prev || prev !== firstChildTag(cur,"legend")) return false;
+        }
+        const parent = cur.parentElement;
+        if (parent && tagOf(parent) === "details" && !(parent as HTMLDetailsElement).open && !parent.hasAttribute("open") && cur !== firstChildTag(parent,"summary")) return false;
+        const style = (cur as HTMLElement).style;
+        if (style?.display === "none" || style?.visibility === "hidden") return false;
+    }
+    return true;
+}
+/** First genuinely focusable match inside `root`, skipping hidden/inert/disabled ancestors and closed `<details>`. */
+export function firstField(root: Element, selector = firstFields): HTMLElement | undefined {
+    const list = [...root.querySelectorAll<HTMLElement>(selector)];
+    if (!list.length) {
+        const one = root.querySelector<HTMLElement>(selector);
+        if (one) list.push(one);
+    }
+    return list.find(el => usableField(el,root));
+}
 /** Whether the last thing that the user did was Enter in a dialog. */
 let answered = false, listening = false;
 function listen() {
@@ -120,7 +146,7 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
         signal?.addEventListener("abort",onAbort,{once:true});
         const draft = drafted?.(title,box);
         // What asks for it goes before the first field. A sudden dialog rests on its title so a stray Enter does not confirm or submit unread.
-        const first = box.querySelector<HTMLElement>("[autofocus]") ?? box.querySelector<HTMLElement>(firstFields);
+        const first = firstField(box,"[autofocus]") ?? firstField(box);
         const rest = sudden === true || (sudden === undefined && (wasTyping || justEntered && (!first || immediateAction(first))));
         const initial = rest ? heading : first ?? undefined;
         if (initial === heading && !heading.hasAttribute("tabindex")) heading.tabIndex = -1;

@@ -7,7 +7,7 @@ import { page } from "../app/page";
 import { createReading } from "../app/reading";
 import type { Session } from "../app/store";
 import { badge, button, checkbox, empty, h, input, select, setButton, setOptions, textarea, timeText,
-    type Child, type Tone, details } from "../ui";
+    type Child, type Option, type Tone, details } from "../ui";
 import { restFocus } from "../ui/atoms/rest";
 import { unsendable } from "../ui/atoms/input";
 import { pressing } from "../ui/organisms/late";
@@ -83,7 +83,19 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const mode = select([{value:"job",label:"한 번 실행"},{value:"terminal",label:"대화형 터미널"}],{label:"방식",onchange:enable});
     const place = select([{value:"",label:"부모와 같은 곳"},...options(places)],{label:"실행 위치"});
     const start = button("자식 만들기",() => { void startChild(); }), startNote = h("p",{class:"ui-problem",attrs:{role:"status"}});
-    const nobody = {value:"",label:"세션 선택"}, peer = select([nobody],{label:"연결할 세션",onchange:enable});
+    let pendingPeers: Option[] | undefined;
+    function flushPeers() {
+        if (disposed || !pendingPeers || peer.getAttribute("aria-expanded") === "true") return;
+        const next = pendingPeers;
+        pendingPeers = undefined;
+        const offeredKey = JSON.stringify(next);
+        if (drawn.get(peer) !== offeredKey) {
+            drawn.set(peer,offeredKey);
+            setOptions(peer,next);
+        }
+        enable();
+    }
+    const nobody = {value:"",label:"세션 선택"}, peer = select([nobody],{label:"연결할 세션",onchange:enable,onclose:flushPeers});
     const connect = button("연결",() => { void link(peer.value,true); }), linkForm = h("div",{class:"msgs-row"},peer,connect);
     const boxOf = (row: HTMLElement) => row.querySelector("input")!;
     const allowed = checkbox("다른 세션을 만들 수 있음",{onchange:touched});
@@ -102,7 +114,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             + "다시 늘려도 이미 있는 자식의 권한은 늘지 않습니다. 부모 세션보다 많이 허용할 수는 없습니다."),h("div",{class:"ui-actions"},save));
     /** Closed until the user needs it. The note says what is inside. */
     const part = (name: string, note: HTMLElement, ...inside: HTMLElement[]) =>
-        details([name,note],[h("section",{},...inside)]);
+        details([name," ",note],[h("section",{},...inside)]);
     const childNote = h("small",{class:"ui-quiet"}), linkNote = h("small",{class:"ui-quiet"}), createNote = h("small",{class:"ui-quiet"});
     const content = h("div",{class:"msgs"},
         h("section",{},channel,compose,messages,quiet("본문은 전달되면 디스크에서 지웁니다. 전달된 메시지는 서버를 다시 시작하면 상태만 남습니다.")),
@@ -219,15 +231,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             return isJob(listed) && (running ? phase === "running" && sessionState(listed).life === "running" : !active);
         };
         const id = key(), busy = working.has(id);
+        const labelButton = (b: HTMLButtonElement, label: string) => { b.setAttribute("aria-label",label); return b; };
         const rows = own.map(c => [c.id,c.listed.title,c.listed.refs.runtime,sessionState(c.listed),job(c,true),job(c,false)]);
         fill(children,[id,rows,[...results]],() => own.length ? own.map(c => {
             const cancelKey = "cancel:" + id + ":" + c.id;
             return h("div",{class:"msgs-item"},
                 h("div",{class:"msgs-row"},h("span",{class:"msgs-name"},c.listed.title + " · " + nameOf(c.listed.refs.runtime)),
                     stateBadge(c.listed),
-                    button("열기",() => app.select({project:scope.project,session:c.id}),{data:{key:"open:" + id + ":" + c.id}}),
-                    job(c,false) && button("결과",() => result(c.id),{data:{key:"result:" + id + ":" + c.id}}),
-                    job(c,true) && button("취소",() => cancel(c,cancelKey),{busy:busy || pendingCancel.has(cancelKey),data:{key:cancelKey,work:"1"}})),
+                    labelButton(button("열기",() => app.select({project:scope.project,session:c.id}),{data:{key:"open:" + id + ":" + c.id}}),c.listed.title + " 열기"),
+                    job(c,false) && labelButton(button("결과",() => result(c.id),{data:{key:"result:" + id + ":" + c.id}}),c.listed.title + " 결과"),
+                    job(c,true) && labelButton(button("취소",() => cancel(c,cancelKey),{busy:busy || pendingCancel.has(cancelKey),data:{key:cancelKey,work:"1"}}),c.listed.title + " 취소")),
                 results.has(c.id) && h("div",{class:"msgs-body"},results.get(c.id)!));
         }) : [quiet("만든 세션이 없습니다.")]);
         const runs = sessionWords({state:"running"}).label, busyChildren = own.filter(o => sessionState(o.listed).life === "running").length;
@@ -244,7 +257,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const none = s.receives ? "연결한 세션이 없습니다. 연결해야 세션끼리 메시지를 보낼 수 있습니다. 다른 프로젝트의 세션도 연결할 수 있습니다." : "이 세션은 연결할 수 없습니다.";
         fill(links,[id,joined,s.receives],() => joined.length ? joined.map(o => h("div",{class:"msgs-row"},
             h("span",{class:"msgs-name"},o.name),
-            button("해제",() => link(o.id,false),{busy,data:{key:"unlink:" + id + ":" + o.id,work:"1"}}))) : [quiet(none)]);
+            labelButton(button("해제",() => link(o.id,false),{busy,data:{key:"unlink:" + id + ":" + o.id,work:"1"}}),o.name + " 연결 해제"))) : [quiet(none)]);
         const candidates = others.filter(o => o.receives && !o.linked);
         linkForm.hidden = !s.receives;
         // An open list is left alone.
@@ -255,9 +268,15 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             return found && sessionState(found.listed).life === "running" ? [found] : [];
         }).sort((a,b) => place(a).localeCompare(place(b))).map(({listed,at}) => ({value:listed.id,label:listed.title,group:at.loose ? "프로젝트 없이 연 세션" : at.name}));
         const offered = [nobody,...candidates.map(o => ({value:o.id,label:titled(o)})),...farther];
-        if (peer.getAttribute("aria-expanded") !== "true" && document.activeElement !== peer && drawn.get(peer) !== JSON.stringify(offered)) {
-            drawn.set(peer,JSON.stringify(offered));
-            setOptions(peer,offered);
+        if (peer.getAttribute("aria-expanded") === "true") {
+            pendingPeers = offered;
+        } else {
+            pendingPeers = undefined;
+            const offeredKey = JSON.stringify(offered);
+            if (drawn.get(peer) !== offeredKey) {
+                drawn.set(peer,offeredKey);
+                setOptions(peer,offered);
+            }
         }
         const create = s.delegates ? s.create : undefined;
         permitForm.hidden = !create;
@@ -300,6 +319,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 asked.clear();
                 staleResults.clear();
                 peer.value = "";
+                pendingPeers = undefined;
                 drawn.delete(peer);
                 restore();
             }
@@ -412,7 +432,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             }
         }),
     ];
-    peer.addEventListener("focusout",() => setTimeout(() => { if (!disposed && visible && peer.getAttribute("aria-expanded") !== "true") draw(); }));
     enable();
     return reading.panel({
         setVisible(next) {
@@ -437,6 +456,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         dispose() {
             disposed = true;
             visible = false;
+            pendingPeers = undefined;
             asked.clear();
             results.clear();
             staleResults.clear();

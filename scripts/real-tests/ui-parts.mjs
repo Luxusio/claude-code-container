@@ -1154,6 +1154,133 @@ try {
     assert.deepEqual(fcP11.tileInput,["1px",fcP11.canvasText],".tile .ui-input gets 1px CanvasText border (Pass 11 home #3)");
     assert.deepEqual(fcP11.appSel,["1px",fcP11.buttonText],".applet-field>.ui-select gets 1px ButtonText border (Pass 11 home #4)");
     assert.deepEqual(fcP11.appSelDis,["1px",fcP9.grayText,fcP9.grayText],"disabled .applet-field>.ui-select uses GrayText (Pass 11 home #4)");
+
+    // Pass 12 forced-colors checks: forced-color-adjust:none on .ui-toggle/.ui-check/.ui-dot/.ui-skeleton,
+    // plus real panel CSS for body>aside, .msgs-item/.work-card/.work-result, .talk-send, .thread-ask/.thread-card/.thread-prepare,
+    // .talk-bubble/.talk-answer code/pre, .dash-widget/.dash-group/.dash-chip, .acct-list/.sys-news, .ui-mark, .talk-pin:
+    const p12PanelCss = ["web/app/app.css","web/assistant/panel.css","web/home/panel.css","web/applet/applet.css","web/messages/panel.css","web/sessions/parts/work.css","web/threads/view.css","web/dashboard/panel.css","web/accounts/panel.css","web/system/panel.css","web/talk/viewer.css"]
+        .map(file => readFileSync(file,"utf8")).join("\n");
+    const fcP12 = await page.evaluate(panelCss => {
+        const extra = document.createElement("style");
+        extra.textContent = panelCss;
+        document.head.append(extra);
+        const host = document.createElement("div");
+        try {
+            const tog = document.createElement("label"); tog.className = "ui-toggle";
+            const togInp = document.createElement("input"); togInp.type = "checkbox"; togInp.checked = true; tog.append(togInp);
+            const chk = document.createElement("label"); chk.className = "ui-check";
+            const chkInp = document.createElement("input"); chkInp.type = "checkbox"; chkInp.checked = true; chk.append(chkInp);
+            const dotOn = document.createElement("span"); dotOn.className = "ui-dot good";
+            const dotOff = document.createElement("span"); dotOff.className = "ui-dot off";
+            const skel = document.createElement("div"); skel.className = "ui-skeleton";
+            const skelI = document.createElement("i"); skel.append(skelI);
+            const aside = document.createElement("aside");
+            const msgsItem = document.createElement("div"); msgsItem.className = "msgs-item";
+            const workCard = document.createElement("div"); workCard.className = "work-card";
+            const workRes = document.createElement("pre"); workRes.className = "work-result";
+            const talkWrite = document.createElement("div"); talkWrite.className = "talk-write";
+            const talkSendOn = document.createElement("button"); talkSendOn.className = "ui-button icon talk-send";
+            const talkSendOff = document.createElement("button"); talkSendOff.className = "ui-button icon talk-send"; talkSendOff.setAttribute("aria-disabled","true");
+            talkWrite.append(talkSendOn,talkSendOff);
+            const thAsk = document.createElement("article"); thAsk.className = "thread-ask";
+            const thCard = document.createElement("button"); thCard.className = "thread-card";
+            const thPrep = document.createElement("div"); thPrep.className = "thread-prepare";
+            const bubble = document.createElement("div"); bubble.className = "talk-bubble";
+            const ans = document.createElement("div"); ans.className = "talk-answer";
+            const ansCode = document.createElement("code"); const ansPre = document.createElement("pre");
+            ans.append(ansCode,ansPre);
+            const dashW = document.createElement("div"); dashW.className = "dash-widget";
+            const homeView = document.createElement("div"); homeView.className = "home";
+            const homeDashW = document.createElement("div"); homeDashW.className = "dash-widget";
+            homeView.append(homeDashW);
+            const appMaking = document.createElement("div"); appMaking.className = "applet-making";
+            const appPic = document.createElement("div"); appPic.className = "applet-picture";
+            appMaking.append(appPic);
+            const tileCov = document.createElement("div"); tileCov.className = "tile-cover";
+            const tileCovBtn = document.createElement("button"); tileCovBtn.className = "ui-button icon"; tileCovBtn.setAttribute("aria-disabled","true");
+            tileCov.append(tileCovBtn);
+            const dashG = document.createElement("div"); dashG.className = "dash-group";
+            const dashC = document.createElement("button"); dashC.className = "dash-chip";
+            const acct = document.createElement("div"); acct.className = "acct-list"; acct.textContent = "row";
+            const sysN = document.createElement("div"); sysN.className = "sys-news";
+            const mark = document.createElement("mark"); mark.className = "ui-mark";
+            const pin = document.createElement("span"); pin.className = "talk-pin";
+            host.append(tog,chk,dotOn,dotOff,skel,msgsItem,workCard,workRes,talkWrite,thAsk,thCard,thPrep,bubble,ans,dashW,homeView,appMaking,tileCov,dashG,dashC,acct,sysN,mark,pin);
+            document.body.append(aside,host);
+            const cs = (el,pseudo) => getComputedStyle(el,pseudo);
+            const res = {
+                togFca:cs(togInp).forcedColorAdjust,
+                togBg:cs(togInp).backgroundColor,
+                chkFca:cs(chkInp).forcedColorAdjust,
+                chkBorder:cs(chkInp).borderTopColor,
+                chkBg:cs(chkInp).backgroundColor,
+                dotFca:cs(dotOn).forcedColorAdjust,
+                dotOnBg:cs(dotOn).backgroundColor,
+                dotOffBg:cs(dotOff).backgroundColor,
+                skelFca:cs(skelI,"::before").forcedColorAdjust,
+                skelAnim:cs(skelI,"::before").animationName,
+                asideBorder:[cs(aside).borderRightWidth,cs(aside).borderRightColor],
+                msgsBorder:[cs(msgsItem).borderTopWidth,cs(msgsItem).borderTopColor],
+                workCardBorder:[cs(workCard).borderTopWidth,cs(workCard).borderTopColor],
+                workResBorder:[cs(workRes).borderTopWidth,cs(workRes).borderTopColor],
+                talkSendOn:[cs(talkSendOn).backgroundColor,cs(talkSendOn).color,cs(talkSendOn).borderTopWidth],
+                talkSendOff:[cs(talkSendOff).borderTopWidth,cs(talkSendOff).borderTopColor,cs(talkSendOff).color],
+                thAsk:[cs(thAsk).borderTopWidth,cs(thAsk).borderTopColor],
+                thCard:[cs(thCard).borderTopWidth,cs(thCard).borderTopColor],
+                thPrep:[cs(thPrep).borderTopWidth,cs(thPrep).borderTopColor],
+                bubble:[cs(bubble).borderTopWidth,cs(bubble).borderTopColor],
+                ansCode:[cs(ansCode).borderTopWidth,cs(ansCode).borderTopColor],
+                ansPre:[cs(ansPre).borderTopWidth,cs(ansPre).borderTopColor],
+                dashW:[cs(dashW).borderTopWidth,cs(dashW).borderTopColor],
+                homeDashW:cs(homeDashW).borderTopWidth,
+                appMakingPic:cs(appPic).borderTopWidth,
+                tileCovDisBorder:cs(tileCovBtn).borderTopColor,
+                dashG:[cs(dashG).borderTopWidth,cs(dashG).borderTopColor],
+                dashC:[cs(dashC).borderTopWidth,cs(dashC).borderTopColor],
+                acct:[cs(acct).borderTopWidth,cs(acct).borderTopColor],
+                sysN:[cs(sysN).borderTopWidth,cs(sysN).borderTopColor],
+                mark:[cs(mark).backgroundColor,cs(mark).color],
+                pin:[cs(pin).backgroundColor,cs(pin).color],
+            };
+            aside.remove();
+            return res;
+        } finally {
+            host.remove();
+            extra.remove();
+        }
+    },p12PanelCss);
+    assert.equal(fcP12.togFca,"none",".ui-toggle input sets forced-color-adjust:none (Pass 12 ui #1)");
+    assert.equal(fcP12.togBg,fcP9.highlight,"checked .ui-toggle uses Highlight bg");
+    assert.equal(fcP12.chkFca,"none",".ui-check input sets forced-color-adjust:none (Pass 12 ui #1)");
+    assert.equal(fcP12.chkBorder,fcP9.highlight,"checked .ui-check uses Highlight border");
+    assert.equal(fcP12.chkBg,fcP9.highlight,"checked .ui-check uses Highlight bg");
+    assert.equal(fcP12.dotFca,"none",".ui-dot sets forced-color-adjust:none (Pass 12 ui #2)");
+    assert.equal(fcP12.dotOnBg,fcP11.canvasText,"active .ui-dot uses CanvasText bg");
+    assert.equal(fcP12.dotOffBg,fcP9.canvas,"off .ui-dot stays hollow Canvas bg");
+    assert.equal(fcP12.skelFca,"none",".ui-skeleton i::before sets forced-color-adjust:none (Pass 12 ui #3)");
+    assert.equal(fcP12.skelAnim,"none",".ui-skeleton disables var(--hover) animation in forced-colors");
+    assert.deepEqual(fcP12.asideBorder,["1px",fcP11.canvasText],"body>aside gets CanvasText right border (Pass 12 app #3)");
+    assert.deepEqual(fcP12.msgsBorder,["1px",fcP11.canvasText],".msgs-item gets CanvasText border (Pass 12 sessions #7)");
+    assert.deepEqual(fcP12.workCardBorder,["1px",fcP11.canvasText],".work-card gets CanvasText border (Pass 12 sessions #7)");
+    assert.deepEqual(fcP12.workResBorder,["1px",fcP11.canvasText],".work-result gets CanvasText border (Pass 12 sessions #7)");
+    assert.deepEqual(fcP12.talkSendOn,[fcP9.highlight,fcP9.highlightText,"1px"],"enabled .talk-send uses Highlight/HighlightText (Pass 12 threads #3)");
+    assert.deepEqual(fcP12.talkSendOff,["1px",fcP9.grayText,fcP9.grayText],"disabled .talk-send uses GrayText (Pass 12 threads #3)");
+    assert.deepEqual(fcP12.thAsk,["1px",fcP11.canvasText],".thread-ask gets CanvasText border (Pass 12 threads #4)");
+    assert.deepEqual(fcP12.thCard,["1px",fcP11.buttonText],".thread-card gets ButtonText border (Pass 12 threads #4)");
+    assert.deepEqual(fcP12.thPrep,["1px",fcP11.canvasText],".thread-prepare gets CanvasText border (Pass 12 threads #4)");
+    assert.deepEqual(fcP12.bubble,["1px",fcP11.canvasText],".talk-bubble gets CanvasText border (Pass 12 threads #5)");
+    assert.deepEqual(fcP12.ansCode,["1px",fcP11.canvasText],".talk-answer code gets CanvasText border (Pass 12 threads #5)");
+    assert.deepEqual(fcP12.ansPre,["1px",fcP11.canvasText],".talk-answer pre gets CanvasText border (Pass 12 threads #5)");
+    assert.deepEqual(fcP12.dashW,["1px",fcP11.canvasText],".dash-widget gets CanvasText border (Pass 12 home #3)");
+    assert.equal(fcP12.homeDashW,"0px",".home:not(.home-editing) .dash-widget preserves border:0 in forced-colors");
+    assert.equal(fcP12.appMakingPic,"0px",".applet-making>.applet-picture preserves border:0 in forced-colors");
+    assert.equal(fcP12.tileCovDisBorder,fcP9.grayText,"disabled .tile-cover>.ui-button.icon keeps GrayText border in forced-colors");
+    assert.deepEqual(fcP12.dashG,["1px",fcP11.canvasText],".dash-group gets CanvasText border (Pass 12 home #3)");
+    assert.deepEqual(fcP12.dashC,["1px",fcP11.buttonText],".dash-chip gets ButtonText border (Pass 12 home #3)");
+    assert.deepEqual(fcP12.acct,["1px",fcP11.canvasText],".acct-list gets CanvasText border (Pass 12 accounts #2)");
+    assert.deepEqual(fcP12.sysN,["1px",fcP11.canvasText],".sys-news gets CanvasText border (Pass 12 accounts #3)");
+    assert.deepEqual(fcP12.mark,[fcP11.markBg,fcP11.markText],".ui-mark uses Mark/MarkText");
+    assert.deepEqual(fcP12.pin,[fcP9.highlight,fcP9.highlightText],".talk-pin uses Highlight/HighlightText");
     await page.emulateMedia({forcedColors:"none"});
 
     // Pass 10 accounts #2 (normal mode): aria-disabled .ui-toggle input dims to opacity 0.5:

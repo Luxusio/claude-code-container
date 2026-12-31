@@ -62,7 +62,7 @@ function latest(id: string) {
 export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Drafts<T> {
     /** `asked`: the things somebody has looked at. `came`: those that got words of an earlier page since the last look.
      *  `own`: what these drafts have kept. Another part of the page may have written something for the same thing. */
-    const all = new Map<string,T>(), own = new Set<string>(), handed = new Map<string,string>(), asked = new Set<string>(), came = new Set<string>(), nameOf = (id: string) => kept!.name + " " + id;
+    const all = new Map<string,T>(), own = new Set<string>(), handed = new Map<string,string>(), wasHanded = new Set<string>(), asked = new Set<string>(), came = new Set<string>(), nameOf = (id: string) => kept!.name + " " + id;
     let ended = false;
     function keepOne(id: string, value: unknown) {
         if (value === undefined && !own.has(id)) return;
@@ -96,16 +96,17 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
         }
         return draft;
     }
+    function handOver(id: string, draft: T) {
+        const value = kept!.out(draft), text = value === undefined ? undefined : JSON.stringify(value);
+        const had = wasHanded.has(id);
+        if (text === handed.get(id)) return;
+        if (text === undefined) handed.delete(id); else { handed.set(id,text); wasHanded.add(id); }
+        leaveValue(nameOf(id),value,drafts,had);
+    }
     function save() {
         if (!kept) return;
         if (ended) {
-            for (const [id,draft] of all) {
-                const value = kept.out(draft), text = value === undefined ? undefined : JSON.stringify(value);
-                const had = handed.has(id);
-                if (text === handed.get(id)) continue;
-                if (text === undefined) handed.delete(id); else handed.set(id,text);
-                leaveValue(nameOf(id),value,drafts,had);
-            }
+            for (const [id,draft] of all) handOver(id,draft);
             return;
         }
         for (const [id,draft] of all) keepOne(id,kept.out(draft));
@@ -149,11 +150,7 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
         set(id,draft) {
             if (ended) {
                 all.set(id,draft);
-                if (kept) {
-                    const value = kept.out(draft), text = value === undefined ? undefined : JSON.stringify(value);
-                    if (text === undefined) handed.delete(id); else handed.set(id,text);
-                    leaveValue(nameOf(id),value,drafts);
-                }
+                if (kept) handOver(id,draft);
                 return;
             }
             all.set(id,draft);
@@ -183,7 +180,7 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
             if (kept) {
                 for (const id of own) {
                     const leftValue = leave(nameOf(id),drafts);
-                    if (leftValue !== undefined) handed.set(id,leftValue);
+                    if (leftValue !== undefined) { handed.set(id,leftValue); wasHanded.add(id); }
                 }
                 own.clear();
             }

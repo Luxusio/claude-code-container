@@ -197,4 +197,27 @@ export const parts = {
         const barOverflow = await t.page.locator(".graph-bar").evaluate(el => el.scrollWidth > el.clientWidth + 1);
         assert.equal(barOverflow,false,"narrow 240px .graph-bar filter group must wrap without horizontal overflow");
     },
+    async "Pass 12 graph: clearing canvas and hiding side during scope change restores focus to graph-canvas instead of BODY (Pass 12 sessions #6)"(t) {
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"},{id:"p2",name:"창고"}]}});
+        await t.on("dashboardQuery",{answer:{
+            sessions:[session(one,"첫째"),session(two,"둘째")],
+            checkouts:[],
+            edges:[{kind:"created",from:one,to:two}],
+            unread:[],
+        }});
+        await t.panel("graph",{project:"p",session:one});
+        const node1 = t.page.locator(`.node[data-id="${one}"]`);
+        await node1.click();
+        const closeBtn = t.page.locator(".graph-side").getByRole("button",{name:"선택 해제"});
+        await closeBtn.waitFor();
+        await closeBtn.focus();
+        // Hold next dashboardQuery so relationsOf.draw(undefined) clears canvas and hides side while focus is on closeBtn inside side!
+        await t.on("dashboardQuery",{held:true});
+        await t.scope({project:"p2",session:two});
+        await t.open("dashboardQuery");
+        await t.settle();
+        const after = await t.page.evaluate(() => ({tag:document.activeElement?.tagName,cls:document.activeElement?.className}));
+        assert.notEqual(after.tag,"BODY","clearing canvas/side on scope transition must not drop focus to BODY");
+        assert.match(after.cls ?? "",/graph-canvas/);
+    },
 };

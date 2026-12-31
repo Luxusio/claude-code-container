@@ -1,7 +1,7 @@
 import { button, setButton } from "../atoms/button";
 import { hideTipIf } from "../atoms/tip";
 import { h, mark, type Child } from "../element";
-import { dialog, firstFields, type DialogOptions } from "./dialog";
+import { dialog, firstField, type DialogOptions } from "./dialog";
 import { draftOf } from "./draft";
 import { sendingNow } from "./held";
 
@@ -55,7 +55,7 @@ export function form({title,about,action,danger = false,wide = false,body,submit
         opened?.(state => setButton(accept,state));
         const content = h("div",{class:"ui-stack"},...body);
         // Without a field the browser would take the first button of the text, which can lead away.
-        if (!content.querySelector("[autofocus]") && !content.querySelector(firstFields)) (danger ? cancel : accept).autofocus = true;
+        if (!firstField(content,"[autofocus]") && !firstField(content)) (danger ? cancel : accept).autofocus = true;
         let starting = false;
         const whole = h("form",{method:"dialog",async onsubmit(event: SubmitEvent) {
             event.preventDefault();

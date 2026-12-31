@@ -57,7 +57,7 @@ export const parts = {
         await turn("b");
         await turn("a");
         await t.page.locator("summary",{hasText:"자식 세션"}).click();
-        const open = t.page.getByRole("button",{name:"열기",exact:true}), {x,y,width,height} = await open.boundingBox();
+        const open = t.page.getByRole("button",{name:"c 열기",exact:true}), {x,y,width,height} = await open.boundingBox();
         await t.page.mouse.move(x + width / 2,y + height / 2);
         await t.page.mouse.down();
         await list(child("c","running","다른 이름"));
@@ -65,7 +65,7 @@ export const parts = {
         await t.settle();
         assert.deepEqual((await t.opened()).at(-1),["select",{project:"p",session:"c"}]);
         await t.page.getByText("다른 이름").first().waitFor();
-        await t.page.getByRole("button",{name:"취소",exact:true}).focus();
+        await t.page.getByRole("button",{name:"다른 이름 취소",exact:true}).focus();
         await list(child("c","completed"));
         assert.equal(await t.page.evaluate(() => document.activeElement.className),"msgs-list");
     },
@@ -91,7 +91,7 @@ export const parts = {
         // 2) Declining child cancel confirm never sends delegateCancel.
         await t.agrees(false);
         await t.page.locator("summary",{hasText:"자식 세션"}).click();
-        await t.page.getByRole("button",{name:"취소",exact:true}).click();
+        await t.page.getByRole("button",{name:"자식 취소",exact:true}).click();
         await t.settle();
         assert.equal((await t.calls("delegateCancel")).length,0);
     },
@@ -163,32 +163,32 @@ export const parts = {
         // sessions #3: pending delegateResult keeps aria-busy ONLY on 결과 (not sibling 열기), isolates by session id across identical children, and pending messageLink unlink sets aria-busy on both 해제 and 취소!
         await t.page.locator("summary",{hasText:"자식 세션"}).click();
         await t.on("delegateResult",{held:true});
-        const resultBtn = t.page.getByRole("button",{name:"결과",exact:true});
+        const resultBtn = t.page.getByRole("button",{name:"완료 자식 결과",exact:true});
         await resultBtn.click();
         const resCall = await t.open("delegateResult");
         assert.equal(await resultBtn.getAttribute("aria-busy"),"true");
         assert.equal(await resultBtn.getAttribute("data-key"),"result:a:d");
-        const doneOpenBtn = t.page.locator(".msgs-item",{hasText:"완료 자식"}).getByRole("button",{name:"열기",exact:true});
+        const doneOpenBtn = t.page.locator(".msgs-item",{hasText:"완료 자식"}).getByRole("button",{name:"완료 자식 열기",exact:true});
         assert.equal(await doneOpenBtn.getAttribute("aria-busy"),null,"sibling 열기 button must not inherit aria-busy from 결과");
         // Redraw children list by renaming child while delegateResult is in flight:
         await t.state({sessions:[session("a"),session("b"),session("x"),child("바뀐 자식"),doneChild("바뀐 완료 자식")]});
         await t.page.evaluate(() => { globalThis.t.changed(); });
         await t.settle();
-        assert.equal(await t.page.getByRole("button",{name:"결과",exact:true}).getAttribute("aria-busy"),"true","result button must keep aria-busy across children list redraw");
-        assert.equal(await t.page.locator(".msgs-item",{hasText:"바뀐 완료 자식"}).getByRole("button",{name:"열기",exact:true}).getAttribute("aria-busy"),null,"sibling 열기 button stays non-busy after redraw");
+        assert.equal(await t.page.getByRole("button",{name:"바뀐 완료 자식 결과",exact:true}).getAttribute("aria-busy"),"true","result button must keep aria-busy across children list redraw");
+        assert.equal(await t.page.locator(".msgs-item",{hasText:"바뀐 완료 자식"}).getByRole("button",{name:"바뀐 완료 자식 열기",exact:true}).getAttribute("aria-busy"),null,"sibling 열기 button stays non-busy after redraw");
         // Switch to session b with identical children rows -> dedup key includes session id so session b's 결과 has fresh data-key and is NOT busy!
         await turn("b");
-        assert.equal(await t.page.getByRole("button",{name:"결과",exact:true}).getAttribute("data-key"),"result:b:d","switching sessions with identical children must re-render session-scoped data-key");
-        assert.equal(await t.page.getByRole("button",{name:"결과",exact:true}).getAttribute("aria-busy"),null,"session b's 결과 must not inherit session a's busy state");
+        assert.equal(await t.page.getByRole("button",{name:"바뀐 완료 자식 결과",exact:true}).getAttribute("data-key"),"result:b:d","switching sessions with identical children must re-render session-scoped data-key");
+        assert.equal(await t.page.getByRole("button",{name:"바뀐 완료 자식 결과",exact:true}).getAttribute("aria-busy"),null,"session b's 결과 must not inherit session a's busy state");
         await turn("a");
-        assert.equal(await t.page.getByRole("button",{name:"결과",exact:true}).getAttribute("aria-busy"),"true");
+        assert.equal(await t.page.getByRole("button",{name:"바뀐 완료 자식 결과",exact:true}).getAttribute("aria-busy"),"true");
         await t.answer(resCall.number,{result:"끝"});
         await t.settle();
-        assert.equal(await t.page.getByRole("button",{name:"결과",exact:true}).getAttribute("aria-busy"),null);
+        assert.equal(await t.page.getByRole("button",{name:"바뀐 완료 자식 결과",exact:true}).getAttribute("aria-busy"),null);
 
         await t.on("messageLink",{held:true});
-        const unlinkBtn = t.page.getByRole("button",{name:"해제",exact:true});
-        const cancelBtn = t.page.getByRole("button",{name:"취소",exact:true});
+        const unlinkBtn = t.page.getByRole("button",{name:"b 연결 해제",exact:true});
+        const cancelBtn = t.page.getByRole("button",{name:"바뀐 자식 취소",exact:true});
         await unlinkBtn.click();
         const unlinkCall = await t.open("messageLink");
         assert.equal(await unlinkBtn.getAttribute("aria-busy"),"true","해제 button must show aria-busy while messageLink is pending");
@@ -196,5 +196,41 @@ export const parts = {
         await t.answer(unlinkCall.number,{});
         await t.settle();
         assert.equal(await cancelBtn.getAttribute("aria-busy"),null);
+    },
+    async "Pass 12 messages: peer select flushes deferred options on Escape close, summaries include whitespace separator, and row actions carry distinct labels (Pass 12 sessions #1-#3)"(t) {
+        const {turn} = await begin(t);
+        const child = {id:"c",project:"p",title:"알파 자식",state:"running",source:"ccc",mode:"terminal",refs:{runtime:"claude"},agent:{phase:"running",job:true}};
+        await t.state({sessions:[session("a"),session("b"),session("d"),child]});
+        await t.on("messageList",{answer:{...view("a"),others:[{id:"b",receives:true,linked:false},{id:"c",receives:true,linked:false,relation:"child"}]}});
+        await turn("b");
+        await turn("a");
+
+        // #3: summary AccName has whitespace separator between section name and note:
+        const childSummary = await t.page.locator("summary",{hasText:"자식 세션"}).textContent();
+        assert.match(childSummary,/^자식 세션 1개/,"summary text must separate title and note with a space");
+
+        // #2: per-row action buttons have distinct aria-label naming target session:
+        await t.page.locator("summary",{hasText:"자식 세션"}).click();
+        await t.page.getByRole("button",{name:"알파 자식 열기",exact:true}).waitFor();
+        await t.page.getByRole("button",{name:"알파 자식 취소",exact:true}).waitFor();
+
+        // #1: open peer dropdown, receive message.changed adding "d" and removing "b", press Escape -> reopening immediately shows "d" (NOT stale "b")!
+        await t.page.locator("summary",{hasText:"메시지 연결"}).click();
+        const peer = t.page.getByRole("combobox",{name:"연결할 세션"});
+        await peer.click();
+        await t.page.getByRole("option",{name:"b"}).waitFor();
+        const beforeList = (await t.calls("messageList")).length;
+        await t.on("messageList",{answer:{...view("a"),others:[{id:"d",receives:true,linked:false},{id:"c",receives:true,linked:false,relation:"child"}]}});
+        await t.tell("message.changed",{project:"p"});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "messageList" && !c.open).length > n,beforeList);
+        await t.settle();
+        assert.equal(await t.page.getByRole("option",{name:"b"}).isVisible(),true,"open dropdown stays intact during update");
+        await t.page.keyboard.press("Escape");
+        await t.page.locator(".ui-menu:popover-open").waitFor({state:"detached"});
+        await t.settle();
+        // Immediately reopen WITHOUT blurring peer -> onclose already flushed "d" and dropped "b"!
+        await peer.click();
+        await t.page.getByRole("option",{name:"d"}).waitFor();
+        assert.equal(await t.page.getByRole("option",{name:"b"}).count(),0,"stale option b must be flushed on popover close");
     },
 };

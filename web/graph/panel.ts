@@ -209,11 +209,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         draw(now) {
             missing.show(unread = now?.unread ?? []);
             if (!now) {
+                const at = document.activeElement, held = !!at && (canvas.contains(at) || side.contains(at));
                 // Another project is another drawing. It starts at its beginning.
                 drawn = undefined;
                 selected = count.textContent = "";
                 side.hidden = true;
                 canvas.replaceChildren();
+                if (held) restFocus(canvas);
                 return;
             }
             const names = new Map(now.projects.map(p => [p.id,p.name]));

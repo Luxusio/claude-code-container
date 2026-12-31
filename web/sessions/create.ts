@@ -297,7 +297,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     const further = details("",[field("실행 위치",environment).root,note,profileRow,checkoutRow,folders,
         project.loose && h("p",{class:"ui-quiet"},"만든 파일은 " + project.checkouts[0].path + " 폴더에 저장됩니다."),settings].filter(n => !!n));
     further.classList.add("further");
-    further.querySelector("summary")!.replaceChildren(summary,h("span",{class:"change"},"변경"));
+    further.querySelector("summary")!.replaceChildren(summary," ",h("span",{class:"change"},"변경"));
     const nameIn = (list: Select) => list.offered.find(o => o.value === list.value)?.label ?? "";
     /** In one line all that differs from the usual, so nobody has to open the rest to find it. */
     function inLine() {

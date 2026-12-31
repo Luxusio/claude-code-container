@@ -212,7 +212,7 @@ export function createTalks(app: App, changed: () => void) {
                 if (!below.length) return [];
                 const twice = names.filter(n => n === name).length > 1 && folderName(path.slice(0,-name.length));
                 const show = () => void openFolder(path,"f:" + path,project => app.select({project})), create = () => openFolder(path,"n:" + path,newSession);
-                return [{path,rows:[contextMenu(h("div",{class:"project"},bare({tip:path,data:{key:"f:" + path},onclick:show},
+                return [{path,rows:[contextMenu(h("div",{class:"project"},bare({tip:path,...(twice ? {attrs:{"aria-label":name + " · " + twice}} : {}),data:{key:"f:" + path},onclick:show},
                     icon("folder"),h("span",{class:"clip"},name),twice && h("small",{class:"clip"},twice)),
                     iconButton("plus",name + "에 새 스레드",create,{data:{key:"n:" + path}})),
                     async () => (await load(() => import("./menu"))).folderMenu(app,path,{open:show,create:() => void create()})),...(query ? below : [])]}];
