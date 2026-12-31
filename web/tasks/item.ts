@@ -120,6 +120,11 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
             if (!disposed) drawOptions();
         });
     }
+    const keepRevision = (taskId: string, cur: TaskRow) => {
+        if (cur.id !== taskId) return;
+        const shown = found.value()?.task;
+        if (cur.revision > (shown?.id === taskId ? shown.revision : 0)) recordSaved(taskId,cur.revision,cur);
+    };
     const optionsMenu = menu(options,() => {
         const raw = found.value()?.task, t = raw && newerOf(raw,latest.get(raw.id));
         if (!t) return [];
@@ -129,6 +134,11 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
                 if (disposed) return;
                 const cur = await freshTask(t);
                 if (disposed) return;
+                if (cur.state !== "done") {
+                    keepRevision(t.id,cur);
+                    if (id === t.id) draw(found.value());
+                    return;
+                }
                 const saved = await actions.change(cur,{state:"todo"},"다시 열었습니다.");
                 recordSaved(t.id,cur.revision,saved);
                 if (!disposed && id === t.id) draw(found.value());
@@ -137,11 +147,25 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
                 if (disposed) return;
                 const cur = await freshTask(t);
                 if (disposed) return;
+                if (cur.state === "done") {
+                    keepRevision(t.id,cur);
+                    if (id === t.id) draw(found.value());
+                    return;
+                }
                 const saved = await actions.change(cur,{state:"done"},"완료로 표시했습니다.");
                 recordSaved(t.id,cur.revision,saved);
                 if (!disposed && id === t.id) draw(found.value());
             }))},
-            {label:"수정",icon:"edit",blocked:busyNote,run:() => runMenu(t.id,() => actions.edit(t,{back:options,enqueue:(work,base) => queue(t.id,async () => work(await freshTask(base))),onSaved:(rev,saved) => { recordSaved(t.id,rev,saved); if (!disposed && id === t.id) draw(found.value()); }}))},
+            {label:"수정",icon:"edit",blocked:busyNote,run:() => runMenu(t.id,() => actions.edit(t,{back:options,signal:ending.signal,enqueue:(work,base) => queue(t.id,async () => {
+                if (disposed) return;
+                const cur = await freshTask(base);
+                if (disposed) return;
+                return work(cur);
+            }),onSaved:(rev,saved) => {
+                if (disposed) return;
+                recordSaved(t.id,rev,saved);
+                if (id === t.id) draw(found.value());
+            }}))},
             {label:"삭제",icon:"close",danger:true,blocked:busyNote,run:() => runMenu(t.id,async () => {
                 const removed = await actions.remove(t,{back:options,signal:ending.signal,enqueue:work => queue(t.id,async () => {
                     if (disposed) return false as const;
@@ -265,8 +289,13 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
             ...(paths.length ? [h("section",{},h("h3",{},"이 폴더에서 바뀐 파일",h("span",{},String(paths.length))),h("p",{class:"ui-quiet"},"같은 폴더의 다른 세션이나 직접 바꾼 파일도 함께 보입니다."),h("ul",{class:"item-files"},...paths.slice(0,mostFiles).map(p => h("li",{class:"ui-clip",tip:p},p))),more > 0 && h("p",{class:"ui-quiet"},`그 밖에 ${more}개`))] : []),
             ...(isFree ? [h("section",{},h("p",{class:"ui-quiet"},t.shown.state === "attention" ? "맡기면 새 세션에서 이어서 합니다." : t.session ? "다시 할 일이 되었습니다. 맡기면 새 세션에서 시작합니다." : "아직 아무도 시작하지 않았습니다."),h("div",{class:"ui-actions"},button("맡기기",() => queue(t.id,async () => {
                 if (disposed) return;
-                const cur = await freshTask(found.value()?.task ?? t);
+                const cur = await freshTask(t);
                 if (disposed) return;
+                if (cur.state === "done") {
+                    keepRevision(t.id,cur);
+                    if (id === t.id) draw(found.value());
+                    return;
+                }
                 const saved = await actions.give(cur);
                 recordSaved(t.id,cur.revision,saved);
                 if (!disposed && id === t.id) draw(found.value());

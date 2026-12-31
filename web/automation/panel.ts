@@ -109,6 +109,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
                 else {
                     if (state === "both") w.rule = {...w.rule,enabled:next.enabled};
                     drawHead(true);
+                    if (state === "moved" && (view === "edit" || view === "blocks") && editorOf === w) editor?.show?.(w.problems);
                 }
             });
         },list,refresh,failed});
@@ -144,7 +145,10 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (!onScreen(w) || rule.revision < w.rule!.revision) return;
         const now = found(w,rule);
         if (now === "newer") replace(rule);
-        else if (now !== "same") drawHead(true);
+        else if (now !== "same") {
+            drawHead(true);
+            if (now === "moved" && (view === "edit" || view === "blocks") && editorOf === w) editor?.show?.(w.problems);
+        }
     }
     /** Makes a copy of an automation that a plugin carries. */
     function use(item: PreparedAutomation) {
@@ -307,7 +311,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         // What is saved by itself right now is not lost, so nobody is asked about it.
         if (work && dirty()) await actions.kept(work);
         if (disposed || mine !== leaving) return;
-        const sure = !dirty() || await app.confirm({title:"저장하지 않은 변경",text:"저장하지 않은 변경을 버릴까요?",action:"버리기",danger:true,signal:ending.signal});
+        const sure = !dirty() || await app.confirm({title:"저장하지 않은 변경",text:"저장하지 않은 변경을 버릴까요?",action:"버리기",danger:true,signal:question.next()});
         if (sure && !disposed && mine === leaving) next();
     }
     /** Leads to the runs of all rules, unless something else is opened afterwards. */
@@ -431,7 +435,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     async function turnTo(next: View) {
         const w = work, lost = w && leftBehind(w,next);
         if (w && lost) {
-            const sure = await app.confirm({title:"저장하지 않은 변경",action:"버리기",danger:true,text:lost,signal:ending.signal});
+            const sure = await app.confirm({title:"저장하지 않은 변경",action:"버리기",danger:true,text:lost,signal:question.next()});
             if (!onScreen(w)) return;
             if (!sure) { head.draw(); return; }
             giveUp(w);

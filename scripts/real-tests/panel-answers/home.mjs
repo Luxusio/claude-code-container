@@ -1907,4 +1907,56 @@ export const parts = {
         await wDlg.getByRole("button",{name:"적용",exact:true}).click();
         await wDlg.waitFor({state:"detached"});
     },
+    async "Pass 15 home: narrow edit toolbar wraps without overflow, modified arrows ignore tile reorder, and forced-colors styles tiles/ring (Pass 15 home #1-#3)"(t) {
+        const custom = home("one",{builtin:false,doc:doc("one",{widgets:[{id:"w1",type:"ccc.app",rect:[0,0,6,3],settings:{applet:"app"}},{id:"w2",type:"ccc.app",rect:[6,0,6,3],settings:{applet:"app"}}],home:{order:["widget:w1","widget:w2"],hidden:[],sizes:{"widget:w1":"small","widget:w2":"small"}}})});
+        await t.page.setViewportSize({width:320,height:700});
+        await begin(t,{homes:[custom],applets:[applet],answers:{projectList:{projects:[{id:"p",name:"가게"}]}}});
+        await t.edit();
+        const bar = t.page.locator(".tiles-bar");
+        await bar.waitFor();
+        const narrowCheck = await bar.evaluate(el => {
+            const br = el.getBoundingClientRect();
+            const btns = [...el.querySelectorAll("button")].map(b => {
+                const r = b.getBoundingClientRect();
+                return {text:b.textContent?.trim(),left:r.left,right:r.right};
+            });
+            return {overflow:el.scrollWidth > el.clientWidth + 1,barLeft:br.left,barRight:br.right,btns};
+        });
+        assert.equal(narrowCheck.overflow,false,"320px .tiles-bar must wrap without horizontal overflow");
+        for (const b of narrowCheck.btns) {
+            assert.ok(b.left >= narrowCheck.barLeft - 1 && b.right <= narrowCheck.barRight + 1,`320px toolbar button must fit inside .tiles-bar: ${JSON.stringify(b)} vs [${narrowCheck.barLeft},${narrowCheck.barRight}]`);
+        }
+
+        // #1: modified arrows (Alt+ArrowRight, Ctrl+ArrowRight) do NOT reorder tiles; plain ArrowRight DOES reorder!
+        await t.page.setViewportSize({width:1280,height:800});
+        const orderOf = () => t.page.locator(".tiles-board > .tile").evaluateAll(els => els.map(e => e.getAttribute("data-part")));
+        const beforeOrder = await orderOf();
+        const firstCover = t.page.locator(".tiles-board > .tile .tile-cover").first();
+        await firstCover.focus();
+        await t.page.keyboard.press("Alt+ArrowRight");
+        await t.page.keyboard.press("Control+ArrowRight");
+        assert.deepEqual(await orderOf(),beforeOrder,"Alt/Ctrl+ArrowRight must not reorder tiles");
+        await t.page.keyboard.press("ArrowRight");
+        assert.notDeepEqual(await orderOf(),beforeOrder,"plain ArrowRight must reorder focused tile");
+
+        // #3 (verified in web/ui/contrast.css): forced-colors renders visible borders/forced-color-adjust on tile, tiles-bar, and tile-sizes!
+        await t.page.emulateMedia({forcedColors:"active"});
+        try {
+            const fc = await t.page.evaluate(() => {
+                const tile = document.querySelector(".tile");
+                const sizeIcon = document.querySelector(".tile-sizes i");
+                const activeSize = document.querySelector(".tile-sizes > button[aria-pressed=true]");
+                return {
+                    tileBorder:tile ? getComputedStyle(tile).borderTopWidth : "",
+                    sizeIconAdjust:sizeIcon ? getComputedStyle(sizeIcon).forcedColorAdjust : "",
+                    activeSizeAdjust:activeSize ? getComputedStyle(activeSize).forcedColorAdjust : "",
+                };
+            });
+            assert.equal(fc.tileBorder,"1px","forced-colors .tile must have 1px border from contrast.css");
+            assert.equal(fc.sizeIconAdjust,"none","forced-colors .tile-sizes i must set forced-color-adjust:none");
+            assert.equal(fc.activeSizeAdjust,"none","forced-colors active .tile-sizes button must set forced-color-adjust:none");
+        } finally {
+            await t.page.emulateMedia({forcedColors:"none"});
+        }
+    },
 };

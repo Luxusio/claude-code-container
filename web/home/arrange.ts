@@ -117,7 +117,8 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
             restFocus(covers.get(next?.element) ?? heading);
         },{data:{hide:id,key:"hide:" + id}});
         const cover = h("div",{class:"tile-cover",tabIndex:0,data:{key:"cover"},attrs:{role:"group","aria-label":title + ", 화살표로 옮기기"},onkeydown(event) {
-            const by = event.target !== cover ? 0 : ({ArrowLeft:-1,ArrowUp:-1,ArrowRight:1,ArrowDown:1} as Record<string,number>)[event.key] ?? 0;
+            if (event.target !== cover || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.keyCode === 229) return;
+            const by = ({ArrowLeft:-1,ArrowUp:-1,ArrowRight:1,ArrowDown:1} as Record<string,number>)[event.key] ?? 0;
             if (!by) return;
             event.preventDefault();
             moveTo(tile,Math.max(0,tiles().findIndex(t => t.id === id) + by));

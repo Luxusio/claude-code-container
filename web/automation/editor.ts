@@ -1,6 +1,6 @@
 import { wholeReference, type Comparison, type Test } from "../../src/automation/domain/template.js";
 import type { StepDefinition } from "../../src/automation/domain/rule.js";
-import { button, checkbox, details, field, h, iconButton, input, notice, section, select, textarea, toggle, type Child, type Option, suggest } from "../ui";
+import { button, checkbox, details, field, h, iconButton, input, notice, section, select, setButton, textarea, toggle, type Child, type Option, suggest } from "../ui";
 import { comparisons, compatible, sources, type Catalog, type Choices, type Definition, type Json, type JsonObject, type Problem, type Schema,
     type Source } from "./model";
 import { isPluginList, pick } from "./names";
@@ -147,7 +147,12 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
                 // Other fields may offer something else now.
                 if (chosen !== undefined && !ended) { set(chosen); redraw(); }
             });
-            const tell = () => { if (ended) return; if (now) choose.textContent = names.of(named,given,now); choose.setAttribute("aria-label",label + ": " + choose.textContent); };
+            const tell = () => {
+                if (ended) return;
+                const text = now ? names.of(named,given,now) : "고르기";
+                if (now) setButton(choose,{label:text});
+                choose.setAttribute("aria-label",label + ": " + text);
+            };
             tell();
             if (now) void names.read(named,given).then(tell,tell);
             choose.classList.add("auto-pick");

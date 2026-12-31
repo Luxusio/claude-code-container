@@ -600,4 +600,33 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.evaluate(() => document.activeElement?.textContent?.trim()),"다시 시도","repeated unread refresh failure must keep focus on retry button");
     },
+    async "Pass 15 plugins: plugin.changed during initial load reloads v2 when initial pluginList failed, without crash-looping on crashed (Pass 15 plugins #1)"(t) {
+        // Case 1: initial pluginList rejects (version=undefined) while pluginOpen(v1) is held -> plugin.changed delivers healthy v2 -> reloads v2 instead of sticking on v1!
+        await t.on("pluginList",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.on("pluginOpen",{held:true});
+        await t.pluginView("notes",{project:"p0"});
+        const open1 = await t.open("pluginOpen");
+        await t.on("pluginList",{answer:list([plugin({active:"v2",versions:[version("v2",{version:"2.0.0"})]})])});
+        await t.tell("plugin.changed",{});
+        await t.settle();
+        await t.answer(open1.number,{revision:"v1",address:"http://localhost/v1",html:"<p>v1</p>",tool:{name:"open"},result:{},state:[],reading:[],title:"화면"});
+        const open2 = await t.open("pluginOpen");
+        assert.ok(open2.number > open1.number,"plugin.changed arriving while initial pluginOpen is in flight must trigger reload for v2");
+        await t.answer(open2.number,{revision:"v2",address:"http://localhost/v2",html:"<p>v2</p>",tool:{name:"open"},result:{},state:[],reading:[],title:"화면"});
+        await t.settle();
+        await t.close();
+
+        // Case 2: initial pluginList fails while pluginOpen is held -> plugin.changed reports crashed -> must NOT trigger a second pluginOpen loop!
+        await t.on("pluginList",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.on("pluginOpen",{held:true});
+        await t.pluginView("notes",{project:"p0"});
+        const crashOpen = await t.open("pluginOpen");
+        const callsBefore = (await t.calls("pluginOpen")).length;
+        await t.on("pluginList",{answer:list([plugin({active:"v1",problem:{code:"activation-failed",text:"실패"},versions:[version("v1",{version:"1.0.0"})]})])});
+        await t.tell("plugin.changed",{});
+        await t.settle();
+        await t.fail(crashOpen.number,{code:"activation-failed",kind:"state",text:"실패"});
+        await t.settle();
+        assert.equal((await t.calls("pluginOpen")).length,callsBefore,"crashed plugin.changed during initial load must not trigger a crash loop");
+    },
 };

@@ -67,12 +67,13 @@ export function taskActions(app: App, {during,refresh}: {during<R>(run: () => Pr
             };
             return enqueue ? enqueue(exec) : exec(first);
         },
-        async edit(first: TaskRow, {back,enqueue,onSaved}: {back?: HTMLElement; enqueue?: <R>(work: (latest?: TaskRow) => Promise<R>, base: TaskRow) => Promise<R>; onSaved?: (baseRevision: number, saved: TaskRow | boolean) => void} = {}) {
+        async edit(first: TaskRow, {back,signal,enqueue,onSaved}: {back?: HTMLElement; signal?: AbortSignal; enqueue?: <R>(work: (latest?: TaskRow) => Promise<R>, base: TaskRow) => Promise<R | undefined>; onSaved?: (baseRevision: number, saved: TaskRow | boolean) => void} = {}) {
             let t = first, merged: string | undefined;
             const title = input({value:t.title,max:limits.title}), shownTitle = titleField(title), steps = textarea({value:t.steps.map(s => s.title).join("\n"),rows:6}), shown = stepsField(steps,"한 줄에 하나씩 적습니다.");
             /** The agent reports while the user writes. What they wrote stays, and what is new since then comes to it. */
             async function takeOver() {
-                const {task} = await app.request<{task?: TaskRow}>("taskRead",{project:t.project,id:t.id});
+                const {task} = await app.request<{task?: TaskRow}>("taskRead",{project:t.project,id:t.id},signal);
+                if (signal?.aborted) return;
                 if (!task) throw new RequestError("not-found","이 작업은 그 사이 삭제되었습니다.",undefined,{kind:"state"});
                 const before = new Map<string,number>(), there = lines(steps.value), userAdded = new Map<string,number>();
                 for (const s of t.steps) before.set(s.title,(before.get(s.title) ?? 0) + 1);
@@ -98,28 +99,34 @@ export function taskActions(app: App, {during,refresh}: {during<R>(run: () => Pr
                 && cur.title === base.title
                 && cur.steps.length === base.steps.length
                 && cur.steps.every((s,i) => s.id === base.steps[i].id && s.title === base.steps[i].title);
-            await form({title:"작업 수정",about:t.id,action:"저장",back,body:[shownTitle.root,shown.root],failed:error => shown.failed(app,error,merged),async submit() {
+            await form({title:"작업 수정",about:t.id,action:"저장",back,signal,body:[shownTitle.root,shown.root],failed:error => shown.failed(app,error,merged),async submit() {
                 merged = undefined;
                 const nextTitle = shownTitle.read(), stepLines = shown.read();
+                let saved = false;
                 const sendEdit = async (latest?: TaskRow) => {
+                    if (signal?.aborted) return;
                     if (latest && canRebase(t,latest)) t = latest;
                     const left = [...t.steps], wanted = stepLines.map(line => {
                         const at = left.findIndex(s => s.title === line), same = at < 0 ? undefined : left.splice(at,1)[0];
                         return same ? {id:same.id,title:line,done:same.done} : {title:line};
                     });
                     const {value} = await app.change<{task?: TaskRow}>({about:about(t),of:{project:t.project},shown:() => true,done:() => "저장했습니다.",run:send => during(() => send("taskChange",{...at(t),title:nextTitle,steps:wanted}))});
-                    onSaved?.(t.revision,value?.task ?? true);
+                    saved = true;
+                    if (!signal?.aborted) onSaved?.(t.revision,value?.task ?? true);
                 };
                 try {
                     // The dialog is in front, so it says what went wrong.
                     await (enqueue ? enqueue(sendEdit,t) : sendEdit());
                 }
                 catch (error) {
+                    if (signal?.aborted) throw error;
                     if (!(error instanceof RequestError) || error.code !== "changed") throw error;
                     await takeOver();
+                    if (signal?.aborted) throw error;
                     merged = "그 사이 작업이 바뀌어 새 내용을 합쳤습니다. 쓰던 글은 그대로입니다. 확인하고 다시 저장하세요.";
                     throw error;
                 }
+                if (!saved) throw signal?.reason ?? new RequestError("aborted","The edit was aborted.");
             }});
         },
     };

@@ -843,4 +843,44 @@ export const parts = {
         assert.equal(overflow240,false,".item-live must not overflow horizontally at 240px");
         await t.page.setViewportSize({width:1280,height:800});
     },
+    async "Pass 15 tasks: queued 맡기기 skips completed task, edit dialog closes on dispose, and forced-colors styles chart bars (Pass 15 tasks #1-#3)"(t) {
+        const t1 = task(1,{
+            revision:1,state:"todo",shown:{state:"todo"},
+            pieces:[{type:"chart",title:"진행",bars:[{label:"A",value:50}]}],
+        });
+        await begin(t,[t1]);
+        await t.on("taskRead",{answer:{task:t1}});
+        await t.on("taskGive",{answer:{}});
+        await t.panel("tasks",{task:id(1)});
+
+        // #3 (verified in contrast.css): chart bar renders with forced-color-adjust:none under forced-colors!
+        await t.page.emulateMedia({forcedColors:"active"});
+        try {
+            const barAdjust = await t.page.locator(".piece-chart > i").first().evaluate(el => getComputedStyle(el).forcedColorAdjust);
+            assert.equal(barAdjust,"none",".piece-chart > i must use forced-color-adjust:none under forced-colors");
+        } finally {
+            await t.page.emulateMedia({forcedColors:"none"});
+        }
+
+        // #1: queue 완료로 표시 (held) then click 맡기기 -> resolve done -> zero taskGive calls and zero failure toasts!
+        await t.on("taskChange",{held:true});
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"완료로 표시"}).click();
+        const doneCall = await t.open("taskChange");
+        await t.page.getByRole("button",{name:"맡기기",exact:true}).click();
+        const doneRev2 = {...t1,revision:2,state:"done",shown:{state:"done"}};
+        await t.on("taskRead",{answer:{task:doneRev2}});
+        await t.answer(doneCall.number,{task:doneRev2});
+        await t.settle();
+        assert.equal((await t.calls("taskGive")).length,0,"queued 맡기기 must skip taskGive once task transitioned to done");
+        assert.equal((await t.failures()).length,0,"skipping queued 맡기기 on done task must emit zero errors");
+
+        // #2: open 수정 dialog -> dispose panel -> edit dialog closes cleanly!
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"수정"}).click();
+        const editDlg = t.page.locator("dialog[open]");
+        await editDlg.waitFor();
+        await t.close();
+        assert.equal(await t.page.locator("dialog[open]").count(),0,"disposing tasks panel must close open 수정 dialog");
+    },
 };

@@ -153,8 +153,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     function toStandard() {
         if (!draft || !listing) return;
-        const {standard} = listing, own = draft.item.id === standard.id ? {} : {title:draft.doc.title};
-        change({...standard,id:draft.doc.id,...own} as Doc);
+        const {standard} = listing;
+        if (draft.item.id === standard.id) return change({...standard,id:draft.doc.id} as Doc);
+        const {title:_title,...base} = standard;
+        change({...base,id:draft.doc.id,...(draft.doc.title !== undefined ? {title:draft.doc.title} : {})} as Doc);
     }
 
     /** The input stays in place, so a composition and the next click survive. One stretch of typing is one step. */

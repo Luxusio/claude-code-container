@@ -255,7 +255,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         appliedSeq = seq;
         if (version === undefined) {
             version = now.version;
-            if (!loading && (!stopped || !now.crashed)) void load();
+            if (!now.crashed) void load();
             return;
         }
         if (now.version === version) return;
@@ -284,7 +284,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             if (visible && !disposed) looking = new AbortController();
             await sayFarewell();
             // What changed meanwhile is read again afterwards. Waiting for quiet could ask the old view forever.
-            if (!disposed && !isMoving && visible && project === scope.project) show({...next,project});
+            if (!disposed && !again && !isMoving && visible && project === scope.project) show({...next,project});
         } catch (error) {
             // A lost connection is no reason to take away what the user reads or types. The page says that it is lost.
             if (!disposed && !again && project === scope.project) stopped = error instanceof RequestError && ["activation-failed","crashed"].includes(error.code);

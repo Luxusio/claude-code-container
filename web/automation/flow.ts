@@ -60,12 +60,43 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     const askSignal = () => ports.ask ? AbortSignal.any([life.signal,ports.ask()]) : life.signal;
     /** `when`, `crew` or the ID of a step. */
     let open: string | undefined, pendingOpen: string | undefined, pendingEnv = false, pendingKeep = false, form: {dispose(): void} | undefined, before = "", problems = w.problems, skills: Skill[] = [], gone = false, held: string | undefined;
+    let skillsOf: string | undefined | null = null, skillsLoading: string | undefined | null = null, skillsTurn = 0;
     const choicesReady = () => ports.choicesReady ? ports.choicesReady() : true;
     /** A condition that has no block yet. The engine knows none without one. */
     let waiting: {title: string; when: Group["when"]} | undefined;
     let rooms: {host: HTMLElement; own(p: Problem): boolean}[] = [];
     const d = () => w.draft, now = () => JSON.stringify([w.draft,w.project]);
     const agents = () => [...d().steps,...d().failed ?? []].filter(s => s.type === job);
+    const hasSkill = () => agents().some(s => s.input.skill);
+    async function loadSkills(place = w.project) {
+        const mine = ++skillsTurn;
+        skillsLoading = place;
+        try {
+            const found = await ports.skills(place);
+            if (!gone && mine === skillsTurn && place === w.project) {
+                skills = found;
+                skillsOf = place;
+            }
+            return found;
+        } finally {
+            if (mine === skillsTurn) skillsLoading = null;
+        }
+    }
+    function syncSkills() {
+        const place = w.project;
+        if (skillsOf !== null && skillsOf !== place || skillsLoading !== null && skillsLoading !== place) {
+            skills = [];
+            skillsOf = null;
+            skillsLoading = null;
+            skillsTurn++;
+        }
+        if (!hasSkill() || skillsOf === place || skillsLoading === place) return;
+        const mine = skillsTurn + 1;
+        void loadSkills(place).then(() => {
+            if (gone || mine !== skillsTurn || place !== w.project) return;
+            ports.calm(() => { if (!gone && mine === skillsTurn && place === w.project && (!open || open === "crew" && !root.querySelector(".ui-menu:popover-open"))) draw(); });
+        },() => undefined);
+    }
     const look = (step: StepDefinition | undefined, place: Place) => lookOf(d(),blocks.known(d(),step,place,catalog),catalog,skills);
 
     function room(own: (p: Problem) => boolean) {
@@ -166,7 +197,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         });
         return h("div",{class:"auto-adder"},made);
     }
-    const chooseSkill = () => askSkill(() => ports.skills(w.project).then(found => skills = found),{plugins:() => ports.open("plugins"),failed:ports.failed,signal:askSignal()}).then(s => gone ? undefined : s);
+    const chooseSkill = () => askSkill(() => loadSkills(w.project),{plugins:() => ports.open("plugins"),failed:ports.failed,signal:askSignal()}).then(s => gone ? undefined : s);
 
     /** Asks for a condition. What an agent decides is asked at the nearest one before. */
     async function condition(title: string, earlier: StepDefinition[], next: StepDefinition | undefined, given?: Group["when"]) {
@@ -406,7 +437,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
             tool?.root.addEventListener("change",() => blocks.setCrew(d(),{runtime:tool.value}));
             const {profiles} = ports.choices();
             return [tool?.root,h("div",{class:"auto-fields"},
-                field("프로젝트",select(placeOptions(ports.projects,w.project),{value:w.project ?? "",onchange(v) { w.project = v || undefined; ports.moved(w); }})).root,
+                field("프로젝트",select(placeOptions(ports.projects,w.project),{value:w.project ?? "",onchange(v) { w.project = v || undefined; syncSkills(); ports.moved(w); }})).root,
                 using && field("실행할 곳",select([{value:"local",label:"이 컴퓨터"},{value:"docker",label:"Docker 컨테이너"}],{value:using.environment,onchange(v) { pendingEnv = false; blocks.setCrew(d(),{environment:v}); if (v !== "docker") delete d().profile; if (pendingKeep) kept(); draw(); }}),
                     {hint:using.environment === "docker" ? undefined : "내 권한 전체로 실행합니다."}).root,
                 using?.environment === "docker" && (profiles.length > 1 || !!d().profile && !profiles.some(p => p.id === d().profile))
@@ -464,13 +495,14 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     }
     draw();
     // The names of the skills are nicer than their folders. Nobody waits for them.
-    if (agents().some(s => s.input.skill)) void ports.skills(w.project).then(found => { if (gone) return; skills = found; ports.calm(() => { if (!gone && !open) draw(); }); },() => undefined);
+    syncSkills();
     return {
         root:h("div",{class:"auto-simple"},w.said && h("p",{class:"ui-quiet"},"“" + w.said + "”로 만들었습니다. 확인하고 켜세요."),root,foot),
         show(next: Problem[]) { problems = next; tell(); },
         follow:actions,
         /** For new values to choose from. */
         renew() {
+            syncSkills();
             let envUpdated = false, envSettled = false;
             if (pendingEnv && choicesReady()) {
                 pendingEnv = false;
@@ -503,6 +535,6 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
                 actions();
             }
         },
-        dispose() { gone = true; if (waiting) { waiting = undefined; blocks.forget(d()); } life.abort(); form?.dispose(); },
+        dispose() { gone = true; skillsTurn++; if (waiting) { waiting = undefined; blocks.forget(d()); } life.abort(); form?.dispose(); },
     };
 }

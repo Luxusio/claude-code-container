@@ -1135,4 +1135,68 @@ export const parts = {
         await t.page.keyboard.press("Escape");
         await dlg.waitFor({state:"detached"});
     },
+    async "Pass 15 automation: plugin picker keeps .ui-label, moved reread updates problems, blocks view reloads skills without stale overwrite, and turnTo confirms invalid code (Pass 15 automation #1-#4)"(t) {
+        const skillCatalog = {
+            ...catalog,
+            operations:[
+                ...catalog.operations,
+                {id:"plug.send",title:"채널 알림",effect:"write",input:{properties:{channel:{type:"string",title:"채널","x-ccc-choices":"plug/channels"}}},output:{}},
+            ],
+            lists:[{id:"plug/channels",title:"채널",items:[{id:"c1",label:"#일반"}]}],
+        };
+        const r = rule({
+            id:"r-p15",name:"패스15",project:"p",enabled:false,revision:1,active:0,problems:[],
+            definition:{trigger:{type:"manual",settings:{}},limit:3,steps:[
+                {id:"ai1",type:"session.delegate",input:{runtime:"claude",environment:"local",prompt:"실행",skill:{plugin:"plg",skill:"sk1"}}},
+                {id:"ch1",type:"plug.send",input:{channel:"c1"}},
+            ]},
+        });
+        await t.on("pluginSkills",{held:true});
+        await begin(t,{
+            rules:[line({id:"r-p15",name:"패스15",project:"p",enabled:false,active:0})],
+            read:r,
+            scope:{automation:"r-p15"},
+            answers:{automationCatalog:skillCatalog,pluginChoices:{choices:[{value:"c1",label:"#일반"}],uses:[]}},
+        });
+        // #3: initial pluginSkills for project "p" is held -> switch crew project to "q" (resolves P2 skill) -> resolve slow "p" -> P2 skill stays rendered!
+        await t.open("pluginSkills",0);
+        const sP = (await t.calls("pluginSkills")).filter(c => c.open && c.params.project === "p").at(-1);
+        assert.ok(sP,"expected open pluginSkills call for project p");
+        await t.page.locator('[data-block="crew"] .auto-face').click();
+        await t.page.locator('[data-block="crew"] .ui-select').first().click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"창고"}).click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "pluginSkills" && c.open && c.params?.project === "q"));
+        const sQ = (await t.calls("pluginSkills")).filter(c => c.open && c.params.project === "q").at(-1);
+        assert.ok(sQ,"expected open pluginSkills call for project q");
+        await t.answer(sQ.number,{skills:[{plugin:"plg",skill:"sk1",command:"/plg:warehouse",description:"창고용"}]});
+        await t.answer(sP.number,{skills:[{plugin:"plg",skill:"sk1",command:"/plg:shop",description:"가게용"}]});
+        await t.page.locator('[data-block="ai1"]').getByText("창고용").waitFor();
+        assert.equal(await t.page.locator('[data-block="ai1"]').getByText("가게용").count(),0,"late pluginSkills from previous project must not overwrite new project's skill");
+
+        // #2: reread() returning same revision/definition with new problem ("moved") updates .auto-problems immediately!
+        await t.on("automationRead",{answer:{...r,problems:[{text:"연동이 꺼져 있습니다."}]}});
+        await t.tell("automation.rules",{});
+        await t.page.locator(".auto-problems").getByText("연동이 꺼져 있습니다.").waitFor();
+
+        // #1: visual editor plugin-list button keeps <span class="ui-label"> after names.read resolves!
+        await t.page.getByRole("button",{name:"고급",exact:true}).click();
+        const pickBtn = t.page.locator(".auto-pick").first();
+        await pickBtn.waitFor();
+        assert.equal(await pickBtn.locator(".ui-label").count(),1,".auto-pick must keep .ui-label child for busy spinner hiding");
+        await pickBtn.locator(".ui-label").getByText("#일반").waitFor();
+
+        // #4: switching to 전체 코드, typing invalid JSON, and clicking 블록 invokes turnTo confirm (signal abort on hide/scope covered in web-p15c unit test)!
+        await t.page.getByRole("tab",{name:"전체 코드"}).click();
+        const cm = t.page.locator(".cm-content");
+        await cm.waitFor();
+        await cm.click();
+        await t.page.keyboard.press("Control+A");
+        await t.page.keyboard.type("{bad json");
+        await t.settle();
+        await t.agrees(false);
+        await t.page.getByRole("tab",{name:"블록"}).click();
+        await t.settle();
+        assert.ok((await t.said()).includes("? 저장하지 않은 변경"),"switching away from invalid code must prompt confirm via turnTo");
+        assert.equal(await t.page.getByRole("tab",{name:"전체 코드"}).getAttribute("aria-selected"),"true","cancelling confirm keeps user on 전체 코드");
+    },
 };

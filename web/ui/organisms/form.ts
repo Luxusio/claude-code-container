@@ -3,7 +3,7 @@ import { hideTipIf } from "../atoms/tip";
 import { h, mark, type Child } from "../element";
 import { dialog, firstField, type DialogOptions } from "./dialog";
 import { draftOf } from "./draft";
-import { sendingNow } from "./held";
+import { leftFor, sendingNow } from "./held";
 
 export interface FormOptions extends Omit<DialogOptions,"draft"> {
     title: string;
@@ -30,6 +30,7 @@ export function form({title,about,action,danger = false,wide = false,body,submit
         const problem = h("div",{class:"ui-stack"}), accept = button(action,undefined,{kind:danger ? "danger" : "main",submit:true});
         const cancel = button("취소",() => close());
         const isOpen = () => !!accept.closest("dialog")?.open;
+        const leave = () => accept.closest("dialog")?.close(leftFor);
         const isBusy = () => accept.getAttribute("aria-busy") === "true";
         const isBlocked = () => accept.getAttribute("aria-disabled") === "true";
         const sending = (on: boolean) => {
@@ -67,6 +68,7 @@ export function form({title,about,action,danger = false,wide = false,body,submit
             try { await run(); }
             catch (error) {
                 if (!isOpen()) return;
+                if (signal?.aborted) { leave(); return; }
                 const shown = failed(error);
                 if (shown) problem.append(shown);
                 seen();
