@@ -2,6 +2,9 @@ import type { FileChange, Outcome, Preview, Request, Status } from "../../src/gi
 import { RequestError } from "../app/contract";
 import { explain } from "../app/errors";
 import { button, checkbox, details, dialog, draftOf, field, h, input, leaveDialog, loading, marked, notice, restFocus, setButton } from "../ui";
+import { hideTipIf } from "../ui/atoms/tip";
+import { mark } from "../ui/element";
+import { sendingNow } from "../ui/organisms/held";
 import { factsOf, fileText, newsOf, tinted, type Seen } from "./facts";
 import { isCancelled, maybeDone, type Target } from "./folder";
 
@@ -141,6 +144,12 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         if (preview.blocked || options.over?.(preview)) return "위에 적힌 이유로 지금은 실행할 수 없습니다.";
         return preview.confirm && !sure ? "위 내용을 읽고 먼저 확인 표시를 하세요." : "";
     }
+    const hold = (on: boolean) => {
+        const box = go.closest("dialog");
+        if (!box) return;
+        mark(box,"closedby",on ? "none" : undefined);
+        if (!on) hideTipIf(box,sendingNow);
+    };
     const allow = () => {
         if (fieldBox) fieldBox.inert = busy;
         setButton(go,{busy,blocked:busy ? "" : reason()});
@@ -323,6 +332,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             const seen = preview, full = seen.confirm ? {...request,[seen.confirm.field]:true} as Request : request;
             let missed = false;
             busy = true;
+            hold(true);
             allow();
             const {far} = options;
             setButton(cancel,far ? {label:far.label} : {blocked:"실행이 끝난 뒤 닫을 수 있습니다."});
@@ -332,6 +342,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
                 outcome = await host.run(full,seen.ids,seen);
             } catch (error) {
                 busy = false;
+                hold(false);
                 setButton(cancel,{label:"닫기",blocked:""});
                 const changed = error instanceof RequestError && error.code === "changed";
                 const now = changed ? error.details as {now?: Preview; differs?: string[]} | undefined : undefined;
@@ -351,6 +362,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             }
             if (outcome) {
                 busy = false;
+                hold(false);
                 host.agreed?.(seen);
                 close();
                 options.done?.(outcome);
@@ -360,6 +372,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             if (missed && await options.lost?.().catch(() => false) && mine === generation) close();
         } finally {
             busy = false;
+            hold(false);
             if (fieldBox) fieldBox.inert = false;
             running = undefined;
             finish();

@@ -1315,4 +1315,42 @@ export const parts = {
         const doneItem = menu.getByRole("menuitem",{name:"완료로 표시"});
         assert.equal(await doneItem.getAttribute("aria-disabled"),null,"elsewhere thread must allow 완료로 표시");
     },
+    async "Pass 15 threads: closing running main shows notice, reopen button, and AI picker; hidden-tab mainSettings keeps saved values (Pass 15 talk #2 & threads #2)"(t) {
+        const sMain = {id:"s-main",project:"p",source:"ccc",title:"메인 대화",state:"running",closed:Date.now(),refs:{runtime:"claude"}};
+        await t.state({projects:[project("p")],sessions:[sMain],options:{defaultTool:"claude",missing:[]}});
+        await t.on("sessionReopen",{answer:{}});
+        await begin(t,read([],{main:{session:"s-main",tool:"claude",runs:true}}));
+        const closedBox = t.page.locator(".thread-main .talk-closed");
+        await closedBox.waitFor({state:"visible"});
+        assert.match(await closedBox.textContent() ?? "",/닫는 중인 메인 대화입니다/);
+        assert.equal(await closedBox.locator(".ui-select").isVisible(),true,"closing main session must keep AI picker visible inside closed notice");
+        const reopenBtn = closedBox.getByRole("button",{name:"되살리기"});
+        await reopenBtn.click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "sessionReopen"));
+        assert.equal((await t.opened()).some(([k]) => k === "select"),false,"되살리기 on closing main must reopen in place without app.select");
+
+        // threads #2: in 정보 tab, change most & toggle goesOn while held -> setVisible(false) -> resolve writes -> setVisible(true) while threadRead held -> keeps saved values!
+        await t.page.getByRole("tab",{name:"정보"}).click();
+        const mostPicker = t.page.locator(".thread-about .ui-select");
+        const goesOn = t.page.locator('.thread-about input[type="checkbox"]');
+        await mostPicker.waitFor();
+        await t.on("threadLimit",{held:true});
+        await t.on("threadStop",{held:true});
+        await mostPicker.click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"5개"}).click();
+        const limCall = await t.open("threadLimit");
+        await goesOn.click();
+        const stopCall = await t.open("threadStop");
+        await t.visible(false);
+        await t.on("threadRead",{held:true});
+        await t.answer(limCall.number,{});
+        await t.answer(stopCall.number,{});
+        await t.settle();
+        await t.visible(true);
+        const rCall = await t.open("threadRead");
+        await t.settle();
+        assert.equal(await mostPicker.textContent(),"5개","saved threadLimit must not revert after hidden-tab write");
+        assert.equal(await goesOn.isChecked(),false,"saved threadStop must not revert after hidden-tab write");
+        await t.answer(rCall.number,read([],{most:5,stopped:true,main:{session:"s-main",tool:"claude",runs:true}}));
+    },
 };

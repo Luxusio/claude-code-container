@@ -878,4 +878,57 @@ export const parts = {
         const lastWrite = (await t.calls("fileWrite")).at(-1);
         assert.equal(lastWrite.params.revision,"r3\n","second keep click overwrites confirmed r3");
     },
+    async "Pass 15 files: ready folder-missing does not re-fetch on tab return, collapsing ancestor drops nested error, and metadata poll keeps copies popover open (Pass 15 files #1-#3)"(t) {
+        // #1: folder-missing refusal on ready checkout -> setVisible(false/true) fires 0 extra fileRead; ready -> away -> ready while hidden retries on setVisible(true)!
+        await begin(t);
+        await t.on("fileRead",{failure:{code:"folder-missing",kind:"state",text:"폴더 없음"}});
+        await row(t,"a.txt").click();
+        await t.page.locator(".editor .ui-notice").waitFor();
+        const readsAfterFail = (await t.calls("fileRead")).length;
+        await t.visible(false);
+        await t.visible(true);
+        await t.settle();
+        assert.equal((await t.calls("fileRead")).length,readsAfterFail,"setVisible(true) must not retry folder-missing while checkout stayed ready");
+        await t.visible(false);
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/home/me/shop",state:"away"}]}]});
+        await t.projects();
+        await t.on("fileRead",{answer:{mode:420,revision:"r-back",text:"recovered"}});
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/home/me/shop",state:"ready"}]}]});
+        await t.projects();
+        await t.visible(true);
+        await t.page.locator(".editor .file-bar strong").getByText("a.txt").waitFor();
+
+        // #3: 2 checkouts, open copies dropdown -> metadata poll changing branch/state keeps popover open!
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/home/me/shop",state:"ready",branch:"main"},{id:"c2",path:"/home/me/shop2",state:"ready",branch:"main"}]}]});
+        await t.projects();
+        const copiesBtn = t.page.locator(".files .ui-select");
+        await copiesBtn.waitFor();
+        await copiesBtn.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/home/me/shop",state:"away",branch:"dev"},{id:"c2",path:"/home/me/shop2",state:"ready",branch:"main"}]}]});
+        await t.projects();
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),1,"unrelated checkout metadata change must not close open copies dropdown");
+        await t.page.keyboard.press("Escape");
+
+        // #2: expand a -> expand a/b -> refresh holds a/b -> collapse a -> fail a/b -> 0 notices in .file-problem!
+        await t.on("fileList",{answer:"=>asked.folder===''?{entries:[{kind:'folder',name:'a'}],truncated:false}:asked.folder==='a'?{entries:[{kind:'folder',name:'b'}],truncated:false}:{entries:[{kind:'file',name:'x.txt'}],truncated:false}"});
+        await t.page.getByRole("button",{name:"새로고침"}).click();
+        await row(t,"a").waitFor();
+        await row(t,"a").click();
+        await row(t,"a/b").waitFor();
+        await row(t,"a/b").click();
+        await row(t,"a/b/x.txt").waitFor();
+        await t.on("fileList",{held:true});
+        await t.page.getByRole("button",{name:"새로고침"}).click();
+        const rRoot = await t.open("fileList");
+        await t.answer(rRoot.number,{entries:[{kind:"folder",name:"a"}],truncated:false});
+        const rA = await t.open("fileList");
+        await t.answer(rA.number,{entries:[{kind:"folder",name:"b"}],truncated:false});
+        const rAB = await t.open("fileList");
+        await row(t,"a").click(); // collapse ancestor a while a/b is in flight!
+        await t.fail(rAB.number,{code:"folder-missing",kind:"state",text:"폴더 없음"});
+        await t.settle();
+        assert.equal(await t.page.locator(".file-problem .ui-notice").count(),0,"collapsing ancestor folder must suppress nested refresh error banner");
+    },
 };

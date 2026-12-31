@@ -206,7 +206,7 @@ function createRooms() {
         let next = 0;
         try {
             for (; next < entry.pins.length; next += shownLimits.pins)
-                await app.change({about:"그림에 단 의견",of:entry.of,done:() => undefined,
+                await app.change({about:"그림에 단 의견",of:entry.of,quiet:true,done:() => undefined,
                     run:send => send("talkMark",{project:entry.of.project,file:entry.file,pins:entry.pins.slice(next,next + shownLimits.pins)})});
             dropMark(mine,entry);
         } catch (error) {
@@ -1029,7 +1029,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             }
         };
         if (!now) {
-            const canSay = opening ? !opening.cannot : true;
+            const runs = session?.state === "running", isClosing = runs && session?.closed !== undefined;
+            const canSay = opening ? !opening.cannot : !isClosing;
             takesWords = canSay;
             shutTo(!canSay);
             const same = [...mine.own.values()].filter(o => !isOtherSession(o,session));
@@ -1038,7 +1039,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             const open = [...pending(same,{said:[],entered:[]}),...others].sort((a,b) => a.at - b.at);
             const isStartingNew = !!session && open.some(o => o.opens && !o.left && o.session === session!.id);
             if (!isStartingNew) put("loading","",() => loading("대화를 불러오는 중","talk"));
-            for (const own of open) putOwn(own,{canSay,begins:false,waits:false,runs:session?.state === "running",listens:false,busy:false,loaded:false,starting:isStartingNew,other:otherIds.has(own.id)});
+            for (const own of open) putOwn(own,{canSay,begins:false,waits:false,runs,listens:false,busy:false,loaded:false,starting:isStartingNew,other:otherIds.has(own.id)});
             stuck ||= toEnd || !log.childElementCount;
             for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
             for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
@@ -1078,7 +1079,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (behind < 0) markCut();
         const runs = session?.state === "running";
         // Until a closed session ends, only the user can take that back. What was typed stays for then.
-        const takes = runs && session?.closed === undefined, canSay = opening ? !opening.cannot && !(runs && session?.closed !== undefined) : now.listens && takes;
+        const takes = runs && session?.closed === undefined, canSay = opening ? !opening.cannot : now.listens && takes;
         takesWords = canSay;
         shutTo(!canSay);
         // The first words go with the start of the program. Before it takes them it may ask something, like whether the user trusts the folder.

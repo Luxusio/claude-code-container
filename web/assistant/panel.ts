@@ -38,6 +38,12 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     let composing = false, pendingDraft = "";
     const cardComposing = new WeakMap<HTMLTextAreaElement,{id: string; base: string}>();
     const composingIds = new Set<string>(), deferredWritten = new Set<string>();
+    let syncingDraft = false;
+    const syncInput = (ta: HTMLTextAreaElement) => {
+        syncingDraft = true;
+        try { ta.dispatchEvent(new Event("input")); }
+        finally { syncingDraft = false; }
+    };
     const closed = new AbortController();
     /** How far the user had read when they came. It stays while they look, although CCC knows by then that they saw the rest. */
     let came: {seen?: string; text: string} | undefined;
@@ -61,13 +67,13 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
                             if (delta !== undefined && start !== null && end !== null) active.setSelectionRange(start + delta,end + delta);
                             else active.setSelectionRange(next.length,next.length);
                         }
-                        active.dispatchEvent(new Event("input"));
+                        syncInput(active);
                     }
                 } else {
                     const ta = entry.element.querySelector("textarea");
                     if (ta) {
                         revealAsked(ta,draft);
-                        if (ta.value !== next) { ta.value = next; ta.dispatchEvent(new Event("input")); }
+                        if (ta.value !== next) { ta.value = next; syncInput(ta); }
                     }
                     entry.key = "";
                     needsDraw = true;
@@ -171,7 +177,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         }});
 
     const acts: Acts = {
-        written:{...written,set(id,value) { if (!composingIds.has(id)) written.set(id,value); }},
+        written:{...written,set(id,value) { if (!composingIds.has(id) && !syncingDraft) written.set(id,value); }},
         next(step) { const project = reader.value()?.status.session?.project; return nextButton(app,step,project ? {project} : undefined); },
         open:({project,session}) => app.select({project,session}),
         again:entry => say(entry.id,entry.text),
@@ -296,13 +302,14 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         try {
             const first = known[0].id, page = await app.request<Page>("assistantRead",{before:first},ac.signal);
             if (disposed || ac.signal.aborted || !visible || known[0]?.id !== first) return;
+            const knownWork = new Set(known.flatMap(e => e.kind === "work" || e.kind === "report" ? [e.session] : []));
+            const knownRules = new Set(known.flatMap(e => e.kind === "automation" ? [e.rule] : []));
             known = [...page.entries,...known];
             let dropped = false;
             for (const e of page.entries) dropped = sending.delete(e.id) || dropped;
             if (dropped) save();
-            const olderRules = new Set(page.entries.flatMap(e => e.kind === "automation" ? [e.rule] : []));
-            work = {...work,...page.work};
-            rules = {...Object.fromEntries(Object.entries(rules).filter(([id]) => !olderRules.has(id))),...page.rules};
+            work = {...Object.fromEntries(Object.entries(page.work).filter(([id]) => !knownWork.has(id))),...work};
+            rules = {...Object.fromEntries(Object.entries(page.rules).filter(([id]) => !knownRules.has(id))),...rules};
             more = page.more;
             keepScroll = true;
             draw();

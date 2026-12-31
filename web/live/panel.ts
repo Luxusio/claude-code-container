@@ -6,6 +6,7 @@ import { page } from "../app/page";
 import { scopeOf } from "../app/where";
 import { createReading } from "../app/reading";
 import { button, empty, h, iconButton, input, loading, restFocus, select, setButton, setOptions, textarea, setTip } from "../ui";
+import { closePopoverSilently } from "../ui/molecules/float";
 import { pressing } from "../ui/organisms/late";
 import { unsendable } from "../ui/atoms/input";
 import { addIcons } from "../ui/atoms/icon";
@@ -86,18 +87,26 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (!known.some(s => s.id === chosen)) { clearFailed(); chosen = known[0]?.id ?? ""; over = ""; }
         if (!chosen && nothingHeld()) { dueList = {value}; return; }
         dueList = undefined;
+        const hideScreens = known.length < 2;
+        const screensMenu = screens.popoverTargetElement as HTMLElement | null;
+        const wasInScreens = screens.contains(document.activeElement) || Boolean(screensMenu?.contains(document.activeElement));
+        const wasInside = body.contains(document.activeElement) || wasInScreens;
+        if (hideScreens && screensMenu) {
+            closePopoverSilently(screensMenu);
+            screens.setAttribute("aria-expanded","false");
+        }
         setOptions(screens,known.map(s => ({value:s.id,label:nameOf(s)})),chosen);
-        screens.hidden = known.length < 2;
+        screens.hidden = hideScreens;
         only.hidden = known.length !== 1;
         only.textContent = known.length === 1 ? nameOf(known[0]) : "";
         setTip(only,only.textContent);
-        const wasInside = body.contains(document.activeElement);
         nothing.hidden = !!chosen || !value && !!scope.session;
         body.hidden = !chosen;
         if (!scope.session) nothing.replaceChildren(empty("세션을 선택하세요."));
         else if (value && !chosen) nothing.replaceChildren(value.reason === "older" ? empty(none.older,{action:{label:"실행 환경 열기",run:toContainer}})
             : empty(value.reason ? none[value.reason] : "AI가 브라우저나 리눅스 앱을 켜면 여기에서 같은 화면을 보고 직접 누를 수 있습니다.",!awaited(value) ? {} : {title:"켜져 있는 앱이 없습니다"}));
         if (wasInside && !chosen) restFocus(nothing.hidden ? root : nothing);
+        else if (wasInScreens && hideScreens && chosen && visible) restFocus(only.hidden ? ground : only);
         look();
     }
     /** The container of this session, which need not be the one of new sessions. */
@@ -110,7 +119,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function look() {
         const wanted = visible && !over ? chosen : "";
         if (wanted === shown) return drawState();
-        const wasInSurface = surface.contains(document.activeElement), wasInSize = size.contains(document.activeElement), wasInChip = chip.contains(document.activeElement);
+        const wasInSurface = surface.contains(document.activeElement), wasInSize = size.contains(document.activeElement), wasInChip = chip.contains(document.activeElement), wasInEnded = ended.contains(document.activeElement);
         view?.stop();
         view = undefined;
         syncInert();
@@ -151,7 +160,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }
         drawState();
         if (visible) {
-            if (droppedQuestion || wasInSurface || wasInSize) restFocus(nothing.hidden ? (body.hidden ? root : ground) : nothing);
+            if (droppedQuestion || wasInSurface || wasInSize || wasInEnded && ended.hidden) restFocus(nothing.hidden ? (body.hidden ? root : ground) : nothing);
             else if (wasInChip) restFocus(nothing.hidden ? (body.hidden ? root : write.hidden ? ground : write) : nothing);
         }
     }

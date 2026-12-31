@@ -520,4 +520,47 @@ export const parts = {
         assert.equal(endedStyle.align,"center");
         assert.equal(endedStyle.overflow,"auto");
     },
+    async "Pass 15 live: focus recovers from .live-ended and collapsing screens select, and 240px chip wraps without horizontal overflow (Pass 15 live #1-#3)"(t) {
+        await t.on("liveList",{answer:{screens:[{id:"1",kind:"web",title:"첫째 앱",address:"http://a"},{id:"2",kind:"web",title:"둘째 앱",address:"http://b"}]}});
+        await t.on("liveOpen",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[]}],sessions:[{id:"a",project:"p",title:"s",state:"running",source:"ccc",refs:{runtime:"claude"}}]});
+        await t.panel("live",{project:"p",session:"a"});
+        // #1: focus "다시 열기" inside .live-ended -> online auto-recovery moves focus to .live-ground (NOT BODY)!
+        const againBtn = t.page.locator(".live-ended").getByRole("button",{name:"다시 열기"});
+        await againBtn.waitFor();
+        await againBtn.focus();
+        await t.on("liveOpen",{held:true});
+        await t.online(true);
+        await againBtn.waitFor({state:"hidden"});
+        assert.equal(await t.page.evaluate(() => document.activeElement?.className),"live-ground","auto-recovery hiding .live-ended must move focus to .live-ground, not BODY");
+        const op = await t.open("liveOpen");
+        await t.answer(op.number,{view:"v"});
+        const rd = await t.open("liveRead");
+        await t.answer(rd.number,{items:[{number:1,event:{type:"ready",kind:"web",width:800,height:600,resize:true,inspect:true}}]});
+        await t.on("liveRead",{held:true});
+        await t.on("liveInput",{answer:{}});
+
+        // #2: 2 screens -> open screens select popover -> shrink to 1 screen -> popover closes & focus lands on .live-name (NOT BODY)!
+        const screensBtn = t.page.locator(".live-bar .ui-select");
+        await screensBtn.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await t.on("liveList",{answer:{screens:[{id:"1",kind:"web",title:"첫째 앱",address:"http://a"}]}});
+        await t.tell("session.changed",{project:"p",session:"a"});
+        await screensBtn.waitFor({state:"hidden"});
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"hiding screens select must close popover");
+        assert.match(await t.page.evaluate(() => document.activeElement?.className ?? ""),/live-name/,"hiding focused screens select must move focus to .live-name, not BODY");
+
+        // #3: narrow 240px viewport with visible .live-chip wraps cleanly without horizontal overflow!
+        await t.page.setViewportSize({width:240,height:420});
+        await t.page.getByRole("button",{name:"화면에서 고칠 곳 고르기"}).click();
+        await t.page.locator(".live-screen canvas").click({position:{x:20,y:20}});
+        await t.page.locator(".live-chip").waitFor({state:"visible"});
+        const boxInfo = await t.page.locator(".live-write>div").evaluate(el => {
+            const send = el.querySelector(".live-send").getBoundingClientRect();
+            return {overflow:el.scrollWidth > el.clientWidth + 1,sendRight:send.right};
+        });
+        assert.equal(boxInfo.overflow,false,"240px .live-write>div with .live-chip must wrap without horizontal overflow");
+        assert.ok(boxInfo.sendRight <= 240.5,"240px .live-send must stay within viewport: " + boxInfo.sendRight);
+        await t.page.setViewportSize({width:1280,height:800});
+    },
 };

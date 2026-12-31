@@ -52,7 +52,8 @@ interface Place { tab: Tab; thread?: string; done: boolean; tool?: Tool; /** Too
 /** A project: its main conversation, and beside it the threads. `about`: folders and settings of the project. */
 export function createProjectTalk(app: App, about: (project: Project) => HTMLElement) {
     const {store} = page(), places = new Map<string,Place>(), kept = new Map<string,Kept>(), readAt = new Map<string,string>(), failedPast = new Set<string>(), copies = new Map<string,ReturnType<typeof startSession>>(), /** Sessions that are a copy. Their tool writes nothing before the first words. */ copied = new Set<string>();
-    const ownRead = new Map<string,Read>(), readingFor = new Map<string,Promise<Read | undefined>>(), ensureInflight = new Map<string,Promise<Read | undefined>>(), readSeq = new Map<string,number>(), readDone = new Map<string,number>();
+    type ReadOutcome = {value: Read} | {error: unknown} | {aborted: true};
+    const ownRead = new Map<string,Read>(), readingFor = new Map<string,Promise<ReadOutcome>>(), ensureInflight = new Map<string,Promise<Read | undefined>>(), readSeq = new Map<string,number>(), readDone = new Map<string,number>();
     const nextSeq = (of: string) => { const n = (readSeq.get(of) ?? 0) + 1; readSeq.set(of,n); return n; };
     const closed = new AbortController(), activePrepares = new Set<() => void>(), pastMain = new Map<string,string>();
     const lastMain = new Map<string,{session?: string; conversation?: string}>();
@@ -196,10 +197,18 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                 }
                 return value;
             });
-            const tracked = guarded.then(value => signal.aborted ? undefined : value,() => {
-                if (!disposed && !signal.aborted && project?.id === id) queueMicrotask(() => { if (!disposed && project?.id === id) draw(); });
-                return undefined;
-            });
+            const tracked: Promise<ReadOutcome> = guarded.then(
+                value => {
+                    if (!disposed && !signal.aborted && project?.id === id) queueMicrotask(() => {
+                        if (!disposed && !signal.aborted && project?.id === id && settings?.of === id && !pressed()) settings.draw();
+                    });
+                    return signal.aborted ? {aborted:true} : {value};
+                },
+                error => {
+                    if (!disposed && !signal.aborted && project?.id === id) queueMicrotask(() => { if (!disposed && project?.id === id) draw(); });
+                    return signal.aborted ? {aborted:true} : {error};
+                },
+            );
             readingFor.set(id,tracked);
             void tracked.finally(() => { if (readingFor.get(id) === tracked) readingFor.delete(id); });
             return guarded;
@@ -215,45 +224,58 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     });
     const life = reading.panel({});
     /** Waits for the real state of a project so nothing is sent to a guessed AI tool before threadRead answers. */
-    async function ensureRead(of: string, fresh = false): Promise<Read | undefined> {
-        if (!fresh) {
-            for (;;) {
+    async function ensureRead(of: string, fresh = false): Promise<Read> {
+        let seenRead: Promise<ReadOutcome> | undefined;
+        for (let wantFresh = fresh; ;) {
+            if (!wantFresh) {
                 const cached = ownRead.get(of);
                 if (cached) return cached;
                 const shared = ensureInflight.get(of);
                 if (shared) {
                     const awaited = await shared;
                     if (awaited) return awaited;
-                    if (ensureInflight.get(of) === shared) break;
-                    continue;
+                    if (ensureInflight.get(of) !== shared) continue;
                 }
                 const inflight = readingFor.get(of);
-                if (!inflight) break;
-                const awaited = await inflight;
+                if (inflight && inflight !== seenRead) {
+                    seenRead = inflight;
+                    const outcome = await inflight;
+                    if ("value" in outcome) return outcome.value;
+                    if ("error" in outcome) throw outcome.error;
+                    continue;
+                }
+            }
+            wantFresh = false;
+            if (disposed) throw new RequestError("aborted","The panel was closed.");
+            const seq = nextSeq(of), req = app.request<Read>("threadRead",{project:of});
+            const tracked: Promise<Read | undefined> = req.then(value => {
+                if (disposed) return value;
+                if (readSeq.get(of) === seq) {
+                    readDone.set(of,(readDone.get(of) ?? 0) + 1);
+                    applyRead(of,value);
+                    if (project?.id === of) { read = value; threads.know(value); draw(); }
+                    return value;
+                }
+                return undefined;
+            });
+            ensureInflight.set(of,tracked);
+            let result: Read | undefined;
+            try { result = await tracked; }
+            finally { if (ensureInflight.get(of) === tracked) ensureInflight.delete(of); }
+            if (result !== undefined) return result;
+            const newerEnsure = ensureInflight.get(of);
+            if (newerEnsure) {
+                const awaited = await newerEnsure;
                 if (awaited) return awaited;
-                if (readingFor.get(of) === inflight) break;
+            }
+            const newerRead = readingFor.get(of);
+            if (newerRead && newerRead !== seenRead) {
+                seenRead = newerRead;
+                const outcome = await newerRead;
+                if ("value" in outcome) return outcome.value;
+                if ("error" in outcome) throw outcome.error;
             }
         }
-        const seq = nextSeq(of), req = app.request<Read>("threadRead",{project:of});
-        const tracked: Promise<Read | undefined> = req.then(value => {
-            if (readSeq.get(of) === seq) {
-                readDone.set(of,(readDone.get(of) ?? 0) + 1);
-                applyRead(of,value);
-                if (project?.id === of) { read = value; threads.know(value); draw(); }
-                return value;
-            }
-            return undefined;
-        });
-        ensureInflight.set(of,tracked);
-        let result: Read | undefined;
-        try { result = await tracked; }
-        finally { if (ensureInflight.get(of) === tracked) ensureInflight.delete(of); }
-        if (result !== undefined) return result;
-        const newerEnsure = ensureInflight.get(of);
-        if (newerEnsure) return newerEnsure;
-        const newerRead = readingFor.get(of);
-        if (newerRead) return newerRead;
-        return ownRead.get(of);
     }
     const clearFailedPast = () => {
         if (!failedPast.size) return;
@@ -284,9 +306,18 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         return kept.get(thread);
     }
     /** Whether it was done. */
-    const change = async (what: string, action: string, params: object, ofId = project!.id) => {
+    const change = async (what: string, action: string, params: object, ofId = project!.id, onDone?: (refreshed: boolean) => void) => {
         const of = {project:ofId};
-        try { await threads.during(() => app.change({about:what,of,done:() => undefined,run:send => action === "talkAnswer" ? answerAsk(app,send,{...of,...params}) : send(action,{...of,...params})})); return true; }
+        let afterWrite = 0;
+        try {
+            await threads.during(() => app.change({about:what,of,done:() => undefined,run:async send => {
+                const res = await (action === "talkAnswer" ? answerAsk(app,send,{...of,...params}) : send(action,{...of,...params}));
+                afterWrite = readDone.get(ofId) ?? 0;
+                return res;
+            }}));
+            onDone?.((readDone.get(ofId) ?? 0) > afterWrite);
+            return true;
+        }
         catch (error) { if (!disposed) app.failed(error,{about:"‘" + what + "’:"}); return false; }
     };
     /** Its container does not run. It is prepared here, or the user chooses this computer. Resolves with that choice. */
@@ -450,7 +481,10 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             ownRead.delete(of);
             await Promise.all([store.load(),project?.id === of && visible ? threads.refresh() : ensureRead(of,true).catch(() => undefined)]);
             const known = ownRead.get(of) ?? await ensureRead(of).catch(() => undefined);
-            if (params.thread === undefined && seenMain !== undefined && known && !matchesMain(known.main,seenMain,seenSession))
+            if (params.thread === undefined && known?.main?.session && !sessionOf(known.main.session,of))
+                await Promise.all(familyOf(of).map(p => store.loadSessions(p).catch(() => undefined)));
+            const mainRestored = known?.main?.session ? sessionOf(known.main.session,of)?.restored : undefined;
+            if (params.thread === undefined && seenMain !== undefined && known && !matchesMain(known.main,seenMain,seenSession,mainRestored))
                 throw new RequestError("main-changed","다른 창에서 메인 대화가 바뀌었습니다. 바뀐 대화를 확인한 뒤 다시 보내세요.",undefined,{kind:"state",action:"threadSay"});
             if (params.thread === undefined && known?.main && (chosen === undefined || known.main.tool === chosen)) {
                 if (known.main.gone)
@@ -473,6 +507,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         try {
             if (!store.project(opened)) await store.load().catch(() => undefined);
             await store.loadSessions(opened).catch(() => undefined);
+            if (disposed) return session;
             const doneBefore = readDone.get(of) ?? 0;
             refreshed = project?.id === of && visible
                 ? (await threads.refresh()) && (readDone.get(of) ?? 0) > doneBefore
@@ -661,18 +696,18 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     function mainSettings(of: string) {
         const number = () => String(read?.most ?? 3), isOn = () => !read?.stopped, isHere = () => settings === self && project?.id === of;
         let mostTurn = 0, mostBusy = false, onTurn = 0, onBusy = false, drawnMost = "", drawnOn = "";
-        let heldMost: Read | undefined, heldOn: Read | undefined;
+        let heldMost: number | undefined, heldOn: number | undefined;
         // What is saved is shown, also after an answer that failed or got lost.
         const most = select(Array.from({length:8},(_,i) => ({value:String(i + 1),label:i + 1 + "개"})),{value:number(),label:"메인 대화가 동시에 맡기는 스레드",async onchange(value) {
             const turn = ++mostTurn;
             mostBusy = true;
-            let ok = false;
-            try { ok = await change("스레드 수","threadLimit",{most:Number(value)},of); }
+            let ok = false, refreshed = false;
+            try { ok = await change("스레드 수","threadLimit",{most:Number(value)},of,r => { refreshed = r; }); }
             finally {
                 if (turn === mostTurn) {
                     mostBusy = false;
                     if (isHere() && read) {
-                        if (ok && threads.failure()) { heldMost = read; drawnMost = ""; }
+                        if (ok && !refreshed) { heldMost = readDone.get(of) ?? 0; drawnMost = ""; }
                         else { heldMost = undefined; most.value = drawnMost = number(); }
                     } else {
                         heldMost = undefined;
@@ -684,13 +719,13 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const goesOn = toggle("스레드가 끝나면 스스로 이어서 일하기",{checked:isOn(),async onchange(on) {
             const turn = ++onTurn;
             onBusy = true;
-            let ok = false;
-            try { ok = await change("스스로 이어서 일하기","threadStop",{stopped:!on},of); }
+            let ok = false, refreshed = false;
+            try { ok = await change("스스로 이어서 일하기","threadStop",{stopped:!on},of,r => { refreshed = r; }); }
             finally {
                 if (turn === onTurn) {
                     onBusy = false;
                     if (isHere() && read) {
-                        if (ok && threads.failure()) { heldOn = read; drawnOn = ""; }
+                        if (ok && !refreshed) { heldOn = readDone.get(of) ?? 0; drawnOn = ""; }
                         else { heldOn = undefined; box.checked = isOn(); drawnOn = String(isOn()); }
                     } else {
                         heldOn = undefined;
@@ -703,12 +738,12 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             h("p",{class:"ui-quiet"},"내가 말하지 않아도 이어서 일하는 것은 20번까지입니다. 메인 대화에 말하면 다시 20번이 됩니다.")),draw() {
             if (!read) return;
             // Only what is new is set, so a choice that is on its way stays in sight.
-            const nextMost = number(), nextOn = String(isOn());
-            if (!(heldMost === read && threads.failure())) {
+            const nextMost = number(), nextOn = String(isOn()), done = readDone.get(of) ?? 0;
+            if (heldMost === undefined || done !== heldMost) {
                 heldMost = undefined;
                 if (!mostBusy && nextMost !== drawnMost) { drawnMost = nextMost; most.value = nextMost; }
             }
-            if (!(heldOn === read && threads.failure())) {
+            if (heldOn === undefined || done !== heldOn) {
                 heldOn = undefined;
                 if (!onBusy && nextOn !== drawnOn) { drawnOn = nextOn; box.checked = isOn(); }
             }
@@ -816,15 +851,16 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const of = project!, now = read ? toolOf(of.id,read) : place().tool, key = "main " + of.id;
         if (now) { place().drawnTool = now; if (tool.value !== now) tool.value = now; }
         else delete place().drawnTool;
-        const other = continuesMain(read?.main) && !read!.main!.gone && now !== undefined && read!.main!.tool !== now;
-        warning.hidden = !other;
-        if (other) warning.textContent = "보내면 " + names[now!] + "로 새 메인 대화가 시작됩니다. 지금 대화는 스레드로 남습니다.";
         const talkOf = read?.main?.talk, known = talkOf ? (read?.main?.gone ? kept.get(talkOf.id) : past(of.id,talkOf.id,String(talkOf.at))) : undefined;
         // What is said from now on is not in there.
         const prevMain = pastMain.get(of.id);
         if (read?.main?.session !== undefined && prevMain !== undefined) { readAt.delete(prevMain); pastMain.delete(of.id); } else if (talkOf) pastMain.set(of.id,talkOf.id);
         const own = sessionOf(read?.main?.session);
         shownMain = own;
+        const isClosingMain = own?.state === "running" && own.closed !== undefined && (now === undefined || now === read?.main?.tool);
+        const other = !isClosingMain && continuesMain(read?.main) && !read!.main!.gone && now !== undefined && read!.main!.tool !== now;
+        warning.hidden = !other;
+        if (other) warning.textContent = "보내면 " + names[now!] + "로 새 메인 대화가 시작됩니다. 지금 대화는 스레드로 남습니다.";
         const isGoneMain = !!read?.main?.gone && (now === undefined || now === read.main.tool);
         const isOpenMain = !!read?.main?.open && !read.main.runs && (now === undefined || now === read.main.tool);
         const shownMainId = mainIdOf(read?.main), shownMainTool = read?.main?.tool;
@@ -850,8 +886,10 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                     ? "이전 대화를 불러오지 못했습니다." + (isOpenMain || isGoneMain ? "" : " 말을 보내면 그 도구에서 이어서 열립니다.")
                     : "할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 스레드 목록에서 그대로 이어갈 수 있습니다." : ""),
             ...(mainFailed ? {emptyAction:{label:"다시 불러오기",run:() => { readAt.delete(talkOf!.id); failedPast.delete(talkOf!.id); draw(); }}} : {}),
-            ...(isGoneMain ? {cannot:"이 메인 대화의 기록 파일이 없어 이어갈 수 없습니다. 새 대화를 시작하세요.",
-                ways:[{label:"새 대화 시작",run:resetMain},...(own ? [{label:"터미널로 보기",run:() => { inTerminal(read!.main!.session); }}] : [])]}
+            ...(isClosingMain ? {cannot:"닫는 중인 메인 대화입니다. 잠시 뒤 프로그램이 종료됩니다.",
+                ways:[{label:"되살리기",run:async () => { await reopenSession(app,own,{stay:true}); await threads.refresh(); }}]}
+                : isGoneMain ? {cannot:"이 메인 대화의 기록 파일이 없어 이어갈 수 없습니다. 새 대화를 시작하세요.",
+                    ways:[{label:"새 대화 시작",run:resetMain},...(own ? [{label:"터미널로 보기",run:() => { inTerminal(read!.main!.session); }}] : [])]}
                 : isOpenMain ? {cannot:read!.main!.tool === "codex"
                     ? "Codex가 이 메인 대화를 아직 열어 두고 있습니다. 터미널에서 닫은 뒤에도 한동안 그럴 수 있습니다."
                     : "다른 프로그램에서 열려 있는 메인 대화입니다. 그 프로그램에서 닫으면 여기서 이어갈 수 있습니다.",
@@ -897,7 +935,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const shown = isGone ? thread : withClosing(thread);
         const own = isAsked(shown) || !talksHere(shown) || isGone ? undefined : sessionOf(shown.session);
         shownThread = own;
-        const isClosing = !!(shown.closed && shown.runs);
+        const isClosing = !!(shown.closed && shown.runs) || (own?.state === "running" && own.closed !== undefined);
         const state = isGone ? "" : wordOf(shown), threadPlace = placeOf(shown);
         const words = JSON.stringify([thread.id,thread.title,thread.tool,state,thread.session,isGone,threadPlace?.text,threadPlace?.tip]);
         if (head.dataset.shown !== words) {

@@ -1571,4 +1571,14 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.locator("dialog.talk-viewer[open]").count(),0,"async picture open completing while hidden must NOT pop viewer");
     },
+    async "Pass 15 talk: closing running session hides composer while talkRead is still loading (!now branch) (Pass 15 talk #2)"(t) {
+        const closing = {id:"s-cl",project:"p",title:"닫는 세션",source:"ccc",state:"running",closed:Date.now(),refs:{runtime:"claude"}};
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[]}],sessions:[closing]});
+        await t.on("talkRead",{held:true});
+        await t.talk();
+        await t.talkOf("p","s-cl");
+        await t.open("talkRead");
+        await t.settle();
+        assert.equal(await t.page.locator(".talk-write").isHidden(),true,"closing running session must keep composer hidden even while talkRead is pending (!now)");
+    },
 };

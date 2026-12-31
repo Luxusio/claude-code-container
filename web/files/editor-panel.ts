@@ -728,17 +728,21 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     document.addEventListener("keydown",saveBeside,{signal:closed.signal});
     document.addEventListener("visibilitychange",watch,{signal:closed.signal});
+    const folderReturned = (refused: NonNullable<typeof refusedOpen>) => {
+        if (!folderCodes.has(refused.code)) return false;
+        const own = checkoutOf(refused.target);
+        return !!own && own.state === "ready" && (refused.state !== "ready" || own.path !== refused.path);
+    };
     function onStore() {
         if (refusedOpen && folderCodes.has(refusedOpen.code)) {
             const own = checkoutOf(refusedOpen.target);
-            const returned = !!own && own.state === "ready" && (refusedOpen.state !== "ready" || own.path !== refusedOpen.path);
-            if (returned) {
+            if (folderReturned(refusedOpen)) {
                 const {target} = refusedOpen;
                 if (visible && !current() && same(target.from,page().store.scope())) void open(target);
                 else if (current()) { refuse(); if (visible) void look(); }
-            } else if (own) {
-                refusedOpen.state = own.state;
-                refusedOpen.path = own.path;
+            } else {
+                refusedOpen.state = own?.state;
+                refusedOpen.path = own?.path;
             }
         }
         for (const [key,d] of [...documents]) dropDetachedClean(key,d);
@@ -763,11 +767,10 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             visible = next;
             if (!visible) for (const doc of documents.values()) clearReread(doc);
             if (visible) {
-                if (refusedOpen && !current() && same(refusedOpen.target.from,page().store.scope())
-                    && (folderCodes.has(refusedOpen.code) && checkoutOf(refusedOpen.target)?.state === "ready"
-                        || refusedOpen.code === "offline" && page().connection.online?.() !== false)) {
-                    void open(refusedOpen.target);
-                } else if (refusedOpen?.code === "offline" && page().connection.online?.() !== false) {
+                const recovered = !!refusedOpen && (folderReturned(refusedOpen) || refusedOpen.code === "offline" && page().connection.online?.() !== false);
+                if (recovered && !current() && same(refusedOpen!.target.from,page().store.scope())) {
+                    void open(refusedOpen!.target);
+                } else if (recovered) {
                     refuse();
                 }
                 void look();

@@ -78,14 +78,14 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             }
             const mine = nextTurn(children);
             try { await list(path,children,mine); }
-            catch (error) { if (!signal.aborted && !children.hidden && (turns.get(children) ?? 0) === mine) tell(error); }
+            catch (error) { if (!signal.aborted && !children.hidden && tree.contains(children) && (turns.get(children) ?? 0) === mine) tell(error); }
         }});
         return h("div",{},line,children);
     }
     /** Shows one folder. It says itself why it cannot be read. Throws what is no matter of this folder, or no news about it. */
     async function list(folder: string, target: HTMLElement, mine = nextTurn(target), stale = () => false) {
         const {signal} = abort;
-        const isStale = () => signal.aborted || target.hidden || (turns.get(target) ?? 0) !== mine || stale();
+        const isStale = () => signal.aborted || target.hidden || !tree.contains(target) || (turns.get(target) ?? 0) !== mine || stale();
         try { await read(folder,target,isStale); }
         catch (error) {
             if (isStale()) return;
@@ -175,7 +175,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (stale()) return;
             for (const button of tree.querySelectorAll<HTMLElement>('[aria-expanded="true"]')) {
                 if (stale()) return;
-                if (!button.isConnected) continue;
+                if (!button.isConnected || !tree.contains(button)) continue;
                 const children = button.parentElement!.nextElementSibling as HTMLElement;
                 // It may be gone since the list above it was read. The next round shows that.
                 await list(button.dataset.path!,children,nextTurn(children),stale).catch((error: unknown) => { if (codeOf(error) !== "file-missing") throw error; });
@@ -199,7 +199,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const own = all.find(c => c.id === scope.checkout);
         known = own?.id;
         const hideCopies = all.length < 2;
-        const state = JSON.stringify(all), changed = state !== drawn;
+        const options = all.map(c => ({value:c.id,label:copyName(all,c)}));
+        const state = JSON.stringify(options), changed = state !== drawn;
         const menuEl = copiesMenu();
         const inMenu = Boolean(menuEl?.contains(document.activeElement));
         const chosen = copies.contains(document.activeElement) || inMenu;
@@ -210,7 +211,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         }
         if (changed) {
             drawn = state;
-            setOptions(copies,all.map(c => ({value:c.id,label:copyName(all,c)})),own?.id);
+            setOptions(copies,options,own?.id);
         }
         copies.hidden = hideCopies;
         name.hidden = !copies.hidden;

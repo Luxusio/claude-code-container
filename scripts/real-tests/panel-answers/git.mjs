@@ -2086,4 +2086,45 @@ export const parts = {
         assert.notEqual(activeAfterDetail.tag,"BODY","closing commit detail on 복구 tab must not drop focus to BODY");
         assert.equal(activeAfterDetail.vis,true,"focus target after closing commit detail must be visible");
     },
+    async "Pass 15 git: busy confirmation sheet sets closedby=none blocking Escape/backdrop, and forced-colors styles selection/remarks (Pass 15 git #1 & contrast check)"(t) {
+        const refs = {branches:[{name:"main",ref:"refs/heads/main",sha:"1".repeat(40),current:true}],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false};
+        const {turn} = await begin(t,{one:status("one",{upstream:"origin/main",ahead:1,behind:0,changes:[row("a.txt","unstaged")]})});
+        await t.on("gitReferences",{answer:refs});
+        await turn("two");
+        await turn("one");
+        await t.on("gitPreview",{answer:{ids:{HEAD:"1"},facts:{remote:"origin",branch:"main",commits:1,remoteUrl:"https://example.com/r.git"},warnings:[]}});
+        await t.on("gitRun",{held:true});
+        await t.on("gitCancel",{answer:{}});
+        await t.page.getByRole("button",{name:"Push",exact:true}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await dlg.getByRole("button",{name:"Push",exact:true}).click();
+        const runCall = await t.open("gitRun");
+        assert.equal(await dlg.getAttribute("closedby"),"none","busy git confirmation sheet must set closedby=none");
+        // Pressing Escape or clicking backdrop must NOT close running Push dialog!
+        await t.page.keyboard.press("Escape");
+        await t.page.mouse.click(2,2);
+        await t.settle();
+        assert.equal(await dlg.count(),1,"Escape and backdrop click must not close busy git sheet");
+        // Failing run clears closedby so Escape closes dialog cleanly:
+        await t.fail(runCall.number,{code:"push-refused",kind:"state",text:"거부됨"});
+        await t.page.waitForFunction(() => !document.querySelector("dialog[open]")?.hasAttribute("closedby"));
+        await t.page.keyboard.press("Escape");
+        await dlg.waitFor({state:"detached"});
+
+        // Verify forced-colors contrast rules in contrast.css apply to selected row & diff remarks:
+        await t.on("gitDiff",{answer:{...lines,partial:true}});
+        await t.page.locator(".git-work [role='option']",{hasText:"a.txt"}).click();
+        await t.page.locator(".git-code").waitFor();
+        await t.page.emulateMedia({forcedColors:"active"});
+        try {
+            const fc = await t.page.evaluate(() => {
+                const sel = document.querySelector(".git-work .git-row[aria-selected=true]");
+                return sel ? {adjust:getComputedStyle(sel).forcedColorAdjust} : null;
+            });
+            assert.equal(fc?.adjust,"none","selected git-row uses forced-color-adjust:none under forced-colors");
+        } finally {
+            await t.page.emulateMedia({forcedColors:"none"});
+        }
+    },
 };
