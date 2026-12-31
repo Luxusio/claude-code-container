@@ -29,7 +29,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const stage = surface.nodes[0];
     const markInput = () => { if (scope.session) inputSeq.set(scope.session,(inputSeq.get(scope.session) ?? 0) + 1); };
     for (const type of ["keydown","beforeinput","compositionstart","paste"]) stage.addEventListener(type,markInput,{capture:true,signal:closed.signal});
-    const tabs = h("div",{class:"tabs",ariaLabel:"이 세션의 터미널"});
+    const tabs = h("div",{class:"tabs",role:"group",ariaLabel:"이 세션의 터미널"});
     const add = button("새 터미널",() => { void open(); },{icon:"plus",data:{action:"start"}});
     // Distinct buttons per action so a closing/exited transition never morphs "닫기" into "제거" under the user's key or pointer.
     const close = button("닫기",event => void stop("close",event),{kind:"quiet",data:{action:"close"}});

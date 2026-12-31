@@ -182,7 +182,12 @@ export function createAttention(app: App, store: Store) {
     /** The page asks for nothing while it is hidden. Only if an agent could want the user, one hidden tab of the browser goes on listening. */
     async function listen(signal: AbortSignal) {
         let after: number | undefined;
-        const pause = (ms: number) => new Promise(done => setTimeout(done,ms));
+        const pause = (ms: number, stop: AbortSignal) => new Promise<void>(done => {
+            if (stop.aborted) return done();
+            const cancel = () => { clearTimeout(timer); done(); };
+            const timer = setTimeout(() => { stop.removeEventListener("abort",cancel); done(); },ms);
+            stop.addEventListener("abort",cancel,{once:true});
+        });
         while (!signal.aborted) try {
             const {connection} = page();
             const first = after === undefined;
@@ -200,7 +205,7 @@ export function createAttention(app: App, store: Store) {
             others.postMessage(count);
             others.postMessage(calling());
             hear(count);
-        } catch { if (!signal.aborted) await pause(3000); }
+        } catch { if (!signal.aborted) await pause(3000,signal); }
     }
     function follow() {
         // Also one that is idle: its next prompt may not have reached this page yet, or come from another window.

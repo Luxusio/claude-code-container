@@ -415,4 +415,41 @@ export const parts = {
         await serviceCombo.click();
         await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"GitLab"}).waitFor();
     },
+    async "Pass 14 repositories: left() tracks inFront when hidden-tab resolves after navigation away, and clearing list restores focus (Pass 14 repositories #21 & #22)"(t) {
+        // #21: navigate away while visible (!document.hidden), then hide browser tab -> resolving repositoryInspect must NOT open confirm dialog over another panel!
+        const copy = {copy:"k",path:"/w/shop--a",branch:"a",state:"ready",missing:false};
+        await t.on("repositoryList",{answer:{folders:[{checkout:"c",path:"/w/shop/web",name:"web",state:"ready",sessions:0,inside:"/w/shop"}],repositories:[{id:"r",kind:"managed",name:"shop",url:"https://host/a.git"}],others:[copy]}});
+        await t.on("repositoryProviders",{answer:{providers:[]}});
+        await t.on("repositoryInspect",{held:true});
+        await t.panel("repositories",{project:"p"});
+        const cleanBtn = t.page.getByRole("button",{name:"정리",exact:true});
+        await cleanBtn.waitFor();
+        await cleanBtn.click();
+        const inspect = await t.open("repositoryInspect");
+        // Navigate away (inFront -> false), then browser tab hides:
+        await t.visible(false);
+        await t.page.evaluate(() => {
+            Object.defineProperty(document,"hidden",{configurable:true,get:() => true});
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await t.answer(inspect.number,{path:"/w/shop--a",branch:"a",missing:false,objections:[],commits:[],unpushed:0,files:[],submoduleWork:[],users:[],unreadable:[],nested:[],ignored:[],ignoredCount:0,tags:[],unlocated:[],contents:""});
+        await t.settle();
+        assert.equal(await t.page.locator("dialog[open]").count(),0,"navigated-away repositories panel must not open confirm dialog even when document.hidden=true");
+        await t.page.evaluate(() => {
+            delete document.hidden;
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await t.visible(true);
+        await t.settle();
+
+        // #22: focus button inside .repos-list, then clear scope ({}) -> focus rests on .repos-list (NOT BODY)!
+        const btnInList = t.page.locator(".repos-list button").first();
+        await btnInList.waitFor();
+        await btnInList.focus();
+        await t.scope({});
+        await t.settle();
+        const active = await t.page.evaluate(() => ({tag:document.activeElement?.tagName,cls:document.activeElement?.className}));
+        assert.notEqual(active.tag,"BODY","clearing .repos-list on scope change must not drop focus to BODY");
+        assert.match(active.cls ?? "",/repos-list/);
+    },
 };

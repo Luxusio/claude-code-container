@@ -381,11 +381,16 @@ describe("Pass-9 Wave P9-D regressions", () => {
         const plainBtn = root.querySelectorAll("button").find(b => b.textContent === "다시 시작")!;
         expect(plainBtn.getAttribute("aria-disabled")).toBe("true");
 
-        // Browser tab goes hidden -> setVisible(false) must NOT abort restart poll!
+        // Browser tab goes hidden -> pauses polling without aborting restart, then resumes on visibility return to land completion!
         setHidden(true);
         panel.setVisible(false);
         currentState = {...currentState,id:"s2"};
         restartResolve();
+        await new Promise(r => setTimeout(r,40));
+        expect(root.textContent).toContain("다시 시작하는 중입니다.");
+        expect(root.textContent).not.toContain("서버를 다시 시작했습니다.");
+        setHidden(false);
+        panel.setVisible(true);
         await waitUntil(() => expect(root.textContent).toContain("서버를 다시 시작했습니다."));
         panel.dispose();
     });

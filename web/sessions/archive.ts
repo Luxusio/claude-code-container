@@ -100,14 +100,17 @@ export const mount: PanelModule["mount"] = (root,app) => {
         if (!immediate && pressed()) { pending = true; return; }
         pending = false;
         drawn = known();
-        const inTools = tools.contains(document.activeElement);
-        const at = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
+        const active = document.activeElement;
+        const inTools = tools.contains(active);
+        const inList = active instanceof HTMLElement && list.contains(active);
+        const at = inList ? active.dataset.key : undefined;
+        const atGroup = inList ? active.dataset.group : undefined;
         tools.hidden = !answer;
         if (!answer) {
             pendingOptions = false;
             if (chosen.popoverTargetElement?.matches?.(":popover-open")) (chosen.popoverTargetElement as HTMLElement).hidePopover();
             list.replaceChildren();
-            if (inTools || at !== undefined) restFocus(own);
+            if (inTools || inList) restFocus(own);
             return;
         }
         const query = search.value.trim(), {incomplete} = answer, groups = groupsOf(answer.folders,store.projects(),sessions());
@@ -130,9 +133,12 @@ export const mount: PanelModule["mount"] = (root,app) => {
             ...wanted.map(g => groupOf(g,!!query)),
             ...(wanted.length || projects.length ? [] : [empty(tools.hidden ? "보관한 대화가 없습니다." : "찾는 대화가 없습니다.")]));
         if (inTools && tools.hidden) { restFocus(own); return; }
-        if (at === undefined) return;
+        if (!inList) return;
+        if (active === list && document.activeElement === list) return;
         // The next conversation is not the one that was meant by a second Enter. All of a project are shown: the focus stays there.
-        const same = list.querySelector<HTMLElement>(`[data-key="${CSS.escape(at)}"]`), group = at.startsWith("o:") ? list.querySelector<HTMLElement>(`[data-group="${CSS.escape(at.slice(2))}"]`) : null;
+        const same = at !== undefined ? list.querySelector<HTMLElement>(`[data-key="${CSS.escape(at)}"]`) : null;
+        const groupId = at?.startsWith("o:") ? at.slice(2) : atGroup;
+        const group = groupId !== undefined ? list.querySelector<HTMLElement>(`[data-group="${CSS.escape(groupId)}"]`) : null;
         restFocus(same ?? group ?? list);
     }
     const stops = [onArchive(() => void talks.refresh()),store.on(() => { if (answer && known() !== drawn) draw(); })];

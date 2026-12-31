@@ -55,12 +55,40 @@ function terminalText({owner,release,update}: State) {
 }
 
 export const mount: PanelModule["mount"] = (root, app) => {
-    let visible = false, busy = false, disposed = false;
-    const onScreen = () => !disposed && (visible || document.hidden);
+    let visible = false, inFront = false, busy = false, disposed = false;
+    let restartingState: State | undefined;
+    const onScreen = () => !disposed && inFront;
     const question = questions();
-    let polling: AbortController | undefined;
-    const stopPolling = () => { polling?.abort(); polling = undefined; };
-    const onVisibility = () => { if (!document.hidden && !visible) stopPolling(); };
+    let polling: AbortController | undefined, pollRequest: AbortController | undefined, wakePolling: (() => void) | undefined;
+    const stopPolling = () => {
+        polling?.abort();
+        polling = undefined;
+        pollRequest?.abort();
+        pollRequest = undefined;
+        wakePolling?.();
+        wakePolling = undefined;
+    };
+    const waitVisible = (signal: AbortSignal) => new Promise<void>(done => {
+        if (signal.aborted || (!document.hidden && visible)) return done();
+        const wake = () => {
+            if (wakePolling === wake) wakePolling = undefined;
+            signal.removeEventListener("abort",wake);
+            done();
+        };
+        wakePolling = wake;
+        signal.addEventListener("abort",wake,{once:true});
+    });
+    const onVisibility = () => {
+        if (document.hidden) {
+            pollRequest?.abort();
+            pollRequest = undefined;
+            return;
+        }
+        if (visible) wakePolling?.();
+        else queueMicrotask(() => {
+            if (!disposed && !document.hidden && !visible) { inFront = false; stopPolling(); }
+        });
+    };
     document.addEventListener("visibilitychange",onVisibility);
     /** `told`: the server that the messages are about. */
     let told = "", active: HTMLElement | undefined;
@@ -157,8 +185,8 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (error instanceof RequestError) blocked.show((error.details as {sessions?: Live[]} | undefined)?.sessions ?? []);
     }
 
-    const reading = createReading(app), server = reading.reader({of:() => "it",place:problem,events:["system.update","session.started","session.ended"],
-        read:(_it,signal) => app.request<State>("systemState",{},signal),
+    const reading = createReading(app), server = reading.reader<string,State>({of:() => "it",place:problem,events:["system.update","session.started","session.ended"],
+        read:(_it,signal) => restartingState ? Promise.resolve(restartingState) : app.request<State>("systemState",{},signal),
         draw(state) {
             if (!state) return;
             draw();
@@ -167,7 +195,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         const state = server.value();
         if (!state || pressed()) return;
         // What was said before is about an earlier server.
-        if (state.id !== told) {
+        if (state.id !== told && !restartingState) {
             put(status,"");
             wrong.replaceChildren();
             blocked.show([]);
@@ -200,7 +228,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
     });
     /** For a write after which the state was read. One cause that also stops the reading is said once. */
     function once(error: unknown) { if (server.says(error)) clear(); else failed(error); }
-    async function refresh() { if (await server.refresh()) clear(); }
+    async function refresh() { if (!restartingState && await server.refresh()) clear(); }
     async function setLogin(on: boolean) {
         if (busy) return false;
         busy = true;
@@ -243,45 +271,83 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (!state || busy) return;
         busy = true;
         draw();
-        try { await server.during(() => replaceServer(state)); }
-        catch (error) { once(error); }
+        try { await replaceServer(state); }
+        catch (error) {
+            if (server.says(error)) clear();
+            else failed(error,() => { active = undefined; return restart(); });
+        }
         busy = false;
         active = undefined;
         if (!disposed) draw();
     }
-    async function replaceServer({id,release,sessions,update,ended}: State) {
+    async function replaceServer(state: State) {
+        const {id,release,sessions,update,ended} = state;
         const text = (sessions.length ? "실행 중인 세션 " + sessions.length + "개는 계속됩니다. " : "")
             + "이 화면은 잠시 끊겼다가 다시 연결됩니다."
             + (update && !sessions.length && ended ? " 끝난 세션의 화면 기록은 지워질 수 있습니다." : "");
         if (!await app.confirm({signal:question.next(),title:"서버를 다시 시작할까요?",text,action:"다시 시작"}) || disposed || !visible) return;
-        say("다시 시작하는 중입니다.");
-        // The footer tells wherever the user is that the server is gone, and that it is back.
-        const run = (send: Send) => createIntent().run(id,requestId => send("systemRestart",{requestId}));
-        try { await app.change({about:"서버 다시 시작",shown:onScreen,done:() => undefined,run}); }
-        catch (error) { if (!lost(error)) throw error; }
-        stopPolling();
-        const mine = polling = new AbortController();
-        let next: State | undefined;
+        restartingState = state;
         try {
-            for (const end = Date.now() + 40000; Date.now() < end && onScreen() && !mine.signal.aborted; await pause(500,mine.signal)) {
-                next = await app.request<State>("systemState",{},mine.signal).catch(() => undefined);
-                if (mine.signal.aborted || next && next.id !== id) break;
+            say("다시 시작하는 중입니다.");
+            // The footer tells wherever the user is that the server is gone, and that it is back.
+            const run = (send: Send) => createIntent().run(id,requestId => send("systemRestart",{requestId}));
+            try { await app.change({about:"서버 다시 시작",shown:onScreen,done:() => undefined,run}); }
+            catch (error) { if (!lost(error)) throw error; }
+            stopPolling();
+            const mine = polling = new AbortController();
+            let next: State | undefined;
+            try {
+                const end = Date.now() + 40000;
+                let checkedVisible = false;
+                while (!disposed && inFront && !mine.signal.aborted && (Date.now() < end || !checkedVisible)) {
+                    if (document.hidden || !visible) {
+                        checkedVisible = false;
+                        await waitVisible(mine.signal);
+                        continue;
+                    }
+                    const req = pollRequest = new AbortController();
+                    const onAbort = () => req.abort();
+                    mine.signal.addEventListener("abort",onAbort,{once:true});
+                    try {
+                        next = await app.request<State>("systemState",{},req.signal).catch(() => undefined);
+                    } finally {
+                        mine.signal.removeEventListener("abort",onAbort);
+                        if (pollRequest === req) pollRequest = undefined;
+                    }
+                    if (mine.signal.aborted) break;
+                    if (document.hidden || !visible) continue;
+                    checkedVisible = true;
+                    if (next && next.id !== id) break;
+                    if (Date.now() >= end) break;
+                    await pause(500,mine.signal);
+                }
+            } finally {
+                if (polling === mine) polling = undefined;
+                pollRequest = undefined;
+                wakePolling = undefined;
             }
+            if (disposed || !inFront || mine.signal.aborted) return disposed ? undefined : clear();
+            if (next) { told = next.id; server.know(next); }
+            const newer = next && next.release !== release ? " 새 버전의 화면을 쓰려면 이 페이지를 새로고침하세요." : "";
+            if (next && next.id !== id) return say("서버를 다시 시작했습니다." + newer);
+            if (next) return tell({kind:"state",retryable:true,title:"서버가 바뀌지 않았습니다",text:"지금 서버는 계속 실행 중입니다. 잠시 뒤 다시 시도하거나 터미널에서 서버를 직접 다시 시작하세요."},() => { active = undefined; return restart(); });
+            tell({kind:"unsure",title:"서버가 다시 연결되지 않습니다",text:startAgain + " 그리고 출력된 링크를 여세요. 세션은 계속 실행 중입니다."});
         } finally {
-            if (polling === mine) polling = undefined;
+            restartingState = undefined;
         }
-        if (disposed || !onScreen() || mine.signal.aborted) return disposed ? undefined : clear();
-        if (next) { told = next.id; server.know(next); }
-        const newer = next && next.release !== release ? " 새 버전의 화면을 쓰려면 이 페이지를 새로고침하세요." : "";
-        if (next && next.id !== id) return say("서버를 다시 시작했습니다." + newer);
-        if (next) return tell({kind:"state",retryable:true,title:"서버가 바뀌지 않았습니다",text:"지금 서버는 계속 실행 중입니다. 잠시 뒤 다시 시도하거나 터미널에서 서버를 직접 다시 시작하세요."},() => { active = undefined; return restart(); });
-        tell({kind:"unsure",title:"서버가 다시 연결되지 않습니다",text:startAgain + " 그리고 출력된 링크를 여세요. 세션은 계속 실행 중입니다."});
     }
     return reading.panel({
-        setVisible(next) { visible = next; question.setVisible(next); if (!next && !document.hidden) stopPolling(); },
+        setVisible(next) {
+            if (!document.hidden) inFront = next;
+            visible = next;
+            question.setVisible(next);
+            if (!next && !document.hidden) stopPolling();
+            else if (next) wakePolling?.();
+        },
         dispose() {
             disposed = true;
             visible = false;
+            inFront = false;
             document.removeEventListener("visibilitychange",onVisibility);
             stopPolling();
             hideTip(box);

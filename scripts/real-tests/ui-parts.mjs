@@ -1445,6 +1445,18 @@ try {
     assert.equal(closingPointer,"none","closing .ui-menu must have pointer-events: none during close transition");
     pass("Pass 13 ui motion: leaving dialog clears focus & hides from a11y tree, and closing menu ignores pointer events");
 
+    // Pass 14 ui #3-#4: tabs padding >= 3px (no clipped focus ring) and disabled controls skip :active press motion.
+    const tabsPad = await part("tabs").locator(".ui-tabs").first().evaluate(el => {
+        const s = getComputedStyle(el);
+        return {pt:parseFloat(s.paddingTop),pl:parseFloat(s.paddingLeft)};
+    });
+    assert.ok(tabsPad.pt >= 3 && tabsPad.pl >= 3,"ui-tabs padding must be >= 3px to avoid clipping 3px focus ring: " + JSON.stringify(tabsPad));
+    const motionRuleText = readFileSync(join(process.cwd(),"web/ui/motion.css"),"utf8");
+    assert.match(motionRuleText,/\.ui-button\.icon\):active:not\(\[aria-disabled=true\],:disabled,\[aria-busy=true\]\)/);
+    assert.match(motionRuleText,/\.ui-toggle:active input:not\(:disabled,\[aria-disabled=true\],\[aria-busy=true\]\):after/);
+    assert.match(motionRuleText,/\.ui-check:active input:not\(:disabled,\[aria-disabled=true\],\[aria-busy=true\]\)/);
+    pass("Pass 14 ui #3-#4: tabs focus padding >= 3px and disabled controls excluded from active press motion");
+
     assert.deepEqual(problems,[]);
     pass("nothing is wider than a phone");
 } finally {

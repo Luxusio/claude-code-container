@@ -95,7 +95,9 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             if (next) hold(next);
         } finally { closing.delete(id); }
     }
+    let rearrangeTurn = 0;
     function remove(id: string) {
+        rearrangeTurn++;
         if (maximized === id) maximized = undefined;
         const panel = dock.getPanel(id);
         if (panel) dock.removePanel(panel);
@@ -157,7 +159,13 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     });
     releaseMeasured(dock);
     // Dockview closes its list of the tabs that have no room only for a press outside of it.
+    let overflowTrigger: HTMLElement | null = null;
+    root.addEventListener("click",event => {
+        const trigger = (event.target as Element | null)?.closest<HTMLElement>(".dv-tabs-overflow-dropdown-root");
+        if (trigger) overflowTrigger = trigger;
+    },true);
     function closeOverflow() {
+        overflowTrigger = null;
         if (!root.querySelector(".dv-tabs-overflow-container")) return false;
         const event = typeof PointerEvent === "function"
             ? new PointerEvent("pointerdown",{bubbles:true,clientX:-100,clientY:-100})
@@ -169,9 +177,18 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     document.addEventListener("keydown",event => {
         if (!active || event.key !== "Escape" || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
         if (document.querySelector("dialog[open],[popover=auto]:popover-open,.ui-menu:popover-open,.ui-suggest:popover-open")) return;
+        const overflow = root.querySelector<HTMLElement>(".dv-tabs-overflow-container");
+        if (!overflow) return;
+        const hadFocus = overflow.contains(document.activeElement);
+        const trigger = overflowTrigger;
         if (!closeOverflow()) return;
         event.preventDefault();
         event.stopPropagation();
+        if (!hadFocus) return;
+        const target = (trigger?.isConnected && trigger.checkVisibility?.() !== false ? trigger : null)
+            ?? root.querySelector<HTMLElement>(".dv-tabs-overflow-dropdown-root")
+            ?? (dock.activePanel ? parts.get(dock.activePanel.id)?.root ?? null : null);
+        if (target && target.isConnected && target.checkVisibility?.() !== false) hold(target);
     },true);
     /** Brings each panel to its place, once Dockview has put that into the document. */
     function settlePlaces() {
@@ -184,7 +201,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     /** For every change that makes Dockview build its elements anew. */
     function rebuild(run: () => void) {
         // All of it in `rearrange`, which has to see the focused field while that is still in the dock.
-        rearrange(() => {
+        const own = rearrange(() => {
             // Without a layout, what is scrolled in a panel would return to its start.
             aside.hidden = false;
             try {
@@ -193,19 +210,30 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
                 settlePlaces();
             } finally { aside.hidden = true; }
         });
+        const mine = rearrangeTurn;
+        const needsRefocus = !!own && own.isConnected && document.activeElement !== own && document.activeElement === document.body;
         // Dockview leaves a new panel without a place while an earlier one with its ID still waits for a frame to be placed.
         requestAnimationFrame(() => {
-            if (active) dock.layout(root.clientWidth,root.clientHeight,true);
+            if (!active) return;
+            dock.layout(root.clientWidth,root.clientHeight,true);
+            settlePlaces();
+            if (needsRefocus && mine === rearrangeTurn && document.activeElement === document.body
+                && !document.querySelector("dialog[open]")
+                && own.isConnected && root.contains(own) && own.checkVisibility?.() !== false) {
+                own.focus({preventScroll:true});
+            }
         });
     }
     /** Moving a panel in the document takes the focus from it and drops a syllable that is being composed.
      *  Leaving the field before that completes the syllable. A frame moves with the focus inside it, and leaving it would
      *  drop that for good: the page can give the focus back to the frame, but not to the field in it. */
-    function rearrange(run: () => void) {
+    function rearrange(run: () => void): HTMLElement | undefined {
+        rearrangeTurn++;
         const field = document.activeElement, own = field instanceof HTMLElement && root.contains(field) ? field : undefined;
         if (!(own instanceof HTMLIFrameElement)) own?.blur();
         run();
         if (own?.isConnected && document.activeElement === document.body) own.focus({preventScroll:true});
+        return own;
     }
     const titles = () => new Map([...known.values()].map(e => [e.id,e.title]));
     const screen = () => fromDock(dock.toJSON() as unknown as DockState);
@@ -395,11 +423,12 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
                 const title = known.get(panel.id)?.title;
                 if (title === undefined || title === panel.title) continue;
                 panel.setTitle(title);
-                const label = root.querySelector<HTMLElement>(`[data-tab="${CSS.escape(panel.id)}"]`);
-                const titleNode = label?.querySelector<HTMLElement>(".dv-tab-title");
-                if (titleNode) titleNode.textContent = title;
-                const closeBtn = label?.querySelector<HTMLElement>("button.icon");
-                if (closeBtn) closeBtn.ariaLabel = (title || "탭") + " 닫기";
+                for (const label of root.querySelectorAll<HTMLElement>(`[data-tab="${CSS.escape(panel.id)}"]`)) {
+                    const titleNode = label.querySelector<HTMLElement>(".dv-tab-title");
+                    if (titleNode) titleNode.textContent = title;
+                    const closeBtn = label.querySelector<HTMLElement>("button.icon");
+                    if (closeBtn) closeBtn.ariaLabel = (title || "탭") + " 닫기";
+                }
             }
             const had = active && root.contains(document.activeElement) ? document.activeElement : null;
             // Not a change of the user: the place of such a panel stays in the saved arrangement.
@@ -420,14 +449,14 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             scope = next;
             const first = !active;
             active = true;
-            if (switched) closeOverflow();
+            if (switched) { rearrangeTurn++; closeOverflow(); }
             if (first) resize(false);
             const session = dock.getPanel(sessionPanel.id);
             // Before the panels learn about the choice: the terminal takes the focus last.
             if (front && session) activate(session);
             settle();
         },
-        hide() { closeOverflow(); if (active) { active = false; sync(); } },
+        hide() { rearrangeTurn++; closeOverflow(); if (active) { active = false; sync(); } },
     };
 }
 export type Dock = ReturnType<typeof mountDock>;

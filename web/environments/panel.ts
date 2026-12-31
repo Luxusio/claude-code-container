@@ -65,7 +65,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** The project that the open question is about. None for a container that has no project any more. */
     let asked: string | undefined, askedLeft: string | undefined, askedEnd: Ending | undefined, visible = false, disposed = false;
     const onScreen = () => !disposed && (visible || document.hidden);
-    const repair = repairs(app,at => onScreen() && project === at.project && checkout === at.checkout);
+    const repair = repairs(app,at => onScreen() && project === at.project && checkout === at.checkout,() => { if (!disposed) draw(); });
     const syncScope = () => {
         if (!visible) return;
         keepScope({...(project ? {project} : {}),...(checkout ? {checkout} : {}),...(profile ? {profile} : {})},false);
@@ -320,8 +320,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         ownMeaning.show(here === all ? undefined : here);
         // Docker is missing for every project, and only whoever wants to use it has to know.
         const engineCode = trouble && (all === "docker" || here === "docker" || profile !== undefined) ? now.reason?.startsWith("engine-") ? now.reason : "engine-unavailable" : undefined;
+        const repairBusy = !!project && repair.busy(project,checkout);
         update(engine,[engineCode,project,checkout],() => engine.replaceChildren(...engineCode && project ? [notice(explainCode(engineCode),
-            {again:load,...(repairable(engineCode) ? {next:{label:repairLabel,run:() => repair(project!,checkout)}} : {})})] : []));
+            {again:load,...(repairable(engineCode) ? {next:{label:repairLabel,busy:repairBusy,data:{key:"repair:" + project + ":" + (checkout ?? "")},run:() => { void repair(project!,checkout); }}} : {})})] : []));
+        const repairBtn = project ? engine.querySelector<HTMLButtonElement>(`[data-key="${CSS.escape("repair:" + project + ":" + (checkout ?? ""))}"]`) : null;
+        if (repairBtn) setButton(repairBtn,{busy:repairBusy});
         const operation = state?.operation, {id,state:step} = operation ?? {};
         if (id && step !== "running") preparing(JSON.stringify(target())).ended(id);
         update(problem,[!!lists.value(),projects.length,id,step,operation?.action,operation?.code,operation?.phase,operation?.message,

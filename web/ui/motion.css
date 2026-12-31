@@ -5,13 +5,13 @@
 @media(prefers-reduced-motion:no-preference){
 /* Pressed at once, and back with a spring. */
 :is(button,.ui-button,.ui-tab,a.ui-row-main,.ui-choice label,.ui-toggle,.ui-check,summary){transition:scale .38s var(--spring),background-color .16s,border-color .16s,color .16s,opacity .16s}
-:is(button,.ui-button,.ui-choice label):active:not([aria-disabled=true],:disabled){scale:.96;transition-duration:.07s}
-:is(.icon,.ui-button.icon):active:not([aria-disabled=true]){scale:.88}
+:is(button,.ui-button,.ui-choice label):active:not([aria-disabled=true],:disabled,[aria-busy=true]){scale:.96;transition-duration:.07s}
+:is(.icon,.ui-button.icon):active:not([aria-disabled=true],:disabled,[aria-busy=true]){scale:.88}
 :is(.ui-row-main,.ui-menu button,.session,.archive,.project>button:first-child,.sections button,.folders li button,body>aside>button):active:not([aria-disabled=true]){scale:.985}
 .dv-default-tab{transition:scale .38s var(--spring),background-color .16s}.dv-tab:active>.dv-default-tab{scale:.97;transition-duration:.07s}
 .ui-toggle input{transition:background-color .2s}.ui-toggle input:after{transition:translate .36s var(--spring),width .2s var(--ease-out)}
-.ui-toggle:active input:after{width:15px}.ui-toggle:active input:checked:after{translate:9px}
-.ui-check input{transition:scale .3s var(--spring)}.ui-check:active input{scale:.85}
+.ui-toggle:active input:not(:disabled,[aria-disabled=true],[aria-busy=true]):after{width:15px}.ui-toggle:active input:not(:disabled,[aria-disabled=true],[aria-busy=true]):checked:after{translate:9px}
+.ui-check input{transition:scale .3s var(--spring)}.ui-check:active input:not(:disabled,[aria-disabled=true],[aria-busy=true]){scale:.85}
 .ui-row-main[aria-expanded]:before{transition:rotate .24s var(--ease-out)}
 /* A dialog that is closed is on its way out and lets every click through. It is removed when it has gone. */
 .ui-dialog[open]{animation:ui-rise .34s var(--spring)}.ui-dialog[open]::backdrop{animation:ui-fade .2s}

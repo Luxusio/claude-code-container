@@ -654,16 +654,23 @@ describe("Wave P4-D: system, environments, repositories, plugins regressions", (
         panel.setVisible(true);
         await vi.waitFor(() => expect(stateCalls).toBe(1));
 
-        // P4D-15: setLogin passes shown:onScreen -> false when hidden panel & visible browser tab, true when browser tab hidden!
+        // P4D-15 + Pass 14 #19: setLogin passes shown:onScreen -> stays true when browser tab hides while on panel, and becomes false on panel navigation away (even if tab later hides)!
         const loginBox = root.all.find(e => e.tag === "input" && (e as unknown as {type?: string}).type === "checkbox") as StandInElement & {checked: boolean};
         loginBox.checked = true;
         loginBox.dispatchEvent(new Event("change"));
         await vi.waitFor(() => expect(shownChecks.length).toBe(1));
         expect(shownChecks[0]()).toBe(true);
+        // Browser tab hides while on system panel -> inFront stays true!
+        (document as unknown as {hidden: boolean}).hidden = true;
+        panel.setVisible(false);
+        expect(shownChecks[0]()).toBe(true);
+        (document as unknown as {hidden: boolean}).hidden = false;
+        panel.setVisible(true);
+        // Navigate away while tab is visible -> inFront becomes false, and stays false if tab hides!
         panel.setVisible(false);
         expect(shownChecks[0]()).toBe(false);
         (document as unknown as {hidden: boolean}).hidden = true;
-        expect(shownChecks[0]()).toBe(true);
+        expect(shownChecks[0]()).toBe(false);
         (document as unknown as {hidden: boolean}).hidden = false;
         panel.setVisible(true);
 

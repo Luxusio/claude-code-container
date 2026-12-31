@@ -137,8 +137,8 @@ export function createFolders(app: App, changed: () => void) {
         try {
             const [next,before] = await Promise.all([app.request<Listing>("folderBrowse",to === undefined ? {} : {path:to}),to === undefined
                 ? Promise.race([app.request("conversationFolders").catch(() => undefined),new Promise<undefined>(done => setTimeout(done,patience))]) : undefined]);
-            if (to === undefined) [home,used] = [next.path,mainOnes(before?.folders ?? []).slice(0,most)];
             if (mine !== turn) return;
+            if (to === undefined) [home,used] = [next.path,mainOnes(before?.folders ?? []).slice(0,most)];
             const from = shown && next.path === shown.parent ? folderName(shown.path) : undefined;
             const focused = list.contains(document.activeElement);
             shown = next;

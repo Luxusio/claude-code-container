@@ -3,6 +3,27 @@ import { onDismiss } from "./molecules/float";
 
 export type Items = () => MenuItem[] | Promise<MenuItem[]>;
 const isKey = (event: KeyboardEvent) => event.key === "ContextMenu" || event.key === "F10" && event.shiftKey;
+const nativeFocusable = new Set(["BUTTON","INPUT","SELECT","TEXTAREA","SUMMARY"]);
+const focusable = 'a[href],button:not(:disabled),input:not(:disabled,[type=hidden]),select:not(:disabled),textarea:not(:disabled),summary,[tabindex]:not([tabindex="-1"])';
+const isInert = (node: HTMLElement): boolean => {
+    for (let p: HTMLElement | null = node; p; p = p.parentElement) if (p.inert || p.hasAttribute?.("inert")) return true;
+    return false;
+};
+const isFocusable = (node: HTMLElement | null): boolean => {
+    if (!node || !node.isConnected || node.checkVisibility?.() === false) return false;
+    if ((node as HTMLButtonElement).disabled || isInert(node)) return false;
+    if (typeof node.tabIndex === "number") return node.tabIndex >= 0 || !!node.hasAttribute?.("tabindex");
+    const tag = (node.tagName ?? (node as unknown as {tag?: string}).tag ?? "").toUpperCase();
+    return nativeFocusable.has(tag) || (tag === "A" && !!node.hasAttribute?.("href"));
+};
+const findFocusable = (root: HTMLElement): HTMLElement | null => {
+    if (isFocusable(root) && !(root.tabIndex < 0)) return root;
+    const matched = root.querySelectorAll?.<HTMLElement>(focusable) ?? [];
+    for (const el of matched) if (isFocusable(el)) return el;
+    const btn = root.querySelector?.<HTMLElement>("button") ?? null;
+    if (isFocusable(btn)) return btn;
+    return isFocusable(root) ? root : null;
+};
 let asked = 0, pending = 0, stopPending: (() => void) | undefined;
 /** Windows asks for the menu of the browser when the menu key goes up. By then the own one is open. */
 function quiet() {
@@ -21,7 +42,12 @@ export function contextMenu<T extends HTMLElement>(element: T, items: Items): T 
         if (event.defaultPrevented || (event.target as Element).closest("input,textarea")) return;
         if (event.type === "keydown" && (event as KeyboardEvent).key === "ContextMenu") quiet();
         event.preventDefault();
-        const active = document.activeElement, held = active instanceof HTMLElement && element.contains(active) ? active : element.querySelector<HTMLElement>("button") ?? element;
+        const active = document.activeElement;
+        const targetEl = event.target as HTMLElement | null;
+        const clicked = typeof targetEl?.closest === "function" ? targetEl.closest<HTMLElement>(focusable) : null;
+        const held = active instanceof HTMLElement && element.contains(active) && isFocusable(active) ? active
+            : clicked && element.contains(clicked) && isFocusable(clicked) ? clicked
+            : findFocusable(element) ?? element;
         const scope = held.closest<HTMLElement>("dialog,.page,.dock-panel,aside,header,footer");
         const place = at ? {left:at.x,top:at.y,width:0,height:0} : held.getBoundingClientRect(), key = held.dataset.key ?? element.dataset.key, turn = ++asked;
         const shown = (node: HTMLElement | null) => !!node && node.isConnected && node.checkVisibility?.() !== false;
@@ -50,7 +76,10 @@ export function contextMenu<T extends HTMLElement>(element: T, items: Items): T 
             const modal = [...document.querySelectorAll?.<HTMLElement>("dialog:modal") ?? []].at(-1);
             if (modal && !modal.contains(live)) return;
             const anchor = at ? place : (shown(held) ? held : findReplacement() ?? live).getBoundingClientRect();
-            rowMenu().open(anchor,all,() => shown(held) ? held : findReplacement(),live);
+            rowMenu().open(anchor,all,() => {
+                const candidate = shown(held) ? held : findReplacement();
+                return candidate ? (isFocusable(candidate) ? candidate : findFocusable(candidate)) : null;
+            },live);
         } finally {
             if (--pending === 0) { stopPending?.(); stopPending = undefined; }
         }

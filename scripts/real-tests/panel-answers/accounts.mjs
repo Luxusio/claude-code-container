@@ -588,15 +588,24 @@ export const parts = {
         await retryBtn.click();
         const retryCall = await t.open("systemRestart");
         assert.equal(await t.page.getByRole("button",{name:"다시 시작",exact:true}).getAttribute("aria-disabled"),"true","retry must block plain 다시 시작 button while in flight");
-        // system #1: browser tab hiding (document.hidden = true + visible(false)) must keep restart poll alive and land completion!
+        // Pass 14 system #19 (supersedes Pass 9 system #1): hiding the browser tab (document.hidden = true + visible(false)) pauses restart polling without losing inFront, and unhiding resumes polling to land completion!
+        const statesBeforeHide = (await t.calls("systemState")).length;
         await t.on("systemState",{answer:{id:"s2",release:"1.0.0",startedAt:now,now,pid:2,node:"24",system:"linux",owner:{state:"running",release:"1.0.0",protocol:1},sessions:[],ended:0,login:"on"}});
-        await t.page.evaluate(() => { Object.defineProperty(document,"hidden",{configurable:true,get:() => true}); });
+        await t.page.evaluate(() => {
+            Object.defineProperty(document,"hidden",{configurable:true,get:() => true});
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
         await t.visible(false);
         await t.answer(retryCall.number,{});
-        await t.page.getByText("서버를 다시 시작했습니다.").waitFor({timeout:4000});
-        await t.page.evaluate(() => { delete document.hidden; });
+        await t.page.waitForTimeout(700);
+        assert.equal((await t.calls("systemState")).length,statesBeforeHide,"hidden browser tab must pause systemState polling during restart");
+        await t.page.getByText("다시 시작하는 중입니다.").waitFor();
         await t.visible(true);
-        await t.page.getByText("서버를 다시 시작했습니다.").waitFor();
+        await t.page.evaluate(() => {
+            delete document.hidden;
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await t.page.getByText("서버를 다시 시작했습니다.").waitFor({timeout:4000});
     },
     async "Pass 10+11 system: systemLogin persists via server.know without self-disabling, and restart blocks login toggle with hover/focus/click tooltip (Pass 10+11 system)"(t) {
         const now = Date.now();
@@ -728,5 +737,70 @@ export const parts = {
         assert.equal(await editBtn.getAttribute("aria-busy"),null,"tools edit iconButton must not show aria-busy=true while picker dialog is open");
         await t.page.keyboard.press("Escape");
         await toolDlg.waitFor({state:"detached"});
+    },
+    async "Pass 14 accounts & system: profile-missing probe never creates orphan profile; restart cancel/timeout avoids duplicate polls and hidden-tab navigate away stops polling (Pass 14 #17, #18, #19)"(t) {
+        // #17: stale accountList where default profile was deleted and Docker is down -> profile-missing must NOT create claude-2 orphan profile!
+        const list = {real:[{key:"k",runtime:"claude",email:"me@example.com",places:["default"],identified:true}],accounts:[],logins:[login("default")],profiles:[profile("default")]};
+        await begin(t,list,"docker");
+        await t.on("environmentReady",{answer:{ready:false,reason:"profile-missing"}});
+        await t.page.getByRole("button",{name:"계정 추가"}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await dlg.getByRole("button",{name:"로그인 화면 열기"}).click();
+        await dlg.getByText(/이 프로필이 없습니다/).waitFor();
+        assert.equal(await dlg.getByText(/위의 변경을 눌러/).count(),0,"dialog must not show misleading '위의 변경을 눌러' text");
+        assert.equal((await t.calls("accountApply")).length,0,"profile-missing probe must NOT fall through to create orphan profile");
+        await t.page.keyboard.press("Escape");
+        await dlg.waitFor({state:"detached"});
+        await t.close();
+
+        // #18: cancel restart confirm clears busy immediately with 0 extra systemState calls; 40s unreachable timeout emits 1 notice and 0 extra failing polls!
+        const now = Date.now();
+        const baseState = {id:"s1",release:"1.0.0",startedAt:now,now,pid:1,node:"24",system:"linux",owner:{state:"running",release:"1.0.0",protocol:1},sessions:[],ended:0,login:"on"};
+        await t.on("systemState",{answer:baseState});
+        await t.panel("system",{});
+        const callsBeforeCancel = (await t.calls("systemState")).length;
+        await t.agrees(false);
+        await t.page.getByRole("button",{name:"다시 시작",exact:true}).click();
+        await t.settle();
+        assert.equal((await t.calls("systemState")).length,callsBeforeCancel,"cancelling restart confirm must not trigger extra systemState poll");
+        assert.equal(await t.page.getByRole("button",{name:"서버 끄기"}).getAttribute("aria-disabled"),null,"cancelling restart must release busy state immediately");
+
+        // Unreachable 40s restart timeout: emits single notice in .sys-wrong and 0 duplicate read-failure notices in problem!
+        await t.agrees(true);
+        await t.on("systemRestart",{answer:{}});
+        await t.on("systemState",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.page.evaluate(() => {
+            const orig = Date.now;
+            let n = 0;
+            window.__restoreNowP14 = () => { Date.now = orig; };
+            Date.now = () => orig() + (++n > 1 ? 45_000 : 0);
+        });
+        await t.page.getByRole("button",{name:"다시 시작",exact:true}).click();
+        await t.page.getByText("서버가 다시 연결되지 않습니다").waitFor({timeout:4000});
+        await t.settle();
+        await t.page.evaluate(() => { window.__restoreNowP14?.(); });
+        assert.equal(await t.page.locator(".sys-panel .ui-notice").count(),1,"40s unreachable restart timeout must render exactly 1 notice (no duplicate read-error notice)");
+
+        // #19: navigating away while browser tab is hidden stops polling cleanly when tab returns!
+        await t.on("systemState",{answer:baseState});
+        await t.on("systemRestart",{held:true});
+        await t.page.getByRole("button",{name:"다시 시작",exact:true}).click();
+        const rst = await t.open("systemRestart");
+        const statesBeforeNav = (await t.calls("systemState")).length;
+        await t.page.evaluate(() => {
+            Object.defineProperty(document,"hidden",{configurable:true,get:() => true});
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await t.visible(false);
+        await t.answer(rst.number,{});
+        await t.page.waitForTimeout(300);
+        // Return to tab while panel is NOT visible (navigated away while hidden) -> stops polling with 0 systemState calls!
+        await t.page.evaluate(() => {
+            delete document.hidden;
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await t.page.waitForTimeout(300);
+        assert.equal((await t.calls("systemState")).length,statesBeforeNav,"hidden-tab navigation away must cancel restart polling cleanly");
     },
 };

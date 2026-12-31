@@ -23,29 +23,38 @@ export interface MenuItem {
     data?: Record<string,string>;
     run(): unknown;
 }
-/** Opens a list of actions below a button. The items are asked for anew each time. `choice`: they are the values of a `select`. */
-export function menu(
+const canFocus = (el: HTMLElement | null): el is HTMLElement =>
+    !!el && el.isConnected && el.checkVisibility?.() !== false
+    && !(el as HTMLButtonElement).disabled && !el.closest("[inert]")
+    && (el.tabIndex >= 0 || el.hasAttribute("tabindex"));
+
+interface MenuOptions {
+    choice?: boolean;
+    /** Called right before silent dismissal (e.g. movingMenu clearing `back`). */
+    onDismiss?(): void;
+    /** Synchronous focus target for Tab handling (defaults to `opener` when focusable). */
+    returnTarget?(): HTMLElement | null;
+    /** Element whose scrollable containers should close this menu (defaults to `opener`). */
+    watch?(): Element | null;
+    /** Also close when the watched element itself scrolls. */
+    watchSelf?: boolean;
+    /** Viewport coordinates to place the list beside, bypassing `opener.getBoundingClientRect()`. */
+    place?(): Place;
+}
+function createMenu(
     opener: HTMLButtonElement,
     items: () => MenuItem[],
-    {choice = false, onDismiss: beforeDismiss, returnTarget, watch, watchSelf, place}: {
-        choice?: boolean;
-        /** Called right before silent dismissal (e.g. movingMenu clearing `back`). */
-        onDismiss?(): void;
-        /** Synchronous focus target for Tab handling (defaults to `opener` when focusable). */
-        returnTarget?(): HTMLElement | null;
-        /** Element whose scrollable containers should close this menu (defaults to `opener`). */
-        watch?(): Element | null;
-        /** Also close when the watched element itself scrolls. */
-        watchSelf?: boolean;
-        /** Viewport coordinates to place the list beside, bypassing `opener.getBoundingClientRect()`. */
-        place?(): Place;
-    } = {}
+    {choice = false, onDismiss: beforeDismiss, returnTarget, watch, watchSelf, place}: MenuOptions = {}
 ) {
     const list = h("div",{id:newId(),class:"ui-menu",popover:"auto",attrs:{role:choice ? "listbox" : "menu"}});
     const roleOf = ({checked}: MenuItem): Record<string,string> => choice ? {role:"option","aria-selected":String(!!checked)}
         : checked === undefined ? {role:"menuitem"} : {role:"menuitemradio","aria-checked":String(checked)};
     const entries = () => [...list.querySelectorAll<HTMLButtonElement>("button")];
     let typed = "", typedAt = 0, still: (() => void) | undefined, stopDismiss: (() => void) | undefined;
+    const cleanup = () => {
+        still?.(); still = undefined;
+        stopDismiss?.(); stopDismiss = undefined;
+    };
     opener.popoverTargetElement = list;
     mark(opener,"aria-haspopup",choice ? "listbox" : "menu");
     mark(opener,"aria-controls",list.id);
@@ -76,16 +85,13 @@ export function menu(
     list.addEventListener("toggle",event => {
         if ((event as ToggleEvent).newState !== "open") {
             if (list.matches(":popover-open")) return;
-            still?.(); still = undefined;
-            stopDismiss?.(); stopDismiss = undefined;
+            cleanup();
             return;
         }
-        still?.(); still = undefined;
-        stopDismiss?.(); stopDismiss = undefined;
+        cleanup();
         still = whenMoved(watch?.() ?? opener,() => list.hidePopover(),{self:watchSelf});
         stopDismiss = onDismiss(() => {
-            still?.(); still = undefined;
-            stopDismiss?.(); stopDismiss = undefined;
+            cleanup();
             beforeDismiss?.();
             closePopoverSilently(list);
         });
@@ -100,8 +106,9 @@ export function menu(
             if (event.ctrlKey || event.metaKey || event.altKey) return;
             list.hidePopover();
             const target = returnTarget ? returnTarget() : (opener.tabIndex >= 0 ? opener : null);
-            if (target && target.isConnected && target.checkVisibility?.() !== false) {
+            if (canFocus(target)) {
                 if (document.activeElement !== target) target.focus({preventScroll:true});
+                if (document.activeElement !== target) event.preventDefault();
             } else {
                 event.preventDefault();
             }
@@ -124,13 +131,18 @@ export function menu(
         event.preventDefault();
         all[next % all.length]?.focus();
     });
-    return list;
+    return {list,cleanup};
+}
+/** Opens a list of actions below a button. The items are asked for anew each time. `choice`: they are the values of a `select`. */
+export function menu(opener: HTMLButtonElement, items: () => MenuItem[], options: MenuOptions = {}) {
+    return createMenu(opener,items,options).list;
 }
 
 /** One list of actions for many places. It hangs on a button of its own that nobody sees, because a line can be drawn again while its menu is open. */
 export function movingMenu() {
     let items: MenuItem[] = [], back: (() => HTMLElement | null) | undefined, track: Element | undefined, layer: HTMLElement = document.body;
-    let at: Place = {left:0,top:0,width:0,height:0};
+    let at: Place = {left:0,top:0,width:0,height:0}, stopLayer: (() => void) | undefined;
+    const detachLayer = () => { stopLayer?.(); stopLayer = undefined; };
     const anchor = h("button",{type:"button",class:"ui-menu-anchor",tabIndex:-1,attrs:{"aria-hidden":"true"}});
     function validBack(): HTMLElement | null {
         const restore = back;
@@ -138,12 +150,12 @@ export function movingMenu() {
         if (!restore) return null;
         if (layer !== document.body && (!layer.isConnected || !layer.matches(":modal"))) return null;
         const target = restore();
-        if (!target || !target.isConnected || target.checkVisibility?.() === false) return null;
+        if (!canFocus(target)) return null;
         if (layer !== document.body && !layer.contains(target)) return null;
         return target;
     }
-    const list = menu(anchor,() => items,{
-        onDismiss:() => { back = undefined; track = undefined; },
+    const {list,cleanup} = createMenu(anchor,() => items,{
+        onDismiss:() => { detachLayer(); back = undefined; track = undefined; },
         returnTarget:validBack,
         watch:() => { const t = track?.isConnected ? track : back?.(); return t && t.isConnected ? t : anchor; },
         watchSelf:true,
@@ -151,6 +163,7 @@ export function movingMenu() {
     });
     list.addEventListener("toggle",event => {
         if ((event as ToggleEvent).newState === "open" || list.matches(":popover-open")) return;
+        detachLayer();
         track = undefined;
         const active = document.activeElement;
         const lost = !active || active === document.body || active === anchor || active === layer;
@@ -161,17 +174,38 @@ export function movingMenu() {
         /** `back`: what gets the focus when the menu closes. `around`: element whose scrollable ancestors close this menu on scroll. */
         open(place: {left: number; top: number; width: number; height: number}, wanted: MenuItem[], to: () => HTMLElement | null, around?: Element | null) {
             if (!wanted.length) return;
-            if (list.matches(":popover-open")) { back = undefined; track = undefined; closePopoverSilently(list); }
+            detachLayer();
+            if (list.matches(":popover-open")) { back = undefined; track = undefined; cleanup(); closePopoverSilently(list); }
             // A dialog keeps everything outside of it from being used.
             layer = [...document.querySelectorAll?.<HTMLElement>("dialog:modal") ?? []].at(-1) ?? document.body;
             if (anchor.parentElement !== layer) layer.append(anchor,list);
             [items,back,track] = [wanted,to,around ?? undefined];
             at = {left:place.left,top:place.top,width:place.width,height:place.height};
             list.showPopover();
+            if (list.matches(":popover-open") && layer !== document.body) {
+                const bound = layer;
+                const onLayerClose = (event: Event) => {
+                    if (event.target !== bound) return;
+                    detachLayer();
+                    back = undefined;
+                    track = undefined;
+                    cleanup();
+                    if (list.isConnected) closePopoverSilently(list);
+                    if (layer === bound) {
+                        anchor.remove();
+                        list.remove();
+                        layer = document.body;
+                    }
+                };
+                bound.addEventListener("close",onLayerClose);
+                stopLayer = () => bound.removeEventListener("close",onLayerClose);
+            }
         },
         close() {
+            detachLayer();
             back = undefined;
             track = undefined;
+            cleanup();
             if (list.isConnected) closePopoverSilently(list);
         },
     };

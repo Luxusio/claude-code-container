@@ -59,7 +59,9 @@ interface Work {
 interface Form { root: HTMLElement; first: HTMLElement; inputs: HTMLInputElement[]; fields: Field[] }
 
 export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
-    let scope = first, visible = false, disposed = false;
+    let scope = first, visible = false, inFront = false, disposed = false;
+    const onVisibility = () => { if (!document.hidden && !visible) inFront = false; };
+    document.addEventListener("visibilitychange",onVisibility);
     const question = questions();
     let pressed: HTMLButtonElement | undefined, opened: Form | undefined, opener: HTMLElement | undefined;
     let connected = new Set<string>();
@@ -107,7 +109,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         }
     }
     /** The user went on to something else. Who only looks at another tab of the browser comes back. */
-    const left = (project?: string) => disposed || scope.project !== project || !visible && !document.hidden;
+    const left = (project?: string) => disposed || scope.project !== project || !inFront;
     /** The next step of what runs. */
     function says(project: string | undefined, text: string) {
         if (project && doing.has(project)) doing.set(project,text);
@@ -587,13 +589,19 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         list.replaceChildren(...parts);
         if (key !== undefined) restFocus(inList(key) ?? list);
     }
+    function clearList() {
+        const active = document.activeElement;
+        const hadFocus = active !== null && active !== list && list.contains(active);
+        list.replaceChildren(...scope.project ? [] : [empty("왼쪽 목록에서 프로젝트를 선택하세요.")]);
+        if (hadFocus) restFocus(list);
+    }
     /** What came while a button of the list was held down. It would never get its click if it were drawn anew then. */
     let due: Overview | null | undefined;
     const isHeld = pressing(list,() => {
         if (disposed || due === undefined) return;
         const next = due;
         due = undefined;
-        if (next === null) list.replaceChildren(...scope.project ? [] : [empty("왼쪽 목록에서 프로젝트를 선택하세요.")]);
+        if (next === null) clearList();
         else draw(next);
     });
     const reading = createReading(app), overview = reading.reader({of:() => scope.project,place:outdated,
@@ -606,19 +614,27 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             return {found,providers:await extra};
         },
         draw(now) {
-            bar.hidden = !scope.project || !!opened;
+            const hideBar = !scope.project || !!opened;
+            const active = document.activeElement;
+            const barHadFocus = hideBar && active !== null && bar.contains(active);
+            bar.hidden = hideBar;
+            if (barHadFocus) restFocus(opened?.first ?? list);
             if (isHeld()) {
                 if (now?.providers !== undefined) offerProviders(now.providers);
                 due = now ? now.found : null;
                 return;
             }
             due = undefined;
-            if (!now) return list.replaceChildren(...scope.project ? [] : [empty("왼쪽 목록에서 프로젝트를 선택하세요.")]);
+            if (!now) return clearList();
             if (now.providers !== undefined) offerProviders(now.providers);
             draw(now.found);
         }});
     return reading.panel({
-        setVisible(next) { visible = next; question.setVisible(next); },
+        setVisible(next) {
+            if (!document.hidden) inFront = next;
+            visible = next;
+            question.setVisible(next);
+        },
         setScope(next) {
             const changed = next.project !== scope.project;
             scope = next;
@@ -636,6 +652,9 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         dirty:() => !!opened?.inputs.some(i => i.value.trim() !== ""),
         dispose() {
             disposed = true;
+            visible = false;
+            inFront = false;
+            document.removeEventListener("visibilitychange",onVisibility);
             doing.clear();
             turns.clear();
             question.dispose();

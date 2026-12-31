@@ -850,4 +850,32 @@ export const parts = {
         assert.equal(await t.page.getByRole("option",{name:"가게"}).count(),0,"removed project option dropped after flush");
         await t.page.getByRole("option",{name:"창고"}).waitFor();
     },
+    async "Pass 14 sessions: archive preserves focus on expanded group section across redraws and shells tabs has role=group (Pass 14 sessions #14 & #15)"(t) {
+        const p1 = {id:"p1",name:"가게",archived:false,checkouts:[{id:"c1",path:"/p1",state:"ready"}]};
+        const many = Array.from({length:12},(_,i) => ({id:`s${i}`,project:"p1",title:`대화 ${i}`,state:"exited",completed:true,source:"ccc",refs:{runtime:"claude",cwdRef:"c1"}}));
+        await t.state({projects:[p1],sessions:many});
+        await t.on("conversationFolders",{answer:{folders:[],incomplete:false}});
+        await t.panel("archive",{});
+        const moreBtn = t.page.locator('[data-key="o:p1"]');
+        await moreBtn.waitFor();
+        await moreBtn.focus();
+        await moreBtn.click();
+        await t.page.waitForFunction(() => document.activeElement?.getAttribute("data-group") === "p1");
+        // Trigger background store redraw while focus rests on <section data-group="p1">:
+        await t.state({projects:[p1],sessions:[...many,{id:"s7",project:"p1",title:"대화 7",state:"exited",completed:true,source:"ccc",refs:{runtime:"claude",cwdRef:"c1"}}]});
+        await t.changed();
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.getAttribute("data-group")),"p1","archive redraw must keep focus on expanded group section, not BODY");
+        await t.close();
+
+        // #15: shells .tabs bar carries role="group" with aria-label="이 세션의 터미널"
+        const parent = {id:"parent1",project:"p1",title:"메인",state:"running",source:"ccc",refs:{runtime:"claude"}};
+        const child = {id:"child1",project:"p1",title:"터미널 1",state:"running",mode:"pty",parent:"parent1",source:"ccc",refs:{runtime:"shell",environment:"local",cwdRef:"c1"}};
+        await t.state({projects:[p1],sessions:[parent,child]});
+        await t.panel("terminal",{project:"p1",session:"parent1"});
+        const tabsBar = t.page.locator(".tabs");
+        await tabsBar.waitFor();
+        assert.equal(await tabsBar.getAttribute("role"),"group","shells .tabs must carry role=group for aria-label");
+        assert.equal(await tabsBar.getAttribute("aria-label"),"이 세션의 터미널");
+    },
 };

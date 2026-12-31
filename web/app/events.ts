@@ -40,7 +40,7 @@ export function createEvents(connection: Connection) {
                 if (first) { if (gap) publish([],true); }
                 else if (gap || answer.events.length) publish(gap ? [] : answer.events,gap);
                 if (!waits && !first) await pause(2000);
-            } catch { await pause(1000); }
+            } catch { if (!mine.signal.aborted) await pause(1000); }
         }
     }
     const interrupt = () => { abort?.abort(); wake?.(); };

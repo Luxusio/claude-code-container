@@ -19,7 +19,7 @@ export interface NoticeContent {
     copy?: string;
 }
 /** What the user can do about it. */
-export interface NoticeStep { label: string; run(): unknown; data?: Record<string,string> }
+export interface NoticeStep { label: string; run(): unknown; data?: Record<string,string>; busy?: boolean }
 export interface NoticeActions {
     /** Repeats the same thing. Offered only where that is safe: never when it may have taken effect. */
     again?(): unknown;
@@ -38,7 +38,7 @@ export function notice(content: NoticeContent, {again,check,next,close}: NoticeA
     const copied = h("span",{class:"ui-quiet",attrs:{role:"status"}});
     let fallback: {box: HTMLElement; code: HTMLElement} | undefined;
     const actions: Child[] = [
-        ...[next ?? []].flat().map(({label,run,data}) => button(label,() => run(),{data})),
+        ...[next ?? []].flat().map(({label,run,data,busy}) => button(label,() => run(),{data,busy})),
         again && !useless && (kind === "outside" || retryable) && button("다시 시도",again),
         check && (kind === "unsure" || kind === "defect") && button("상태 확인",check),
         copy !== undefined && button("오류 정보 복사",() => copyText(copy).then(() => {

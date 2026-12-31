@@ -180,13 +180,34 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             await container!.ensure();
         }
         /** Verifies Docker engine reachability on an existing profile before creating a brand-new profile. */
-        async function probe({id,checkouts}: Folder, profile: string) {
-            const checkout = checkouts[0].id, at = {project:id,checkout,profile,environment:"docker"};
-            const dockerReachable = (r: Ready) => r.ready || r.reason === "none" || r.reason === "stopped" || r.reason === "busy" || r.reason === "replace-needed" || r.reason === "unverified";
+        async function probe({id,checkouts}: Folder, candidates: string[]) {
+            const checkout = checkouts[0].id;
+            const dockerReachable = (r: Ready) => r.ready !== false || r.reason === "none" || r.reason === "stopped" || r.reason === "busy" || r.reason === "replace-needed" || r.reason === "unverified";
+            const statusText = (blocked: Ready) => !blocked.ready && blocked.reason === "profile-missing"
+                ? "이 프로필이 없습니다. 계정 목록을 새로 확인한 뒤 다시 시도하세요."
+                : containerOf(blocked).text;
             const mine = ++turn;
-            const answer = await app.request<Ready>("environmentReady",at);
-            if (mine !== turn) throw said;
-            if (answer.ready !== false || answer.reason !== "unavailable") { end(); return; }
+            const tried = new Set<string>();
+            let profile = candidates[0], answer: Ready | undefined;
+            const tryCandidates = async (names: string[]) => {
+                for (const name of names) {
+                    if (tried.has(name)) continue;
+                    tried.add(name);
+                    profile = name;
+                    answer = await app.request<Ready>("environmentReady",{project:id,checkout,profile:name,environment:"docker"});
+                    if (mine !== turn) throw said;
+                    if (answer.ready !== false || answer.reason !== "profile-missing") return;
+                }
+            };
+            await tryCandidates(candidates);
+            if (answer?.ready === false && answer.reason === "profile-missing") {
+                await accounts.refresh();
+                if (mine !== turn) throw said;
+                const live = accounts.value()?.data.profiles.map(p => p.name) ?? [];
+                const refreshed = live.includes("default") ? ["default",...live.filter(n => n !== "default")] : live;
+                await tryCandidates(refreshed);
+            }
+            if (!answer || dockerReachable(answer)) { end(); return; }
             end();
             const shownTurn = turn;
             const status = h("span",{tabIndex:-1,attrs:{role:"status"}}), trouble = h("div",{class:"ui-stack"}), actions = h("div",{class:"ui-actions"});
@@ -194,7 +215,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const instead = () => local ? [button("이 컴퓨터에서 실행",() => { end(); local(); },{data:{action:"local"}})] : [];
             const drawBlocked = (blocked?: Ready, failed?: HTMLElement, refocus = false) => {
                 const engine = !failed && blocked && !blocked.ready && blocked.reason === "unavailable" ? blocked.code ?? "engine-unavailable" : undefined;
-                status.textContent = failed ? "" : blocked ? containerOf(blocked).text : "";
+                status.textContent = failed ? "" : blocked ? statusText(blocked) : "";
                 trouble.replaceChildren(...(failed ? [failed] : []));
                 const offers = [
                     button("다시 확인",() => void recheck(),{data:{action:"check"}}),
@@ -213,7 +234,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 actions.replaceChildren();
                 if (fromBox) restFocus(status);
                 try {
-                    const asked = app.request<Ready>("environmentReady",at);
+                    const known = accounts.value()?.data.profiles.map(p => p.name) ?? [];
+                    const probeProfile = known.includes(profile) ? profile : known.includes("default") ? "default" : known[0] ?? profile;
+                    const asked = app.request<Ready>("environmentReady",{project:id,checkout,profile:probeProfile,environment:"docker"});
                     await Promise.allSettled([asked,new Promise(done => setTimeout(done,600))]);
                     const next = await asked;
                     if (checkTurn !== turn) return;
@@ -329,10 +352,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 }
                 let target: Folder | undefined = project;
                 if (!here && made && profile !== "default") {
-                    const existing = currentData.profiles.some(p => p.name === "default") ? "default" : currentData.profiles[0]?.name;
-                    if (existing) {
+                    const names = currentData.profiles.map(p => p.name);
+                    const candidates = names.includes("default") ? ["default",...names.filter(n => n !== "default")] : names;
+                    if (candidates.length) {
                         target = await ensureFolder(folder,runtime,target);
-                        await prepared.probe(target,existing);
+                        await prepared.probe(target,candidates);
+                        const refreshed = accounts.value()?.data;
+                        if (refreshed && placeFor(refreshed,runtime,apart).profile !== shownProfile) {
+                            prepared.end();
+                            drawDialog();
+                            throw new RequestError("changed","그 사이 계정 목록이 바뀌어 저장할 프로필이 달라졌습니다. 새 프로필을 확인한 뒤 다시 누르세요.",undefined,{kind:"state"});
+                        }
                     }
                     const change = {kind:"create",profile};
                     if (!await apply(change,await look(change),profile + " 프로필 만들기")) return;

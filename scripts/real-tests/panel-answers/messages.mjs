@@ -283,4 +283,28 @@ export const parts = {
         await t.settle();
         assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","showBelow(noSession) must not drop focus to BODY");
     },
+    async "Pass 14 messages: delegatePermit keeps committed values when post-write messageList refresh fails (reduced:false and reduced:true) (Pass 14 messages #16)"(t) {
+        await begin(t);
+        await t.page.getByText("만들기 권한").click();
+        const depth = t.page.getByLabel("아래로");
+        await depth.fill("3");
+        await t.on("delegatePermit",{answer:{reduced:false}});
+        await t.on("messageList",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.page.getByRole("button",{name:"권한 저장"}).click();
+        await t.settle();
+        assert.equal(await depth.inputValue(),"3","reduced:false save must keep committed value via conversation.know even when post-write refresh fails");
+        assert.equal(await t.dirty(),false);
+
+        // Now test reduced:true + post-write messageList failure -> must NOT revert to stale pre-save value, then syncs clamped value once refresh succeeds!
+        const count = t.page.getByLabel("동시에");
+        await count.fill("7");
+        await t.on("delegatePermit",{answer:{reduced:true}});
+        await t.page.getByRole("button",{name:"권한 저장"}).click();
+        await t.settle();
+        assert.equal(await count.inputValue(),"7","reduced:true save must not snap back to stale pre-save value when refresh fails");
+        assert.equal(await t.dirty(),false);
+        await t.on("messageList",{answer:{...view("a"),session:{...view("a").session,create:{...create,depth:3,children:4}}}});
+        await t.tell("delegate.changed",{project:"p"});
+        await t.page.waitForFunction(() => document.querySelector('input[type="number"][max="8"]')?.value === "4");
+    },
 };

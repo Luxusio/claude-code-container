@@ -69,7 +69,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const wishes = createIntents("messages");
     /** The last question about each result that is shown. An answer to an earlier one does not count. */
     const asked = new Map<string,object>();
-    const results = new Map<string,string>(), staleResults = new Set<string>(), working = new Set<string>(), pendingCancel = new Set<string>();
+    const results = new Map<string,string>(), staleResults = new Set<string>(), stalePermit = new Set<string>(), working = new Set<string>(), pendingCancel = new Set<string>();
     const key = () => scope.session ?? "";
     const draft = () => drafts.of(key()), edited = () => !!drafts.known(key())?.permit;
 
@@ -304,7 +304,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (wasInPermit) restFocus(permitNote);
         else if (wasOnPermitNote) restFocus(permitForm);
         setText(createNote,create ? create.enabled ? "허용" : "허용 안 함" : "");
-        if (create && !edited()) showPermit(create);
+        if (create && !edited() && !stalePermit.has(id)) showPermit(create);
         enable();
     }
     const reading = createReading(app);
@@ -325,10 +325,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         place:problem,
         of:() => scope.project && scope.session ? {project:scope.project,session:scope.session} : undefined,
         async read(of,signal) {
-            try { return await app.request<View>("messageList",of,signal); }
-            catch (error) {
+            try {
+                const answer = await app.request<View>("messageList",of,signal);
+                if (!signal.aborted && stalePermit.delete(of.session)) queueMicrotask(() => { if (!disposed && of.session === key()) draw(); });
+                return answer;
+            } catch (error) {
                 // The list of the page tells the user, so this view only ends.
-                if ((error as {code?: string}).code === "not-found") return null;
+                if ((error as {code?: string}).code === "not-found") { if (!signal.aborted) stalePermit.delete(of.session); return null; }
                 throw error;
             }
         },
@@ -440,9 +443,18 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (escapes && !await app.confirm({signal:question.next(),title:"컨테이너 밖에서도 실행하게 할까요?",text:"이 세션이 만드는 자식은 컨테이너의 보호 없이 이 컴퓨터에서 바로 실행됩니다.",action:"허용",danger:true})) return;
         if (disposed || id !== key()) return;
         const done = ({reduced}: {reduced: boolean}) => reduced ? lessSaved : "저장했습니다.";
-        const saved = await act("위임 권한",done,(send,target) => send<{reduced: boolean}>("delegatePermit",{...target,create}));
+        const saved = await act("위임 권한",done,async (send,target) => {
+            const answer = await send<{reduced: boolean}>("delegatePermit",{...target,create});
+            if (!answer.reduced) {
+                stalePermit.delete(id);
+                const current = conversation.value();
+                if (current && current.session.id === id) conversation.know({...current,session:{...current.session,create}});
+            }
+            return answer;
+        });
         if (!saved) return;
         if (saved.value.reduced && !saved.told) app.say(lessSaved);
+        if (saved.value.reduced && (conversation.failure() !== undefined || !visible || id !== key())) stalePermit.add(id);
         // What was changed meanwhile is not saved.
         if (own().permit === meant) own().permit = undefined;
         if (id === key()) draw();
@@ -485,6 +497,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             asked.clear();
             results.clear();
             staleResults.clear();
+            stalePermit.clear();
             pendingCancel.clear();
             question.dispose();
             drafts.end();

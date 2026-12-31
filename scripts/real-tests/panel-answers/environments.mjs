@@ -598,4 +598,45 @@ export const parts = {
         const notices = await t.said();
         assert.ok(notices.some(s => String(s).includes("/p1/feat") && String(s).includes("gone-prof") && String(s).includes("시작했습니다.")),"start() off-screen completion must announce exact checkout and profile: " + JSON.stringify(notices));
     },
+    async "Pass 14 environments: Docker repair button preserves aria-busy across project round-trip and isolates per target (Pass 14 environments #20)"(t) {
+        const projects = [
+            {id:"p1",name:"가게",checkouts:[{id:"c1",path:"/p1",state:"ready"}]},
+            {id:"p2",name:"창고",checkouts:[{id:"c2",path:"/p2",state:"ready"}]},
+        ];
+        await t.on("projectList",{answer:{projects}});
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:state(null,{state:"unavailable",reason:"engine-unavailable"})});
+        await t.on("environmentRepair",{held:true});
+        await t.panel("environments",{project:"p1",checkout:"c1"});
+        const repairBtn = t.page.getByRole("button",{name:"Docker 문제를 AI에게 맡기기"});
+        await repairBtn.waitFor();
+        await repairBtn.click();
+        const call1 = await t.open("environmentRepair");
+        assert.equal(call1.params.project,"p1");
+        assert.equal(await repairBtn.getAttribute("aria-busy"),"true");
+
+        // Switch p1 -> p2 -> p1 while p1 repair is in flight: p2 is idle, returning to p1 restores aria-busy="true"!
+        await t.scope({project:"p2",checkout:"c2"});
+        await t.settle();
+        assert.equal(await repairBtn.getAttribute("aria-busy"),null,"p2 repair button must stay idle while p1 repair runs");
+        await t.scope({project:"p1",checkout:"c1"});
+        await t.settle();
+        assert.equal(await repairBtn.getAttribute("aria-busy"),"true","p1 repair button must restore aria-busy=true after scope round-trip");
+        await repairBtn.click();
+        assert.equal((await t.calls("environmentRepair")).length,1,"busy p1 repair button must reject duplicate click");
+        // Cold-Eyes [P14A-2]: toggling repairBusy updates the repair button in place without destroying the .ui-notice or dropping focus on 다시 시도!
+        const engineNotice = t.page.locator(".ui-notice").filter({has:repairBtn});
+        const retryEngineBtn = engineNotice.getByRole("button",{name:"다시 시도"});
+        await retryEngineBtn.focus();
+        await engineNotice.evaluate(el => { window.__p14EngineNotice = el; });
+        await t.answer(call1.number,{session:"s-rep"});
+        await t.page.waitForFunction(() => !document.querySelector('[data-key^="repair:p1"]')?.hasAttribute("aria-busy"));
+        const kept = await engineNotice.evaluate(el => ({
+            sameNotice:el === window.__p14EngineNotice,
+            activeText:document.activeElement?.textContent?.trim(),
+        }));
+        assert.equal(kept.sameNotice,true,"finishing repair must update repair button in place without recreating role=status engine notice");
+        assert.equal(kept.activeText,"다시 시도","finishing repair must preserve focus on 다시 시도 inside engine notice");
+    },
 };

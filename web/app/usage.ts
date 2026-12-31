@@ -1,5 +1,7 @@
 import type { App } from "./contract";
 import { button, h, setButton, timeText, setTip, meter } from "../ui";
+import { restFocus } from "../ui/atoms/rest";
+import { closePopoverSilently } from "../ui/molecules/float";
 import { runtimes } from "./labels";
 
 interface Window { label: string; remaining: number; reset?: number }
@@ -32,10 +34,24 @@ export function createUsage(app: App) {
     opener.popoverTargetElement = details;
     let target = "", turn = 0, abort: AbortController | undefined, timer = 0, next: (() => void) | undefined;
 
+    function hide() {
+        const active = document.activeElement;
+        const hadFocus = active === opener || (active !== null && details.contains(active));
+        if (details.matches(":popover-open")) closePopoverSilently(details);
+        opener.hidden = true;
+        if (!hadFocus) return;
+        const at = document.activeElement;
+        if (at && at !== document.body && at !== opener && !details.contains(at)) return;
+        const parent = opener.parentElement;
+        const fallback = (parent && parent.checkVisibility?.() !== false ? parent : null)
+            ?? document.querySelector<HTMLElement>(".content")
+            ?? document.querySelector<HTMLElement>("main");
+        if (fallback) restFocus(fallback);
+    }
     function draw(usage: Answer) {
         const text = usageSummary(usage);
-        if (text) setButton(opener,{label:text});
-        opener.hidden = !text;
+        if (text) { setButton(opener,{label:text}); opener.hidden = false; }
+        else hide();
         details.replaceChildren(h("h2",{},(Object.hasOwn(runtimes,usage.runtime) ? runtimes[usage.runtime] : "플러그인") + " 계정별 잔여량"),
             h("p",{class:"ui-quiet"},usage.account ? "이 세션은 " + usage.account + " 계정을 사용합니다." + (usage.accounts.length ? "" : " 이 계정의 잔여량은 지금 조회할 수 없습니다.")
                 : "이 세션이 어느 계정을 쓰는지 확인할 수 없습니다."),
@@ -57,8 +73,7 @@ export function createUsage(app: App) {
         } catch {
             if (mine !== turn) return;
             // An earlier number would look like the present one.
-            if (details.matches(":popover-open")) details.hidePopover();
-            opener.hidden = true;
+            hide();
         }
         clearTimeout(timer);
         timer = window.setTimeout(() => {
@@ -76,8 +91,7 @@ export function createUsage(app: App) {
         abort?.abort();
         clearTimeout(timer);
         next = undefined;
-        if (details.matches(":popover-open")) details.hidePopover();
-        opener.hidden = true;
+        hide();
         if (key) void read(project!,session!,mine);
     }};
 }

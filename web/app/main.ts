@@ -479,6 +479,7 @@ document.addEventListener("keydown",event => {
     if (!event.altKey && (event.shiftKey ? !mac && event.ctrlKey && isLetter(event,"p") : (event.metaKey || event.ctrlKey && !typing) && isLetter(event,"k"))) {
         event.preventDefault();
         event.stopPropagation();
+        if (event.repeat) return;
         const visit = store.visits();
         if (!finder && openingFinder && finderVisit === visit) return;
         leaveMenu();
