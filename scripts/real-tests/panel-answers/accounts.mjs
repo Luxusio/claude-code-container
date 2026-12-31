@@ -699,4 +699,34 @@ export const parts = {
         assert.deepEqual((await t.calls("accountApply")).map(c => c.params.change),[{kind:"create",profile:"claude-2"}]);
         assert.deepEqual((await t.calls("sessionStart")).map(c => c.params.profile),["claude-2"]);
     },
+    async "Pass 13 accounts & tools: recheck accepts unverified Docker as reachable and tools edit icon stays non-busy while modal is open (Pass 13 accounts #1 & tools #2)"(t) {
+        // accounts #1: after unavailable Docker, recheck receiving reason:"unverified" aligns with probe() and shows Docker available!
+        const list = {real:[{key:"k",runtime:"claude",email:"me@example.com",places:["default"],identified:true}],accounts:[],logins:[login("default")],profiles:[profile("default")]};
+        await begin(t,list,"docker");
+        await t.on("environmentReady",{answer:{ready:false,reason:"unavailable",code:"engine-unavailable"}});
+        await t.page.getByRole("button",{name:"계정 추가"}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await dlg.getByRole("button",{name:"로그인 화면 열기"}).click();
+        await dlg.getByRole("button",{name:"다시 확인"}).waitFor();
+        await t.on("environmentReady",{answer:{ready:false,reason:"unverified"}});
+        await dlg.getByRole("button",{name:"다시 확인"}).click();
+        await dlg.getByText("Docker를 사용할 수 있습니다.").waitFor();
+        await t.page.keyboard.press("Escape");
+        await dlg.waitFor({state:"detached"});
+        await t.close();
+
+        // tools #2: clicking edit icon button opens modal dialog WITHOUT leaving aria-busy="true" spinning on the button!
+        const tool = (name, more) => ({tool:name,looked:[],found:{file:"/bin/" + name,args:[],path:"/bin/" + name,source:"path",version:"1.0.0"},...more});
+        await t.on("toolList",{answer:{tools:[tool("claude")]}});
+        await t.panel("tools",{});
+        const editBtn = t.page.getByRole("button",{name:"Claude 파일 고르기"});
+        await editBtn.waitFor();
+        await editBtn.click();
+        const toolDlg = t.page.locator("dialog[open]");
+        await toolDlg.waitFor();
+        assert.equal(await editBtn.getAttribute("aria-busy"),null,"tools edit iconButton must not show aria-busy=true while picker dialog is open");
+        await t.page.keyboard.press("Escape");
+        await toolDlg.waitFor({state:"detached"});
+    },
 };

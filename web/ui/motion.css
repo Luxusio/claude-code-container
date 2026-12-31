@@ -18,6 +18,7 @@
 .ui-dialog:not([open]){display:block;position:fixed;inset:0;z-index:100;height:fit-content;pointer-events:none;box-shadow:0 0 0 200vmax var(--backdrop);animation:ui-sink .15s ease-in forwards}
 /* Grows out of the button that opened it. */
 :is(.ui-menu,#more,#quota,.ui-tip){transition:opacity .12s ease-in,display .12s allow-discrete,overlay .12s allow-discrete;opacity:0;z-index:100}
+:is(.ui-menu,#more,#quota,.ui-tip):not(:popover-open){pointer-events:none}
 :is(.ui-menu,#more,#quota,.ui-tip):popover-open{opacity:1}
 :is(.ui-menu,#more):popover-open{animation:ui-grow .28s var(--spring)}#more{transform-origin:top right}
 #quota:popover-open{animation:ui-grow .28s var(--spring);transform-origin:bottom left}.ui-tip:popover-open{animation:ui-fade .12s}

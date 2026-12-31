@@ -9,6 +9,7 @@ import type { Session } from "../app/store";
 import { badge, button, checkbox, empty, h, input, select, setButton, setOptions, textarea, timeText,
     type Child, type Option, type Tone, details } from "../ui";
 import { restFocus } from "../ui/atoms/rest";
+import { closePopoverSilently } from "../ui/molecules/float";
 import { unsendable } from "../ui/atoms/input";
 import { pressing } from "../ui/organisms/late";
 import { helperWords, sessionWords } from "../../src/agent/domain/index.js";
@@ -96,6 +97,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         enable();
     }
     const nobody = {value:"",label:"세션 선택"}, peer = select([nobody],{label:"연결할 세션",onchange:enable,onclose:flushPeers});
+    const peerList = () => peer.popoverTargetElement as HTMLElement | null;
+    function closePeer() {
+        pendingPeers = undefined;
+        const list = peerList();
+        if (list?.matches?.(":popover-open")) closePopoverSilently(list);
+        peer.setAttribute("aria-expanded","false");
+    }
     const connect = button("연결",() => { void link(peer.value,true); }), linkForm = h("div",{class:"msgs-row"},peer,connect);
     const boxOf = (row: HTMLElement) => row.querySelector("input")!;
     const allowed = checkbox("다른 세션을 만들 수 있음",{onchange:touched});
@@ -130,8 +138,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const noSession = empty("세션을 선택하세요."), noTalk = empty("아직 열린 대화가 없습니다. 말을 걸면 여기에 메시지와 권한이 나옵니다.");
     function showBelow(next: HTMLElement | undefined) {
         if (next === below) return;
+        const active = document.activeElement;
+        const hadFocus = !!active && (body.contains(active) || (below === content && !!peerList()?.contains(active)));
+        if (below === content && next !== content) closePeer();
         below = next;
         body.replaceChildren(...(next ? [next] : []));
+        if (hadFocus) restFocus(next ?? body);
     }
     const drawn = new Map<HTMLElement,string>();
     /** Equal content stays in place, with its focus and selection. */
@@ -210,7 +222,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         setText(channel,!["claude","codex"].includes(tool) ? nameOf(tool) + "에는 메시지를 받을 통로가 없습니다. CCC가 터미널에 대신 입력하지 않습니다."
             : !s.receives ? sessionState(self).label + ". 메시지를 받을 수 없습니다."
             : "입력 중인 글은 건드리지 않습니다. 다음에 입력을 보내거나 세션이 메시지함을 읽을 때 전달됩니다." + (s.queued ? " 지금 " + s.queued + "개가 기다립니다." : ""));
+        const wasInCompose = !s.receives && compose.contains(document.activeElement);
         compose.hidden = !s.receives;
+        if (wasInCompose) restFocus(channel);
         const name = (id: string) => id === "operator" ? "나" : id === "main-agent" ? "메인 에이전트" : id === "ccc" ? "CCC" : id === s.id ? "이 세션" : store.session(scope.project,id)?.title ?? distantName(id) ?? "제거된 세션";
         const bodyOf = (m: Message) => !ended(m) ? m.text : store.session(scope.project,m.from)?.agent?.phase === "unknown"
             ? "CCC가 결과를 확인할 수 없다고 알렸습니다." : "CCC가 작업이 끝났다고 알렸습니다.";
@@ -259,7 +273,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             h("span",{class:"msgs-name"},o.name),
             labelButton(button("해제",() => link(o.id,false),{busy,data:{key:"unlink:" + id + ":" + o.id,work:"1"}}),o.name + " 연결 해제"))) : [quiet(none)]);
         const candidates = others.filter(o => o.receives && !o.linked);
+        const peerMenu = peerList();
+        const wasInLink = !s.receives && (linkForm.contains(document.activeElement) || (peerMenu != null && peerMenu.contains(document.activeElement)));
+        if (!s.receives) closePeer();
         linkForm.hidden = !s.receives;
+        if (wasInLink) restFocus(links);
         // An open list is left alone.
         /** By project. Those without one come last. */
         const place = ({at}: {at: {name: string; loose?: true}}) => (at.loose ? "1" : "0") + at.name;
@@ -279,8 +297,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             }
         }
         const create = s.delegates ? s.create : undefined;
+        const wasInPermit = !create && permitForm.contains(document.activeElement);
+        const wasOnPermitNote = !!create && permitNote.contains(document.activeElement);
         permitForm.hidden = !create;
         permitNote.hidden = !!create;
+        if (wasInPermit) restFocus(permitNote);
+        else if (wasOnPermitNote) restFocus(permitForm);
         setText(createNote,create ? create.enabled ? "허용" : "허용 안 함" : "");
         if (create && !edited()) showPermit(create);
         enable();
@@ -314,16 +336,19 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         // A session of any project can become one to link with, or stop being one.
         about:e => e.project === scope.project || e.type === "session.started" || e.type === "session.ended",
         draw(value) {
+            const peerMenu = value === undefined ? peerList() : null;
+            const hadPeerFocus = peerMenu != null && peerMenu.contains(document.activeElement);
             if (value === undefined) {
                 results.clear();
                 asked.clear();
                 staleResults.clear();
                 peer.value = "";
-                pendingPeers = undefined;
+                closePeer();
                 drawn.delete(peer);
                 restore();
             }
             draw();
+            if (hadPeerFocus && (!document.activeElement || document.activeElement === document.body)) restFocus(below ?? body);
         },
     });
     /** Runs one change of the current session. True if the server confirmed it. */
@@ -456,7 +481,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         dispose() {
             disposed = true;
             visible = false;
-            pendingPeers = undefined;
+            closePeer();
             asked.clear();
             results.clear();
             staleResults.clear();

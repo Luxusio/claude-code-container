@@ -101,7 +101,7 @@ export function toast(content: string | Node, {stay = false,key,onClose}: ToastO
         });
         onClose?.();
     };
-    const wait = () => { clearTimeout(timer); if (!stay && !item.matches(":hover,:focus-within")) timer = window.setTimeout(close,shownFor); };
+    const wait = () => { clearTimeout(timer); if (!closed && !stay && !item.matches(":hover,:focus-within")) timer = window.setTimeout(close,shownFor); };
     const item = h("div",{class:"ui-toast",attrs:typeof content === "string" ? {role:"status"} : {}},
         typeof content === "string" ? h("p",{},content) : content,iconButton("close","메시지 닫기",close));
     // Time stands still while the user reads or uses it.

@@ -112,6 +112,8 @@ export function openCommands(all: Command[], back: Element | null) {
     function run(command: Command | undefined) {
         if (!command) return;
         dialog.close("run");
+        const active = document.activeElement;
+        if (active && dialog.contains(active as Node) && typeof (active as HTMLElement).blur === "function") (active as HTMLElement).blur();
         const before = document.activeElement;
         command.run(back);
         // Keys go to what it shows, unless that has taken them or will. A dialog keeps them.

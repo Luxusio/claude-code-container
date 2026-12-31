@@ -10,6 +10,17 @@ export function fileField({accept,name,onchange}: {accept: string; name?: string
         file = next;
         chosen.textContent = next?.name ?? "고른 파일 없음";
         onchange?.(next);
+    },oncancel() {
+        if (!file) return;
+        try {
+            const kept = new DataTransfer();
+            kept.items.add(file);
+            hidden.files = kept.files;
+        } catch {
+            file = undefined;
+            chosen.textContent = "고른 파일 없음";
+            onchange?.(undefined);
+        }
     }});
     const control = button("파일 고르기",() => {
         // The browser tells nothing when the same file is chosen again, but it can have been written anew since, and then the first one can't be read.

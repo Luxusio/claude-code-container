@@ -252,10 +252,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const choice = now(), options: Option[] = list.environments.map(e => ({value:e.id,label:places[e.id] ?? e.title}));
             if (own) options.unshift({value:"",label:"모든 프로젝트와 같게"});
             update(place,[options,choice],() => setOptions(place,options,choice?.environment ?? "","사용할 수 없음"));
+            const profiles = list.profiles.map(name => ({name})), all = list.standard.profile ?? "default";
             // With one profile there is nothing to choose.
             if (picker.getAttribute("aria-expanded") === "true") due = true;
-            else profileField.hidden = !choice || choice.environment === "local" || only(list,choice.profile);
-            const profiles = list.profiles.map(name => ({name})), all = list.standard.profile ?? "default";
+            else profileField.hidden = !choice || choice.environment === "local" || only(list,own ? choice.profile ?? all : choice.profile);
             // Its own entry for a profile that nobody picked: picking the one that applies now is a choice too, and stays when all projects change.
             const open = own ? "모든 프로젝트와 같게 (" + all + (list.profiles.includes(all) ? "" : ", 사용할 수 없음") + ")" : undefined;
             update(picker,[profiles,choice,open],() => setProfiles(picker,profiles,choice?.profile ?? (own ? "" : all),open));
@@ -417,7 +417,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const send = (consent: Consent) => app.change({about:named(item.path,item.profile) + " 컨테이너",shown:onScreen,done:() => "중지를 시작했습니다.",
             run:request => request("environmentStopLeft",{name:item.name,...consent})});
         const look = async () => {
-            await remaining.refresh();
+            if (!await remaining.refresh()) return undefined;
             return remaining.value()?.find(l => l.name === item.name && l.container.state === "running");
         };
         const {state} = item.container, isKnown = state === "running";
@@ -542,7 +542,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const about = named(folder?.path ?? "프로젝트 폴더",at.profile) + " 컨테이너 준비";
         draw();
         try {
-            await app.change({about,of:{project:at.project},shown:() => onScreen() && shows(at),done:() => "시작했습니다.",
+            await app.change({about,of:at,shown:() => onScreen() && shows(at),done:() => "시작했습니다.",
                 run:send => states.during(() => preparing(JSON.stringify(at)).run(at,requestId => send("environmentPrepare",{...at,requestId})))});
         }
         catch (error) { app.failed(error,{check}); }

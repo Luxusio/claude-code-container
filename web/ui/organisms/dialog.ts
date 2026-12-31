@@ -150,11 +150,12 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
         const rest = sudden === true || (sudden === undefined && (wasTyping || justEntered && (!first || immediateAction(first))));
         const initial = rest ? heading : first ?? undefined;
         if (initial === heading && !heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+        const openerActive = document.activeElement;
         openBox(box,left => {
             signal?.removeEventListener("abort",onAbort);
             draft?.(left && value === undefined);
             const active = document.activeElement;
-            if (!active || active === document.body || box.contains(active)) giveBack();
+            if (!active || active === document.body || box.contains(active) || (back != null && back !== openerActive && active === openerActive)) giveBack();
             done(value);
         },initial);
         // The browser has scrolled to the button with the focus, and below a long text the title and the question would be out of sight.

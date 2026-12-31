@@ -306,6 +306,10 @@ try {
     const [another] = await Promise.all([page.waitForEvent("filechooser"),part("field").getByRole("button",{name:"파일"}).click()]);
     assert.equal(await another.element().evaluate(e => e.files.length),0,"the same file can be chosen again, after it was corrected");
     assert.equal(await part("field").getByText("a.json").count(),1,"and stays the chosen one until then");
+    // Pass 13 ui #1: cancelling the reopened chooser restores the previously selected file into input.files!
+    await another.element().evaluate(e => e.dispatchEvent(new Event("cancel")));
+    assert.deepEqual(await another.element().evaluate(e => [...e.files].map(f => f.name)),["a.json"],"cancelling reopened file chooser must restore prior file in input.files");
+    assert.equal(await part("field").getByText("a.json").count(),1,"prior file name stays visible after cancel");
     pass("a time, a suggestion and a file are chosen in parts of CCC");
 
     const shownTip = page.locator(".ui-tip:popover-open");
@@ -1158,7 +1162,7 @@ try {
     // Pass 12 forced-colors checks: forced-color-adjust:none on .ui-toggle/.ui-check/.ui-dot/.ui-skeleton,
     // plus real panel CSS for body>aside, .msgs-item/.work-card/.work-result, .talk-send, .thread-ask/.thread-card/.thread-prepare,
     // .talk-bubble/.talk-answer code/pre, .dash-widget/.dash-group/.dash-chip, .acct-list/.sys-news, .ui-mark, .talk-pin:
-    const p12PanelCss = ["web/app/app.css","web/assistant/panel.css","web/home/panel.css","web/applet/applet.css","web/messages/panel.css","web/sessions/parts/work.css","web/threads/view.css","web/dashboard/panel.css","web/accounts/panel.css","web/system/panel.css","web/talk/viewer.css"]
+    const p12PanelCss = ["web/app/app.css","web/assistant/panel.css","web/home/panel.css","web/applet/applet.css","web/messages/panel.css","web/sessions/parts/work.css","web/threads/view.css","web/dashboard/panel.css","web/accounts/panel.css","web/system/panel.css","web/talk/viewer.css","web/talk/view.css","web/git/panel.css"]
         .map(file => readFileSync(file,"utf8")).join("\n");
     const fcP12 = await page.evaluate(panelCss => {
         const extra = document.createElement("style");
@@ -1205,7 +1209,12 @@ try {
             const sysN = document.createElement("div"); sysN.className = "sys-news";
             const mark = document.createElement("mark"); mark.className = "ui-mark";
             const pin = document.createElement("span"); pin.className = "talk-pin";
-            host.append(tog,chk,dotOn,dotOff,skel,msgsItem,workCard,workRes,talkWrite,thAsk,thCard,thPrep,bubble,ans,dashW,homeView,appMaking,tileCov,dashG,dashC,acct,sysN,mark,pin);
+            const picRetry = document.createElement("button"); picRetry.className = "talk-picture"; picRetry.textContent = "다시 불러오기";
+            const picLoad = document.createElement("button"); picLoad.className = "talk-picture"; picLoad.disabled = true; picLoad.textContent = "그림을 불러오는 중";
+            const gitSelRow = document.createElement("div"); gitSelRow.className = "git-row"; gitSelRow.setAttribute("aria-selected","true");
+            const gitSelDisBtn = document.createElement("button"); gitSelDisBtn.className = "ui-button"; gitSelDisBtn.setAttribute("aria-disabled","true"); gitSelDisBtn.textContent = "막힘";
+            gitSelRow.append(gitSelDisBtn);
+            host.append(tog,chk,dotOn,dotOff,skel,msgsItem,workCard,workRes,talkWrite,thAsk,thCard,thPrep,bubble,ans,dashW,homeView,appMaking,tileCov,dashG,dashC,acct,sysN,mark,pin,picRetry,picLoad,gitSelRow);
             document.body.append(aside,host);
             const cs = (el,pseudo) => getComputedStyle(el,pseudo);
             const res = {
@@ -1241,6 +1250,9 @@ try {
                 sysN:[cs(sysN).borderTopWidth,cs(sysN).borderTopColor],
                 mark:[cs(mark).backgroundColor,cs(mark).color],
                 pin:[cs(pin).backgroundColor,cs(pin).color],
+                picRetry:[cs(picRetry).borderTopWidth,cs(picRetry).borderTopColor,parseFloat(cs(picRetry).minHeight)],
+                picLoad:[cs(picLoad).borderTopWidth,cs(picLoad).borderTopColor,cs(picLoad).color],
+                gitSelDis:[cs(gitSelDisBtn).color,cs(gitSelDisBtn).borderTopColor],
             };
             aside.remove();
             return res;
@@ -1281,6 +1293,10 @@ try {
     assert.deepEqual(fcP12.sysN,["1px",fcP11.canvasText],".sys-news gets CanvasText border (Pass 12 accounts #3)");
     assert.deepEqual(fcP12.mark,[fcP11.markBg,fcP11.markText],".ui-mark uses Mark/MarkText");
     assert.deepEqual(fcP12.pin,[fcP9.highlight,fcP9.highlightText],".talk-pin uses Highlight/HighlightText");
+    assert.deepEqual(fcP12.picRetry.slice(0,2),["1px",fcP11.buttonText],"non-image button.talk-picture gets 1px ButtonText border (Pass 13 talk #1)");
+    assert.ok(fcP12.picRetry[2] >= 28,"non-image button.talk-picture meets minimum target height (Pass 13 talk #1)");
+    assert.deepEqual(fcP12.picLoad,["1px",fcP9.grayText,fcP9.grayText],"disabled non-image button.talk-picture uses GrayText (Pass 13 talk #1)");
+    assert.deepEqual(fcP12.gitSelDis,[fcP9.grayText,fcP9.grayText],"disabled button inside selected .git-row keeps GrayText in forced-colors (Pass 13 git #5)");
     await page.emulateMedia({forcedColors:"none"});
 
     // Pass 10 accounts #2 (normal mode): aria-disabled .ui-toggle input dims to opacity 0.5:
@@ -1394,6 +1410,40 @@ try {
     await clockOpener.evaluate(el => { el.style.cssText = ""; });
     await page.setViewportSize({width:1440,height:900});
     pass("Pass 6 ui #1-#3: notice copy fallback, dimmed choice keyboard tooltip, and scrollable right-edge popup bounds");
+
+    // Pass 13 ui motion (no-preference): leaving <dialog> clears focus + sets aria-hidden/inert synchronously, and closing .ui-menu disables pointer-events.
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    const askOpener = part("dialog").getByRole("button",{name:"확인"});
+    await askOpener.click();
+    await dialog.waitFor();
+    await askOpener.evaluate(el => { el.hidden = true; });
+    await page.keyboard.press("Escape");
+    const leavingState = await page.evaluate(() => {
+        const d = document.querySelector("dialog:not([open])");
+        return d ? {ariaHidden:d.getAttribute("aria-hidden"),inert:d.inert,containsActive:d.contains(document.activeElement)} : null;
+    });
+    assert.ok(leavingState,"leaving dialog stays connected during ui-sink exit animation under no-preference");
+    assert.equal(leavingState.ariaHidden,"true","leaving dialog sets aria-hidden=true during exit animation");
+    assert.equal(leavingState.inert,true,"leaving dialog sets inert=true during exit animation");
+    assert.equal(leavingState.containsActive,false,"leaving dialog must not trap document.activeElement during exit animation");
+    // Opening a second dialog immediately while the first is still fading out exposes only 1 accessible dialog:
+    await part("dialog").getByRole("button",{name:"칸 없는 양식"}).click();
+    await dialog.waitFor();
+    assert.equal(await page.getByRole("dialog").count(),1,"only the open dialog is exposed in the accessibility tree during previous exit animation");
+    await page.keyboard.press("Escape");
+    await closed();
+    await page.evaluate(() => { for (const b of document.querySelectorAll('[data-part="dialog"] button')) b.hidden = false; });
+
+    // Closing .ui-menu disables pointer-events immediately while transitioning out:
+    const menuTrigger = page.getByRole("button",{name:"프로젝트 메뉴"});
+    await menuTrigger.click();
+    const openMenu = page.locator(".ui-menu:popover-open");
+    await openMenu.waitFor();
+    const menuId = await openMenu.getAttribute("id");
+    await page.keyboard.press("Escape");
+    const closingPointer = await page.evaluate(id => getComputedStyle(document.getElementById(id)).pointerEvents,menuId);
+    assert.equal(closingPointer,"none","closing .ui-menu must have pointer-events: none during close transition");
+    pass("Pass 13 ui motion: leaving dialog clears focus & hides from a11y tree, and closing menu ignores pointer events");
 
     assert.deepEqual(problems,[]);
     pass("nothing is wider than a phone");

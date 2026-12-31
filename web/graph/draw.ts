@@ -52,7 +52,7 @@ function box(item: Placed, own: boolean) {
     const helpers = session ? helpersText(session.subagents ?? []) : "";
     const detail = session ? state!.label + " · " + (helpers || named)
         : checkout!.repository && checkout!.repository !== checkout!.name ? checkout!.repository : "작업 사본";
-    const group = s("g",{class:"node " + (session ? "session" : "checkout") + (item.faint ? " faint" : "") + (own ? " own" : ""),transform:`translate(${item.x} ${item.y})`,"data-id":item.id,role:"button",tabindex:-1,"aria-label":title + ", " + detail + (own ? ", 이 세션" : "")},
+    const group = s("g",{class:"node " + (session ? "session" : "checkout") + (item.faint ? " faint" : "") + (own ? " own" : ""),transform:`translate(${item.x} ${item.y})`,"data-id":item.id,role:"button",tabindex:-1,"aria-pressed":"false","aria-label":title + ", " + detail + (own ? ", 이 세션" : "")},
         s("rect",{width:node.width,height:node.height,rx:session ? 8 : 3}));
     if (session) group.append(s("circle",{cx:16,cy:18,r:4.5,class:"state " + state!.tone}));
     group.append(text(short(title,session ? 20 : 23),session ? 27 : 12,22),text(short(detail,24),session ? 27 : 12,38,"sub"));

@@ -629,7 +629,8 @@ export const parts = {
         await t.on("talkSay",{answer:{}});
         await row(t,"고쳐 줘").getByRole("button",{name:"다시 보내기"}).click();
         await t.settle();
-        assert.equal(await t.page.locator(".ui-toast").filter({hasText:"주문 정리"}).count(),0);
+        assert.equal(await t.page.locator(".ui-toast:not(.leaving)").filter({hasText:"주문 정리"}).count(),0);
+        await note.waitFor({state:"detached"});
     },
     async "picture viewer preserves comments typed during upload, protects other photo focus, and prevents duplicate send on reopen (M11)"(t) {
         const {hear} = await begin(t), data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -726,7 +727,7 @@ export const parts = {
         await t.fail(firstSay.number,{code:"offline",kind:"outside",text:"오프라인"});
         await t.settle();
         assert.equal((await t.calls("talkMark")).length,1,"no talkMark while failed");
-        await t.page.getByRole("button",{name:"다시 보내기"}).click();
+        await row(t,"보여준 그림 의견").getByRole("button",{name:"다시 보내기"}).click();
         await t.answer((await t.open("talkSay")).number,{});
         await t.page.waitForFunction(() => globalThis.t.calls.filter(c => c.action === "talkMark").length === 2);
 
@@ -1449,5 +1450,46 @@ export const parts = {
         }
         await t.page.keyboard.press("ArrowRight");
         await viewer.locator("header small",{hasText:"2/2"}).waitFor();
+    },
+    async "Pass 13 talk: actual-size horizontally overflowing picture yields ArrowLeft/ArrowRight to scroll panning instead of switching pictures (Pass 13 talk #2)"(t) {
+        const {hear} = await begin(t);
+        const widePng = await t.page.evaluate(() => {
+            const c = document.createElement("canvas");
+            c.width = 1600;
+            c.height = 60;
+            const ctx = c.getContext("2d");
+            ctx.fillStyle = "#336699";
+            ctx.fillRect(0,0,1600,60);
+            return c.toDataURL("image/png").split(",")[1];
+        });
+        await t.on("talkPicture",{answer:{data:widePng}});
+        await t.page.setViewportSize({width:700,height:600});
+        await hear({
+            listens:true,
+            entries:[{kind:"user",id:"u-wide",at:1,text:"넓은 사진들\n\nAttached files:\n- /files/1/wide1.png\n- /files/2/wide2.png"}],
+        });
+        await t.page.waitForFunction(() => document.querySelectorAll(".talk-picture img").length === 2);
+        await t.page.locator(".talk-picture").first().click();
+        const viewer = t.page.locator("dialog.talk-viewer[open]");
+        await viewer.waitFor();
+        // Fit mode -> ArrowRight switches 1/2 -> 2/2 and ArrowLeft returns 2/2 -> 1/2:
+        await t.page.keyboard.press("ArrowRight");
+        await viewer.locator("header small",{hasText:"2/2"}).waitFor();
+        await t.page.keyboard.press("ArrowLeft");
+        await viewer.locator("header small",{hasText:"1/2"}).waitFor();
+
+        // Toggle actual size ("원래 크기"): stage overflows horizontally -> ArrowRight pans stage instead of switching pictures!
+        await viewer.getByRole("button",{name:"원래 크기"}).click();
+        await t.page.waitForFunction(() => {
+            const s = document.querySelector("dialog.talk-viewer .talk-stage");
+            return !!document.querySelector("dialog.talk-viewer[data-actual]") && s && s.scrollWidth > s.clientWidth + 1;
+        });
+        await viewer.locator(".talk-area").focus();
+        await t.page.keyboard.press("ArrowRight");
+        await t.page.waitForFunction(() => (document.querySelector("dialog.talk-viewer .talk-stage")?.scrollLeft ?? 0) > 0);
+        assert.equal(await viewer.locator("header small").textContent(),"1/2","ArrowRight in overflowing actual-size viewer must pan instead of switching pictures");
+        await t.page.keyboard.press("ArrowLeft");
+        await t.page.waitForFunction(() => (document.querySelector("dialog.talk-viewer .talk-stage")?.scrollLeft ?? 1) === 0);
+        assert.equal(await viewer.locator("header small").textContent(),"1/2","ArrowLeft in overflowing actual-size viewer must pan back instead of switching pictures");
     },
 };

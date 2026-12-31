@@ -120,10 +120,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }
         drawn.layer.classList.toggle("picked",Boolean(id));
         for (const [i,n] of nodes().entries()) {
-            const own = n.dataset.id!;
-            n.classList.toggle("selected",own === id);
+            const own = n.dataset.id!, picked = own === id;
+            n.classList.toggle("selected",picked);
+            n.setAttribute("aria-pressed",String(picked));
             n.classList.toggle("near",near.has(own));
-            n.setAttribute("tabindex",own === id || !id && i === 0 ? "0" : "-1");
+            n.setAttribute("tabindex",picked || !id && i === 0 ? "0" : "-1");
         }
         drawSide();
     }

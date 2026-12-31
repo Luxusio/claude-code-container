@@ -76,8 +76,9 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
     const size = button("원래 크기",() => { const isActual = box.toggleAttribute("data-actual"); size.querySelector(".ui-label")!.textContent = isActual ? "창에 맞추기" : "원래 크기"; },{kind:"quiet"});
     const go = (step: number) => { at = (at + step + all.length) % all.length; picture = all[at]; draw(); };
     const save = h("a",{class:"talk-save"},"저장");
+    const stage = h("div",{class:"talk-stage"},area);
     const box = sheet("talk-viewer",undefined,h("header",{},all.length > 1 && iconButton("back","앞의 사진",() => go(-1)),name,count,all.length > 1 && iconButton("next","다음 사진",() => go(1)),size,save,iconButton("close","닫기",() => { box.close(); })),
-        h("div",{class:"talk-stage"},area),h("aside",{},list,hint,h("footer",{},to && h("small",{class:"ui-quiet"},to.label),to && send)));
+        stage,h("aside",{},list,hint,h("footer",{},to && h("small",{class:"ui-quiet"},to.label),to && send)));
     const written = (of = picture) => of.draft.filter(p => p.text.trim());
     const ready = () => { const busy = isSending(); setButton(send,{busy,blocked:busy ? "" : written().length ? "" : "사진에서 고칠 곳을 누르고 코멘트를 쓰세요."}); };
     const draftRows = new WeakMap<Pin,{li: HTMLElement; num: HTMLElement; field: HTMLTextAreaElement; remove: HTMLButtonElement}>();
@@ -194,6 +195,8 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
     }
     box.addEventListener("keydown",event => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target instanceof HTMLTextAreaElement || all.length < 2 || event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        if (box.hasAttribute("data-actual") && stage.scrollWidth > stage.clientWidth + 1) return;
+        event.preventDefault();
         go(event.key === "ArrowLeft" ? -1 : 1);
     });
     const back = document.activeElement;

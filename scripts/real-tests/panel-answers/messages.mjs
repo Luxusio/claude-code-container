@@ -233,4 +233,54 @@ export const parts = {
         await t.page.getByRole("option",{name:"d"}).waitFor();
         assert.equal(await t.page.getByRole("option",{name:"b"}).count(),0,"stale option b must be flushed on popover close");
     },
+    async "Pass 13 messages: hiding compose, linkForm, permitForm, or panel closes open peer popover and restores focus instead of dropping to BODY (Pass 13 sessions #1 & #2)"(t) {
+        const {turn} = await begin(t);
+        await t.state({sessions:[session("a"),session("b")]});
+        await t.on("messageList",{answer:{...view("a"),others:[{id:"b",receives:true,linked:false}]}});
+        await turn("b");
+        await turn("a");
+
+        // 1) Open peer dropdown while focused inside it, then session stops receiving -> popover closes cleanly and focus does NOT drop to BODY!
+        await t.page.locator("summary",{hasText:"메시지 연결"}).click();
+        const peer = t.page.getByRole("combobox",{name:"연결할 세션"});
+        await peer.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await t.on("messageList",{answer:{...view("a"),session:{...view("a").session,receives:false},others:[{id:"b",receives:true,linked:false}]}});
+        await t.tell("message.changed",{project:"p"});
+        await t.page.locator(".ui-menu:popover-open").waitFor({state:"detached"});
+        await t.settle();
+        assert.equal(await t.page.locator('.msgs button.ui-select[aria-label="연결할 세션"]').getAttribute("aria-expanded"),"false","closing peer popover must reset aria-expanded");
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","hiding linkForm must not drop focus to BODY");
+
+        // 2) Focus compose textarea, then session stops receiving -> focus rests on channel note (not BODY)!
+        await t.on("messageList",{answer:{...view("a"),others:[{id:"b",receives:true,linked:false}]}});
+        await t.tell("message.changed",{project:"p"});
+        const box = t.page.getByLabel("보낼 메시지");
+        await box.waitFor();
+        await box.focus();
+        await t.on("messageList",{answer:{...view("a"),session:{...view("a").session,receives:false},others:[{id:"b",receives:true,linked:false}]}});
+        await t.tell("message.changed",{project:"p"});
+        await box.waitFor({state:"hidden"});
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","hiding compose must not drop focus to BODY");
+
+        // 3) Focus inside permitForm, then delegates turns false -> focus moves to permitNote (not BODY)!
+        await t.page.locator("summary",{hasText:"만들기 권한"}).click();
+        const allowBox = t.page.getByLabel("다른 세션을 만들 수 있음");
+        await allowBox.waitFor();
+        await allowBox.focus();
+        await t.on("messageList",{answer:{...view("a"),session:{...view("a").session,delegates:false},others:[]}});
+        await t.tell("message.changed",{project:"p"});
+        await allowBox.waitFor({state:"hidden"});
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","hiding permitForm must not drop focus to BODY");
+
+        // 4) Switch away from existing session so showBelow(noSession) hides content while focused inside it -> focus lands on noSession (not BODY)!
+        await t.on("messageList",{answer:{...view("a"),others:[]}});
+        await t.tell("message.changed",{project:"p"});
+        await box.waitFor();
+        await box.focus();
+        await t.state({sessions:[]});
+        await t.page.evaluate(() => { globalThis.t.changed(); });
+        await t.settle();
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","showBelow(noSession) must not drop focus to BODY");
+    },
 };

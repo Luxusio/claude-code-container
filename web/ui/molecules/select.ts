@@ -72,6 +72,10 @@ export function select(options: Option[], {value = "",label,missing,quiet = fals
     const list = menu(made,() => own.offered.map((o,i) => ({label:o.label || "선택 안 함",checked:o.value === own.value,...(o.logo ? {logo:o.logo} : {}),...(o.blocked ? {blocked:o.blocked} : {}),
         ...(o.group && o.group !== own.offered[i - 1]?.group ? {heading:o.group} : {}),data:{value:o.value},run:() => take(o.value)})),{choice:true});
     mark(made,"aria-expanded","false");
+    list.addEventListener("beforetoggle",event => {
+        if (event.defaultPrevented) return;
+        mark(made,"aria-expanded",String((event as ToggleEvent).newState === "open"));
+    });
     list.addEventListener("toggle",event => {
         const open = (event as ToggleEvent).newState === "open";
         if (!open && list.matches(":popover-open")) return;

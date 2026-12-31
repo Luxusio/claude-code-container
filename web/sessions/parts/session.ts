@@ -54,13 +54,14 @@ export const placeMark = (place?: Place) => place && h("span",{class:"place",tip
 
 /** A session in the list on the left. Its `data-key` finds it again after the list was drawn anew. */
 export function sessionRow(s: ShownSession, {depth,work,project,open,rename,openWork,alone,place,menu}: RowOptions): HTMLElement[] {
-    const {label,mark} = sessionState(s), {name,tool} = nameOf(s), words = [name,tool,label,place?.text].filter(Boolean), queued = s.agent?.queued, inset = alone ? -14 : 0;
+    const {label,mark} = sessionState(s), {name,tool} = nameOf(s), queued = s.agent?.queued ?? 0, inset = alone ? -14 : 0;
+    const words = [name,tool,label,place?.text,queued > 0 ? "대기 메시지 " + queued + "개" : ""].filter(Boolean);
     const line = bare({class:"session" + (mark === "waiting" || mark === "ready" ? " unseen" : ""),tip:words.join(" · "),ariaLabel:words.join(", "),data:{key:"s:" + s.id,project},
         onclick:open,ondblclick:rename,
         attrs:{"aria-level":String(depth + 2)},
         onkeydown(event) { if (event.key === "F2") { event.preventDefault(); rename(); } }},
         toolIcon(s.refs.runtime),h("span",{class:"clip name"},name),placeMark(place),
-        queued ? h("span",{class:"count",tip:"이 에이전트에 전달을 기다리는 메시지 " + queued + "개"},String(queued)) : undefined,ending(s),stateDot(s,label));
+        queued > 0 ? h("span",{class:"count",tip:"이 에이전트에 전달을 기다리는 메시지 " + queued + "개",attrs:{"aria-hidden":"true"}},String(queued)) : undefined,ending(s),stateDot(s,label));
     const row = h("div",{class:"session-row"},indented(line,depth,inset),iconButton("edit","세션 이름 바꾸기 (F2)",rename,{data:{key:"e:" + s.id}}));
     if (menu) contextMenu(row,menu);
     if (!work.running && !work.waiting) return [row];

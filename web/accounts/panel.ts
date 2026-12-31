@@ -182,10 +182,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         /** Verifies Docker engine reachability on an existing profile before creating a brand-new profile. */
         async function probe({id,checkouts}: Folder, profile: string) {
             const checkout = checkouts[0].id, at = {project:id,checkout,profile,environment:"docker"};
+            const dockerReachable = (r: Ready) => r.ready || r.reason === "none" || r.reason === "stopped" || r.reason === "busy" || r.reason === "replace-needed" || r.reason === "unverified";
             const mine = ++turn;
             const answer = await app.request<Ready>("environmentReady",at);
             if (mine !== turn) throw said;
-            if (answer.ready || answer.reason !== "unavailable") { end(); return; }
+            if (answer.ready !== false || answer.reason !== "unavailable") { end(); return; }
             end();
             const shownTurn = turn;
             const status = h("span",{tabIndex:-1,attrs:{role:"status"}}), trouble = h("div",{class:"ui-stack"}), actions = h("div",{class:"ui-actions"});
@@ -203,7 +204,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 actions.replaceChildren(...offers);
                 if (refocus) offers[0].focus();
             };
-            const dockerReachable = (r: Ready) => r.ready || r.reason === "none" || r.reason === "stopped" || r.reason === "busy" || r.reason === "replace-needed";
             async function recheck() {
                 const checkTurn = ++turn;
                 const keepFocus = () => box.contains(document.activeElement) || document.activeElement === document.body;

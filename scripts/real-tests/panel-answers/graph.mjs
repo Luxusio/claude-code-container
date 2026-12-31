@@ -220,4 +220,28 @@ export const parts = {
         assert.notEqual(after.tag,"BODY","clearing canvas/side on scope transition must not drop focus to BODY");
         assert.match(after.cls ?? "",/graph-canvas/);
     },
+    async "Pass 13 graph: node role=button exposes and syncs aria-pressed across selection and clear (Pass 13 sessions #4)"(t) {
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        await t.on("dashboardQuery",{answer:{
+            sessions:[session(one,"첫째"),session(two,"둘째")],
+            checkouts:[],
+            edges:[{kind:"created",from:one,to:two}],
+            unread:[],
+        }});
+        await t.panel("graph",{project:"p",session:one});
+        const n1 = t.page.locator(`.node[data-id="${one}"]`);
+        const n2 = t.page.locator(`.node[data-id="${two}"]`);
+        await n1.waitFor();
+        assert.equal(await n1.getAttribute("aria-pressed"),"false","unselected node starts with aria-pressed=false");
+        assert.equal(await n2.getAttribute("aria-pressed"),"false");
+        await n1.click();
+        assert.equal(await n1.getAttribute("aria-pressed"),"true","selected node sets aria-pressed=true");
+        assert.equal(await n2.getAttribute("aria-pressed"),"false");
+        await n2.click();
+        assert.equal(await n1.getAttribute("aria-pressed"),"false","previous node resets aria-pressed=false");
+        assert.equal(await n2.getAttribute("aria-pressed"),"true","newly selected node sets aria-pressed=true");
+        await t.page.locator(".graph-side").getByRole("button",{name:"선택 해제"}).click();
+        assert.equal(await n1.getAttribute("aria-pressed"),"false");
+        assert.equal(await n2.getAttribute("aria-pressed"),"false","clearing selection resets aria-pressed=false");
+    },
 };

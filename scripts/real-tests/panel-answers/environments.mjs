@@ -550,4 +550,52 @@ export const parts = {
         await picker.click();
         await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"qa"}).waitFor();
     },
+    async "Pass 13 environments: inherited missing standard profile keeps project picker visible, orphaned look() failure aborts stop, and start() notifies with full checkout target (Pass 13 environments #1-#3)"(t) {
+        // environments #1: project overrides environment:"docker" (own=true) inheriting deleted standard profile "gone-prof" -> own-profile picker stays visible!
+        const twoFolders = [{id:"p1",name:"가게",checkouts:[{id:"c1",path:"/p1/main",state:"ready"},{id:"c2",path:"/p1/feat",state:"ready"}]}];
+        await t.on("projectList",{answer:{projects:twoFolders}});
+        await t.on("environmentList",{answer:{
+            ...list,
+            profiles:["default"],
+            standard:{environment:"docker",profile:"gone-prof"},
+            project:{environment:"docker"},
+            effective:{environment:"docker",profile:"gone-prof"},
+        }});
+        await t.on("environmentLeft",{answer:{containers:[{name:"ccc-left-1",path:"/old/path",profile:"default",container:{state:"running",id:"ct-l1",kept:false},sessions:[],operation:null}]}});
+        await t.on("environmentState",{answer:state(null,{state:"stopped",id:"ct1",kept:false})});
+        await t.panel("environments",{project:"p1",checkout:"c2"});
+        const ownProf = t.page.locator('[data-key="own-profile"]');
+        await ownProf.waitFor({state:"visible"});
+        assert.match(await ownProf.textContent() ?? "",/gone-prof.*사용할 수 없음/,"inherited deleted standard profile must keep own-profile select visible");
+
+        // environments #2: orphaned container stop hitting `changed` when environmentLeft refresh fails must NOT overwrite dialog from stale remaining.value()!
+        await t.page.locator('[data-key="left-stop-ccc-left-1"]').click();
+        const stopDlg = t.page.locator("dialog[open]");
+        await stopDlg.waitFor();
+        // Background update populates remaining.value() with an active session s1 while dialog still holds original sessions: []
+        await t.on("environmentLeft",{answer:{containers:[{name:"ccc-left-1",path:"/old/path",profile:"default",container:{state:"running",id:"ct-l1",kept:false},sessions:[{key:"s1",title:"캐시된 세션",from:"page",conversation:"kept"}],operation:null}]}});
+        await t.tell("environment.changed",{});
+        await t.settle();
+        // Now environmentLeft fails offline AND environmentStopLeft rejects with `changed` -> look() must return undefined (NOT stale cached s1)!
+        await t.on("environmentLeft",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.on("environmentStopLeft",{failure:{code:"changed",kind:"state",text:"상태가 바뀌었습니다."}});
+        await stopDlg.getByRole("button",{name:"중지",exact:true}).click();
+        await t.settle();
+        assert.equal(await stopDlg.getByText("캐시된 세션").count(),0,"orphaned look() refresh failure must not redraw confirm dialog from stale remaining.value()");
+        await t.page.keyboard.press("Escape");
+        await stopDlg.waitFor({state:"detached"});
+
+        // environments #3: start() on checkout c2 completing while viewing another checkout passes full `of: at` (including checkout:"c2")!
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentPrepare",{held:true});
+        await t.page.getByRole("button",{name:"시작",exact:true}).click();
+        const prep = await t.open("environmentPrepare");
+        assert.equal(prep.params.checkout,"c2");
+        await t.scope({project:"p1",checkout:"c1"});
+        await t.settle();
+        await t.answer(prep.number,{});
+        await t.settle();
+        const notices = await t.said();
+        assert.ok(notices.some(s => String(s).includes("/p1/feat") && String(s).includes("gone-prof") && String(s).includes("시작했습니다.")),"start() off-screen completion must announce exact checkout and profile: " + JSON.stringify(notices));
+    },
 };

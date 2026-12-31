@@ -246,7 +246,7 @@ export async function openPanels(browser) {
     const style = await build({...common,entryPoints:["web/app/app.css"]});
     const html = `<!doctype html><html lang="ko"><meta charset="utf-8"><style>${style.outputFiles[0].text}</style><div id="panel" style="position:fixed;inset:0;display:flex;flex-direction:column"></div></html>`;
     return async () => {
-        const page = await browser.newPage({viewport:{width:1200,height:800}}), errors = [];
+        const page = await browser.newPage({viewport:{width:1200,height:800},reducedMotion:"no-preference"}), errors = [];
         page.setDefaultTimeout(5000);
         page.on("pageerror",error => errors.push(error.message));
         // A page of this computer, because ids are made only on a safe page.

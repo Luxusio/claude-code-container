@@ -62,7 +62,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
             detail:found ? (found.source === "chosen" ? "직접 고른 파일 · " : "") + found.path : problemOf(search),
             actions:[chosen && button("자동으로 찾기",() => change(tool,null).catch(app.failed),{kind:"quiet",data:{tool,key:"auto:" + tool}}),
                 !found && !chosen && Object.hasOwn(installs,tool) && button("설치",() => app.open("install",{tool}),{data:{tool,key:"install:" + tool}}),
-                iconButton("edit",name + " 파일 고르기",() => pick(search),{data:{tool,key:"pick:" + tool}})]});
+                iconButton("edit",name + " 파일 고르기",() => void pick(search),{data:{tool,key:"pick:" + tool}})]});
     }
     return reading.panel({setVisible:question.setVisible,dispose() { question.dispose(); root.replaceChildren(); }});
 };
