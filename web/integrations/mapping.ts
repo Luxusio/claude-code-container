@@ -17,6 +17,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     const element = resting("mapping",h("section")), result = h("div"), sampleList = resting("samples",h("div"));
     const problem = h("div",{class:"ig-problem"}), previewProblem = h("div",{class:"ig-problem"});
     const connected = new Map<string,Repositories>(), asked = new Map<string,number>();
+    const expanded = new Map<string,boolean>(), customBoxes = new Map<string,HTMLDetailsElement>();
     const samples: Sample[] = [{solution:"",cycle:""}];
     let draft: Mapping | undefined, saved = "", revision = 0, state: State | undefined, projectNames = "", behind = false, previewTurn = 0, repoEpoch = 0, reposInvalidated = false;
     const {now,late:drawLater} = lateDrawing(element,() => drawAround(element,make));
@@ -98,6 +99,10 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
             solution.repositories.push(rule);
             draw("repository:" + tagOf(rule));
         }
+        const hasOverride = [solution.runtime,solution.profile,solution.environment,solution.prompt].some(v => v !== undefined);
+        const custom = details("이 솔루션만 다르게 실행",[choices(solution,true)],expanded.get(solution.id) ?? hasOverride);
+        custom.querySelector("summary")!.dataset.key = "custom:" + solution.id;
+        customBoxes.set(solution.id,custom);
         return resting("card:" + solution.id,h("div",{class:"ig-card"},h("div",{class:"ig-grid"},
             field("솔루션",keyed("solution:" + solution.id,input({value:solution.name,max:200,oninput(v) { solution.name = v; }}))).root,
             field(draft!.solutionField + " 값",input({value:solution.match.join(", "),placeholder:"예: TMF 5.*, TMF-LTS",
@@ -106,7 +111,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
             field("프로젝트",keyed("project:" + solution.id,select(projects,{value:solution.project,onchange(v) { Object.assign(solution,{project:v,repositories:[]}); draw(); }}))).root),
         ...solution.repositories.map(r => repositoryCard(solution,r)),
         solution.repositories.length > 1 && h("small",{class:"ui-quiet"},"메인 세션은 첫 번째 저장소에서 엽니다."),
-        details("이 솔루션만 다르게 실행",[choices(solution,true)],[solution.runtime,solution.profile,solution.environment,solution.prompt].some(v => v !== undefined)),
+        custom,
         h("div",{class:"ig-row"},button("저장소 추가",add,{blocked:solution.project ? "" : "프로젝트를 먼저 고르세요.",data:{key:"add-repository:" + solution.id}}),
             removal("솔루션 삭제",without(draft!.solutions,solution),"solutions"))));
     }
@@ -182,6 +187,8 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     /** What the server has now, also if somebody else changed it meanwhile. */
     function takeOver() {
         previewTurn++;
+        expanded.clear();
+        customBoxes.clear();
         problem.replaceChildren();
         previewProblem.replaceChildren();
         result.replaceChildren();
@@ -207,6 +214,10 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         if (!draft) return;
         behind = false;
         const m = draft, noWatch = state?.watches.length ? "" : "이슈 탭에서 조건을 먼저 저장하세요.";
+        for (const [id,box] of customBoxes) if (element.contains(box)) expanded.set(id,box.open);
+        customBoxes.clear();
+        const liveIds = new Set(m.solutions.map(s => s.id));
+        for (const id of expanded.keys()) if (!liveIds.has(id)) expanded.delete(id);
         drawSamples();
         const scroller = element.closest(".section-panel"), top = scroller?.scrollTop ?? 0;
         element.replaceChildren(h("p",{class:"ui-quiet"},"이슈의 값으로 프로젝트, 저장소, 기준 브랜치를 정합니다. 직접 시작과 자동 시작이 같은 매핑을 씁니다. 하나로 정할 수 없으면 시작하지 않고 기다립니다."),

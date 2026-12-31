@@ -777,4 +777,57 @@ export const parts = {
         assert.equal(await titleInput.getAttribute("aria-invalid"),"true");
         assert.equal((await t.calls("taskAdd")).length,0);
     },
+    async "Pass 13 tasks: ended session keeps draft textarea enabled with reason, task-line clear restores focus, item-needs wraps at 380px, and deleted step tick skips taskChange (Pass 13 tasks #2-#5)"(t) {
+        // #2 & #5: active task with 2 steps -> draft text in textarea -> session ends -> textarea stays enabled (copyable) with visible reason & blocked send;
+        // also step 1 tick held + step 2 queued while step 2 is removed on rev 2 -> sends ZERO second taskChange!
+        const t1 = task(1,{session:"s",revision:1,title:"작업 1",steps:[{id:"s1",title:"하나",done:false},{id:"s2",title:"둘",done:false}]});
+        await begin(t,[t1]);
+        await t.panel("tasks",{task:id(1)});
+        const field = t.page.getByLabel("이 작업에 대해 말하기");
+        await field.waitFor();
+        await field.fill("남겨 둔 초안");
+
+        // Queue s1 + s2 ticks while s1 taskChange is held; rev 2 removes s2 -> s2 tick skips taskChange!
+        await t.on("taskChange",{held:true});
+        await t.page.getByLabel("하나").click();
+        const c1 = await t.open("taskChange",0);
+        await t.page.getByLabel("둘").click();
+        const rev2NoS2 = {...t1,revision:2,steps:[{id:"s1",title:"하나",done:true}]};
+        await t.on("taskRead",{answer:{task:rev2NoS2}});
+        await t.answer(c1.number,{task:rev2NoS2});
+        await t.settle();
+        assert.equal((await t.calls("taskChange")).length,1,"queued tick for a step removed by earlier revision must skip no-op taskChange");
+
+        // Session ends -> textarea stays enabled with preserved draft, visible reason, and blocked send button!
+        await t.on("sessionList",{answer:{sessions:[{id:"s",project:"p",title:"s",state:"exited",source:"ccc",refs:{runtime:"claude"}}]}});
+        await t.tell("session.changed",{project:"p"});
+        await t.page.locator(".item-write").getByText("세션이 끝나서 말할 수 없습니다.").waitFor();
+        assert.equal(await field.isDisabled(),false,"ended session must keep draft textarea enabled so user can copy/edit");
+        assert.equal(await field.inputValue(),"남겨 둔 초안");
+        assert.equal(await t.page.locator(".item-send").getAttribute("aria-disabled"),"true","ended session must block send button");
+
+        // #4: Long unbroken reason in .item-needs > span wraps at 380px without horizontal overflow!
+        await t.page.setViewportSize({width:380,height:700});
+        await t.on("taskRead",{answer:{task:{...rev2NoS2,shown:{state:"attention",why:"blocked"},reason:"VeryLongUnbrokenNoticeReason_" + "X".repeat(80)}}});
+        await t.tell("task.changed",{project:"p"});
+        await t.page.locator(".item-needs").waitFor({state:"visible"});
+        const overflow380 = await t.page.evaluate(() => {
+            const place = document.querySelector(".item").parentElement;
+            return place.scrollWidth > place.clientWidth + 1;
+        });
+        assert.equal(overflow380,false,"long unbroken .item-needs title must wrap cleanly at 380px");
+        await t.page.setViewportSize({width:1280,height:800});
+
+        // #3: .task-line hiding when focused task disappears moves focus off BODY!
+        await t.close();
+        await begin(t,[task(1,{session:"s",title:"끝날 작업"})]);
+        await t.taskLine({project:"p",session:"s"});
+        const lineBtn = t.page.locator(".task-line button").first();
+        await lineBtn.waitFor();
+        await lineBtn.focus();
+        await t.on("taskList",{answer:{tasks:[]}});
+        await t.tell("task.changed",{});
+        await t.page.locator(".task-line").waitFor({state:"hidden"});
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","hiding focused .task-line must not drop focus to BODY");
+    },
 };

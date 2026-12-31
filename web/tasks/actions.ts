@@ -74,7 +74,22 @@ export function taskActions(app: App, {during,refresh}: {during<R>(run: () => Pr
             async function takeOver() {
                 const {task} = await app.request<{task?: TaskRow}>("taskRead",{project:t.project,id:t.id});
                 if (!task) throw new RequestError("not-found","이 작업은 그 사이 삭제되었습니다.",undefined,{kind:"state"});
-                const before = new Set(t.steps.map(s => s.title)), there = lines(steps.value), added = task.steps.map(s => s.title).filter(s => !before.has(s) && !there.includes(s));
+                const before = new Map<string,number>(), there = lines(steps.value), userAdded = new Map<string,number>();
+                for (const s of t.steps) before.set(s.title,(before.get(s.title) ?? 0) + 1);
+                const leftBefore = new Map(before);
+                for (const line of there) {
+                    const n = leftBefore.get(line) ?? 0;
+                    if (n > 0) leftBefore.set(line,n - 1);
+                    else userAdded.set(line,(userAdded.get(line) ?? 0) + 1);
+                }
+                const added: string[] = [];
+                for (const s of task.steps) {
+                    const prev = before.get(s.title) ?? 0;
+                    if (prev > 0) { before.set(s.title,prev - 1); continue; }
+                    const own = userAdded.get(s.title) ?? 0;
+                    if (own > 0) { userAdded.set(s.title,own - 1); continue; }
+                    added.push(s.title);
+                }
                 if (title.value === t.title) title.value = task.title;
                 if (added.length) steps.value = [...there,...added].join("\n");
                 t = task;

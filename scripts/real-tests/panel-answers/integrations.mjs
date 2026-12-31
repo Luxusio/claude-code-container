@@ -854,4 +854,32 @@ export const parts = {
             assert.ok(baseMetrics.inputs.every(w => w >= 100),`.ig-base inputs must not be crushed at ${width}px: ${JSON.stringify(baseMetrics.inputs)}`);
         }
     },
+    async "Pass 13 integrations: retry after initial load failure restores focus into active tab view, and mapping custom-run details stays open across redraws and resets on revert (Pass 13 plugins #2 & #3)"(t) {
+        // #2: initial integrationState failure -> focus "다시 시도" and click -> succeeds hiding status -> focus lands inside visible tab view (NOT BODY)!
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게",checkouts:[]}]}});
+        await t.on("integrationState",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.panel("integrations",{});
+        const retryBtn = t.page.locator(".ccc-integrations .ui-notice").getByRole("button",{name:"다시 시도"});
+        await retryBtn.waitFor();
+        await retryBtn.focus();
+        await t.on("integrationState",{answer:state({mapping:mapping({solutions:[{id:"sol1",name:"결제",match:["pay"],project:"p",repositories:[]}]})})});
+        await retryBtn.click();
+        await retryBtn.waitFor({state:"detached"});
+        const focusedTag = await t.page.evaluate(() => document.activeElement?.tagName);
+        assert.notEqual(focusedTag,"BODY","recovering from initial integrationState failure must not drop focus to BODY");
+
+        // #3: in 솔루션 매핑 tab, opening "이 솔루션만 다르게 실행" details survives redraws (솔루션 추가) and resets closed on 되돌리기!
+        await t.page.getByRole("tab",{name:"솔루션 매핑"}).click();
+        const detailsEl = t.page.locator("details",{hasText:"이 솔루션만 다르게 실행"}).first();
+        await detailsEl.waitFor();
+        assert.equal(await detailsEl.evaluate(el => el.open),false);
+        await detailsEl.locator("summary").click();
+        assert.equal(await detailsEl.evaluate(el => el.open),true);
+        await t.page.getByRole("button",{name:"솔루션 추가"}).click();
+        await t.settle();
+        assert.equal(await t.page.locator("details",{hasText:"이 솔루션만 다르게 실행"}).first().evaluate(el => el.open),true,"opening custom-run details must persist across redraws");
+        await t.page.getByRole("button",{name:"되돌리기"}).click();
+        await t.settle();
+        assert.equal(await t.page.locator("details",{hasText:"이 솔루션만 다르게 실행"}).first().evaluate(el => el.open),false,"되돌리기 (takeOver) must reset custom-run details back to closed");
+    },
 };

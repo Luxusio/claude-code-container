@@ -64,7 +64,10 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
     }
     function accept(next: List) {
         list = next;
+        const hadUnreadFocus = unread.contains(document.activeElement);
         unread.hidden = true;
+        unread.replaceChildren();
+        if (hadUnreadFocus) restFocus(cardList);
         // What was chosen for one installation says nothing about another.
         const live = new Set(next.projects.map(p => p.id));
         for (const [id,chosen] of wanted) {

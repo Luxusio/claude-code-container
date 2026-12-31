@@ -8,19 +8,20 @@ export const noChoices: Choices = {checkouts:[],repositories:[],profiles:[],acco
 export function choicesFrom(app: App) {
     /** Shared by all forms and filled later: looking the logins up takes a while, and no form waits for it. */
     const accounts: Choices["accounts"] = [];
-    let known = false;
+    let known = false, epoch = 0;
     return {
         async of(project?: string): Promise<Choices> {
             const found = await app.request<Choices>("automationChoices",project ? {project} : {}).catch(() => noChoices);
             return {...found,accounts};
         },
-        forgetAccounts() { known = false; },
+        forgetAccounts() { epoch++; known = false; },
         /** Says whether the accounts to offer changed. */
         async loadAccounts() {
             if (known) return false;
+            const mine = ++epoch;
             known = true;
-            const found = await app.request("accountList").catch(() => { known = false; return undefined; });
-            if (!found) return false;
+            const found = await app.request("accountList").catch(() => { if (mine === epoch) known = false; return undefined; });
+            if (!found || mine !== epoch) return false;
             // The account has to belong to the profile of the step, so the profiles are part of the name.
             const profiles = (id: string) => found.profiles.filter(p => p.accounts.includes(id)).map(p => p.name).join(", ");
             const before = JSON.stringify(accounts);

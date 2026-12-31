@@ -17,7 +17,7 @@ export function picture(draft: AppletDraft) {
         root,h("div",{class:"applet-foot"},h("span"),button(draft.action || "실행",undefined,{kind:"main"})));
 }
 /** Shows an app before it is kept, and lets the user change it. `save` gets the result while the dialog is open. */
-export function editApplet(app: App, given: AppletDraft, {title,about,action,open = false,save}: {title: string; /** ID of the app or of what it is made from. */ about: string; action: string; /** Everything can be changed at once. */ open?: boolean; save(draft: AppletDraft): Promise<unknown>}): Promise<boolean> {
+export function editApplet(app: App, given: AppletDraft, {title,about,action,open = false,signal,save}: {title: string; /** ID of the app or of what it is made from. */ about: string; action: string; /** Everything can be changed at once. */ open?: boolean; signal?: AbortSignal; save(draft: AppletDraft): Promise<unknown>}): Promise<boolean> {
     const draft: AppletDraft = structuredClone(given), shown = h("div"), list = h("div",{class:"ui-stack"}), heading = h("h3",{},"입력칸");
     const redraw = () => shown.replaceChildren(picture(draft));
     function put(key: "action", value: string) { if (value.trim()) draft[key] = value.trim(); else delete draft[key]; redraw(); }
@@ -58,7 +58,7 @@ export function editApplet(app: App, given: AppletDraft, {title,about,action,ope
             field("AI",select([{value:"claude",label:"Claude"},{value:"codex",label:"Codex"}],{value:draft.runtime,onchange(value) { draft.runtime = value as AppletDraft["runtime"]; }})).root),
         heading,list,more,
         "skill" in work ? h("p",{class:"ui-quiet"},"누르면 실행하는 스킬: " + skillName(work.skill)) : field("맡길 일",textarea({rows:7,max:16000,value:work.task,oninput(value) { work.task = value; }})).root];
-    return form({title,about,action,body:[shown,...(open ? parts : [details("고치기",parts)])],
+    return form({title,about,action,signal,body:[shown,...(open ? parts : [details("고치기",parts)])],
         prepare() {
             const wrong = !draft.name ? "이름을 입력하세요." : draft.inputs.some(i => !i.name) ? "입력칸의 이름을 입력하세요." : "task" in work && !work.task.trim() ? "맡길 일을 입력하세요." : problemOf(draft);
             if (wrong) throw new RequestError("invalid",wrong,undefined,{kind:"input"});

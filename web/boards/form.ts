@@ -14,19 +14,21 @@ interface Offers { connections: Tracker[]; automations: Catalog["automations"]; 
 /** Choices that make an automation of their own. The others are automations of the user. */
 const newWork = "new:";
 
-async function offers(app: App): Promise<Offers> {
-    const [{connections},{automations},{projects}] = await Promise.all([trackers(app),app.request<Catalog>("dashboardCatalog"),app.request("projectList")]);
+async function offers(app: App, signal?: AbortSignal): Promise<Offers> {
+    const [{connections},{automations},{projects}] = await Promise.all([trackers(app,signal),app.request<Catalog>("dashboardCatalog",{},signal),app.request("projectList",{},signal)]);
     // The folder of a session without a project is no place for an issue.
     return {connections,automations,projects:projects.filter(p => !p.loose)};
 }
 /** Asks for a new list of issues, or changes the one of `entry`. `home`: where that stands or shall stand, whatever the page shows when it is saved. */
-export async function editBoard(app: App, entry?: WidgetEntry, home = homes().current()?.id): Promise<void> {
+export async function editBoard(app: App, entry?: WidgetEntry, home = homes().current()?.id, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return;
     let found: Offers;
-    try { found = await offers(app); } catch (error) { return app.failed(error,{again:() => editBoard(app,entry,home)}); }
+    try { found = await offers(app,signal); } catch (error) { if (!signal?.aborted) app.failed(error,{again:() => editBoard(app,entry,home,signal)}); return; }
+    if (signal?.aborted) return;
     const {connections,automations,projects} = found;
     if (!connections.length) {
-        const go = await app.confirm({title:"이슈 서비스 연결",text:"Jira, GitHub, GitLab 중 하나를 먼저 연결해야 이슈를 볼 수 있습니다.",action:"연동 설정 열기"});
-        return go ? app.open("integrations") : undefined;
+        const go = await app.confirm({title:"이슈 서비스 연결",text:"Jira, GitHub, GitLab 중 하나를 먼저 연결해야 이슈를 볼 수 있습니다.",action:"연동 설정 열기",signal});
+        return go && !signal?.aborted ? app.open("integrations") : undefined;
     }
     const settings = {...entry?.settings as {connection?: string; connectionName?: string; query?: string} | undefined};
     const used = connectionOf(connections,settings), first = used ?? connections[0];
@@ -69,7 +71,7 @@ export async function editBoard(app: App, entry?: WidgetEntry, home = homes().cu
     }
     const heading = entry ? "이슈 목록 설정" : "이슈 목록 만들기", noProject = !projects.length;
     const widgetId = entry?.id ?? "issues-" + Array.from(crypto.getRandomValues(new Uint32Array(2)),n => n.toString(36)).join("");
-    const saved = await form({title:heading,about:[home,entry?.id].join(" "),action:entry ? "저장" : "만들기",body:[
+    const saved = await form({title:heading,about:[home,entry?.id].join(" "),action:entry ? "저장" : "만들기",signal,body:[
         ...(connections.length > 1 || settings.connection && !used ? [field("서비스",service).root] : []),
         field("보여 줄 이슈",which).root,asked.root,field("‘개발 시작’을 누르면",action).root,place],
         prepare() {

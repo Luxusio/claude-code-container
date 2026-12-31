@@ -113,6 +113,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
                 projects = list.projects.filter(p => !p.loose);
                 closeLoadError?.();
                 closeLoadError = undefined;
+                const hadStatusFocus = status.contains(document.activeElement);
                 status.replaceChildren();
                 content.hidden = false;
                 if (wasRepos) mapping.invalidateRepositories();
@@ -120,6 +121,10 @@ export const mount: PanelModule["mount"] = (root, app) => {
                 hadReconnect = false;
                 hadRepos = false;
                 if (first && !state.connections.length) show("connections");
+                if (hadStatusFocus && visible) {
+                    const activeView = Object.values(views).find(view => !view.element.hidden);
+                    if (activeView) restFocus(activeView.element);
+                }
             }
         })().catch(error => {
             stale = true;

@@ -1112,8 +1112,10 @@ export const parts = {
         // Meanwhile another window updates `second` to "theirs" on revision 5:
         const rev5Doc = doc("one",{widgets:[{id:"w-view",type:"acme/v",rect:[0,0,6,3],settings:{first:"old1",second:"theirs"}}]});
         await t.on("dashboardList",{answer:{items:[home("one",{revision:5,doc:rev5Doc})],selected:"one"}});
+        const savesBefore1 = (await t.calls("dashboardSave")).length;
         await dlg.getByRole("button",{name:"적용",exact:true}).click();
         await dlg.waitFor({state:"detached"});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "dashboardSave").length > n,savesBefore1);
         const save1 = (await t.calls("dashboardSave")).at(-1);
         assert.equal(save1.params.base,5);
         const saved1 = save1.params.doc.widgets.find(w => w.id === "w-view");
@@ -1129,8 +1131,10 @@ export const parts = {
         await dlg.getByLabel("기본값 설정").fill("");
         const rev6Doc = doc("one",{widgets:[{id:"w-view",type:"acme/v",rect:[0,0,6,3],settings:{first:"mine",second:"theirs2"}}]});
         await t.on("dashboardList",{answer:{items:[home("one",{revision:6,doc:rev6Doc})],selected:"one"}});
+        const savesBefore2 = (await t.calls("dashboardSave")).length;
         await dlg.getByRole("button",{name:"적용",exact:true}).click();
         await dlg.waitFor({state:"detached"});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "dashboardSave").length > n,savesBefore2);
         const save2 = (await t.calls("dashboardSave")).at(-1);
         assert.equal(save2.params.base,6);
         const saved2 = save2.params.doc.widgets.find(w => w.id === "w-view");
@@ -1744,5 +1748,98 @@ export const parts = {
         await t.on("dashboardList",{answer:{items:[{id:"one",revision:2,builtin:false,doc:editedDoc}],selected:"one",standard:baseDoc}});
         await t.answer(saveCall.number,{revision:2});
         await t.page.getByRole("button",{name:"편집",exact:true}).waitFor();
+    },
+    async "Pass 13 home: newHome changed-same-doc recovery, builtin edit dashboardSelect retry, and panel close aborts editApplet/editBoard (Pass 13 home #1-#4)"(t) {
+        // #1: newHome retry hitting `changed` with identical doc recovers via kept() without creating a duplicate home!
+        await t.page.evaluate(() => { delete document.documentElement.dataset.automation; });
+        const existingHome = home("one",{revision:1,doc:doc("one",{widgets:[]})});
+        await begin(t,{homes:[existingHome],applets:[]});
+        await t.on("dashboardSave",{held:true});
+        await t.newHome();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await dlg.getByLabel("이름").fill("복구 홈");
+        await dlg.getByRole("button",{name:"만들기",exact:true}).click();
+        const nh1 = await t.open("dashboardSave");
+        await t.fail(nh1.number,{code:"unconfirmed",kind:"unsure"});
+        await t.settle();
+        const savesBeforeRetry = (await t.calls("dashboardSave")).length;
+        await t.on("dashboardList",{answer:{items:[existingHome,{id:nh1.params.id,revision:1,builtin:false,doc:nh1.params.doc}],selected:"one"}});
+        await dlg.getByRole("button",{name:"만들기",exact:true}).click();
+        const nh2 = await t.open("dashboardSave");
+        await t.fail(nh2.number,{code:"changed",kind:"state",details:{revision:1,doc:nh2.params.doc,changes:[]}});
+        await dlg.waitFor({state:"detached"});
+        assert.equal((await t.calls("dashboardSave")).length,savesBeforeRetry + 1,"matching changed error must recover cleanly without creating a second home");
+
+        // #2a (arrange.ts): builtin home save succeeds, dashboardSelect fails -> stays in edit mode -> retry sends ONLY dashboardSelect (0 extra dashboardSave)!
+        await t.close();
+        const builtinHome = {id:"standard",revision:0,builtin:true,doc:{schemaVersion:1,id:"standard",title:"기본",columns:12,widgets:[],home:{order:[],hidden:[]}}};
+        await begin(t,{homes:[builtinHome],applets:[]});
+        await t.on("dashboardSave",{answer:{revision:1}});
+        await t.on("dashboardSelect",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.edit();
+        await t.page.locator(".tiles-editing").waitFor();
+        await t.page.locator('[data-hide="notices"]').click();
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        await t.settle();
+        assert.equal(await t.page.locator(".tiles-editing").count(),1,"arrange.ts must stay in edit mode when dashboardSelect fails on builtin home");
+        const savesAfterFirst = (await t.calls("dashboardSave")).length;
+        const savedDoc = (await t.calls("dashboardSave")).at(-1).params.doc;
+        await t.on("dashboardSelect",{answer:{}});
+        await t.on("dashboardList",{answer:{items:[{id:savedDoc.id,revision:1,builtin:false,doc:savedDoc}],selected:savedDoc.id}});
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        await t.page.locator(".tiles-editing").waitFor({state:"detached"});
+        assert.equal((await t.calls("dashboardSave")).length,savesAfterFirst,"select-only retry must not send a redundant dashboardSave");
+        assert.equal((await t.calls("dashboardSelect")).length,2,"second 완료 must retry dashboardSelect");
+
+        // #2b (edit.ts): builtin home lost save recovers via changed-same-doc AND still sends dashboardSelect before exiting!
+        await t.close();
+        await t.page.evaluate(() => { document.documentElement.dataset.automation = "off"; });
+        await begin(t,{homes:[builtinHome],applets:[]});
+        await t.on("dashboardSave",{held:true});
+        await t.on("dashboardSelect",{answer:{}});
+        await t.edit();
+        await t.page.locator(".home-editing").waitFor();
+        await t.page.locator('.home-editing .home-tools button[data-hide="todo"]').click();
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        const es1 = await t.open("dashboardSave");
+        const lostBuiltinDoc = es1.params.doc;
+        await t.fail(es1.number,{code:"unconfirmed",kind:"unsure"});
+        await t.settle();
+        await t.on("dashboardList",{answer:{items:[{id:lostBuiltinDoc.id,revision:1,builtin:false,doc:lostBuiltinDoc}],selected:lostBuiltinDoc.id}});
+        await t.page.getByRole("button",{name:"완료",exact:true}).click();
+        const es2 = await t.open("dashboardSave");
+        await t.fail(es2.number,{code:"changed",kind:"state",details:{revision:1,doc:lostBuiltinDoc,changes:[]}});
+        await t.page.locator(".home-editing").waitFor({state:"detached"});
+        assert.equal((await t.calls("dashboardSelect")).some(c => c.params.id === lostBuiltinDoc.id),true,"builtin edit.ts matched recovery must still call dashboardSelect");
+
+        // #3 & #4: leaving Home closes open editApplet and editBoard dialogs cleanly!
+        await t.close();
+        await t.page.evaluate(() => { delete document.documentElement.dataset.automation; });
+        const appAndBoardDoc = doc("one",{widgets:[
+            {id:"wa",type:"ccc.app",rect:[0,0,6,3],settings:{applet:"app"}},
+            {id:"wb",type:"ccc.issues",rect:[6,0,6,3],settings:{title:"버그",connection:"c",query:"project = P"}},
+        ]});
+        await begin(t,{homes:[home("one",{revision:1,doc:appAndBoardDoc})],applets:[applet],answers:{
+            projectList:{projects:[{id:"p",name:"가게"}]},
+            integrationState:{connections:[{id:"c",name:"Jira",kind:"jira-cloud",token:true,tracks:true}],watches:[]},
+            dashboardCatalog:issueCatalog,
+        }});
+        await t.page.getByRole("button",{name:"요약 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"앱 설정"}).click();
+        await t.page.locator("dialog[open]").waitFor();
+        await t.close();
+        assert.equal(await t.page.locator("dialog[open]").count(),0,"disposing Home must close open editApplet dialog");
+
+        await begin(t,{homes:[home("one",{revision:1,doc:appAndBoardDoc})],applets:[applet],answers:{
+            projectList:{projects:[{id:"p",name:"가게"}]},
+            integrationState:{connections:[{id:"c",name:"Jira",kind:"jira-cloud",token:true,tracks:true}],watches:[]},
+            dashboardCatalog:issueCatalog,
+        }});
+        await t.page.getByRole("button",{name:"목록 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"목록 설정"}).click();
+        await t.page.locator("dialog[open]").waitFor();
+        await t.close();
+        assert.equal(await t.page.locator("dialog[open]").count(),0,"disposing Home must close open editBoard dialog");
     },
 };

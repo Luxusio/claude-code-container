@@ -51,9 +51,9 @@ function creator() {
 /** The skill as an app. What it takes is only known by the hint of its author, so there is one input for all of it. */
 export const fromSkill = ({plugin,skill,command,hint}: Skill, project: string, runtime: Tool = "claude"): AppletDraft => ({name:command.slice(0,60),icon:"spark",project,runtime,work:{skill:{plugin,skill}},
     inputs:[{name:"입력",kind:"long",optional:true,bare:true,...(hint ? {hint} : {})}]});
-export async function addFromSkill(app: App, skill: Skill, project: string): Promise<boolean> {
+export async function addFromSkill(app: App, skill: Skill, project: string, signal?: AbortSignal): Promise<boolean> {
     const create = creator();
-    return editApplet(app,fromSkill(skill,project,usual()),{title:"홈에 앱 추가",about:project + " " + skill.plugin + " " + skill.skill,action:"홈에 추가",save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "홈에 추가했습니다.",
+    return editApplet(app,fromSkill(skill,project,usual()),{title:"홈에 앱 추가",about:project + " " + skill.plugin + " " + skill.skill,action:"홈에 추가",signal,save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "홈에 추가했습니다.",
         async run(send) { await place(send,{applet:await create(send,draft)}); }})});
 }
 
@@ -124,7 +124,7 @@ export async function makeApplet(app: App, first = "", signal?: AbortSignal): Pr
         }},words,h("div",{class:"applet-examples"},...examples.map(e => button(e,() => { words.value = e; check(); words.focus(); }))),
         ...(projects.length > 1 ? [field("프로젝트",at).root] : []),problem,h("div",{class:"ui-actions end"},cancel,go)),list];
     },{wide:true,signal,draft:draftOf(first)});
-    return chosen && !signal?.aborted ? addFromSkill(app,chosen.skill,chosen.project) : added;
+    return chosen && !signal?.aborted ? addFromSkill(app,chosen.skill,chosen.project,signal) : added;
 }
 
 interface State { state?: "running" | "completed" | "failed" | "cancelled" | "unknown"; waiting?: boolean; answer?: string; reason?: string; draft?: AppletDraft }
@@ -142,7 +142,7 @@ export function mountMaking(root: HTMLElement, app: App, making: Making, {replac
             if (control) setButton(control,{busy:busy === kind,blocked:busy && busy !== kind ? sendingNow : ""});
         }
     };
-    const add = (draft: AppletDraft) => app.change({about:"앱 ‘" + draft.name + "’",done:() => "홈에 추가했습니다.",
+    const add = (draft: AppletDraft) => app.change({about:"앱 ‘" + draft.name + "’",shown:() => !disposed,done:() => "홈에 추가했습니다.",
         async run(send) { await replace(send,{applet:await create(send,draft)}); }});
     const runFoot = async (kind: NonNullable<typeof busy>, work: () => Promise<unknown>) => {
         if (busy || disposed) return;
@@ -158,7 +158,7 @@ export function mountMaking(root: HTMLElement, app: App, making: Making, {replac
         const draft = s.draft && {...s.draft,runtime:usual()};
         if (draft) {
             foot.drop = button("버리기",() => runFoot("drop",async () => { await remove(); }),{kind:"quiet",data:{key:"drop"}});
-            foot.edit = button("고치기",() => runFoot("edit",() => editApplet(app,draft,{title:"홈에 앱 추가",about:session,action:"홈에 추가",open:true,save:add})),{data:{key:"edit"}});
+            foot.edit = button("고치기",() => runFoot("edit",() => editApplet(app,draft,{title:"홈에 앱 추가",about:session,action:"홈에 추가",open:true,signal:closed.signal,save:add})),{data:{key:"edit"}});
             foot.add = button("홈에 추가",() => runFoot("add",async () => {
                 try { await add(draft); }
                 catch (error) { if (!disposed && !(error instanceof RequestError && error.code === "trust-needed")) app.failed(error); }

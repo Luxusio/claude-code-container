@@ -31,7 +31,7 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
     let busy = false, closed = false, activeDrag: (() => void) | undefined;
     const ending = new AbortController();
     if (outer?.aborted) ending.abort();
-    let before = JSON.stringify(doc), savedBase = chosen.revision, isBuiltin = chosen.builtin;
+    let before = JSON.stringify(doc), savedBase = chosen.revision, isBuiltin = chosen.builtin, needSelect = false;
     const pendingSent: DashboardDocument[] = [];
     const ids = parts.map(p => p.id);
     const now = () => { const wanted = settingsOf(doc); return {...wanted,order:ordered(ids,wanted)}; };
@@ -191,7 +191,7 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
         keepFocus(own,undefined,() => { grid.draw(doc,catalog); });
         if (isInside && document.activeElement === document.body) restFocus(heading);
         syncNarrow();
-        page.dataset.changed = String(JSON.stringify(doc) !== before);
+        page.dataset.changed = String(JSON.stringify(doc) !== before || needSelect);
     }
     let ended!: () => void;
     const end = new Promise<void>(resolve => { ended = resolve; });
@@ -225,6 +225,32 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
             let currentBase = base;
             while (keep && page.dataset.changed === "true") {
                 const sent = doc, sentJson = JSON.stringify(sent), of = {kind:"dashboard",id:sent.id};
+                if (sentJson === before && needSelect) {
+                    let selectListError: unknown;
+                    try {
+                        await app.change({
+                            about:"홈",
+                            done:() => selectListError ? "저장했지만 목록을 새로 읽지 못했습니다. 잠시 뒤 다시 확인하세요." : "저장했습니다.",
+                            async run(send) {
+                                await send("dashboardSelect",of);
+                                isBuiltin = false;
+                                needSelect = false;
+                                try { await homes.load(undefined,send); homes.use(of.id); }
+                                catch (e) { selectListError = e; }
+                            },
+                        });
+                    } catch (e) { if (!closed) app.failed(e); return; }
+                    if (closed) return;
+                    draw();
+                    if (selectListError) app.failed(new RequestError("not-readable","저장했지만 목록을 새로 읽지 못했습니다. 잠시 뒤 목록을 확인하세요.",undefined,{kind:"outside"}),{again:() => homes.load()});
+                    else await saved()?.catch(e => { if (!closed) app.failed(e); });
+                    if (JSON.stringify(doc) !== before) {
+                        draw();
+                        app.say("저장했습니다. 저장하는 동안 바꾼 내용은 아직 저장하지 않았습니다.");
+                        return;
+                    }
+                    break;
+                }
                 let listError: unknown, saveDone = false;
                 try {
                     await app.change({
@@ -237,11 +263,13 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
                             const nextRev = typeof res?.revision === "number" ? res.revision : currentBase + 1;
                             savedBase = currentBase = nextRev;
                             homes.kept(sent,nextRev);
+                            before = sentJson;
                             if (isBuiltin) {
+                                needSelect = true;
                                 await send("dashboardSelect",of);
                                 isBuiltin = false;
+                                needSelect = false;
                             }
-                            before = sentJson;
                             try { await homes.load(undefined,send); homes.use(sent.id); }
                             catch (error) { listError = error; }
                         },
@@ -250,7 +278,7 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
                     if (closed) return;
                     if (!saveDone && mayBeDone(error)) pendingSent.push(sent);
                     const theirs = theirsOf(error);
-                    if (!theirs) { app.failed(error); return; }
+                    if (!theirs) { draw(); app.failed(error); return; }
                     const matched = theirs.doc && typeof theirs.revision === "number" && theirs.revision > 0
                         ? pendingSent.find(s => sameDocument(s,theirs.doc))
                         : undefined;
@@ -259,22 +287,13 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
                         before = JSON.stringify(sameDocument(doc,matched) ? doc : matched);
                         homes.kept(matched,theirs.revision!);
                         pendingSent.length = 0;
+                        if (isBuiltin) needSelect = true;
                         draw();
-                        if (page.dataset.changed !== "true") {
+                        if (JSON.stringify(doc) === before) {
+                            if (needSelect) continue;
                             let matchedListError: unknown;
-                            if (isBuiltin) {
-                                try {
-                                    await app.change({about:"홈",done:() => matchedListError ? "저장했지만 목록을 새로 읽지 못했습니다. 잠시 뒤 다시 확인하세요." : "저장했습니다.",run:async send => {
-                                        await send("dashboardSelect",of);
-                                        isBuiltin = false;
-                                        try { await homes.load(undefined,send); homes.use(of.id); }
-                                        catch (e) { matchedListError = e; }
-                                    }});
-                                } catch (e) { if (!closed) app.failed(e); return; }
-                            } else {
-                                try { await homes.load(); homes.use(of.id); }
-                                catch (e) { matchedListError = e; }
-                            }
+                            try { await homes.load(); homes.use(of.id); }
+                            catch (e) { matchedListError = e; }
                             if (closed) return;
                             if (matchedListError) app.failed(new RequestError("not-readable","저장했지만 목록을 새로 읽지 못했습니다. 잠시 뒤 목록을 확인하세요.",undefined,{kind:"outside"}),{again:() => homes.load()});
                             else await saved()?.catch(e => { if (!closed) app.failed(e); });

@@ -170,7 +170,7 @@ describe("Pass 12 Wave C regressions",() => {
             request:vi.fn(async (action: string) => {
                 if (action === "pluginList") {
                     if (listShouldFail) throw new RequestError("offline","끊김",undefined,{kind:"outside"});
-                    return {plugins:[{id:"notes",enabled:true,version:pluginVersion,settings:{}}]};
+                    return {plugins:[{id:"notes",enabled:true,state:openResult === "crashed" ? "failed" : "running",active:pluginVersion,version:pluginVersion,settings:{},...(openResult === "crashed" ? {problem:{code:"crashed",message:"중단됨",at:1,revision:pluginVersion}} : {})}]};
                 }
                 if (action === "pluginOpen") {
                     openCalls++;
@@ -265,5 +265,24 @@ describe("Pass 12 Wave C regressions",() => {
         await settle();
         expect(openCalls).toBe(2);
         viewD.dispose();
+
+        // Case E (Pass 13 plugins #4): initial pluginList fails + pluginOpen crashes -> user fixes/upgrades plugin (problem cleared on live plugin.changed) -> immediately reloads instead of staying trapped!
+        openCalls = 0;
+        listShouldFail = true;
+        pluginVersion = "2.0.0";
+        openResult = "crashed";
+        const rootE = inPage(document.createElement("div"));
+        body.append(rootE);
+        const viewE = mountPluginView(rootE as unknown as HTMLElement,app as unknown as App,{plugin:"notes",view:"v",title:"화면"},{project:"p1"});
+        viewE.setVisible(true);
+        await settle();
+        expect(openCalls).toBe(1);
+        listShouldFail = false;
+        pluginVersion = "2.1.0";
+        openResult = "ok";
+        for (const h of [...eventHandlers]) h([{type:"plugin.changed",data:{plugin:"notes"}}],false);
+        await settle();
+        expect(openCalls).toBe(2);
+        viewE.dispose();
     });
 });

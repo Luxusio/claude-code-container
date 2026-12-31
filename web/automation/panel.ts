@@ -269,6 +269,8 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         syncPlace();
         layOut();
         head.root.replaceChildren();
+        body.removeAttribute("role");
+        body.removeAttribute("aria-labelledby");
         body.replaceChildren(view.root);
         show("main");
         back();
@@ -582,7 +584,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         // Many steps may finish at once. Read their state together, and only while somebody looks.
         if (visible) timer = setTimeout(update,300);
     });
-    const stopAccounts = app.onEvents(["account.changed"],() => { offers.forgetAccounts(); stale = true; });
+    const stopAccounts = app.onEvents(["account.changed"],() => { offers.forgetAccounts(); stale = true; if (visible) void loadAccounts(); });
     function update() {
         if (!visible) return;
         // The place in an answer that is being typed, or an open menu/select, must not be lost.

@@ -489,14 +489,25 @@ export const parts = {
         await t.page.getByRole("button",{name:"자동화 메뉴"}).click();
         await t.page.getByRole("menuitem",{name:"공유하기"}).click();
         const connCall = await t.open("integrationState");
+        const shareDlg = t.page.locator("dialog[open]");
+        await shareDlg.waitFor();
+        assert.equal(await shareDlg.count(),1,"share() opens modal immediately while integrationState loads");
+        assert.equal(await shareDlg.getByRole("button",{name:"다음",exact:true}).getAttribute("aria-disabled"),"true","다음 stays blocked while share blanks are loading");
+        await t.page.keyboard.press("Escape");
+        await shareDlg.waitFor({state:"detached"});
+        await t.settle();
+        assert.equal((await t.calls("integrationState")).find(c => c.number === connCall.number)?.gone,true,"closing share modal via Escape must abort pending integrationState");
+        // Closing via Escape immediately releases sharing lock so reopening works cleanly:
         await t.page.getByRole("button",{name:"자동화 메뉴"}).click();
         await t.page.getByRole("menuitem",{name:"공유하기"}).click();
-        await t.settle();
-        assert.equal((await t.calls("integrationState")).length,beforeShare + 1,"second 공유하기 click while share() is running is ignored");
-        await t.answer(connCall.number,{connections:[{id:"c1",name:"Jira"}]});
-        await t.page.locator("dialog[open]").waitFor();
-        assert.equal(await t.page.locator("dialog[open]").count(),1);
+        const connCall2 = await t.open("integrationState");
+        assert.equal((await t.calls("integrationState")).length,beforeShare + 2);
+        await t.answer(connCall2.number,{connections:[{id:"c1",name:"Jira"}]});
+        await shareDlg.getByText("Jira").waitFor();
+        assert.equal(await shareDlg.getByRole("button",{name:"다음",exact:true}).getAttribute("aria-disabled"),null,"다음 unlocks once share blanks finish loading");
+        assert.equal(await shareDlg.count(),1);
         await t.page.keyboard.press("Escape");
+        await shareDlg.waitFor({state:"detached"});
         await t.page.setViewportSize({width:380,height:600});
         await t.settle();
         const padTop = await t.page.locator(".auto-split[data-alone] .auto-top").evaluate(el => getComputedStyle(el).paddingTop);
@@ -996,5 +1007,76 @@ export const parts = {
         await t.answer(e2.number,{effective:{environment:"local"}});
         await t.page.waitForFunction(() => document.querySelector(".auto-body")?.inert === false);
         assert.equal(await t.page.locator(".auto-body").evaluate(el => el.inert),false,"winning loadChoices turn must unlock body.inert in edit view");
+    },
+    async "Pass 13 automation: non-tab views clear auto-body tabpanel role, account.changed reloads accounts, pending condition gets distinct key, AI phrase clears error on input, and prepare() opens modal immediately (Pass 13 automation #1-#5)"(t) {
+        const preparedItem = {
+            plugin:"plug",from:"플러그인",version:"1.0.0",id:"p-auto",title:"준비된 자동화",description:"설명",missing:[],
+            blanks:[{id:"conn",title:"연결",type:"connection",at:[["trigger","settings","connection"]]}],
+            automation:{trigger:{type:"manual",settings:{connection:"c1"}},steps:[]},
+        };
+        await begin(t,{
+            rules:[line({id:"r-p13",name:"패스13",project:"p",enabled:false,active:0})],
+            read:rule({id:"r-p13",name:"패스13",project:"p",enabled:false,active:0,definition:{trigger:{type:"manual",settings:{}},limit:1,steps:[{id:"ai1",type:"session.delegate",title:"확인",input:{runtime:"claude",environment:"local",prompt:"확인"}}]}}),
+            scope:{automation:"r-p13"},
+            answers:{
+                pluginAutomations:{automations:[preparedItem]},
+                accountList:{real:[],accounts:[],logins:[],profiles:[]},
+            },
+        });
+        const body = t.page.locator(".auto-body");
+
+        // #1: edit view sets role="tabpanel" + aria-labelledby; switching back to blocks -> create -> all-runs clears BOTH!
+        await t.page.getByRole("button",{name:"고급",exact:true}).click();
+        assert.equal(await body.getAttribute("role"),"tabpanel");
+        assert.ok(await body.getAttribute("aria-labelledby"));
+        await t.page.getByRole("tab",{name:"블록"}).click();
+        assert.equal(await body.getAttribute("role"),null,"blocks view must clear role=tabpanel from .auto-body");
+        assert.equal(await body.getAttribute("aria-labelledby"),null,"blocks view must clear aria-labelledby from .auto-body");
+
+        // #2: account.changed while visible refreshes accountList!
+        const acctBefore = (await t.calls("accountList")).length;
+        await t.tell("account.changed",{});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "accountList").length > n,acctBefore);
+
+        // #3 & #4: empty AI condition phrase error clears immediately on typing; adding pending condition focuses distinct [data-key=add-steps-waiting]!
+        await t.page.locator('[data-key="add-steps"]').click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("menuitem",{name:"조건"}).click();
+        const condDlg = t.page.locator("dialog[open]");
+        await condDlg.waitFor();
+        await condDlg.getByRole("button",{name:"확인",exact:true}).click();
+        await condDlg.getByText("어떤 경우인지 적으세요.").waitFor();
+        await condDlg.getByLabel("어떤 경우에 할까요?").fill("테스트 통과하면");
+        assert.equal(await condDlg.getByText("어떤 경우인지 적으세요.").count(),0,"typing in AI condition phrase must immediately clear inline error");
+        await condDlg.getByRole("button",{name:"확인",exact:true}).click();
+        await condDlg.waitFor({state:"detached"});
+        const waitingAdd = t.page.locator('[data-key="add-steps-waiting"]');
+        await waitingAdd.waitFor();
+        assert.equal(await t.page.locator('[data-key="add-steps"]').count(),1,"top-level add-steps stays distinct from pending add-steps-waiting");
+        assert.equal(await waitingAdd.evaluate(el => el.closest(".auto-group-of") === document.activeElement),true,"adding pending condition must rest focus on the new pending condition group");
+
+        // #1 (create / alone) + #5 (prepare() opens modal immediately while integrationState is held; Escape releases lock for immediate re-entry):
+        await t.page.getByRole("button",{name:"고급",exact:true}).click();
+        assert.equal(await body.getAttribute("role"),"tabpanel");
+        await t.scope({create:true});
+        await t.page.locator(".auto-start").waitFor();
+        assert.equal(await body.getAttribute("role"),null,"create view (alone) must clear role=tabpanel");
+        assert.equal(await body.getAttribute("aria-labelledby"),null,"create view (alone) must clear aria-labelledby");
+
+        await t.on("integrationState",{held:true});
+        await t.page.locator(".auto-prepared").getByRole("button",{name:/준비된 자동화/}).click();
+        const prepCall1 = await t.open("integrationState");
+        const prepDlg = t.page.locator("dialog[open]");
+        await prepDlg.waitFor();
+        assert.equal(await prepDlg.getByRole("button",{name:"만들기",exact:true}).getAttribute("aria-disabled"),"true","만들기 stays blocked while prepared choices load");
+        await t.page.keyboard.press("Escape");
+        await prepDlg.waitFor({state:"detached"});
+        await t.settle();
+        assert.equal((await t.calls("integrationState")).find(c => c.number === prepCall1.number)?.gone,true,"closing prepare modal via Escape must abort pending integrationState");
+        await t.page.locator(".auto-prepared").getByRole("button",{name:/준비된 자동화/}).click();
+        const prepCall2 = await t.open("integrationState");
+        await t.answer(prepCall2.number,{connections:[{id:"c1",name:"Jira"}]});
+        await prepDlg.getByRole("combobox",{name:"연결"}).waitFor();
+        await t.page.keyboard.press("Escape");
+        await prepDlg.waitFor({state:"detached"});
     },
 };

@@ -59,13 +59,17 @@ export function workHead(ports: HeadPorts) {
             onchange(v) { w.startIn = v; tell(); }});
         return [where,go];
     }
+    const clearPanel = () => {
+        ports.panel.removeAttribute("role");
+        ports.panel.removeAttribute("aria-labelledby");
+    };
     function build(answer: boolean) {
         // What was told goes with the next thing that the user does, not with an answer.
         if (!answer) tell();
         const {work:w,view,run,importing,projects} = ports.now(), keepNames = answer && naming();
         // The keyboard rests here when the control in use is gone.
         root.ariaLabel = !w ? importing ? "자동화 가져오기" : "전체 실행 기록" : `자동화 ‘${w.name}’, ${w.rule?.enabled ? "켜짐" : "꺼짐"}`;
-        if (!w) return root.replaceChildren(back(),h("h2",{},importing ? "자동화 가져오기" : "전체 실행 기록"));
+        if (!w) { clearPanel(); return root.replaceChildren(back(),h("h2",{},importing ? "자동화 가져오기" : "전체 실행 기록")); }
         const {rule} = w, options = projects.map(p => ({value:p.id,label:p.name}));
         if (!keepNames) {
             if (view === "runs") names.replaceChildren(h("h2",{},w.name),h("span",{class:"ui-quiet"},placeName(projects,w.project)));
@@ -85,6 +89,7 @@ export function workHead(ports: HeadPorts) {
         if (more) menu(more,() => [{label:"공유하기",run:() => ports.share(w)},{label:"삭제",danger:true,run:() => ports.remove(w,rule)}]);
         const onOff = () => toggle(rule?.enabled ? "켜짐" : "꺼짐",{checked:!!rule?.enabled,onchange:on => ports.enable(w,rule!,on)});
         if (view === "blocks") {
+            clearPanel();
             state.replaceChildren(...[rule?.enabled ? onOff() : badge("꺼짐"),bar,more].filter(n => !!n));
             controls.replaceChildren(told,trouble);
             return drawTrouble();

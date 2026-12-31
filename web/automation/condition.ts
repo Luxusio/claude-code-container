@@ -68,7 +68,7 @@ export function askCondition(title: string, {judge,none = "아직 비교할 값�
         const sourceOf = (test: Comparison) => { const path = wholeReference(written(test.value)); return from.find(s => s.path === path); };
         // Yes or no has only two ways, so `not true` is shown and kept as `false`.
         for (const test of tests) if (test.is === "not-equals" && typeof test.to === "boolean" && kindOf(sourceOf(test)?.schema) === "boolean") Object.assign(test,{is:"equals",to:!test.to});
-        const phrase = input({value:left?.phrase ?? now?.phrase ?? "",max:180,placeholder:"예: 고칠 수 있으면"}), said = field("어떤 경우에 할까요?",phrase,
+        const phrase = input({value:left?.phrase ?? now?.phrase ?? "",max:180,placeholder:"예: 고칠 수 있으면",oninput:() => said.error()}), said = field("어떤 경우에 할까요?",phrase,
             {hint:`‘${judge}’ 블록의 AI가 일을 마칠 때 이 말에 맞는지 답합니다. AI도 모르면 나에게 물어봅니다.`});
         const list = h("div",{class:"auto-conditions"}), problem = h("div"), entries = new Map<Comparison,HTMLInputElement>();
         const which = choice("정하는 방법",[{value:"ai",label:"AI가 판단"},{value:"value",label:byHand}],

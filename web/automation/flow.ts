@@ -151,8 +151,9 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         kept();
     }
     function adder(place: Place, group?: Group) {
-        const made = button("블록 추가",undefined,{icon:"plus",kind:"quiet",data:{key:"add-" + place + (group ? "-" + (group.id ?? "group") : "")}});
-        const real = group && group !== waiting as unknown ? group : undefined;
+        const isWaiting = !!waiting && group === waiting as unknown;
+        const made = button("블록 추가",undefined,{icon:"plus",kind:"quiet",data:{key:"add-" + place + (isWaiting ? "-waiting" : group ? "-" + (group.id ?? "group") : "")}});
+        const real = group && !isWaiting ? group : undefined;
         const put = (type: string, skill?: ChosenSkill) => insert(place,created(place,type,real,skill),group);
         // An open block closes with the choice. Drawing anew now would take away the button that the menu belongs to.
         menu(made,() => {
@@ -181,7 +182,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         if (!next || gone || waiting) return;
         waiting = next;
         draw();
-        const added = root.querySelector<HTMLElement>("[data-key=add-steps-group]")?.closest<HTMLElement>(".auto-group-of");
+        const added = root.querySelector<HTMLElement>("[data-key=add-steps-waiting]")?.closest<HTMLElement>(".auto-group-of");
         if (added) restFocus(added);
     }
 

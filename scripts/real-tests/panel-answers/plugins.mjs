@@ -458,10 +458,15 @@ export const parts = {
         await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "pluginOpen"));
         await t.settle();
         const opensAfterCrash = (await t.calls("pluginOpen")).length;
-        await t.on("pluginList",{answer:list([plugin({versions:[version("v1")]})])});
+        await t.on("pluginList",{answer:list([plugin({versions:[version("v1")],problem:{code:"crashed",message:"중단됨",at:1,revision:"a"}})])});
         await t.tell("plugin.changed",{});
         await t.settle();
-        assert.equal((await t.calls("pluginOpen")).length,opensAfterCrash,"first successful pluginList after failure must record baseline version without spurious pluginOpen");
+        assert.equal((await t.calls("pluginOpen")).length,opensAfterCrash,"crash plugin.changed after failed initial pluginList must record baseline without burning pluginOpen");
+        // Subsequent upgrade clears problem (and updates active version) -> recovers cleanly without getting trapped!
+        await t.on("pluginList",{answer:list([plugin({active:"v2",versions:[version("v2")]})])});
+        await t.on("pluginOpen",{answer:{html:"<p>v2</p>",tool:{name:"open"},result:{},state:[],reading:[],revision:"v2",title:"화면",address:"http://localhost/p9-v2"}});
+        await t.tell("plugin.changed",{});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "pluginOpen").length > n,opensAfterCrash);
         await t.close();
 
         // plugins #1: disposing pluginView during offline pluginOutcome polling stops further pluginOutcome calls immediately!
@@ -536,5 +541,26 @@ export const parts = {
         assert.equal(metrics.overflow,false,"320px version history row must not overflow horizontally");
         assert.ok(metrics.mainWidth >= 200,"320px version title must keep full row width instead of being crushed: " + JSON.stringify(metrics));
         assert.ok(metrics.btnTop >= metrics.mainBottom - 2,"action buttons must wrap cleanly below title on 320px viewport");
+    },
+    async "Pass 13 plugins: retrying failed refresh hides unread notice and restores focus to plugin-list instead of BODY (Pass 13 plugins #1)"(t) {
+        await t.on("projectList",{answer:{projects:[{id:"p0",name:"가게"}]}});
+        await t.on("pluginList",{answer:list([plugin()])});
+        await t.panel("plugins",{});
+        await t.page.locator('.plugin-card[data-id="notes"]').waitFor();
+
+        // Trigger refresh failure -> unread notice with "다시 시도" appears:
+        await t.on("pluginList",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.tell("plugin.changed",{});
+        const retryBtn = t.page.locator(".plugins .ui-notice").getByRole("button",{name:"다시 시도"});
+        await retryBtn.waitFor();
+        await retryBtn.focus();
+
+        // Retry succeeds -> hides unread notice and rests focus on .plugin-list (NOT BODY)!
+        await t.on("pluginList",{answer:list([plugin()])});
+        await retryBtn.click();
+        await retryBtn.waitFor({state:"detached"});
+        const focused = await t.page.evaluate(() => ({tag:document.activeElement?.tagName,cls:document.activeElement?.className}));
+        assert.notEqual(focused.tag,"BODY","hiding focused unread notice on refresh recovery must not drop focus to BODY");
+        assert.match(focused.cls ?? "",/plugin-list/);
     },
 };

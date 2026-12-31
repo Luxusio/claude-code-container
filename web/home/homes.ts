@@ -1,6 +1,7 @@
-import { freeId, type DashboardDocument } from "../../src/dashboard/domain/index.js";
+import { freeId, sameDocument, type DashboardDocument } from "../../src/dashboard/domain/index.js";
 import { RequestError, type App, type Send } from "../app/contract";
 import { page } from "../app/page";
+import { theirsOf } from "../dashboard/conflict";
 import type { MenuItem } from "../ui/molecules/menu";
 import { elsewhere, settingsOf, type Settings } from "./order";
 
@@ -107,8 +108,14 @@ function createHomes(app: App) {
                     kept(doc,typeof res?.revision === "number" ? res.revision : 1);
                     break;
                 } catch (error) {
-                    // Another new one has just got this ID.
-                    if (!changed(error) || !left) throw error;
+                    // Another new one has just got this ID, or a lost response already created this exact home.
+                    if (!changed(error)) throw error;
+                    const theirs = theirsOf(error);
+                    if (theirs?.doc && typeof theirs.revision === "number" && theirs.revision > 0 && sameDocument(doc,theirs.doc)) {
+                        kept(doc,theirs.revision);
+                        break;
+                    }
+                    if (!left) throw error;
                     chosenId = undefined;
                     if (keep) keep.id = undefined;
                     await load(undefined,send);

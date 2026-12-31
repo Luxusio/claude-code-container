@@ -526,7 +526,7 @@ describe("Pass-9 Wave P9-D regressions", () => {
             request:vi.fn(async (action: string) => {
                 if (action === "pluginList") {
                     if (failList) throw new RequestError("offline","끊김",undefined,{kind:"outside"});
-                    return {plugins:[{id:"notes",versions:[{id:listVersion,active:true}]}]};
+                    return {plugins:[{id:"notes",versions:[{id:listVersion,active:true}],...(listVersion === "v1" ? {problem:{code:"crashed",message:"중단됨",at:1,revision:"a"}} : {})}]};
                 }
                 if (action === "pluginOpen") {
                     openCount++;

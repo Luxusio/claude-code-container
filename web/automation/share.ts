@@ -2,7 +2,7 @@ import { at, blanked, candidates, type Candidate } from "../../src/plugin/domain
 import type { App } from "../app/contract";
 import { explain } from "../app/errors";
 import { examplePath } from "../app/folder";
-import { button, checkbox, choice, details, dialog, effects, field, form, h, input, marked, notice, textarea } from "../ui";
+import { button, checkbox, choice, details, dialog, effects, field, form, h, input, loading, marked, notice, textarea } from "../ui";
 import type { Catalog, Choices, Definition, JsonObject } from "./model";
 import { isPluginList } from "./names";
 import { connectionsOf } from "./prepared";
@@ -20,32 +20,47 @@ let sharing = false;
 export async function share(app: App, {rule,name,definition,catalog,choices,signal}: {rule: string; name: string; definition: Definition; catalog: Catalog; choices: Choices; signal?: AbortSignal}) {
     if (sharing || signal?.aborted) return;
     sharing = true;
+    const closing = new AbortController();
+    const loadSignal = signal ? AbortSignal.any([signal,closing.signal]) : closing.signal;
     try {
         const document = definition as unknown as Record<string,unknown>, found = candidates(document,catalog as unknown as Parameters<typeof candidates>[1]);
-        const connections = found.some(c => c.type === "connection") ? await connectionsOf(app).catch(() => []) : [];
-        if (signal?.aborted) return;
-        async function shown({type,value,at:[place]}: Candidate) {
-            if (type === "text") return value.length > 60 ? value.slice(0,59) + "…" : value;
-            if (type === "connection") return connections.find(c => c.value === value)?.label ?? value;
-            if (!isPluginList(type)) return choices[type as keyof Choices]?.find(c => c.id === value)?.label ?? value;
-            const given = at(document,place.slice(0,-1)) as JsonObject;
-            await catalog.names?.read(type,given).catch(() => undefined);
-            return catalog.names?.of(type,given,value) ?? value;
-        }
         const always = found.filter(c => c.always), offered = found.filter(c => !c.always), chosen = new Set<Candidate>();
-        const words = new Map(await Promise.all(found.map(async c => [c,await shown(c)] as const)));
-        if (signal?.aborted) return;
         const slug = name.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"").slice(0,60);
         const title = input({value:name.slice(0,100),max:100}), id = input({value:slug,code:true,max:64,placeholder:"alert-cause"}), about = textarea({rows:2,max:500});
         const named = field("영문 이름",id,{hint:"설치할 때 구분하는 이름입니다. 소문자, 숫자, 줄표만 씁니다."});
+        const blanksHost = h("div",{class:"ui-stack"});
+        let ready = found.length === 0, main: (state: {blocked?: string}) => void = () => undefined;
+        if (!ready) {
+            blanksHost.replaceChildren(loading());
+            void (async () => {
+                const connections = found.some(c => c.type === "connection") ? await connectionsOf(app,loadSignal).catch(() => []) : [];
+                if (loadSignal.aborted) return;
+                async function shown({type,value,at:[place]}: Candidate) {
+                    if (type === "text") return value.length > 60 ? value.slice(0,59) + "…" : value;
+                    if (type === "connection") return connections.find(c => c.value === value)?.label ?? value;
+                    if (!isPluginList(type)) return choices[type as keyof Choices]?.find(c => c.id === value)?.label ?? value;
+                    const given = at(document,place.slice(0,-1)) as JsonObject;
+                    await catalog.names?.read(type,given).catch(() => undefined);
+                    return catalog.names?.of(type,given,value) ?? value;
+                }
+                const words = new Map(await Promise.all(found.map(async c => [c,await shown(c)] as const)));
+                if (loadSignal.aborted) return;
+                ready = true;
+                const parts: HTMLElement[] = [];
+                if (always.length > 0) parts.push(effects(always.map(c => ({text:c.title + ": " + words.get(c)})),"빼고 받는 사람이 고르게 하는 값"));
+                if (offered.length > 0) parts.push(h("fieldset",{class:"auto-share"},h("legend",{},"받는 사람이 바꿀 값이 더 있으면 고르세요"),
+                    ...offered.map(c => checkbox(c.title + ": " + words.get(c),{onchange(on) { if (on) chosen.add(c); else chosen.delete(c); }}))));
+                blanksHost.replaceChildren(...parts);
+                main({blocked:""});
+            })();
+        }
         let made: {input: Shared; result: Made} | undefined;
         const next = await form({title:"자동화 공유하기",about:rule,action:"다음",wide:true,signal,body:[
             h("p",{},"다른 사람이 설치할 수 있는 플러그인으로 만듭니다. 토큰과 비밀번호는 플러그인 설정에 따로 있어서 들어가지 않습니다."),
             field("제목",title).root,named.root,field("설명",about,{hint:"무엇을 하는 자동화인지 받는 사람에게 알려 줍니다."}).root,
-            always.length > 0 && effects(always.map(c => ({text:c.title + ": " + words.get(c)})),"빼고 받는 사람이 고르게 하는 값"),
-            offered.length > 0 && h("fieldset",{class:"auto-share"},h("legend",{},"받는 사람이 바꿀 값이 더 있으면 고르세요"),
-                ...offered.map(c => checkbox(c.title + ": " + words.get(c),{onchange(on) { if (on) chosen.add(c); else chosen.delete(c); }}))),
-        ],async submit() {
+            ...(found.length > 0 ? [blanksHost] : []),
+        ],opened(change) { main = change; if (!ready) main({blocked:"항목을 불러오는 중입니다."}); },async submit() {
+            if (!ready) throw new Unfinished();
             named.error();
             if (!/^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$/.test(id.value.trim())) { named.error("소문자, 숫자, 줄표로 쓰세요. 예: alert-cause"); id.focus(); throw new Unfinished(); }
             const description = about.value.trim(), text = description ? {description} : {}, called = {title:title.value.trim() || name,...text};
@@ -53,7 +68,7 @@ export async function share(app: App, {rule,name,definition,catalog,choices,sign
             made = {input,result:await app.request<Made>("pluginShare",input)};
         },failed(error) { if (error instanceof Unfinished) return undefined; const said = explain(error); return said && notice(said); }});
         if (next && made && !signal?.aborted) await leave(app,made.input,made.result,signal);
-    } finally { sharing = false; }
+    } finally { closing.abort(); sharing = false; }
 }
 class Unfinished extends Error {}
 

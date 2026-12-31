@@ -38,7 +38,8 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
     const drawOptions = () => setButton(options,{busy:!!id && menuBusy.has(id)});
     const field = textarea({rows:1,label:"이 작업에 대해 말하기",placeholder:"이 작업에 대해 말하기",oninput:() => { if (composingBase === undefined) keep(); drawWrite(); }}), send = iconButton("up","보내기",() => say());
     send.classList.add("item-send");
-    const toList = button("작업 목록",() => back(),{kind:"quiet",icon:"back"}), write = h("div",{class:"item-write"},h("div",{},field,send));
+    const writeNote = h("p",{class:"ui-quiet",hidden:true});
+    const toList = button("작업 목록",() => back(),{kind:"quiet",icon:"back"}), write = h("div",{class:"item-write"},writeNote,h("div",{},field,send));
     root.replaceChildren(h("div",{class:"item"},h("div",{class:"item-main"},h("div",{class:"item-top"},toList,options),title,meta,problem,
         h("div",{class:"item-body"},needs,asks,live,body),write),h("aside",{class:"item-side"},steps,ways,log)));
     let isDue = false, told = "";
@@ -93,22 +94,22 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         draw});
     // Asking means a program in the container, so not with every event of a session.
     const screens = reading.reader<{project: string; session: string},{screens: {title: string; address: string}[]}>({of() {
-        const {task:t,session} = found.value() ?? {};
+        const {task:t,session} = currentKnown();
         return t?.session && session && sessionState(session).life === "running" ? {project:t.project,session:t.session} : undefined;
     },place:h("div"),events:["session.*"],every:30000,read:(of,signal) => app.request("liveList",of,signal),draw:drawLive});
     function drawLive() {
         if ((isDue ||= isPressed())) return;
-        const now = screens.value(), first = now?.screens[0], t = found.value()?.task;
+        const now = screens.value(), first = now?.screens[0], {task:t,session} = currentKnown();
         around(() => {
-            live.hidden = !first || !t?.session;
-            live.replaceChildren(...(first && t?.session ? [h("div",{},h("strong",{class:"ui-clip"},first.title ? "‘" + first.title + "’ 화면이 켜져 있습니다" : "앱 화면이 켜져 있습니다"),
+            live.hidden = !first || !t?.session || !session;
+            live.replaceChildren(...(first && t?.session && session ? [h("div",{},h("strong",{class:"ui-clip"},first.title ? "‘" + first.title + "’ 화면이 켜져 있습니다" : "앱 화면이 켜져 있습니다"),
                 h("p",{class:"ui-quiet"},"AI가 쓰는 것과 같은 화면입니다" + (now.screens.length > 1 ? `. 그 밖에 ${now.screens.length - 1}개` : ""))),
                 button("직접 눌러 보기",() => app.open("live",{project:t.project,session:t.session}),{kind:"main",data:{key:"live"}})] : []));
         });
     }
     const actions = taskActions(app,found,t => t.id === id);
     const isQuestion = (n: Pick<Notice,"kind" | "state" | "answerable">) => n.state === "open" && n.answerable && ["question","approval","conflict","limit"].includes(n.kind);
-    const waiting = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!n.session && n.session === found.value()?.task?.session,key:() => found.value()?.task?.session || undefined,
+    const waiting = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!n.session && n.session === currentKnown().task?.session,key:() => currentKnown().task?.session || undefined,
         names:n => n.kind === "question" && n.answerable ? {title:"답을 기다립니다",detail:""} : undefined,count(_number,_sessions,_visible,shown) { hasQuestion = !!shown?.some(isQuestion); drawNeeds(); },left:() => restFocus(title)});
     function runMenu(taskId: string, work: () => Promise<unknown>) {
         if (menuBusy.has(taskId) || disposed) return;
@@ -166,11 +167,22 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
             restFocus((back && !back.closest("[hidden]") && !(back as {disabled?: boolean}).disabled && back) || title);
         }
     }
-    const mergedTask = (raw: Opened | undefined): Opened | undefined => {
+    function mergedTask(raw: Opened | undefined): Opened | undefined {
         if (!raw) return undefined;
         const newer = latest.get(raw.id);
         return newer && newer.revision > raw.revision ? {...newer,log:raw.log,pieces:raw.pieces} : raw;
-    };
+    }
+    function currentKnown(now = found.value()) {
+        const raw = now?.task, t = mergedTask(raw), sameSession = !!t && t.session === raw?.session;
+        return {
+            task:t,
+            origin:sameSession ? now?.origin ?? {} : {},
+            session:sameSession ? now?.session : undefined,
+            files:sameSession ? now?.files : undefined,
+            project:now?.project,
+            sessionStale:!!t?.session && !sameSession,
+        };
+    }
     function drawNeeds() { if (!(isDue ||= isPressed())) around(makeNeeds); }
     function makeNeeds() {
         const t = mergedTask(found.value()?.task), why = t?.shown.why, covered = why === "question" && hasQuestion;
@@ -180,10 +192,12 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         needs.replaceChildren(dot("wait"),h("span",{},whyText[why] + (why === "blocked" && t.reason ? ": " + t.reason : ".")),...(open ? [open] : []));
     }
     function drawWrite() {
-        const {task:t,session} = found.value() ?? {}, life = session ? sessionState(session).life : undefined, runs = life === "running", unknown = life === "unknown";
+        const {task:t,session,sessionStale} = currentKnown(), life = session ? sessionState(session).life : undefined, runs = life === "running", unknown = sessionStale || life === "unknown";
+        const reason = unknown ? "세션 상태를 확인할 수 없어 말할 수 없습니다." : "세션이 끝나서 말할 수 없습니다.";
         write.hidden = !t?.session;
-        field.disabled = !runs;
-        field.placeholder = runs ? "이 작업에 대해 말하기" : unknown ? "세션 상태를 확인할 수 없어 말할 수 없습니다" : "세션이 끝나서 말할 수 없습니다";
+        writeNote.hidden = !t?.session || runs;
+        writeNote.textContent = runs ? "" : reason;
+        field.placeholder = runs ? "이 작업에 대해 말하기" : reason;
         setButton(send,{busy:!!id && sending.has(id),blocked:!runs ? (unknown ? "세션 상태를 확인할 수 없습니다." : "세션이 끝났습니다.") : unsendable(field.value,8192,"할 말을 입력하세요.")});
     }
     const by = (e: Entry, t: TaskRow) => e.by.kind === "user" ? "사용자" : app.sessionName?.(t.project,e.by.session) ?? "에이전트";
@@ -214,7 +228,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
             waiting.setScope?.({});
             return makeNeeds(),drawWrite();
         }
-        const {origin = {},session,files,project} = now, runtime = session && runtimes[session.refs.runtime], {link} = origin;
+        const {origin,session,files,project} = currentKnown(now), runtime = session && runtimes[session.refs.runtime], {link} = origin;
         meta.textContent = [link?.key,project ?? "프로젝트 없음",runtime,origin.auto ? "자동화로 시작" + (origin.rule ? ": " + origin.rule : "") : link ? "버튼으로 시작" : "",states[t.shown.state].label].filter(Boolean).join(" · ");
         const isFree = mayGive(t,!!session && sessionState(session).life !== "ended");
         // What did not change stays: the user may read in the middle of a table, or have chosen some of the text.
@@ -296,7 +310,12 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         return queue(first.id,async () => {
             if (disposed) return false;
             const t = await freshTask(first);
-            if (disposed) return false;
+            if (disposed) { if (ticks.get(key) === done) ticks.delete(key); return false; }
+            if (!t.steps.some(s => s.id === step)) {
+                if (ticks.get(key) === done) ticks.delete(key);
+                if (!disposed && id === first.id) draw(found.value());
+                return false;
+            }
             const saved = await actions.change(t,{steps:t.steps.map(({id,title,done:was}) => ({id,title,done:id === step ? done : was}))},"바꿨습니다.");
             recordSaved(first.id,t.revision,saved);
             if (saved === true) savedTicks.set(key,{done,above:t.revision});
@@ -336,8 +355,8 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
     field.addEventListener("compositionstart",() => { composingBase = id ? drafts.known(id) ?? "" : ""; pendingDraft = false; });
     field.addEventListener("compositionend",() => { settleDraft(); drawWrite(); });
     async function say() {
-        const t = found.value()?.task, text = field.value.trim();
-        if (!t?.session || !text || !id || sending.has(id)) return;
+        const {task:t,session} = currentKnown(), text = field.value.trim();
+        if (!t?.session || !session || sessionState(session).life !== "running" || !text || !id || sending.has(id)) return;
         const said = {project:t.project,session:t.session,text}, asked = id;
         sending.add(asked);
         drawWrite();
@@ -360,7 +379,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         pictures.clear();
     }
     const panel = reading.panel({});
-    return {...panel,dirty:() => !!field.value.trim() && !gone.has(id!) || drafts.written(task => !gone.has(task)) || !!waiting.dirty?.(),
+    return {...panel,dirty:() => (composingBase !== undefined && !!field.value.trim() && !!id && !gone.has(id)) || drafts.written(task => !gone.has(task)) || !!waiting.dirty?.(),
         listed(tasks,projects) {
             for (const [task,project] of homes) if (tasks.has(task)) gone.delete(task); else if (projects.has(project)) gone.add(task);
         },

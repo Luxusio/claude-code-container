@@ -2,7 +2,7 @@ import { beside, filled, needsPlace, ofProject, type Blank, type Prepared } from
 import { createIntent } from "../app/change";
 import type { App } from "../app/contract";
 import { explain } from "../app/errors";
-import { button, field, form, h, input, notice, row, select, type Child, type Option } from "../ui";
+import { button, field, form, h, input, loading, notice, row, select, type Child, type Option } from "../ui";
 import { keepPlace } from "./focus";
 import type { Choices, RuleDetail } from "./model";
 import { isPluginList, pick, type Names } from "./names";
@@ -25,7 +25,7 @@ export interface PreparedPorts {
     made(rule: string): void;
     signal?: AbortSignal;
 }
-export const connectionsOf = async (app: App): Promise<Option[]> => (await app.request<{connections: {id: string; name?: string}[]}>("integrationState")).connections
+export const connectionsOf = async (app: App, signal?: AbortSignal): Promise<Option[]> => (await app.request<{connections: {id: string; name?: string}[]}>("integrationState",{},signal)).connections
     .map(c => ({value:c.id,label:c.name || c.id}));
 
 /** What the user can begin with, besides a sentence of their own. */
@@ -49,17 +49,20 @@ function lacking(item: PreparedAutomation, {app,signal}: PreparedPorts) {
 }
 /** Asks only for what differs from person to person, and makes a copy that is off. */
 export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
-    if (preparing) return false;
+    if (preparing || ports.signal?.aborted) return false;
     preparing = true;
+    const closing = new AbortController();
+    const loadSignal = ports.signal ? AbortSignal.any([ports.signal,closing.signal]) : closing.signal;
     try {
         if (item.missing.length) return await lacking(item,ports);
         const {app,projects,names} = ports, {blanks} = item, values: Record<string,string> = {}, place = needsPlace(blanks);
         const listed = ports.project && projects.some(p => p.id === ports.project) ? ports.project : undefined;
         let project = listed ?? (projects.length === 1 ? projects[0].id : undefined), offered: Choices | undefined, connections: Option[] = [];
-        let main: (state: {blocked?: string}) => void = () => undefined;
+        let main: (state: {blocked?: string}) => void = () => undefined, initialError = false;
         const fields = h("div",{class:"ui-stack"}), making = createIntent();
         const blocked = () => {
             if (fields.inert) return "선택 항목을 불러오는 중입니다.";
+            if (initialError) return "선택 항목을 불러오지 못했습니다.";
             if (place && !project) return "프로젝트를 고르세요.";
             const empty = blanks.find(b => !b.optional && !values[b.id]?.trim());
             return empty ? "먼저 채우세요: " + empty.title : "";
@@ -96,8 +99,8 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
             if (isPluginList(type)) {
                 const given = beside(item,id,values) as Parameters<Names["of"]>[1];
                 const choose = button(value ? names.of(type,given,value) : "고르기",async () => {
-                    const chosen = await pick(title,type,given,names,ports.signal);
-                    if (chosen === undefined || ports.signal?.aborted) return;
+                    const chosen = await pick(title,type,given,names,loadSignal);
+                    if (chosen === undefined || loadSignal.aborted) return;
                     set(id,chosen,true);
                 });
                 choose.classList.add("auto-pick");
@@ -133,11 +136,11 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
             catch (error) {
                 if (project === next) {
                     fields.inert = false;
-                    if (!ports.signal?.aborted) { draw(); back(); }
+                    if (!loadSignal.aborted) { draw(); back(); }
                 }
                 throw error;
             }
-            if (project !== next || ports.signal?.aborted) return;
+            if (project !== next || loadSignal.aborted) return;
             fields.inert = false;
             offered = found;
             const after = snapDeps();
@@ -147,14 +150,32 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
             draw();
             back();
         }
-        if (blanks.some(b => b.type === "connection")) connections = await connectionsOf(app).catch(() => []);
-        if (ports.signal?.aborted) return false;
-        await move(project);
-        if (ports.signal?.aborted) return false;
-        // The names come after the first drawing.
-        await Promise.all(blanks.filter(b => isPluginList(b.type)).map(b => names.read(b.type,beside(item,b.id,values) as Parameters<Names["read"]>[1]).catch(() => undefined)));
-        if (ports.signal?.aborted) return false;
-        draw();
+        async function loadInitial() {
+            initialError = false;
+            fields.inert = true;
+            fields.replaceChildren(loading());
+            update();
+            if (blanks.some(b => b.type === "connection")) connections = await connectionsOf(app,loadSignal).catch(() => []);
+            if (loadSignal.aborted) return;
+            try { await move(project); }
+            catch (error) {
+                if (loadSignal.aborted) return;
+                initialError = true;
+                fields.inert = false;
+                const shown = explain(error);
+                fields.replaceChildren(...(shown ? [notice(shown,{again:() => { void loadInitial(); }})] : []));
+                update();
+                return;
+            }
+            if (loadSignal.aborted) return;
+            // The names come after the first drawing.
+            const listBlanks = blanks.filter(b => isPluginList(b.type));
+            if (listBlanks.length) {
+                await Promise.all(listBlanks.map(b => names.read(b.type,beside(item,b.id,values) as Parameters<Names["read"]>[1]).catch(() => undefined)));
+                if (!loadSignal.aborted && !fields.inert) draw();
+            }
+        }
+        void loadInitial();
         return await form({title:item.title,about:item.plugin + " " + item.id,action:"만들기",signal:ports.signal,body:[item.description && h("p",{},item.description),fields,
             h("p",{class:"ui-quiet"},"꺼진 채로 만들고 열어 보여 줍니다. 내용을 확인한 뒤 켜세요.")],
             opened(change) { main = change; update(); },
@@ -164,7 +185,7 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
                 if (!ports.signal?.aborted) ports.made(value.id);
             },
             failed(error) { const shown = explain(error); return shown && notice(shown); }});
-    } finally { preparing = false; }
+    } finally { closing.abort(); preparing = false; }
 }
 /** The plugin has another version of what this rule was copied from. The copy belongs to the user, so nothing changes it. */
 export function newerOf({origin}: RuleDetail, items: PreparedAutomation[], open: (item: PreparedAutomation) => void): Child {

@@ -1,7 +1,7 @@
 import "./line.css";
 import type { App } from "../app/contract";
 import { createReading } from "../app/reading";
-import { h, lateDrawing, row } from "../ui";
+import { h, lateDrawing, restFocus, row } from "../ui";
 import { progress, states, whyText, type TaskRow } from "./words";
 
 /** What a session works on, beside its name. `show` names the session. */
@@ -16,8 +16,14 @@ export function createTaskLine(app: App) {
         },
         draw(found) { own = found ?? []; if (found) late(); else now(); }});
     function draw() {
+        const wasInside = root.contains(document.activeElement);
         root.hidden = !own.length;
-        if (!own.length) return root.replaceChildren();
+        if (!own.length) {
+            root.replaceChildren();
+            const host = root.parentElement;
+            if (wasInside && host && host.checkVisibility?.() !== false) restFocus(host);
+            return;
+        }
         const [t] = own, next = t.steps.find(s => !s.done), {state,why} = t.shown;
         root.replaceChildren(row({title:t.title,tone:states[state].tone,state:states[state].label,data:{task:t.id,key:t.id},open:() => app.open("tasks",{task:t.id}),
             detail:[why ? whyText[why] : states[state].label,progress(t),next && "다음: " + next.title,own.length > 1 && "그 밖에 " + (own.length - 1) + "개"].filter(Boolean).join(" · ")}));

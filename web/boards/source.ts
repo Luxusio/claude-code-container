@@ -96,7 +96,7 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
     async function edit() {
         try {
             const {editBoard} = await load(() => import("./form"));
-            if (!disposed) await editBoard(app,entry,home);
+            if (!disposed) await editBoard(app,entry,home,closed.signal);
         } catch (error) { if (!disposed) app.failed(error); }
     }
     return {reading,label,blocked,start,open,refresh:source.refresh,edit,stop() { disposed = true; closed.abort(); }};

@@ -235,9 +235,13 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
     /** The server counts how often a plugin could not start. Only the user, or another version, takes one more of these attempts. */
     let stopped = false;
     async function installed() {
-        const own = (await app.request<{plugins: {id: string}[]}>("pluginList")).plugins.find(p => p.id === plugin);
-        const {problem:_problem,output:_output,inUse:_inUse,...rest} = own as Record<string,unknown> ?? {};
-        return JSON.stringify(rest);
+        const own = (await app.request<{plugins: {id: string; state?: string; active?: string; problem?: {code?: string; revision?: string}}[]}>("pluginList")).plugins.find(p => p.id === plugin);
+        const {problem,output:_output,inUse:_inUse,...rest} = own as Record<string,unknown> ?? {};
+        const p = problem && typeof problem === "object" ? problem as {code?: unknown; revision?: unknown} : undefined;
+        const crashed = !!own && own.state !== "disabled" && !!p
+            && ["activation-failed","crashed"].includes(String(p.code))
+            && (!p.revision || !own.active || p.revision === own.active);
+        return {version:JSON.stringify(rest),crashed};
     }
     /** Opening starts the server of the plugin, and a failed start is a change of the plugin too. Opened again for that, it would use up
      *  its attempts at once. So only another version, other settings or a switch count. */
@@ -247,12 +251,12 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         const now = await installed().catch(() => undefined);
         if (now === undefined || disposed || !visible) return;
         if (version === undefined) {
-            version = now;
-            if (force || (!stopped && !loading)) void load();
+            version = now.version;
+            if (force || (!loading && (!stopped || !now.crashed))) void load();
             return;
         }
-        if (now === version) return;
-        version = now;
+        if (now.version === version) return;
+        version = now.version;
         void load();
     }
     async function load() {
@@ -326,7 +330,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             });
             // Something may have changed while nobody looked.
             if (stopped) return void renew(true);
-            looked = installed().then(now => { version = now; },() => undefined);
+            looked = installed().then(now => { version = now.version; },() => undefined);
             void load();
         },
         setScope(next) {
