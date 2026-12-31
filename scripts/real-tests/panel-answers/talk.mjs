@@ -1412,4 +1412,42 @@ export const parts = {
         const attrs = await tbl.evaluate(el => ({tabIndex:el.tabIndex,role:el.getAttribute("role"),label:el.getAttribute("aria-label")}));
         assert.deepEqual(attrs,{tabIndex:0,role:"region",label:"표"},"markdown .talk-table must be keyboard-scrollable region");
     },
+    async "Pass 12 talk: read-only image viewer avoids comment button/crosshair and ignores modified arrow chords (Pass 12 talk #1 & #2)"(t) {
+        const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        await t.on("talkPicture",{answer:{data:png}});
+        const {hear} = await begin(t);
+        // listens: false -> read-only image viewer (receiver() === undefined):
+        await hear({
+            listens:false,
+            entries:[{kind:"user",id:"u-ro",at:1,text:"사진들\n\nAttached files:\n- /files/1/one.png\n- /files/2/two.png"}],
+        });
+        await t.page.waitForFunction(() => document.querySelectorAll(".talk-picture img").length === 2);
+        await t.page.locator(".talk-picture").first().click();
+        const viewer = t.page.locator("dialog.talk-viewer[open]");
+        await viewer.waitFor();
+        const roInfo = await viewer.evaluate(el => {
+            const area = el.querySelector(".talk-area");
+            return {
+                tag:area.tagName,
+                cursor:getComputedStyle(area).cursor,
+                ariaLabel:area.getAttribute("aria-label"),
+                activeTag:document.activeElement?.tagName,
+                activeText:document.activeElement?.textContent,
+            };
+        });
+        assert.equal(roInfo.tag,"DIV","read-only viewer .talk-area must not be a button");
+        assert.notEqual(roInfo.cursor,"crosshair","read-only viewer .talk-area must not show crosshair cursor");
+        assert.equal(roInfo.ariaLabel,null,"read-only viewer must not advertise comment-placement aria-label");
+        assert.equal(roInfo.activeTag,"STRONG","read-only viewer should rest focus on picture title");
+        assert.equal(roInfo.activeText,"one.png");
+
+        // #2: Modified arrow key chords must NOT switch images; plain ArrowRight advances to 2/2!
+        for (const chord of ["Alt+ArrowRight","Control+ArrowRight","Shift+ArrowRight"]) {
+            await t.page.keyboard.press(chord);
+            await t.settle();
+            assert.equal(await viewer.locator("header small").textContent(),"1/2",chord + " must not switch image");
+        }
+        await t.page.keyboard.press("ArrowRight");
+        await viewer.locator("header small",{hasText:"2/2"}).waitFor();
+    },
 };

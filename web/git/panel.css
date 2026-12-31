@@ -45,8 +45,8 @@
 .git-row :is(.subject,.name){flex:1;overflow:hidden;text-overflow:ellipsis}.git-row .sub{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font-size:var(--size-small)}
 .git-row .more{flex:none;visibility:hidden}.git-row:is(:hover,.current,:focus-within) .more{visibility:visible}
 @media(hover:none){.git-row .more{visibility:visible}}
-/* The list of branches is narrow. Its names have the whole line while the pointer is elsewhere. */
-@media(hover:hover){.git-refs .git-row:not(:hover,.current,:focus-within) .more{display:none}}
+/* Narrow lists keep names at full width while the pointer is elsewhere, and flex-shrink them beside the action button when active. */
+@media(hover:hover){:is(.git-refs,.git-work) .git-row:not(:hover,.current,:focus-within) .more{display:none}}
 .git-refs .git-row>.glyph{color:var(--muted)}.git-refs .git-row .sub{flex-shrink:100}.git-refs .git-row.now{font-weight:600}.git-refs .git-row.now>.glyph{color:var(--lane-1)}.git-refs .git-switch{min-height:0;height:22px;padding:0 8px;font-size:var(--size-small)}
 .git-group{color:var(--muted);font-size:var(--size-small)}.git-group .name{font-weight:600}
 .git-row .glyph{flex:none;width:14px;height:14px}
@@ -59,8 +59,6 @@
 .git-work .git-unstage{color:var(--red);background:var(--red-soft)}
 .git-work .git-stage:not([aria-disabled=true]):hover{color:var(--green);background:var(--green-chosen)}.git-work .git-unstage:not([aria-disabled=true]):hover{color:var(--red);background:var(--red-chosen)}
 .git-work :is(.git-stage,.git-unstage)[aria-disabled=true]{color:var(--muted)}
-/* Over the end of the path, so the names keep their room while the pointer is elsewhere. */
-@media(hover:hover){.git-work .more{position:absolute;right:8px}}
 
 .git-history{container:graph/inline-size}
 .git-graph .git-row{padding-left:4px}.git-graph .labels{order:1;flex:0 1 auto;min-width:0;display:flex;align-items:center;gap:4px}.git-graph .labels:empty{display:none}.git-graph .lanes~*{order:2}

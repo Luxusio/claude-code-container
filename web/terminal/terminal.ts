@@ -397,14 +397,14 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (disposed) return;
             // An answer from before a claim or a failed input says nothing about the input right now.
             const current = mark === input.mark();
-            if (interactive && output.owner && output.lease !== undefined) input.accept(mark,output.lease,output.sequence ?? 0);
+            if (interactive && !output.exited && output.owner && output.lease !== undefined) input.accept(mark,output.lease,output.sequence ?? 0);
             else if (status.answered) input.revoke(mark);
             const dropOffline = !!offlineNote && status.note === offlineNote;
             if (dropOffline) offlineNote = undefined;
             failure = "";
             lastError = undefined;
             tell({connected:true,trouble:undefined,...(dropOffline ? {note:inputProblem("undelivered")} : {}),...(current ? {owner:interactive && output.owner} : {}),...(status.state === "connecting" || status.state === "unknown" || status.state === "lost" ? {state:output.exited && output.state === "running" ? "exited" : output.state} : {})});
-            if (waits(status)) input.awaiting();
+            if (!output.exited && waits(status)) input.awaiting();
             const {picture,sizes = [],end,console:build} = output;
             if (build !== undefined && term.options.windowsPty?.buildNumber !== build) term.options.windowsPty = {backend:"conpty",buildNumber:build};
             if (output.gap || late) {

@@ -37,8 +37,8 @@ export function takeInput(surface: HTMLElement, field: HTMLTextAreaElement, {sen
         event.preventDefault();
         const place = at(event);
         if (picks(place)) return;
-        field.focus({preventScroll:true});
         if (event.pointerType === "touch") { if (event.isPrimary) touch = {id:event.pointerId,x:event.clientX,y:event.clientY,moved:false}; return; }
+        field.focus({preventScroll:true});
         if (held.has(event.pointerId)) release(event.pointerId,place);
         try { surface.setPointerCapture?.(event.pointerId); } catch { /* synthetic or detached pointer */ }
         const button = buttons[event.button] ?? "left";
@@ -61,8 +61,12 @@ export function takeInput(surface: HTMLElement, field: HTMLTextAreaElement, {sen
     surface.addEventListener("pointerup",event => {
         if (event.pointerType !== "touch") { release(event.pointerId,at(event)); return; }
         if (touch?.id !== event.pointerId) return;
-        if (!touch.moved) for (const type of ["press","release"] as const) send({type,...at(event),button:"left"});
+        const tapped = !touch.moved;
         touch = undefined;
+        if (tapped) {
+            field.focus({preventScroll:true});
+            for (const type of ["press","release"] as const) send({type,...at(event),button:"left"});
+        }
     });
     surface.addEventListener("pointercancel",event => {
         if (event.pointerType === "touch") { if (touch?.id === event.pointerId) touch = undefined; }
@@ -129,4 +133,16 @@ export function takeInput(surface: HTMLElement, field: HTMLTextAreaElement, {sen
         for (const key of keys.values()) send({type:"key",down:false,key});
         keys.clear();
     });
+    function reset() {
+        const captured = [...held.keys()];
+        held.clear();
+        keys.clear();
+        touch = undefined;
+        turned = {x:0,y:0};
+        field.value = "";
+        for (const id of captured) {
+            try { if (surface.hasPointerCapture?.(id)) surface.releasePointerCapture?.(id); } catch { /* synthetic or detached pointer */ }
+        }
+    }
+    return {reset};
 }

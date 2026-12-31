@@ -1942,4 +1942,18 @@ export const parts = {
         assert.equal(await t.page.locator(".git-notice").isVisible(),true,"stale poll success must not clear newer poll failure notice");
         assert.equal(await t.page.getByText("stale.txt").count(),0,"stale poll success must not revert to older changes");
     },
+    async "Pass 12 git: hovered .git-work .more sits in flex flow beside path text without overlapping (Pass 12 git #1)"(t) {
+        await begin(t,{one:status("one",{changes:[row("very/deep/nested/folder/structure/long-filename-without-breaks.ts","unstaged")]})});
+        const workRow = t.page.locator(".git-work .git-row",{hasText:"long-filename-without-breaks.ts"});
+        await workRow.waitFor();
+        await workRow.hover();
+        const rect = await workRow.evaluate(el => {
+            const path = el.querySelector(".git-path").getBoundingClientRect();
+            const more = el.querySelector(".more").getBoundingClientRect();
+            const pos = getComputedStyle(el.querySelector(".more")).position;
+            return {pathRight:path.right,moreLeft:more.left,moreWidth:more.width,pos};
+        });
+        assert.notEqual(rect.pos,"absolute",".git-work .more must stay in normal flex flow");
+        assert.ok(rect.moreWidth > 0 && rect.pathRight <= rect.moreLeft + 0.5,"hovered .more must not overlap .git-path: " + JSON.stringify(rect));
+    },
 };

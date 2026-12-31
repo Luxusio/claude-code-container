@@ -11,7 +11,7 @@ import { button, iconButton, setButton } from "../ui/atoms/button";
 import { input, textarea, tooLong } from "../ui/atoms/input";
 import { h } from "../ui/element";
 import { pressing } from "../ui/organisms/late";
-import { draw as drawEntry, result, holdAsked, isAsked, type Acts, type Around } from "./entry";
+import { draw as drawEntry, result, holdAsked, isAsked, revealAsked, type Acts, type Around } from "./entry";
 import { joined, missedText, statusText, type Conversation, type Entry, type Going, type Page } from "./model";
 
 const numbered = new RegExp(" · (?:" + Object.values(runtimes).join("|") + ") \\d+$");
@@ -46,7 +46,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         if (composingIds.has(id)) { deferredWritten.add(id); return; }
         let needsDraw = false;
         const active = document.activeElement, item = known.find(e => e.id === id) ?? found?.entries.find(e => e.id === id);
-        const next = written.known(id) ?? (item?.kind === "offer" ? item.text : "");
+        const draft = written.known(id), next = draft ?? (item?.kind === "offer" ? item.text : "");
         for (const cardKey of [id,"found:" + id]) {
             const entry = cards.get(cardKey);
             if (!entry) continue;
@@ -65,7 +65,10 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
                     }
                 } else {
                     const ta = entry.element.querySelector("textarea");
-                    if (ta && ta.value !== next) { ta.value = next; ta.dispatchEvent(new Event("input")); }
+                    if (ta) {
+                        revealAsked(ta,draft);
+                        if (ta.value !== next) { ta.value = next; ta.dispatchEvent(new Event("input")); }
+                    }
                     entry.key = "";
                     needsDraw = true;
                 }

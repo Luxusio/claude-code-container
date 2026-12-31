@@ -62,8 +62,11 @@ export class Folder {
     private timer = 0;
     /** How many changes run or are being prepared, by folder. One that takes long in a folder is no reason to wait in another one. */
     private readonly working = new Map<string | undefined,number>();
-    /** Folders whose next state comes from a change made here, so nobody has to be told that something else changed a file. */
-    private readonly own = new Set<string | undefined>();
+    /** Latest write generation per folder whose next state comes from a change made here. */
+    private writeSeq = 0;
+    private readonly own = new Map<string | undefined,number>();
+    /** In-flight write count per folder (separate from `working`, which also covers `hold()`). */
+    private readonly writing = new Map<string | undefined,number>();
     /** Numbers of the last look and of the newest one that was answered. */
     private looks = 0;
     private seen = 0;
@@ -129,13 +132,22 @@ export class Folder {
             run:send => run(send,{project,checkout}),
         });
     }
+    private trackWrite(checkout: string | undefined) {
+        this.own.set(checkout,++this.writeSeq);
+        this.writing.set(checkout,(this.writing.get(checkout) ?? 0) + 1);
+        return () => {
+            const left = (this.writing.get(checkout) ?? 1) - 1;
+            if (left > 0) this.writing.set(checkout,left); else this.writing.delete(checkout);
+            this.own.set(checkout,++this.writeSeq);
+        };
+    }
     /** One change of one or more steps, all in `target` (default: the shown folder). The first failure ends it. Answers the last outcome. */
     async write(steps: Step[], {done,why,went}: Write, target = this.target()) {
         if (!target) throw new RequestError("unknown-checkout","No folder is shown.");
         const what = [...new Set(steps.map(({request}) => requests[request.kind]))].join(", ");
         // Nothing in this folder waits for a remote that may never answer.
         const holds = steps.some(({request}) => request.kind !== "fetch");
-        if (holds) this.own.add(target.checkout);
+        const endOwn = holds ? this.trackWrite(target.checkout) : undefined;
         const end = holds ? this.work(target.checkout) : undefined;
         try {
             return await this.change<Outcome>(what,done,async (send,at) => {
@@ -147,13 +159,14 @@ export class Folder {
                 return outcome;
             },why,target);
         } finally {
+            endOwn?.();
             if (end) end(); else if (!steps.length) this.host.draw();
         }
     }
     /** Runs one `gitRun` step inside an ongoing `change(...)`, surviving panel hide/disposal. */
     runStep(step: Step, send: Send, at: {project: string; checkout: string}) {
-        if (step.request.kind !== "fetch") this.own.add(at.checkout);
-        return this.step(step,send,at);
+        const endOwn = step.request.kind !== "fetch" ? this.trackWrite(at.checkout) : undefined;
+        return this.step(step,send,at).finally(() => { endOwn?.(); });
     }
     /** Never sent twice: every press is a new request ID, and a lost answer leads to a new look instead. */
     private step({request,seen}: Step, send: Send, at: {checkout: string}) {
@@ -242,7 +255,7 @@ export class Folder {
         if (target && !this.isAt(target)) return;
         clearTimeout(this.timer);
         if (!this.visible || !this.checkout) return;
-        const here = this.choices.now("folder"), {signal} = this, started = performance.now(), {checkout} = this, own = this.own.has(checkout), turn = ++this.looks;
+        const here = this.choices.now("folder"), {signal} = this, started = performance.now(), {checkout} = this, ownGen = this.own.get(checkout), turn = ++this.looks;
         try {
             const next = await this.read<Status | {unchanged: true}>("gitStatus",this.status ? {known:this.status.stamp} : {});
             if (!here() || signal.aborted) return;
@@ -252,6 +265,7 @@ export class Folder {
                 this.seen = turn;
                 this.host.readable();
                 await ("unchanged" in next ? this.host.same() : this.apply(next));
+                if (ownGen !== undefined && !this.writing.has(checkout) && this.own.get(checkout) === ownGen) this.own.delete(checkout);
             }
         } catch (error) {
             if (here() && !signal.aborted && turn >= this.seen) {
@@ -259,7 +273,6 @@ export class Folder {
                 this.host.failed(error);
             }
         }
-        if (own && !this.working.has(checkout)) this.own.delete(checkout);
         if (!here() || !this.visible || signal.aborted) return;
         clearTimeout(this.timer);
         this.timer = window.setTimeout(() => void this.poll(),Math.min(60000,Math.max(3000,(performance.now() - started) * 8)));

@@ -3,7 +3,8 @@
 .talk-reader>header strong{margin-right:auto}.talk-reader{grid-template-columns:minmax(0,1fr)}
 .talk-save{flex:none;padding:5px 10px;border-radius:var(--radius);color:var(--text-soft);text-decoration:none}.talk-save:hover{background:var(--hover)}
 .talk-stage{display:grid;place-items:center;min-width:0;min-height:0;padding:12px;overflow:auto;background:var(--ground)}
-.talk-area{position:relative;display:block;max-width:100%;max-height:100%;padding:0;border:0;background:none;cursor:crosshair}
+.talk-area{position:relative;display:block;max-width:100%;max-height:100%;padding:0;border:0;background:none}
+button.talk-area{cursor:crosshair}
 .talk-area img{display:block;max-width:100%;max-height:calc(min(1000px,94vh) - 78px)}
 .talk-viewer[data-actual] .talk-stage{place-items:start}.talk-viewer[data-actual] .talk-area,.talk-viewer[data-actual] .talk-area img{max-width:none;max-height:none}
 .talk-pins{position:absolute;inset:0;pointer-events:none}

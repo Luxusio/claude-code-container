@@ -275,7 +275,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                     : reconnected(d)
                         ? "이 경로의 폴더" + where + "가 프로젝트에 다시 연결되었지만, 이 내용은 이전 연결에서 열었던 파일입니다. 필요한 내용은 열어서 복사해 두세요."
                         : "이 파일이 있던 폴더" + where + "는 더 이상 프로젝트에 없습니다. 필요한 내용은 열어서 복사해 두세요."},
-            {next:[{label:"내용 보기",run() { viewing = d; draw(); }},{label:onlyCopy ? "내용 버리기" : "변경 버리기",run:() => giveUp(d)}]},{strip:true});
+            {next:[{label:"내용 보기",run() { viewing = d; refuse(); }},{label:onlyCopy ? "내용 버리기" : "변경 버리기",run:() => giveUp(d)}]},{strip:true});
         }));
         if (focused) rest();
     }

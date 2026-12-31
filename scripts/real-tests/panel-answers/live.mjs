@@ -188,12 +188,12 @@ export const parts = {
         const lastMove = (await t.calls("liveInput")).flatMap(c => c.params.requests).at(-1);
         assert.deepEqual(lastMove,{type:"move",x:0,y:0});
 
-        // 2) Screen ended while question dialog is open moves focus to "다시 열기", clears mark/chip/ready, keeps surface.inert=true.
+        // 2) Screen ended while question dialog is open rests focus on .live-ground (never action button 다시 열기), clears mark/chip/ready, keeps surface.inert=true.
         await t.answer((await t.open("liveRead")).number,{items:[{number:2,event:{type:"question",question:{kind:"confirm",message:"계속?",value:""}}}]});
         await t.page.getByRole("button",{name:"확인"}).waitFor();
         await t.answer((await t.open("liveRead")).number,{items:[{number:3,event:{type:"ended",reason:"page-closed"}}]});
         await t.page.getByRole("button",{name:"다시 열기"}).waitFor();
-        assert.equal(await t.page.evaluate(() => document.activeElement?.textContent),"다시 열기");
+        assert.equal(await t.page.evaluate(() => document.activeElement?.className),"live-ground");
         assert.equal(await t.page.locator(".live-screen").evaluate(e => e.inert),true);
 
         // 3) Offline failure overlay auto-recovers when connection comes back online.

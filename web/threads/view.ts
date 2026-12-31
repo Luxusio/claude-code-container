@@ -30,7 +30,7 @@ import { toolIcon } from "../ui/atoms/icon";
 import { setTip } from "../ui/atoms/tip";
 import { tabs } from "../ui/molecules/tabs";
 import { pressing } from "../ui/organisms/late";
-import { continuesMain, groups, isElsewhere, lineOf, isAsked, madeBy, mainIdOf, matchesMain, stateWords, talksHere, terminalsOf, wordOf, type Read, type ShownThread } from "./model";
+import { continuesMain, groups, isElsewhere, lineOf, isAsked, madeBy, mainIdOf, matchesMain, placeOfThread, stateWords, talksHere, terminalsOf, wordOf, type Read, type ShownThread } from "./model";
 import "./view.css";
 
 register("threadSay",{
@@ -487,8 +487,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     }
 
     function threadCard(title: string, how: "started" | "sent", thread?: ShownThread) {
-        return bare({class:"thread-card",disabled:!thread,data:thread ? {thread:thread.id} : {},onclick:() => thread && show(thread)},
-            thread ? toolIcon(thread.tool) : h("i",{attrs:{"aria-hidden":"true"}}),h("b",{class:"clip"},title || (thread ? toolName(thread.tool) + " 대화" : "")),h("small",{class:thread?.state === "waiting" ? "thread-waits" : ""},thread ? (how === "sent" ? "하던 스레드 · " : "") + wordOf(thread) : "시작함"));
+        const shown = thread && withClosing(thread);
+        return bare({class:"thread-card",disabled:!shown,data:shown ? {thread:shown.id} : {},onclick:() => shown && show(shown)},
+            shown ? toolIcon(shown.tool) : h("i",{attrs:{"aria-hidden":"true"}}),h("b",{class:"clip"},title || (shown ? toolName(shown.tool) + " 대화" : "")),h("small",{class:shown && placeOfThread(shown) === "waiting" ? "thread-waits" : ""},shown ? (how === "sent" ? "하던 스레드 · " : "") + wordOf(shown) : "시작함"));
     }
     /** Goes on in the program itself. */
     function openThere(thread: ShownThread) {
@@ -744,7 +745,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     };
     function drawAsks() {
         if (pressedAsks()) return;
-        const waiting = read?.threads.filter(t => t.state === "waiting") ?? [];
+        const waiting = (read?.threads ?? []).map(withClosing).filter(t => placeOfThread(t) === "waiting");
         const keyOf = (t: ShownThread) => {
             const [ask] = t.asks ?? [];
             return JSON.stringify(ask ? [t.title,t.tool,t.session,t.project,wordOf(t),ask] : [t.title,t.tool,t.session,t.project,wordOf(t),lineOf(t)]);
@@ -784,7 +785,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     function askOf(thread: ShownThread) {
         let currentThread = thread;
         const of = project!.id, [ask] = thread.asks ?? [];
-        const titleEl = h("span",{class:"clip"},thread.title || toolName(thread.tool)), stateEl = h("small",{class:"thread-waits"},wordOf(thread));
+        const titleEl = h("span",{class:"clip"},thread.title || toolName(thread.tool)), stateEl = h("small",{class:placeOfThread(thread) === "waiting" ? "thread-waits" : ""},wordOf(thread));
         const from = bare({class:"thread-from",data:{thread:thread.id},onclick:() => show(currentThread)},toolIcon(thread.tool),titleEl,stateEl);
         const wordsEl = ask ? undefined : h("p",{},lineOf(thread));
         const element = h("article",{class:"thread-ask"},from,ask ? askCard(ask,{terminal:() => { inTerminal(currentThread.session); },decide:(allow,answers) => change("물음에 답하기","talkAnswer",{project:currentThread.project ?? of,session:currentThread.session,id:ask.id,allow,...(answers ? {answers} : {})})})
@@ -902,7 +903,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             head.dataset.shown = words;
             while (headBack.nextSibling && headBack.nextSibling !== headMore) headBack.nextSibling.remove();
             headMore.before(toolIcon(thread.tool),h("strong",{class:"clip",tip:thread.title},thread.title || toolName(thread.tool) + " 대화"),...[placeMark(threadPlace)].filter(m => m !== undefined),
-                h("small",{class:state && !isClosing && thread.state === "waiting" ? "thread-waits" : ""},state));
+                h("small",{class:!isGone && placeOfThread(shown) === "waiting" ? "thread-waits" : ""},state));
             const menuList = typeof HTMLElement !== "undefined" && headMore.popoverTargetElement instanceof HTMLElement ? headMore.popoverTargetElement : undefined;
             const active = document.activeElement;
             const hadMore = isGone && (active === headMore || headMore.contains(active) || Boolean(menuList?.contains(active)));
@@ -933,7 +934,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     }
     function draw(intoThread = false) {
         if (!project || !visible) return;
-        const {tab,side:isSide} = place(), waiting = read?.threads.filter(t => t.state === "waiting").length ?? 0;
+        const {tab,side:isSide} = place(), waiting = read?.threads.filter(t => placeOfThread(withClosing(t)) === "waiting").length ?? 0;
         root.dataset.side = isSide ? "threads" : "main";
         toSide.querySelector(".ui-label")!.textContent = "스레드" + (read ? " " + read.threads.length : "") + (waiting ? " · " + stateWords.waiting + " " + waiting : "");
         choice.select(tab);

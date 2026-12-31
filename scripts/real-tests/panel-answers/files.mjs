@@ -782,4 +782,22 @@ export const parts = {
         await t.page.locator(".ui-toast").waitFor({state:"detached"});
         assert.equal(await t.page.locator(".ui-toast").count(),0,"lostCodes check() must dismiss stale reread-failure toast");
     },
+    async "Pass 12 files: clicking 내용 보기 on a detached file clears stale refusal banner from another project (Pass 12 files #1)"(t) {
+        await begin(t);
+        await open(t,"a.txt");
+        await text(t).click();
+        await t.page.keyboard.type("unsaved ");
+        // Detach checkout by moving to another project q with a binary file that triggers refusal banner:
+        await t.state({projects:[{id:"q",name:"다른",checkouts:[{id:"x",path:"/home/me/other",state:"ready"}]}],scope:{project:"q",checkout:"x"}});
+        await t.scope({project:"q",checkout:"x"});
+        await t.projects();
+        await t.on("fileRead",{failure:{code:"file-binary",kind:"state",text:"Binary"}});
+        await row(t,"b.txt").click();
+        const refusalStrip = t.page.locator(".editor > .file-status").first();
+        await refusalStrip.getByText(/b\.txt/).waitFor();
+        // Clicking "내용 보기" on detached a.txt MUST clear the stale refusal banner!
+        await t.page.getByRole("button",{name:"내용 보기"}).click();
+        await t.page.locator(".editor .file-bar strong").getByText("a.txt").waitFor();
+        assert.equal(await refusalStrip.isHidden(),true,"opening detached file via 내용 보기 must hide stale refusal banner");
+    },
 };

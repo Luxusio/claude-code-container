@@ -113,6 +113,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const wasInSurface = surface.contains(document.activeElement), wasInSize = size.contains(document.activeElement), wasInChip = chip.contains(document.activeElement);
         view?.stop();
         view = undefined;
+        syncInert();
+        resetInput();
         shown = wanted;
         canvas.getContext?.("2d")?.clearRect(0,0,canvas.width,canvas.height);
         pointing = false;
@@ -156,6 +158,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function finish(text: string) {
         const wasInSurface = surface.contains(document.activeElement), wasInSize = size.contains(document.activeElement), wasInChip = chip.contains(document.activeElement);
         view = undefined;
+        syncInert();
+        resetInput();
         shown = "";
         over = text;
         // Nothing can be pointed at any more, and the button for that is blocked.
@@ -169,8 +173,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         void reading.refresh();
         drawState();
         if (visible) {
-            if (droppedQuestion) restFocus(ended.hidden ? ground : again);
-            else if (wasInSurface || wasInSize) restFocus(ground);
+            if (droppedQuestion || wasInSurface || wasInSize) restFocus(ground);
             else if (wasInChip) restFocus(write.hidden ? ground : write);
         }
     }
@@ -237,7 +240,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (hadFocus && visible) (text ?? yes).focus();
         return false;
     }
-    takeInput(surface,field,{send:(...inputs) => view?.send(...inputs),
+    const {reset:resetInput} = takeInput(surface,field,{send:(...inputs) => view?.send(...inputs),
         at(event) {
             const {left,top,width,height} = canvas.getBoundingClientRect(), inside = (n: number, end: number) => Math.max(0,Math.min(end - 1,Math.floor(n)));
             if (!width || !height || !canvas.width || !canvas.height) return {x:0,y:0};

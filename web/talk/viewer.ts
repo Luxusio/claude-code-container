@@ -61,8 +61,8 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
     let picture = all[at];
     const isSending = (of = picture) => sendingDrafts.has(of.draft);
     const image = h("img",{alt:""}), marks = h("span",{class:"talk-pins"});
-    const area = bare({class:"talk-area",ariaLabel:"사진. 누른 곳에 코멘트를 남깁니다",onclick(event) {
-        if (!to || isSending()) return;
+    const area = to ? bare({class:"talk-area",ariaLabel:"사진. 누른 곳에 코멘트를 남깁니다",onclick(event) {
+        if (isSending()) return;
         const {left,top,width,height} = image.getBoundingClientRect(), part = (value: number) => Math.round(Math.min(100,Math.max(0,value)) * 10) / 10;
         if (event.detail && (!width || !height)) return;
         if (picture.draft.length >= shownLimits.pins) return app.say("한 번에 " + shownLimits.pins + "곳까지 남길 수 있습니다.");
@@ -70,7 +70,7 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
         picture.draft.push({x:event.detail ? part((event.clientX - left) / width * 100) : 50,y:event.detail ? part((event.clientY - top) / height * 100) : 50,text:""});
         draw();
         list.querySelector<HTMLElement>("li:last-child textarea")?.focus();
-    }},image,marks);
+    }},image,marks) : h("div",{class:"talk-area"},image,marks);
     const name = h("strong",{class:"clip"}), count = h("small",{class:"ui-quiet"}), list = h("ol",{class:"talk-comments"}), hint = h("p",{class:"ui-quiet"});
     const send = button("보내기",() => void submit(),{kind:"main"});
     const size = button("원래 크기",() => { const isActual = box.toggleAttribute("data-actual"); size.querySelector(".ui-label")!.textContent = isActual ? "창에 맞추기" : "원래 크기"; },{kind:"quiet"});
@@ -193,7 +193,7 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
         app.say(same ? "보냈습니다. 아직 보내지 않은 코멘트가 남아 있습니다." : "보냈습니다. 이 사진에 쓴 코멘트는 아직 보내지 않았습니다.");
     }
     box.addEventListener("keydown",event => {
-        if (event.target instanceof HTMLTextAreaElement || all.length < 2 || event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target instanceof HTMLTextAreaElement || all.length < 2 || event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         go(event.key === "ArrowLeft" ? -1 : 1);
     });
     const back = document.activeElement;
@@ -207,7 +207,7 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
         box.remove();
         if (back instanceof HTMLElement && back.isConnected) back.focus(); else rest();
     });
-    area.focus();
+    if (to) area.focus(); else restFocus(name);
 }
 
 const played: Record<string,string> = {mp4:"video/mp4",webm:"video/webm",mov:"video/quicktime",mp3:"audio/mpeg",wav:"audio/wav",ogg:"audio/ogg"};
