@@ -27,7 +27,7 @@ renew or send a login.** Each tool signs in on its own screen and keeps, renews 
 | --- | --- |
 | Claude | Claude Code tells its [status line](https://code.claude.com/docs/en/statusline) what is left. CCC sets one for the sessions it starts, takes the two windows from it and then runs the status line that the user has set up. Not carried over: other fields of the user's `statusLine`, such as `padding` |
 | Codex | After an answer, a hook asks the installed Codex itself: `codex app-server`, `account/read` without a renewal and `account/rateLimits/read`. Every three minutes per session at most. Percent, reset and address go to CCC, no token |
-| Antigravity | Not at all. The page says to look at the screen of the tool |
+| Antigravity | In interactive sessions, CCC passes a session-only `--settings` `statusLine` (`stack_with_default: true`) that forwards the user's own `statusLine` and, every three minutes per session at most, asks the installed `agy usage --json`. Percent, reset and model-group names go to CCC, no token. Non-interactive `-p` jobs leave `--settings` out. On this computer a Keychain login without a token file appears once a session reports active limits |
 
 So usage appears after the first answer of a session. A value is forgotten at its reset time.
 
@@ -180,10 +180,12 @@ A conversation that the user picks inside a CLI is neither checked nor blocked.
 - Real state files and processes with stand-in login files that nobody may open:
   [accounts](../../src/__tests__/account-feature.test.ts), [return of an earlier login](../../src/__tests__/earlier-login.test.ts),
   [two profiles at once](../../src/__tests__/account-sessions.test.ts), [starts, sign-in and resuming](../../src/__tests__/account-starts.test.ts),
-  [work left in containers](../../src/__tests__/session-folder.test.ts).
+  [work left in containers](../../src/__tests__/session-folder.test.ts), [Antigravity quota parsing](../../src/__tests__/agy-limits.test.ts),
+  [agent hooks](../../src/__tests__/agent-activity.test.ts), [Windows hooks](../../src/__tests__/windows-agents.test.ts).
 - Real Docker with stand-in logins: [container test](../../scripts/real-tests/account-container.mjs).
 - Real Chromium with stand-in logins: [panel alone](../../scripts/real-tests/account-panel.mjs),
   [built page with resuming](../../scripts/real-tests/account-page.cjs).
 
-Not verified, because no real account was used: that the real Claude runs the status line, that the real Claude and Codex run the hooks and
-accept their trust entry, that the real Codex answers the usage questions in a session, and where every version of Antigravity keeps its login.
+Verified against live `agy` 1.6.7 on Windows: `agy usage --json` output schema (`groups[].buckets[]`) and `--settings` CLI option.
+Not verified, because no real account was used inside automated test runs: that the real Claude runs the status line, that the real Claude and Codex run the hooks and
+accept their trust entry, that the real Codex answers the usage questions in a session, that the real interactive Antigravity invokes the session `--settings` `statusLine` hook, and where every version of Antigravity keeps its login.

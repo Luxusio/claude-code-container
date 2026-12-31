@@ -144,6 +144,83 @@ const all = {
             codex.kill("SIGKILL");
         }
     },
+    /** Antigravity runs its status line in interactive sessions. This asks `agy usage --json` when CCC wants to know,
+     *  and runs any status line the user configured in `.gemini/antigravity-cli/settings.json`. CCC itself never sees the login. */
+    async "agy-status"() {
+        const raw = await input();
+        let told;
+        try { told = JSON.parse(raw.toString()); } catch { /* The user's own status line may understand it. */ }
+        const report = (async () => {
+            if (!url || !key) return;
+            if (!(await ask("/limits",{})).wanted) return;
+            const bin = process.env.CCC_AGY_BIN;
+            const agy = bin
+                ? spawn(bin,["usage","--json"],{stdio:["ignore","pipe","ignore"],windowsHide:true})
+                : spawn("agy",["usage","--json"],{stdio:["ignore","pipe","ignore"],shell:isWindows,windowsHide:true});
+            const chunks = [];
+            let size = 0, overflow = false;
+            const limit = 256 * 1024;
+            const timer = setTimeout(() => agy.kill("SIGKILL"),20_000);
+            try {
+                const code = await new Promise(done => {
+                    agy.stdout.on("data",part => {
+                        size += part.length;
+                        if (size > limit) { overflow = true; agy.kill("SIGKILL"); return; }
+                        chunks.push(part);
+                    });
+                    agy.on("error",() => done(-1)).on("close",c => done(c ?? -1));
+                });
+                if (overflow || code !== 0) return;
+                const text = Buffer.concat(chunks).toString("utf8").trim();
+                let parsed;
+                try { parsed = JSON.parse(text); } catch {
+                    for (const line of text.split(/\r?\n/).reverse()) {
+                        const trimmed = line.trim();
+                        if (!trimmed.startsWith("{")) continue;
+                        try { parsed = JSON.parse(trimmed); break; } catch { /* continue */ }
+                    }
+                }
+                if (parsed?.status !== "SUCCESS" || !Array.isArray(parsed?.command?.data?.groups)) return;
+                const groups = [];
+                for (const g of parsed.command.data.groups.slice(0,10)) {
+                    if (!g || typeof g.name !== "string" || !g.name.trim() || !Array.isArray(g.buckets)) continue;
+                    const buckets = [];
+                    for (const b of g.buckets.slice(0,10)) {
+                        if (!b || typeof b.remaining_fraction !== "number" || !Number.isFinite(b.remaining_fraction)) continue;
+                        const fraction = Math.min(1,Math.max(0,b.remaining_fraction));
+                        buckets.push({
+                            ...(typeof b.id === "string" && b.id ? {id:start(b.id,100)} : {}),
+                            ...(typeof b.name === "string" && b.name ? {name:start(b.name,100)} : {}),
+                            ...(typeof b.window === "string" && b.window ? {window:start(b.window,40)} : {}),
+                            remaining_fraction:fraction,
+                            ...(typeof b.reset_time === "string" && b.reset_time ? {reset_time:start(b.reset_time,64)} : {}),
+                        });
+                    }
+                    if (buckets.length) groups.push({name:start(g.name.trim(),100),buckets});
+                }
+                if (groups.length) await ask("/limits",{groups});
+            } finally {
+                clearTimeout(timer);
+                agy.kill("SIGKILL");
+            }
+        })().catch(() => undefined);
+        const root = [told?.workspace?.project_dir,told?.workspace?.current_dir,told?.cwd].find(v => typeof v === "string" && v.trim()) ?? process.cwd();
+        const files = [...new Set([join(root,".gemini/antigravity-cli/settings.json"),join(homedir(),".gemini/antigravity-cli/settings.json")])];
+        for (const file of files) {
+            let line;
+            try { line = JSON.parse(readFileSync(file,"utf8")).statusLine; } catch { continue; }
+            if (!line || line.enabled === false) continue;
+            if (typeof line.command === "string" && line.command.trim()) await new Promise(done => {
+                const own = isWindows
+                    ? spawn(process.env.ComSpec || "cmd.exe",["/d","/s","/c",`"${line.command}"`],{stdio:["pipe","inherit","inherit"],windowsHide:true,windowsVerbatimArguments:true})
+                    : spawn("/bin/sh",["-c",line.command],{stdio:["pipe","inherit","inherit"],windowsHide:true});
+                own.on("error",done).on("close",done);
+                own.stdin.on("error",() => undefined).end(raw);
+            });
+            break;
+        }
+        await report;
+    },
     /** Asks CCC whether the agent of a task may stop. Both CLIs document this answer, which sends the agent back to work with the reason.
      *  While a question to the user is open it waits for the answer, also through a restart of the server, and hands it over as that reason.
      *  Claude also says what still runs in the background and may wake it. */

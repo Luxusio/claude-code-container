@@ -1,4 +1,5 @@
 .usage-left{container-type:inline-size;display:grid;gap:4px;min-width:0}
+.usage-group{font-size:var(--size-small);margin-top:4px}.usage-group:first-child{margin-top:0}
 .usage-window{display:grid;grid-template-columns:52px minmax(60px,180px) minmax(0,1fr);gap:4px 12px;align-items:center}
 .usage-window>span{display:flex;flex-wrap:wrap;gap:0 10px;align-items:baseline}.usage-window b{min-width:72px;font-weight:550;white-space:nowrap}
 .usage-window.low .ui-meter>i{background:var(--yellow)}.usage-window.low b{color:var(--yellow)}

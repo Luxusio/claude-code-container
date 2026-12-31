@@ -2,7 +2,7 @@ import type { App } from "./contract";
 import { button, h, setButton, timeText, setTip, meter } from "../ui";
 import { runtimes } from "./labels";
 
-interface Window { label: string; remaining: number; reset?: number }
+interface Window { label: string; remaining: number; reset?: number; models?: string }
 interface Quota { profile: string; windows: Window[]; state: "ready" | "unsupported" | "login" | "waiting" }
 interface Answer { runtime: string; at: number; warningPercent: number; 
     /** The own account, if it is known. */
@@ -16,7 +16,8 @@ export function usageSummary(usage: Answer) {
     if (own) {
         const lowest = own.windows.reduce<Window | undefined>((low,w) => !low || w.remaining < low.remaining ? w : low,undefined);
         const problem = own.state === "login" ? unread.get(own.state) : undefined;
-        const said = lowest ? lowest.label + " " + lowest.remaining + "% 남음" : problem;
+        const tag = lowest && (lowest.models ? lowest.models + " " + lowest.label : lowest.label);
+        const said = lowest ? tag + " " + lowest.remaining + "% 남음" : problem;
         return said && name + " · " + (usage.account ?? own.profile) + " · " + said;
     }
     return undefined;
@@ -39,12 +40,24 @@ export function createUsage(app: App) {
         details.replaceChildren(h("h2",{},(Object.hasOwn(runtimes,usage.runtime) ? runtimes[usage.runtime] : "플러그인") + " 계정별 잔여량"),
             h("p",{class:"ui-quiet"},usage.account ? "이 세션은 " + usage.account + " 계정을 사용합니다." + (usage.accounts.length ? "" : " 이 계정의 잔여량은 지금 조회할 수 없습니다.")
                 : "이 세션이 어느 계정을 쓰는지 확인할 수 없습니다."),
-            ...usage.accounts.map(a => h("section",{},h("h3",{},a.profile),
-                ...(a.windows.length ? a.windows.map(w => h("div",{class:"window"},h("span",{},w.label),
-                    meter(w.remaining,{low:w.remaining < usage.warningPercent,label:w.label + " 잔여량"}),h("b",{},w.remaining + "%"),
-                    h("small",{},w.reset ? timeText(w.reset) + " 초기화" : "초기화 시각 미제공"))) : []),
-                // Nothing was told yet, or never will be.
-                ...(a.state !== "ready" || !a.windows.length ? [h("p",{class:"ui-quiet"},unread.get(a.state) || "잔여량 미제공")] : []))),
+            ...usage.accounts.map(a => {
+                const groups = new Map<string | undefined,Window[]>();
+                for (const w of a.windows) {
+                    const list = groups.get(w.models) ?? [];
+                    list.push(w);
+                    groups.set(w.models,list);
+                }
+                const rows: HTMLElement[] = [];
+                for (const [models,list] of groups) {
+                    if (models) rows.push(h("p",{class:"ui-quiet"},models));
+                    for (const w of list) rows.push(h("div",{class:"window"},h("span",{},w.label),
+                        meter(w.remaining,{low:w.remaining < usage.warningPercent,label:(models ? models + " " : "") + w.label + " 잔여량"}),h("b",{},w.remaining + "%"),
+                        h("small",{},w.reset ? timeText(w.reset) + " 초기화" : "초기화 시각 미제공")));
+                }
+                return h("section",{},h("h3",{},a.profile),...rows,
+                    // Nothing was told yet, or never will be.
+                    ...(a.state !== "ready" || !a.windows.length ? [h("p",{class:"ui-quiet"},unread.get(a.state) || "잔여량 미제공")] : []));
+            }),
             h("small",{class:"ui-quiet"},timeText(usage.at) + " 기준"));
     }
     async function read(project: string, session: string, mine: number) {

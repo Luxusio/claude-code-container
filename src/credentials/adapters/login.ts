@@ -25,8 +25,11 @@ export const shownEmail = (value: unknown): {email?: string} => typeof value ===
 const isFile = (path: string) => lstatSync(path,{throwIfNoEntry:false})?.isFile() ?? false;
 const hasContent = (path: string) => { const found = lstatSync(path,{throwIfNoEntry:false}); return found?.isFile() === true && found.size > 0; };
 type ByPlace = Exclude<Tool, "claude">;
-/** Codex and Antigravity do not say whose login it is, so its place stands for it. This one is of the CLI on this computer. */
-const computerIdentity = digest("codex login of computer");
+/** Codex and Antigravity do not say whose login it is, so its place stands for it. These are of the CLIs on this computer. */
+const computerIdentities: Record<ByPlace, string> = {
+    codex:digest("codex login of computer"),
+    agy:digest("agy login of computer"),
+};
 /** The login of this profile. Its name can be the one of the place above, or "home", which stood for a folder that profiles shared. */
 export const profileIdentity = (tool: ByPlace, profile: string) => digest(tool + " login of " + (profile === "computer" || profile === "home" ? "profile " : "") + profile);
 
@@ -66,7 +69,7 @@ export function codexSettings(profile: string): string | undefined {
 /** When the login at this place was last written, by a sign-in or a renewal. Undefined for a place without one. */
 export function codexLoginAt(identity: string, profiles: readonly string[]): number | undefined {
     const profile = profiles.find(name => profileIdentity("codex",name) === identity);
-    const folder = profile !== undefined ? profileCodexDir(profile) : computerIdentity === identity ? join(homedir(),".codex") : undefined;
+    const folder = profile !== undefined ? profileCodexDir(profile) : computerIdentities.codex === identity ? join(homedir(),".codex") : undefined;
     const found = folder === undefined ? undefined : lstatSync(join(folder,"auth.json"),{throwIfNoEntry:false});
     // Whole milliseconds, like the times that it is compared with.
     return found && Math.floor(found.mtimeMs);
@@ -74,13 +77,29 @@ export function codexLoginAt(identity: string, profiles: readonly string[]): num
 /** `folder`: what a container of this profile has as ~/.gemini. */
 export const antigravityLogin = (folder: string, identity: string): OwnLogin | undefined =>
     hasContent(join(folder,"antigravity-cli/antigravity-oauth-token")) ? {stable:true,identity} : undefined;
+/** When the Antigravity token file at this place was last written. Undefined if there is no token file (e.g. Keychain login). */
+export function antigravityLoginAt(identity: string, profiles: readonly string[], folderOf: (profile: string) => string | undefined): number | undefined {
+    const profile = profiles.find(name => profileIdentity("agy",name) === identity);
+    const folder = profile !== undefined ? folderOf(profile) : computerIdentities.agy === identity ? join(homedir(),".gemini") : undefined;
+    const found = folder === undefined ? undefined : lstatSync(join(folder,"antigravity-cli/antigravity-oauth-token"),{throwIfNoEntry:false});
+    return found?.isFile() && found.size > 0 ? Math.floor(found.mtimeMs) : undefined;
+}
 
 /** These make a CLI use something else than the login of this computer. */
-const redirected = {claude:/^(?:ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_(?:OAUTH|USE_)|CLAUDE_CONFIG_DIR$)/,codex:/^CODEX_(?:HOME|API_KEY|ACCESS_TOKEN)$/};
+const redirected: Record<Tool, RegExp> = {
+    claude:/^(?:ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_(?:OAUTH|USE_)|CLAUDE_CONFIG_DIR$)/,
+    codex:/^CODEX_(?:HOME|API_KEY|ACCESS_TOKEN)$/,
+    agy:/^ANTIGRAVITY_(?:API_KEY|AUTH_TOKEN|OAUTH_TOKEN|BASE_URL)$/,
+};
+/** The identity of this computer's login for `tool`, unless redirected by environment variables. */
+export function computerPlace(tool: ByPlace, env: NodeJS.ProcessEnv = process.env): string | undefined {
+    return Object.keys(env).some(name => present(env[name]) && redirected[tool].test(name)) ? undefined : computerIdentities[tool];
+}
 /** The login of a CLI that runs directly on this computer. Undefined if there is none or CCC cannot tell: Antigravity can keep its own in the
  *  Keychain, which CCC does not ask. */
 export function computerLogin(tool: Tool, home = homedir(), env: NodeJS.ProcessEnv = process.env): OwnLogin | undefined {
-    if (tool === "agy" || Object.keys(env).some(name => env[name] && redirected[tool].test(name))) return undefined;
+    if (Object.keys(env).some(name => present(env[name]) && redirected[tool].test(name))) return undefined;
     if (tool === "claude") return recordOf(() => JSON.parse(readFileSync(join(home,".claude.json"),"utf8")));
-    return isFile(join(home,".codex/auth.json")) ? {stable:true,identity:computerIdentity} : undefined;
+    if (tool === "agy") return antigravityLogin(join(home,".gemini"),computerIdentities.agy);
+    return isFile(join(home,".codex/auth.json")) ? {stable:true,identity:computerIdentities.codex} : undefined;
 }

@@ -217,7 +217,7 @@ export interface ContributionService {
 
 /** `state` is that of the latest lookup. `windows` can be older if it failed. With `account` the row is a connected account and `profile` its alias.
  *  `blocked`: why a session cannot use that account now, whatever the numbers say. */
-export interface UsageRow { provider: string; profile: string; state: string; account?: string; blocked?: Blocked; windows: {label: string; remaining: number; reset?: number}[] }
+export interface UsageRow { provider: string; profile: string; state: string; account?: string; blocked?: Blocked; windows: {label: string; remaining: number; reset?: number; models?: string}[] }
 export interface AccountAssignment { account: string; label: string; env: Record<string, string>; failed(): void }
 /** src/account */
 export interface AccountService {

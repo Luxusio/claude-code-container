@@ -273,7 +273,9 @@ export function createAccounts(ports: AccountPorts) {
     /** A CLI told in a session what is left of its account. */
     function reported({profile,runtime}: LoginPlace, windows: Usage["windows"], email?: string) {
         const login = logins.find(runtime,profile);
-        if (login?.stable && usage.report(login.identity,windows,email)) ports.changed();
+        const identity = login?.stable ? login.identity
+            : runtime === "antigravity" && profile === undefined ? logins.placeOf(runtime) : undefined;
+        if (identity && usage.report(identity,windows,email)) ports.changed();
     }
     /** For a session without a connected account. Undefined if CCC cannot tell whose login it uses. */
     function usageAt({profile,runtime}: LoginPlace) {

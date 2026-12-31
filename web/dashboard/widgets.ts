@@ -24,7 +24,7 @@ export interface Catalog { widgets: CatalogWidget[]; automations: {id: string; t
     panels?: {id: string; title: string}[] }
 type Row = Record<string,string | number | boolean | undefined>;
 interface Alarm { id?: string; kind: NoticeKind; state: NoticeState; title: string; at: number; attention: boolean }
-interface Quota { provider: string; profile: string; state: UsageState; blocked?: Blocked; windows: {label: string; remaining: number; reset?: number}[] }
+interface Quota { provider: string; profile: string; state: UsageState; blocked?: Blocked; windows: {label: string; remaining: number; reset?: number; models?: string}[] }
 type Answer = {rows?: Row[]; /** Of `rows`, when only some of them are there. */ total?: number; unread?: Unread[]; at?: number; warningPercent?: number; checked?: number; failed?: number; notices?: Alarm[];
     /** Something has to be set up before there is anything to read. No failure. */
     setup?: {text: string; action?: {label: string; panel: string}}} & Partial<Graph>;
@@ -41,8 +41,18 @@ const further = (label: string, open: () => void) => h("div",{class:"dash-furthe
 const providerName = (provider: string) => provider === "agy" ? runtimes.antigravity : runtimes[provider] ?? "플러그인";
 function usageOf({provider,profile,state,blocked,windows}: Quota, warning: number) {
     const name = providerName(provider);
-    const meters = windows.map(w => h("div",{class:"dash-meter",tip:w.reset ? timeText(w.reset) + " 초기화" : ""},h("span",{class:"ui-clip"},w.label),
-        meter(w.remaining,{low:w.remaining < warning,label:w.label + " 잔여량"}),h("span",{},w.remaining + "%")));
+    const groups = new Map<string | undefined,Quota["windows"]>();
+    for (const w of windows) {
+        const list = groups.get(w.models) ?? [];
+        list.push(w);
+        groups.set(w.models,list);
+    }
+    const meters: HTMLElement[] = [];
+    for (const [models,list] of groups) {
+        if (models) meters.push(h("p",{class:"ui-quiet ui-clip"},models));
+        for (const w of list) meters.push(h("div",{class:"dash-meter",tip:w.reset ? timeText(w.reset) + " 초기화" : ""},h("span",{class:"ui-clip"},w.label),
+            meter(w.remaining,{low:w.remaining < warning,label:(models ? models + " " : "") + w.label + " 잔여량"}),h("span",{},w.remaining + "%")));
+    }
     // The numbers can be older than what is known about the login, so they never stand alone then.
     const problem = blocked && accountProblem(blocked);
     const lookup = state === "ready" ? meters.length ? "" : usageProblems.unsupported[0] : usageProblems[state][0];
@@ -114,7 +124,7 @@ const figures: Record<string,(answer: Answer) => {value: string; caption: string
             return {value:String(blocked.length),caption};
         }
         const least = list.flatMap(r => r.windows.map(w => ({...w,provider:r.provider}))).sort((a,b) => a.remaining - b.remaining)[0];
-        return least && {value:least.remaining + "%",caption:joined(providerName(least.provider),least.label),part:least.remaining / 100};
+        return least && {value:least.remaining + "%",caption:joined(providerName(least.provider),least.models,least.label),part:least.remaining / 100};
     },
 };
 /** Shown while editing and in previews. No request is sent for them. */

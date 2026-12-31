@@ -40,6 +40,20 @@ it("shows only what the CLI of this session told, and passes no other account of
     expect(usageSummary(await docker.usage("codex"))).toBeUndefined();
     services.usageOf.mockResolvedValue(undefined);
     expect((await docker.usage("codex")).accounts).toEqual([]);
+
+    // Antigravity multi-group windows include model group name in usageSummary and work for local + Docker sessions:
+    const agyWindows = [
+        {label:"5시간",remaining:66,models:"Gemini Models"},
+        {label:"주간",remaining:22,models:"Gemini Models"},
+        {label:"5시간",remaining:100,models:"Claude and GPT models"},
+    ];
+    services.accountOf.mockReturnValue({account:"agy-work",label:"구글",runtime:"antigravity"});
+    services.usageOf.mockResolvedValue({state:"ready",windows:agyWindows});
+    expect(usageSummary(await docker.usage("antigravity"))).toBe("Antigravity · 구글 · Gemini Models 주간 22% 남음");
+    services.accountOf.mockReturnValue(undefined);
+    services.usageAt.mockResolvedValue({label:"Antigravity",state:"ready",windows:agyWindows});
+    expect(usageSummary(await page({accounts},{environment:"local"}).usage("antigravity"))).toBe("Antigravity · Antigravity · Gemini Models 주간 22% 남음");
+    expect(services.usageAt).toHaveBeenLastCalledWith({runtime:"antigravity"});
 });
 
 it("rejects stale or untrusted changes", async () => {

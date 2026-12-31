@@ -152,7 +152,8 @@ export function agentCommand(request: AgentCommand): Command {
         if (!program) throw new Error("The program was not looked for.");
         const [,...args] = nativeArguments(provider,url,task,prompt,folders,{plugins,skills,main,readable,conversation,hooks});
         const {file,args:before} = program, direct = {file,args:[...before,...args]};
-        return fitting({...(provider === "codex" && mode === "pty" ? linkedCodex(before[0] ?? file,args) : direct),cwd,mode,env:{...env,...hooks.env,...agentIdentity(key,url)}},false);
+        const agyBin: Record<string,string> = provider === "antigravity" && mode === "pty" && before.length === 0 ? {CCC_AGY_BIN:file} : {};
+        return fitting({...(provider === "codex" && mode === "pty" ? linkedCodex(before[0] ?? file,args) : direct),cwd,mode,env:{...env,...hooks.env,...agentIdentity(key,url),...agyBin}},false);
     }
     const command = containerAgent(entry,provider,port,key,profile,task,prompt,{plugins,skills,readable,conversation});
     const own = withProfile(env,profile);
@@ -215,7 +216,7 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
     const docker = environment === "docker";
     if (work.account && !docker) throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
     if (prompt) firstInput(provider,prompt);
-    if (provider !== "antigravity") await requireHelper("link");
+    if (provider !== "antigravity" || prompt?.mode !== "job") await requireHelper("link");
     if (docker) {
         checkAgentFolder(checkout.path,cwd);
         // Agents in Docker are started by the installed `ccc` command.

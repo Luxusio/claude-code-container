@@ -30,8 +30,8 @@ export interface AccountPorts {
         find(runtime: Runtime, profile?: string): FoundLogin | undefined;
         /** Whether the CLI of this profile needs no login, for example with an API key or another service. */
         needsNone(runtime: Runtime, profile: string): boolean;
-        /** What `find` calls the login of this profile, also while nobody is signed in there. Undefined for Claude, which names the account itself. */
-        placeOf(runtime: Runtime, profile: string): string | undefined;
+        /** What `find` calls the login of this profile (or of this computer without a profile), also while nobody is signed in there. Undefined for Claude, which names the account itself. */
+        placeOf(runtime: Runtime, profile?: string): string | undefined;
         /** An earlier CCC took some logins out of their profiles. Puts them back and returns the profiles where that has to wait. */
         returnEarlier(): string[];
     };

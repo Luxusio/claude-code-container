@@ -67,6 +67,11 @@ it("gives Claude its hooks without a shell, and Codex a line for every shell of 
     expect(hooks.env.CCC_HOOK_COMMAND).toBe(`"C:\\CCC app\\node.exe" "${script}"`);
     expect(nativeArguments("codex","http://x",undefined,undefined,[],{hooks}).find(a => a.startsWith("hooks.state="))).toContain(String.raw`"C:\\<session-flags>\\config.toml:interrupt:0:0"={trusted_hash="sha256:`);
     expect(nativeArguments("codex","http://x",undefined,undefined,[],{hooks})).toContain(`hooks.Interrupt=[{hooks=[{type="command",command=${JSON.stringify(line)},timeout=2}]}]`);
+    const agy = nativeArguments("antigravity","http://x",undefined,undefined,[],{hooks});
+    expect(JSON.parse(agy[agy.indexOf("--settings") + 1])).toEqual({
+        statusLine:{type:"command",command:`cmd.exe /d /s /c "%CCC_HOOK_COMMAND% agy-status"`,enabled:true,stack_with_default:true},
+    });
+    expect(nativeArguments("antigravity","http://x",undefined,{text:"job",mode:"job"},[],{hooks})).not.toContain("--settings");
 });
 
 it("names a folder in the rules of Claude as Claude does on Windows", () => {
@@ -118,3 +123,38 @@ it.runIf(process.platform === "win32").each([["cmd.exe",["cmd.exe","/d","/s","/c
         expect(heard).toEqual(["/conversation"]);
     } finally { server.close(); server.closeAllConnections(); }
 });
+
+it.runIf(process.platform === "win32").each(["Luxus","First Last","김경재"])(
+    "runs the Antigravity statusLine hook in cmd.exe for %s and forwards user statusLine", async user => {
+        const home = join(root,"agy-" + user), folder = join(home,".ccc/hooks/1"), binDir = join(home,"bin");
+        mkdirSync(binDir,{recursive:true});
+        cpSync(join(import.meta.dirname,"../../scripts/agent-hooks"),folder,{recursive:true});
+        const sample = JSON.stringify({status:"SUCCESS",command:{name:"usage",data:{groups:[{name:"Gemini Models",buckets:[{window:"5h",remaining_fraction:0.75}]}]}}});
+        writeFileSync(join(binDir,"agy.cjs"),`process.stdout.write(${JSON.stringify(sample)});`);
+        writeFileSync(join(binDir,"agy.cmd"),`@"${process.execPath}" "%~dp0agy.cjs" %*\r\n`);
+        const heard: string[] = [];
+        const server = createServer((req,res) => {
+            let body = "";
+            req.on("data",c => { body += c; }).on("end",() => {
+                heard.push(req.url + body);
+                res.end(body === "{}" ? JSON.stringify({wanted:true}) : "{}");
+            });
+        });
+        server.listen(0,"127.0.0.1");
+        await once(server,"listening");
+        try {
+            const hooks = windowsHooks(folder,process.execPath,home), line = hooks.line("agy-status");
+            const userScript = join(home,"my status.cjs");
+            writeFileSync(userScript,`let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const p=JSON.parse(s);process.stdout.write("agy-user:"+p.model.id);});`);
+            mkdirSync(join(home,".gemini/antigravity-cli"),{recursive:true});
+            writeFileSync(join(home,".gemini/antigravity-cli/settings.json"),JSON.stringify({statusLine:{type:"command",command:`"${process.execPath}" "${userScript}"`}}));
+            const child = spawn("cmd.exe",["/d","/s","/c",`"${line}"`],{cwd:home,windowsHide:true,windowsVerbatimArguments:true,stdio:["pipe","pipe","ignore"],
+                env:{...process.env,...trialHome(home),PATH:binDir + ";" + process.env.PATH,CCC_AGENT_URL:"http://127.0.0.1:" + (server.address() as AddressInfo).port,CCC_AGENT_KEY:"k",...hooks.env}});
+            let out = "";
+            child.stdout.setEncoding("utf8").on("data",text => { out += text; });
+            child.stdin.on("error",() => undefined).end(JSON.stringify({workspace:{project_dir:home},model:{id:"gemini"}}));
+            expect(await once(child,"close")).toEqual([0,null]);
+            expect(out.trim()).toBe("agy-user:gemini");
+            expect(heard).toEqual(['/limits{}',expect.stringContaining('"Gemini Models"')]);
+        } finally { server.close(); server.closeAllConnections(); }
+    });

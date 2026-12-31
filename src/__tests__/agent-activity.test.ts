@@ -323,6 +323,112 @@ if(method==="account/rateLimits/read")say(${answer})});`,{mode:0o700});
     } finally { vi.useRealTimers(); rmSync(root,{recursive:true,force:true}); }
 });
 
+it("asks the installed Antigravity CLI via agy usage --json from statusLine, throttled, and forwards user statusLine", async () => {
+    const heard: [string,LimitWindow[],string?][] = [], {host,url} = await serve({limits:(...told) => void heard.push(told)});
+    const {id,key} = host.open("antigravity"), root = temporaryHome(), project = join(root,"project"), asked = join(root,"asked");
+    const args = nativeArguments("antigravity",url);
+    const settingsIdx = args.indexOf("--settings");
+    expect(settingsIdx).toBeGreaterThan(0);
+    const parsedSettings = JSON.parse(args[settingsIdx + 1]) as {statusLine: {type: string; command: string; enabled: boolean; stack_with_default: boolean}};
+    expect(parsedSettings.statusLine).toMatchObject({type:"command",enabled:true,stack_with_default:true});
+    // Non-interactive -p job must NOT inject --settings.
+    expect(nativeArguments("antigravity",url,undefined,{text:"hi",mode:"job"})).not.toContain("--settings");
+
+    const command = parsedSettings.statusLine.command;
+    if (process.platform === "win32") writeFileSync(join(root,"agy.cmd"),`@"${process.execPath}" "%~dp0agy" %*\r\n`);
+    const program = (answer: string, exitCode = 0) => writeFileSync(join(root,"agy"),`#!/usr/bin/env node
+const fs=require("node:fs");fs.appendFileSync(${JSON.stringify(asked)},process.argv.slice(2).join(" ")+"\\n");
+process.stdout.write(${JSON.stringify(answer)});process.exit(${exitCode});`,{mode:0o700});
+
+    const reset5h = "2026-12-31T21:49:39Z", resetWk = "2027-01-01T11:55:27Z";
+    const sample = JSON.stringify({
+        conversation_id:"",status:"SUCCESS",duration_seconds:0,num_turns:0,
+        command:{name:"usage",data:{groups:[
+            {name:"Gemini Models",buckets:[
+                {id:"gemini-weekly",name:"Weekly Limit Remaining",window:"weekly",remaining_fraction:0.21930532,reset_time:resetWk},
+                {id:"gemini-5h",name:"Five Hour Limit Remaining",window:"5h",remaining_fraction:0.65774846,reset_time:reset5h},
+            ]},
+            {name:"Claude and GPT models",buckets:[
+                {id:"3p-weekly",name:"Weekly Limit Remaining",window:"weekly",remaining_fraction:1},
+                {id:"3p-5h",name:"Five Hour Limit Remaining",window:"5h",remaining_fraction:1},
+            ]},
+        ]}},
+    });
+    const env = {PATH:root + delimiter + process.env.PATH!,HOME:root,USERPROFILE:root,CCC_AGENT_URL:url,CCC_AGENT_KEY:key};
+    const trigger = (moreEnv: Record<string,string> = {}) => run(command,{workspace:{project_dir:project},model:{id:"gemini"}},{...env,...moreEnv});
+    const save = (file: string, line: unknown) => { mkdirSync(join(file,".."),{recursive:true}); writeFileSync(file,JSON.stringify(line === undefined ? {} : {statusLine:line})); };
+    vi.useFakeTimers({toFake:["Date"]});
+    try {
+        program(sample);
+        // Concurrent statusLine triggers invoke `agy usage --json` only once within the 3-minute throttle window.
+        expect(await Promise.all([trigger(),trigger()])).toEqual(Array(2).fill({out:"",code:0}));
+        expect(heard).toEqual([[id,[
+            {label:"5시간",remaining:66,reset:Date.parse(reset5h),models:"Gemini Models"},
+            {label:"주간",remaining:22,reset:Date.parse(resetWk),models:"Gemini Models"},
+            {label:"5시간",remaining:100,models:"Claude and GPT models"},
+            {label:"주간",remaining:100,models:"Claude and GPT models"},
+        ]]]);
+        expect(readFileSync(asked,"utf8").trim().split("\n")).toEqual(["usage --json"]);
+
+        // Non-SUCCESS, non-zero exit with valid JSON, >256KB overflow, malformed JSON, and missing binary exit 0 silently without adding reports.
+        vi.setSystemTime(Date.now() + 3 * 60_000);
+        program(JSON.stringify({status:"ERROR",command:{name:"usage",data:{groups:[]}}}));
+        expect(await trigger()).toEqual({out:"",code:0});
+        vi.setSystemTime(Date.now() + 3 * 60_000);
+        program(sample,1);
+        expect(await trigger()).toEqual({out:"",code:0});
+        vi.setSystemTime(Date.now() + 3 * 60_000);
+        program("x".repeat(300 * 1024));
+        expect(await trigger()).toEqual({out:"",code:0});
+        vi.setSystemTime(Date.now() + 3 * 60_000);
+        program("not json");
+        expect(await trigger()).toEqual({out:"",code:0});
+        expect(heard).toHaveLength(1);
+
+        // Warning lines preceding JSON stdout are skipped and parsed cleanly, and non-string workspace.project_dir does not break reporting.
+        vi.setSystemTime(Date.now() + 3 * 60_000);
+        program("Warning: update available\n" + sample);
+        expect(await run(command,{workspace:{project_dir:123}},env)).toEqual({out:"",code:0});
+        expect(heard).toHaveLength(2);
+
+        vi.setSystemTime(Date.now() + 3 * 60_000);
+        rmSync(join(root,"agy"));
+        if (process.platform === "win32") rmSync(join(root,"agy.cmd"));
+        expect(await trigger({PATH:process.platform === "win32" ? join(process.env.SystemRoot!,"System32") : "/usr/bin:/bin"})).toEqual({out:"",code:0});
+        expect(heard).toHaveLength(2);
+
+        // Invalid /limits payloads (out-of-range fraction or bogus non-empty object) are rejected with HTTP 400.
+        const strange = await fetch(url + "/limits",{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify({groups:[{name:"G",buckets:[{remaining_fraction:1.5}]}]})});
+        expect(strange.status).toBe(400);
+        const bogus = await fetch(url + "/limits",{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify({foo:1})});
+        expect(bogus.status).toBe(400);
+
+        // User statusLine forwarding: home settings -> project settings override -> enabled: false skipped -> works when CCC unreachable.
+        save(join(root,".gemini/antigravity-cli/settings.json"),{type:"command",command:"echo home-line"});
+        expect((await trigger()).out.trim()).toBe("home-line");
+        save(join(project,".gemini/antigravity-cli/settings.json"),{type:"command",command:"echo proj-line",enabled:false});
+        expect((await trigger()).out.trim()).toBe("home-line");
+        save(join(project,".gemini/antigravity-cli/settings.json"),{type:"command",command:"echo proj-line"});
+        expect((await trigger({CCC_AGENT_URL:"http://127.0.0.1:1"})).out.trim()).toBe("proj-line");
+
+        // CCC_AGY_BIN override works even when `agy` is absent from PATH.
+        vi.setSystemTime(Date.now() + 3 * 60_000);
+        const customBin = join(root,process.platform === "win32" ? "custom-agy.cmd" : "custom-agy");
+        if (process.platform === "win32") {
+            const customJs = join(root,"custom-agy.cjs");
+            writeFileSync(customJs,`process.stdout.write(${JSON.stringify(sample)});`);
+            writeFileSync(customBin,`@"${process.execPath}" "${customJs}" %*\r\n`);
+        } else {
+            writeFileSync(customBin,`#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(sample)});\n`,{mode:0o700});
+        }
+        // Only run direct binary spawn on non-cmd (Unix) or node exe; on Windows CCC_AGY_BIN is set only for direct executables (.exe).
+        if (process.platform !== "win32") {
+            expect((await trigger({PATH:"/usr/bin:/bin",CCC_AGY_BIN:customBin})).code).toBe(0);
+            expect(heard).toHaveLength(3);
+        }
+    } finally { vi.useRealTimers(); rmSync(root,{recursive:true,force:true}); }
+});
+
 it("waits for the user while a question is open, whatever the CLI does meanwhile", async () => {
     let now = 1000;
     vi.spyOn(Date,"now").mockImplementation(() => now++);

@@ -15,6 +15,8 @@ import { createAsks } from "../application/asks.js";
 import { asWords, isCommand } from "../../slash/domain/index.js";
 import { wakingWords } from "../domain/message.js";
 import { createSaid, type SaidStore } from "../application/said.js";
+import { agyQuotaWindows, type LimitWindow } from "../domain/limits.js";
+export type { LimitWindow };
 import { isCoordinatorHost } from "./launch.js";
 import { fitsContext, promptContext } from "./native.js";
 import { agentTools, send } from "./rpc.js";
@@ -38,8 +40,12 @@ const limitsEvent = z.object({five_hour:limitWindow.optional(),seven_day:limitWi
 /** Of the app server of Codex: the window in minutes, the reset in seconds. */
 const codexLimitsEvent = z.object({windows:z.array(z.object({usedPercent:z.number().min(0).max(100),windowDurationMins:z.number().positive().optional(),
     resetsAt:z.number().positive().optional()})).max(10),email:z.string().max(254).optional()});
+/** Of `agy usage --json`: model groups with fractional remaining buckets and ISO reset timestamps. */
+const agyBucket = z.object({id:z.string().max(100).optional(),name:z.string().max(100).optional(),window:z.string().max(40).optional(),
+    remaining_fraction:z.number().min(0).max(1),reset_time:z.string().max(64).optional()});
+const agyLimitsEvent = z.object({groups:z.array(z.object({name:z.string().min(1).max(100),buckets:z.array(agyBucket).max(10)})).max(10)});
 /** Each question starts a program. */
-const codexLimitsPause = 3 * 60_000;
+const limitsPause = 3 * 60_000;
 function windowName(minutes: number | undefined) {
     if (minutes === undefined) return "한도";
     if (minutes === 7 * 24 * 60) return "주간";
@@ -96,8 +102,6 @@ export interface Naming {
     /** The first line of a prompt. It is untrusted and may hold a secret. */
     offer(session: string, line: string): void;
 }
-/** What is left of one limit, in percent. */
-export interface LimitWindow { label: string; remaining: number; reset?: number }
 /** What the server around a coordinator offers. `conversation` hears which conversation the CLI of a session shows. */
 export interface Surroundings {
     terminal?(request: TerminalRequest): Promise<string>;
@@ -468,13 +472,24 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             if (caller && req.url === "/limits" && registry.list().find(s => s.id === caller)?.provider === "codex") {
                 const told = codexLimitsEvent.safeParse(data);
                 if (!told.success) {
-                    const now = Date.now(), wanted = limits !== undefined && now - (askedLimits.get(caller) ?? 0) >= codexLimitsPause;
+                    const now = Date.now(), wanted = limits !== undefined && now - (askedLimits.get(caller) ?? 0) >= limitsPause;
                     if (wanted) askedLimits.set(caller, now);
                     return reply({wanted});
                 }
                 const windows = told.data.windows.map(w => ({label:windowName(w.windowDurationMins),remaining:100 - w.usedPercent,
                     ...(w.resetsAt === undefined ? {} : {reset:w.resetsAt * 1000})}));
                 if (windows.length) limits?.(caller, windows, told.data.email);
+                return reply({});
+            }
+            if (caller && req.url === "/limits" && registry.list().find(s => s.id === caller)?.provider === "antigravity") {
+                if (data && typeof data === "object" && !Array.isArray(data) && Object.keys(data).length === 0) {
+                    const now = Date.now(), wanted = limits !== undefined && now - (askedLimits.get(caller) ?? 0) >= limitsPause;
+                    if (wanted) askedLimits.set(caller, now);
+                    return reply({wanted});
+                }
+                const {groups} = agyLimitsEvent.parse(data);
+                const windows = agyQuotaWindows(groups);
+                if (windows.length) limits?.(caller, windows);
                 return reply({});
             }
             if (caller && req.url === "/limits") {

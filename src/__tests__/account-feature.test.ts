@@ -189,7 +189,7 @@ it("forgets the limits of a Codex login once another one took its place", async 
     expect(await usage()).toMatchObject({state:"ready"});
 });
 
-it("says that Antigravity tells no usage, and gives each profile its own login", async () => {
+it("reports Antigravity usage per profile and on host (including Keychain), invalidates on re-login/logout, and respects multi-group exhaustion", async () => {
     createProfile("one"); createProfile("two");
     logins.antigravity();
     // The login of this computer serves no profile.
@@ -200,7 +200,60 @@ it("says that Antigravity tells no usage, and gives each profile its own login",
     await apply({kind:"create",profile:"apart"});
     logins.antigravity("apart");
     await apply(connect("other","antigravity","apart"));
-    expect((await list()).accounts).toMatchObject([{alias:"google",places:["one"],usage:{state:"unsupported"}},{alias:"again",places:["two"]},{alias:"other",places:["apart"]}]);
+    expect((await list()).accounts).toMatchObject([{alias:"google",places:["one"],usage:{state:"waiting",windows:[]}},{alias:"again",places:["two"]},{alias:"other",places:["apart"]}]);
+
+    // Reporting limits on profile "one" updates only "one" (not "two" or "apart"):
+    const reset = Date.now() + hour;
+    const partial = [
+        {label:"5시간",remaining:0,reset,models:"Gemini Models"},
+        {label:"주간",remaining:0,reset,models:"Gemini Models"},
+        {label:"5시간",remaining:100,models:"Claude and GPT models"},
+    ];
+    service.reported!({profile:"one",runtime:"antigravity"},partial);
+    const afterOne = await list();
+    expect(afterOne.accounts.find((a: {alias: string}) => a.alias === "google")).toMatchObject({usage:{state:"ready",windows:partial}});
+    expect(afterOne.accounts.find((a: {alias: string}) => a.alias === "again")).toMatchObject({usage:{state:"waiting",windows:[]}});
+    // Only Gemini exhausted -> Claude & GPT still available -> capacity stays available!
+    expect(await service.capacity("one","antigravity")).toEqual({available:true});
+
+    // All model groups exhausted -> capacity blocks with reason: "limit"!
+    const allEmpty = [
+        {label:"5시간",remaining:0,reset,models:"Gemini Models"},
+        {label:"5시간",remaining:0,reset:reset + 1000,models:"Claude and GPT models"},
+    ];
+    service.reported!({profile:"one",runtime:"antigravity"},allEmpty);
+    expect(await service.capacity("one","antigravity")).toEqual({available:false,reason:"limit",retryAt:reset});
+
+    // Re-login (advancing token file mtime) invalidates stale Antigravity usage:
+    const later = new Date(Date.now() + 5000);
+    utimesSync(join(home,".ccc/tools/one/home/.gemini/antigravity-cli/antigravity-oauth-token"),later,later);
+    expect((await list()).accounts.find((a: {alias: string}) => a.alias === "google")).toMatchObject({usage:{state:"waiting",windows:[]}});
+    expect(await service.capacity("one","antigravity")).toEqual({available:true});
+
+    // Logout removes token -> dropUsage clears stored usage cleanly:
+    vi.useFakeTimers({toFake:["Date"],now:later.getTime() + 1000});
+    service.reported!({profile:"one",runtime:"antigravity"},partial);
+    expect((await list()).accounts.find((a: {alias: string}) => a.alias === "google")).toMatchObject({usage:{state:"ready"}});
+    rmSync(join(home,".ccc/tools/one/home/.gemini/antigravity-cli/antigravity-oauth-token"));
+    expect((await list()).accounts.find((a: {alias: string}) => a.alias === "google")).toMatchObject({blocked:{reason:"login"}});
+    logins.antigravityInside("one");
+    expect((await list()).accounts.find((a: {alias: string}) => a.alias === "google")).toMatchObject({usage:{state:"waiting",windows:[]}});
+
+    // Host Keychain scenario (no host token file): hidden before report, visible after report, hidden again once reset passes!
+    rmSync(join(home,".gemini/antigravity-cli/antigravity-oauth-token"));
+    expect((await list()).real.filter((r: {runtime: string; places: string[]}) => r.runtime === "antigravity" && r.places.includes("mac"))).toHaveLength(0);
+    const hostReset = Date.now() + hour;
+    const hostWindows = [{label:"주간",remaining:22,reset:hostReset,models:"Gemini Models"}];
+    service.reported!({runtime:"antigravity"},hostWindows);
+    expect((await list()).real.filter((r: {runtime: string; places: string[]}) => r.runtime === "antigravity" && r.places.includes("mac"))).toMatchObject([{usage:{state:"ready",windows:hostWindows}}]);
+    expect(await service.usageAt!({runtime:"antigravity"})).toMatchObject({label:"Antigravity",state:"ready",windows:hostWindows});
+    // Redirecting host Antigravity via ANTIGRAVITY_API_KEY hides host Keychain entry:
+    vi.stubEnv("ANTIGRAVITY_API_KEY","k");
+    expect((await list()).real.filter((r: {runtime: string; places: string[]}) => r.runtime === "antigravity" && r.places.includes("mac"))).toHaveLength(0);
+    expect(await service.usageAt!({runtime:"antigravity"})).toBeUndefined();
+    vi.stubEnv("ANTIGRAVITY_API_KEY","");
+    vi.setSystemTime(hostReset + 1);
+    expect((await list()).real.filter((r: {runtime: string; places: string[]}) => r.runtime === "antigravity" && r.places.includes("mac"))).toHaveLength(0);
 });
 
 it("does not take a profile with the name of a shared place for that place", async () => {

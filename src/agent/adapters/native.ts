@@ -77,6 +77,7 @@ const claudeSettings = (commands: HookCommands, reports: boolean, asks = false, 
     permissions: {allow: [...unasked,...(reports ? [reportTool,inputTool] : [])].map(tool => "mcp__" + reportServer + "__" + tool).concat(readable ? ["Read(/" + rulePath(readable) + "/**)"] : [])},
     hooks: Object.fromEntries(Object.entries(withTask(asks ? {...forClaude,PermissionRequest:[...forClaude.PermissionRequest,asking]} : forClaude,reports)).map(([event,groups]) =>
         [event,groups.map(({matcher,hook:{name,...rest}}) => ({...(matcher ? {matcher} : {}), hooks: [{type: "command", ...commands.claude(name), ...rest}]}))]))});
+const agySettings = (commands: HookCommands) => ({statusLine: {type: "command", command: commands.line("agy-status"), enabled: true, stack_with_default: true}});
 
 const codexLabel = (event: string) => event.replace(/(?!^)[A-Z]/g, "_$&").toLowerCase();
 /** Codex runs a hook only if its hash is trusted: SHA-256 of the settings it applies, as JSON with sorted keys, a missing timeout as 600.
@@ -134,7 +135,7 @@ export function nativeArguments(provider: Provider, url: string, task?: string, 
             ...codexSettings(hooks,withTask(forCodex,reports)),
             ...conversation, ...(prompt ? [prompt] : [])];
     }
-    return ["agy", ...more, ...(job ? ["--output-format", "json", "-p", prompt] : []), ...conversation];
+    return ["agy", ...more, ...(job ? ["--output-format", "json", "-p", prompt] : ["--settings", JSON.stringify(agySettings(hooks))]), ...conversation];
 }
 
 export function finalText(provider: Provider, stdout: string): string | undefined {

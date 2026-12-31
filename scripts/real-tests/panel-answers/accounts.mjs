@@ -729,4 +729,31 @@ export const parts = {
         await t.page.keyboard.press("Escape");
         await toolDlg.waitFor({state:"detached"});
     },
+    async "Antigravity multi-group usage renders model group headers, warning states, and fits 360px narrow width"(t) {
+        const reset = Date.now() + 3600_000;
+        const agyWindows = [
+            {label:"5시간",remaining:66,reset,models:"Gemini Models"},
+            {label:"주간",remaining:15,reset,models:"Gemini Models"},
+            {label:"5시간",remaining:100,models:"Claude and GPT models"},
+            {label:"주간",remaining:100,models:"Claude and GPT models"},
+        ];
+        const agyAccount = {id:"a-agy",runtime:"antigravity",alias:"구글계정",places:["default"],usage:{state:"ready",windows:agyWindows,checkedAt:Date.now()}};
+        const list = {
+            real:[{key:"k-agy",runtime:"antigravity",account:"a-agy",places:["default"],identified:true,usage:{state:"ready",windows:agyWindows,checkedAt:Date.now()}}],
+            accounts:[agyAccount],
+            logins:[],
+            profiles:[profile("default",["a-agy"])],
+        };
+        await begin(t,list,"docker");
+        await t.page.locator(".usage-group",{hasText:"Gemini Models"}).waitFor();
+        await t.page.locator(".usage-group",{hasText:"Claude and GPT models"}).waitFor();
+        await t.page.getByText("15% 남음").waitFor();
+        await t.page.getByText("66% 남음").waitFor();
+        assert.equal(await t.page.locator(".usage-window.low").count(),1,"15% window below default 20% warning must highlight .low");
+        assert.equal(await t.page.getByRole("meter",{name:"Gemini Models 주간 잔여량"}).count(),1,"meter must expose model-qualified aria-label");
+        assert.equal(await t.page.getByRole("meter",{name:"Claude and GPT models 5시간 잔여량"}).count(),1);
+        await t.page.setViewportSize({width:360,height:800});
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true,"grouped Antigravity usage must not overflow at 360px");
+    },
 };

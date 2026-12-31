@@ -13,7 +13,7 @@ const managing = new Map<string,ReadonlySet<string>>([
         "purge","respawn","rm","setup-token","stop","ultrareview","update","upgrade"])],
     ["gemini",new Set(["extension","extensions","hook","hooks","mcp","skill","skills","update"])],
     ["opencode",new Set(["acp","agent","auth","completion","db","debug","export","github","import","mcp","models","plugin","pr","providers","run","serve","session","stats","uninstall","upgrade","web"])],
-    ["agy",new Set(["update"])],
+    ["agy",new Set(["update","usage"])],
 ]);
 
 /** From `claude --help`: options of Claude that take the next word, those that take it if it is no option, and those that take all up to the next option. */

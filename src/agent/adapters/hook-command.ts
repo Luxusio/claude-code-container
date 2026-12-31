@@ -3,7 +3,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The hooks in `scripts/agent-hooks`, which say there what each one does. */
-export type HookName = "inbox" | "subagent" | "conversation" | "activity" | "status" | "limits" | "stopping" | "asking";
+export type HookName = "inbox" | "subagent" | "conversation" | "activity" | "status" | "limits" | "stopping" | "asking" | "agy-status";
 /** How a CLI starts them where it runs. `line` is for the shell in which Codex, or on Unix also Claude, runs a hook. */
 export interface HookCommands {
     line: (name: HookName) => string;

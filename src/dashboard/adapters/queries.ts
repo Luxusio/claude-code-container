@@ -106,7 +106,7 @@ export function dashboardQueries(context: FeatureContext) {
                     read.catch(() => { if (usage === next) usage = undefined; });
                 }
                 return {rows:(await usage.rows).map(({provider,profile,state,blocked,windows}) => ({provider,profile,state,...(blocked ? {blocked} : {}),
-                    windows:windows.map(({label,remaining,reset}) => ({label,remaining,reset}))})),at:usage?.at};
+                    windows:windows.map(({label,remaining,reset,models}) => ({label,remaining,reset,...(models === undefined ? {} : {models})}))})),at:usage?.at};
             }
             case "changedRepositories": return changed(project,limit);
             case "automationRuns":

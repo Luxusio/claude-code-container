@@ -73,3 +73,34 @@ it("ignores stale responses and rejections after A -> B -> A session switch with
     vi.advanceTimersByTime(60000);
     expect(request).toHaveBeenCalledTimes(7);
 });
+
+it("renders model-group headings and model-qualified summary for Antigravity multi-group windows", async () => {
+    const request = vi.fn(async () => ({
+        runtime:"antigravity",
+        at:Date.now(),
+        warningPercent:20,
+        account:"구글",
+        accounts:[{
+            profile:"구글",
+            state:"ready",
+            windows:[
+                {label:"5시간",remaining:66,models:"Gemini Models"},
+                {label:"주간",remaining:22,models:"Gemini Models"},
+                {label:"5시간",remaining:100,models:"Claude and GPT models"},
+            ],
+        }],
+    }));
+    const usage = createUsage({request} as unknown as App);
+    const [opener,details] = usage.nodes;
+    usage.show("p","s-agy","antigravity");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(opener.hidden).toBe(false);
+    expect(opener.textContent).toBe("Antigravity · 구글 · Gemini Models 주간 22% 남음");
+    const groupHeaders = (details as unknown as StandInElement).all.filter(e => e.tag === "p" && e.className.includes("ui-quiet")).map(e => e.textContent);
+    expect(groupHeaders).toContain("Gemini Models");
+    expect(groupHeaders).toContain("Claude and GPT models");
+    const meterLabels = (details as unknown as StandInElement).all.map(e => e.getAttribute("aria-label")).filter(Boolean);
+    expect(meterLabels).toContain("Gemini Models 주간 잔여량");
+    expect(meterLabels).toContain("Claude and GPT models 5시간 잔여량");
+});

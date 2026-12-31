@@ -1,7 +1,7 @@
 import "./usage.css";
 import { h, timeText, meter } from "../../ui";
 
-export interface UsageWindow { label: string; remaining: number; reset?: number }
+export interface UsageWindow { label: string; remaining: number; reset?: number; models?: string }
 export type UsageState = "ready" | "unsupported" | "login" | "waiting";
 export interface Remaining {
     state: UsageState;
@@ -19,9 +19,22 @@ export const usageProblems: Record<Exclude<UsageState,"ready">,[short: string, l
 /** What is left of an account. Below `warning` percent it is marked. */
 export function remainingUsage({state,windows,checkedAt}: Remaining, warning = 20) {
     const problem = state !== "ready" ? usageProblems[state][1] : windows.length ? "" : usageProblems.unsupported[0];
-    return h("div",{class:"usage-left"},...windows.map(({label,remaining,reset}) => h("div",{class:"usage-window" + (remaining < warning ? " low" : "")},
-        h("span",{},label),meter(remaining,{label:label + " 잔여량"}),
-        h("span",{},h("b",{},remaining + "% 남음"),h("span",{class:"ui-quiet"},reset ? timeText(reset) + " 초기화" : "초기화 시각 미제공")))),
+    const groups = new Map<string | undefined,UsageWindow[]>();
+    for (const w of windows) {
+        const list = groups.get(w.models) ?? [];
+        list.push(w);
+        groups.set(w.models,list);
+    }
+    const items: HTMLElement[] = [];
+    for (const [models,list] of groups) {
+        if (models) items.push(h("div",{class:"usage-group ui-quiet"},models));
+        for (const {label,remaining,reset} of list) {
+            items.push(h("div",{class:"usage-window" + (remaining < warning ? " low" : "")},
+                h("span",{},label),meter(remaining,{label:(models ? models + " " : "") + label + " 잔여량"}),
+                h("span",{},h("b",{},remaining + "% 남음"),h("span",{class:"ui-quiet"},reset ? timeText(reset) + " 초기화" : "초기화 시각 미제공"))));
+        }
+    }
+    return h("div",{class:"usage-left"},...items,
         problem && h("span",{class:"ui-quiet"},problem),
         checkedAt !== undefined && h("span",{class:"ui-quiet"},timeText(checkedAt) + " 확인"));
 }
