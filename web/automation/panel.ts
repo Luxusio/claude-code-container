@@ -35,6 +35,9 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     let rules: RuleSummary[] = [], listed = false, projects: {id: string; name: string}[] = [], catalog: Catalog | undefined;
     /** What the fields offer, and the project it belongs to. */
     let choices = noChoices, choicesOf: string | undefined, choicesTurn = 0, choicesSettled = 0;
+    /** The rule waiting for `loadChoices()` to settle (after moving projects or opening while another `loadChoices()` supersedes). */
+    let choicesWaiting: Work | undefined;
+    const choicesReady = (w = work) => !!w && choicesSettled > 0 && w.project === choicesOf && choicesSettled === choicesTurn;
     let work: Work | undefined, view: View = "runs", run: string | undefined, importing = false;
     /** The rule that the user chose, until it was read. What finishes meanwhile must not take its place. */
     let opening: {id: string} | undefined;
@@ -312,6 +315,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         editor = undefined;
         ended(work);
         work = undefined;
+        choicesWaiting = undefined;
         asking?.dispose?.();
         asking = undefined;
         opening = undefined;
@@ -331,6 +335,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (!keepRun) question.end();
         if (!before) ended(work);
         const w = work = begin(value,before);
+        choicesWaiting = undefined;
         opening = undefined;
         importing = false;
         asking?.dispose?.();
@@ -433,14 +438,10 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
     /** Another project offers other values. Until they are there nothing may be typed into the form that they replace. */
     function moved(w: Work) {
+        choicesWaiting = w;
         body.inert = view === "edit";
         editor?.follow?.();
-        void loadChoices().then(() => {
-            calm(() => {
-                if (!onScreen(w) || w.project !== choicesOf || choicesSettled !== choicesTurn) return;
-                if (view === "edit") void draw(); else if (view === "blocks") editor?.renew?.();
-            });
-        });
+        void loadChoices();
     }
     function openImport() {
         close();
@@ -462,7 +463,11 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         editor?.dispose();
         editor = hook = undefined;
         main.inert = !!opening;
-        body.inert = view === "edit" && !!work && work.project !== choicesOf;
+        body.inert = view === "edit" && !!work && !choicesReady(work);
+        if (work && (view === "edit" || view === "blocks")) {
+            if (!choicesReady(work)) choicesWaiting = work;
+            else if (choicesWaiting === work) choicesWaiting = undefined;
+        }
         if (view === "runs" || !work) return history.draw(work?.rule?.id,run,current,late);
         const w = work, scroll = history.shows() ? 0 : body.scrollTop;
         history.forget();
@@ -470,7 +475,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (view === "preview") return body.replaceChildren(...previewView(w,app,{title,ready:() => !actions.refused(w),failed}));
         const form = h("div"), webhook = hook = webhookPart(w,actions);
         if (view === "blocks" && catalog) {
-            const shown = editor = flowView(w,head.bar,{catalog,choices:() => choices,choicesReady:() => w.project === choicesOf && choicesSettled === choicesTurn,projects,title:startedBy,calm,crew:() => ({runtime:ground.tool,environment:ground.environment ?? "docker"}),
+            const shown = editor = flowView(w,head.bar,{catalog,choices:() => choices,choicesReady:() => choicesReady(w),projects,title:startedBy,calm,crew:() => ({runtime:ground.tool,environment:ground.environment ?? "docker"}),
                 lacks:() => w.draft.trigger.type.startsWith("issue.") && ground.connections === 0 ? "연결 필요: 설정의 연동에서 이슈 서비스를 연결하세요" : undefined,
                 ran:() => rules.find(r => r.id === w.rule?.id)?.last !== undefined,skills:async project => (await app.request<{skills: Skill[]}>("pluginSkills",project ? {project} : {})).skills,
                 moved,open:panel => app.open(panel),advanced:() => { void turnTo("edit"); },history:() => choose("runs"),preview:() => { void turnTo("preview"); },
@@ -483,13 +488,24 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
     async function loadChoices() {
         const mine = ++choicesTurn, place = work?.project;
-        const [found,standard] = await Promise.all([offers.of(place),place && app.request("environmentList",{project:place}).catch(() => undefined)]);
+        const [found,standard] = await Promise.all([
+            offers.of(place).catch(() => noChoices),
+            place ? app.request("environmentList",{project:place}).catch(() => undefined) : undefined,
+        ]);
         // Another project was chosen meanwhile, and its own answer comes.
         if (disposed || place !== work?.project || mine !== choicesTurn) return;
         choices = found;
         ground.environment = standard ? (standard.effective.environment === "docker" ? "docker" : "local") : undefined;
         choicesOf = place;
         choicesSettled = mine;
+        const waiting = choicesWaiting;
+        if (waiting && onScreen(waiting)) {
+            calm(() => {
+                if (choicesWaiting !== waiting || !onScreen(waiting) || !choicesReady(waiting)) return;
+                choicesWaiting = undefined;
+                if (view === "edit") void draw(); else if (view === "blocks") editor?.renew?.();
+            });
+        }
     }
     const renewal = lateDrawing(main,() => { if (!disposed) editor?.renew?.(); });
     async function loadAccounts() {

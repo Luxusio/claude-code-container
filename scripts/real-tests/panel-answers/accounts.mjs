@@ -679,9 +679,10 @@ export const parts = {
         assert.equal((await t.calls("accountApply")).length,0,"unavailable Docker must not create orphan claude-2 profile");
         assert.equal((await t.said()).length,0,"unavailable Docker must not toast 적용했습니다");
 
-        // Recheck returning profile-missing must NOT falsely claim Docker is available, and tabbing to 취소 during 600ms check must NOT steal focus back!
+        // Recheck displays visible status text while checking (Pass 12 accounts #1), returning profile-missing must NOT falsely claim Docker is available, and tabbing to 취소 during 600ms check must NOT steal focus back!
         await t.on("environmentReady",{answer:{ready:false,reason:"profile-missing"}});
         await dlg.getByRole("button",{name:"다시 확인"}).click();
+        await dlg.getByText("Docker 상태를 확인하는 중입니다.").waitFor();
         const cancelBtn = dlg.getByRole("button",{name:"취소"});
         await cancelBtn.focus();
         await dlg.getByText(/이 프로필이 없습니다/).waitFor();

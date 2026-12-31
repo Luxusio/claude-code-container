@@ -9,7 +9,7 @@ import { page as screen } from "../app/page";
 import { looseFolder } from "../app/loose";
 import { repairable, repairLabel, repairs } from "../environments/repair";
 import { createContainer, said } from "../sessions/container";
-import { checking, containerOf, type Ready } from "../sessions/place";
+import { containerOf, type Ready } from "../sessions/place";
 import { choose } from "../talk/choice";
 import { createReading } from "../app/reading";
 import { badge, button, details, effects, empty, field, form, h, iconButton, input, leaveDialog, menu, notice, restFocus, section, select,
@@ -208,7 +208,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 const checkTurn = ++turn;
                 const keepFocus = () => box.contains(document.activeElement) || document.activeElement === document.body;
                 const fromBox = box.contains(document.activeElement);
-                status.textContent = checking.text;
+                status.textContent = "Docker 상태를 확인하는 중입니다.";
                 trouble.replaceChildren();
                 actions.replaceChildren();
                 if (fromBox) restFocus(status);

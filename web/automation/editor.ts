@@ -91,11 +91,39 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         made.classList.add("auto-connect");
         return made;
     }
+    const pluginSiblings = (props?: Record<string,Schema>): Record<string,string> =>
+        Object.fromEntries(Object.entries(props ?? {}).flatMap(([k,s]) => isPluginList(s["x-ccc-choices"]) ? [[k,s["x-ccc-choices"]]] : []));
     /** One value: written by hand, or connected to a value of the same type. */
-    function valueField(name: string, schema: Schema, value: Json | undefined, from: Source[], store: (value: Json | undefined) => void, required = false, given: JsonObject = {}) {
+    function valueField(name: string, schema: Schema, value: Json | undefined, from: Source[], store: (value: Json | undefined) => void, required = false, given: JsonObject = {}, siblings?: Record<string,string>) {
+        const depKey = (fromList: string) => {
+            const deps = catalog.names?.uses?.(fromList);
+            return deps?.length ? JSON.stringify(deps.map(k => given[k] ?? null)) : undefined;
+        };
+        const snapDeps = () => siblings && catalog.names?.uses
+            ? new Map(Object.entries(siblings).map(([k,fromList]) => [k,depKey(fromList)] as const))
+            : undefined;
+        const clearDependents = (before: Map<string,string | undefined> | undefined) => {
+            if (!before || !siblings) return false;
+            let any = false;
+            for (let cleared = true; cleared;) {
+                cleared = false;
+                for (const [k,fromList] of Object.entries(siblings)) {
+                    if (k === name || !(k in given)) continue;
+                    if (typeof given[k] === "string" && wholeReference(given[k])) continue;
+                    const prev = before.get(k), now = depKey(fromList);
+                    if (prev !== undefined && now !== prev) { delete given[k]; cleared = true; any = true; }
+                }
+            }
+            return any;
+        };
         // Typing does not draw again, so the latest text is kept here.
-        const set = (next: Json | undefined) => { value = next; store(next); };
-        const type = (next: Json | undefined) => { set(next); changed(); };
+        const set = (next: Json | undefined) => {
+            const before = snapDeps();
+            value = next;
+            store(next);
+            return clearDependents(before);
+        };
+        const type = (next: Json | undefined) => { if (set(next)) redraw(); else changed(); };
         const label = (schema.title ?? name) + (required ? " *" : ""), kind = Array.isArray(schema.type) ? schema.type[0] : schema.type;
         const hint = schema.description, whole = typeof value === "string" ? wholeReference(value) : undefined;
         const enumValues = schema.enum ? new Map(schema.enum.map(v => [written(v),v])) : undefined;
@@ -156,11 +184,11 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
             button("항목 추가",() => { set([...items,inner.properties ? {} : ""]); redraw(); },{icon:"plus",kind:"quiet"}),
         ];
     }
-    function object(schema: Schema, value: JsonObject, from: Source[], set: (value: JsonObject) => void) {
+    function object(schema: Schema, value: JsonObject, from: Source[], set: (value: JsonObject) => void, siblings = pluginSiblings(schema.properties)) {
         return h("div",{class:"auto-fields"},...Object.entries(schema.properties ?? {}).map(([key,child]) => valueField(key,child,value[key],from,next => {
             if (next === undefined) delete value[key]; else value[key] = next;
             set(value);
-        },schema.required?.includes(key),value)));
+        },schema.required?.includes(key),value,siblings)));
     }
     /** Free names, for steps without a fixed input. */
     function free(value: JsonObject, from: Source[]) {
@@ -217,6 +245,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         }
         const types = optionsOf(catalog.triggers.map(t => ({id:t.id,label:t.title}))), events = catalog.events.map(e => ({value:e.type,label:e.title}));
         const own = catalog.triggers.find(t => t.id === current)?.settings ?? [];
+        const ownSiblings = Object.fromEntries(own.filter(s => isPluginList(s.choicesFrom)).map(s => [s.key,s.choicesFrom!]));
         return h("div",{class:"auto-fields"},
             field("시작 조건",select(offered(types,current),{value:current,onchange:start})).root,
             current === "event" && field("이벤트",select(offered(events,event),{value:event,onchange(v) { settings.event = v; redraw(); }}),
@@ -224,7 +253,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
             ...(current === "schedule" ? schedule(settings,changed,redraw) : []),
             ...own.map(s => valueField(s.key,{title:s.title,type:s.type === "number" || s.type === "boolean" ? s.type : "string",
                 ...(s.description ? {description:s.description} : {}),...(s.choices ? {enum:s.choices} : {}),...(isPluginList(s.choicesFrom) ? {"x-ccc-choices":s.choicesFrom} : {})},
-                settings[s.key],[],v => { if (v === undefined) delete settings[s.key]; else settings[s.key] = v; },false,settings)));
+                settings[s.key],[],v => { if (v === undefined) delete settings[s.key]; else settings[s.key] = v; },false,settings,ownSiblings)));
     }
 
     function code(step: StepDefinition, from: Source[]) {
@@ -298,7 +327,8 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         if (!schema.properties) return free(step.input,from);
         const all = Object.entries(schema.properties).filter(([key]) => !ports.hide?.includes(key));
         const part = (wanted: boolean) => all.filter(([key]) => (!!schema.required?.includes(key) || step.input[key] !== undefined) === wanted);
-        const fields = (list: typeof all) => object({...schema,properties:Object.fromEntries(list)},step.input,from,v => { step.input = v; });
+        const allSiblings = pluginSiblings(schema.properties);
+        const fields = (list: typeof all) => object({...schema,properties:Object.fromEntries(list)},step.input,from,v => { step.input = v; },allSiblings);
         const more = part(false);
         return [fields(part(true)),more.length > 0 && details("더 설정하기",[fields(more)])];
     }

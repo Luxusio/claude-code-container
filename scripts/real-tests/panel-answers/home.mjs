@@ -1678,4 +1678,71 @@ export const parts = {
         assert.notEqual(active.tag,"BODY","answering last question inside applet tile must not drop focus to document.body");
         assert.equal(active.inApplet,true,"focus must stay inside the applet tile");
     },
+    async "Pass 12 home+dashboard: blocked tile main button avoids var(--main) bg and dashboard blocks 편집 끝내기 during dashboardSave (Pass 12 home #1 & #2)"(t) {
+        // home #1: disabled applet renders .tile .ui-button.main[aria-disabled=true] with var(--hover) background (NOT var(--main))!
+        await begin(t,{applets:[{...applet,enabled:false}]});
+        const runBtn = t.page.locator(".tile .ui-button.main[aria-disabled=true]").first();
+        await runBtn.waitFor();
+        const colors = await runBtn.evaluate(el => {
+            const probe = (v) => { const d = document.createElement("div"); d.style.backgroundColor = `var(${v})`; document.body.append(d); const c = getComputedStyle(d).backgroundColor; d.remove(); return c; };
+            return {bg:getComputedStyle(el).backgroundColor,main:probe("--main"),hover:probe("--hover")};
+        });
+        assert.notEqual(colors.bg,colors.main,"blocked .tile .ui-button.main must not use var(--main) background");
+        assert.equal(colors.bg,colors.hover,"blocked .tile .ui-button.main must use var(--hover) background");
+
+        // home #1 hover check: enabled .tile .ui-button.main still shows var(--main-hover) on hover (not overridden by tiles.css specificity)!
+        await t.close();
+        await begin(t,{applets:[{...applet,enabled:true}]});
+        const enabledBtn = t.page.locator(".tile .ui-button.main:not([aria-disabled=true])").first();
+        await enabledBtn.waitFor();
+        await enabledBtn.hover();
+        await t.page.waitForFunction(() => {
+            const el = document.querySelector(".tile .ui-button.main:not([aria-disabled=true])");
+            if (!el) return false;
+            const d = document.createElement("div");
+            d.style.backgroundColor = "var(--main-hover)";
+            document.body.append(d);
+            const expected = getComputedStyle(d).backgroundColor;
+            d.remove();
+            return getComputedStyle(el).backgroundColor === expected;
+        });
+        const hoverColors = await enabledBtn.evaluate(el => {
+            const probe = (v) => { const d = document.createElement("div"); d.style.backgroundColor = `var(${v})`; document.body.append(d); const c = getComputedStyle(d).backgroundColor; d.remove(); return c; };
+            return {bg:getComputedStyle(el).backgroundColor,main:probe("--main"),mainHover:probe("--main-hover")};
+        });
+        assert.equal(hoverColors.bg,hoverColors.mainHover,"enabled .tile .ui-button.main must preserve var(--main-hover) on hover");
+
+        // home #2: dashboard editor blocks "편집 끝내기" and keeps dirty() === true while dashboardSave is in flight!
+        await t.close();
+        const baseDoc = {schemaVersion:1,id:"one",title:"대시보드 1",columns:12,widgets:[],home:{order:[],hidden:[]}};
+        const editedDoc = {schemaVersion:1,id:"one",title:"바꾼 대시보드",columns:12,widgets:[],home:{order:[],hidden:[]}};
+        const cat = {widgets:[{id:"ccc.usage",title:"사용량",minimum:[3,2],settings:[],source:{query:"usage"},available:true}],automations:[],projects:[],panels:[]};
+        await t.on("dashboardList",{answer:{items:[{id:"one",revision:1,builtin:false,doc:baseDoc}],selected:"one",standard:baseDoc}});
+        await t.on("dashboardCatalog",{answer:cat});
+        await t.on("dashboardCheck",{answer:{problems:[]}});
+        await t.on("dashboardSave",{held:true});
+        await t.on("dashboardSelect",{answer:{}});
+        await t.panel("dashboard",{});
+        await t.page.getByRole("button",{name:"코드",exact:true}).click();
+        const codeArea = t.page.getByRole("textbox",{name:"대시보드 코드"});
+        await codeArea.waitFor();
+        await codeArea.fill(JSON.stringify(editedDoc,null,2));
+        await t.page.waitForFunction(() => document.querySelector("button.main")?.getAttribute("aria-disabled") === null);
+        await t.page.getByRole("button",{name:"변경 검토"}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await dlg.getByRole("button",{name:"저장",exact:true}).click();
+        const saveCall = await t.open("dashboardSave");
+        await dlg.waitFor({state:"detached"});
+        const leaveBtn = t.page.getByRole("button",{name:"편집 끝내기"});
+        assert.equal(await leaveBtn.getAttribute("aria-disabled"),"true","편집 끝내기 must be blocked while dashboardSave is in flight");
+        await t.agrees(true);
+        await leaveBtn.click({force:true});
+        await t.settle();
+        assert.equal(await codeArea.isVisible(),true,"clicking blocked 편집 끝내기 during save must keep editor open");
+        assert.equal(await t.dirty(),true,"dirty() stays true while saving");
+        await t.on("dashboardList",{answer:{items:[{id:"one",revision:2,builtin:false,doc:editedDoc}],selected:"one",standard:baseDoc}});
+        await t.answer(saveCall.number,{revision:2});
+        await t.page.getByRole("button",{name:"편집",exact:true}).waitFor();
+    },
 };

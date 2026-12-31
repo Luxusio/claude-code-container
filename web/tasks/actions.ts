@@ -12,7 +12,7 @@ const said = new Error("The field says it.");
 /** Title field shared by task creation and edit dialogs, rejecting whitespace-only titles. */
 export function titleField(control: HTMLInputElement) {
     const shown = field("제목",control);
-    control.required = true;
+    control.setAttribute("aria-required","true");
     control.addEventListener("input",() => shown.error());
     return {root:shown.root,
         read() {

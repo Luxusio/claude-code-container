@@ -369,4 +369,50 @@ export const parts = {
         await t.answer(cloneReqB.number,{name:"b"});
         await t.settle();
     },
+    async "Pass 12 repositories: closing addForm while search is focused flushes pending empty providers so reopen hides stale search (Pass 12 repositories #2)"(t) {
+        await t.on("repositoryList",{answer:{folders:[],repositories:[],others:[]}});
+        await t.on("repositoryProviders",{answer:{providers:[{id:"gh",title:"GitHub"}]}});
+        await t.panel("repositories",{project:"p"});
+        await t.settle();
+        await t.page.getByRole("button",{name:"원격 저장소 추가"}).click();
+        const searchInput = t.page.getByLabel("이름");
+        await searchInput.waitFor();
+        await searchInput.focus();
+        // Background update removes all providers while focus is inside search -> deferred into pendingProviders = []!
+        const beforeProv = (await t.calls("repositoryProviders")).length;
+        await t.on("repositoryProviders",{answer:{providers:[]}});
+        await t.tell("repository.changed",{project:"p"});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "repositoryProviders" && !c.open).length > n,beforeProv);
+        await t.settle();
+        assert.equal(await t.page.locator(".repos-search").isVisible(),true,"search stays visible while focused");
+
+        // Switch project while search is focused (detaches search without focusout!) and fail next repositoryProviders -> reopen addForm MUST flush pendingProviders = [] and hide search!
+        await t.on("repositoryProviders",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.scope({project:"q"});
+        await t.settle();
+        await t.page.getByRole("button",{name:"원격 저장소 추가"}).click();
+        await t.settle();
+        assert.equal(await t.page.locator(".repos-search").isHidden(),true,"reopening addForm after detached close must flush pendingProviders=[] and hide stale search");
+
+        // Detaching addForm via setScope while service select popover is open must reset aria-expanded so reopened form receives provider updates immediately!
+        const beforeProv2 = (await t.calls("repositoryProviders")).length;
+        await t.on("repositoryProviders",{answer:{providers:[{id:"gh",title:"GitHub"}]}});
+        await t.tell("repository.changed",{project:"q"});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "repositoryProviders" && !c.open).length > n,beforeProv2);
+        await t.settle();
+        const serviceCombo = t.page.locator(".repos-search .ui-select");
+        await serviceCombo.waitFor();
+        await serviceCombo.click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"GitHub"}).waitFor();
+        await t.page.waitForFunction(() => document.querySelector(".repos-search .ui-select")?.getAttribute("aria-expanded") === "true");
+        assert.equal(await serviceCombo.getAttribute("aria-expanded"),"true");
+        await t.on("repositoryProviders",{answer:{providers:[{id:"gl",title:"GitLab"}]}});
+        await t.scope({project:"p"});
+        await t.settle();
+        await t.page.getByRole("button",{name:"원격 저장소 추가"}).click();
+        await t.settle();
+        assert.equal(await serviceCombo.getAttribute("aria-expanded"),"false","detached close while service popover open must reset aria-expanded to false");
+        await serviceCombo.click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"GitLab"}).waitFor();
+    },
 };

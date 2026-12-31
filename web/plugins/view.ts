@@ -241,12 +241,16 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
     }
     /** Opening starts the server of the plugin, and a failed start is a change of the plugin too. Opened again for that, it would use up
      *  its attempts at once. So only another version, other settings or a switch count. */
-    async function renew() {
+    async function renew(force = false) {
         // What it was before has to be known first, or the first failure looks like a change.
         await looked;
         const now = await installed().catch(() => undefined);
         if (now === undefined || disposed || !visible) return;
-        if (version === undefined) { version = now; return; }
+        if (version === undefined) {
+            version = now;
+            if (force || (!stopped && !loading)) void load();
+            return;
+        }
         if (now === version) return;
         version = now;
         void load();
@@ -315,13 +319,13 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             looking = new AbortController();
             armSlow();
             stopEvents = app.onEvents(["plugin.state","plugin.changed"],(events,gap) => {
-                if (gap) return void (stopped ? renew() : load());
+                if (gap) return void (stopped ? renew(true) : load());
                 if (events.some(e => e.type === "plugin.changed" && (e.data?.plugin === undefined || e.data.plugin === plugin))) void renew();
                 const uris = new Set(events.filter(e => e.type === "plugin.state" && e.data?.plugin === plugin).map(e => String(e.data?.uri)));
                 for (const uri of uris) if (current?.state.includes(uri)) tell("io.github.luxusio.ccc/notifications/state-changed",{uri});
             });
             // Something may have changed while nobody looked.
-            if (stopped) return void renew();
+            if (stopped) return void renew(true);
             looked = installed().then(now => { version = now; },() => undefined);
             void load();
         },

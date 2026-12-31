@@ -28,7 +28,7 @@ const about = ({subject}: Pick<RunSummary,"subject">) => subject ? [subject.key,
 const exactly = (at: number) => new Date(at).toLocaleString("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"});
 /** A value as it is, with its name. */
 export const raw = (label: string, value: unknown) => h("div",{class:"auto-raw"},h("small",{class:"ui-quiet"},label),
-    h("pre",{},typeof value === "string" ? value : JSON.stringify(value,null,2)));
+    h("pre",{tabIndex:0},typeof value === "string" ? value : JSON.stringify(value,null,2)));
 
 /** What the run is about comes first. The content of the event is in the detail. */
 export const runList = (runs: RunSummary[], named: boolean, startedBy: RunPorts["startedBy"], open: (id: string) => void) => {

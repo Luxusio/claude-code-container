@@ -11,8 +11,8 @@ const options = (profiles: ProfileChoice[]): Option[] => profiles.map(({name,log
 
 /** Chooses a profile. A saved one that was deleted stays visible, because another one in its place would be another login. */
 export const profilePicker = (profiles: ProfileChoice[], {value = "default",label,
-    onchange}: {value?: string; label?: string; onchange?(name: string): void} = {}) =>
-    select(options(profiles),{value,missing,label,onchange});
+    onchange,onclose}: {value?: string; label?: string; onchange?(name: string): void; onclose?(): void} = {}) =>
+    select(options(profiles),{value,missing,label,onchange,onclose});
 /** `open`: names the way back from a picked profile. It is the first entry and has the value "". */
 export const setProfiles = (picker: Select, profiles: ProfileChoice[], value = picker.value, open?: string) =>
     setOptions(picker,[...(open === undefined ? [] : [{value:"",label:open}]),...options(profiles)],value,missing);

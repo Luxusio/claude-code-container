@@ -15,3 +15,4 @@
 .plugin-projects{display:grid;gap:4px;max-height:220px;overflow:auto}
 .plugin-path{display:block;margin-top:4px;overflow-wrap:anywhere;user-select:all}
 .plugin-output{max-height:200px;margin:6px 0 0;overflow:auto;font:var(--size-small)/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.plugin-card .ui-row{flex-wrap:wrap;row-gap:4px}.plugin-card .ui-row+.ui-row{margin-top:6px;padding-top:6px;border-top:1px solid var(--border-faint)}.plugin-card .ui-row-main{flex:1 1 220px;padding-inline:0}

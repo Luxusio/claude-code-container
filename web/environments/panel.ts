@@ -125,9 +125,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const showProject = (id?: string) => {
         if (id !== project) { move(() => { project = id; checkout = undefined; profile = undefined; }); syncScope(); }
     };
-    const pickProject = select([],{onchange:showProject});
-    const pickCheckout = select([],{onchange:id => { move(() => { checkout = id; }); syncScope(); }});
-    const pickProfile = profilePicker([],{onchange:name => { move(() => { profile = name; }); syncScope(); }});
+    const pickProject = select([],{onchange:showProject,onclose:flushDue});
+    const pickCheckout = select([],{onchange:id => { move(() => { checkout = id; }); syncScope(); },onclose:flushDue});
+    const pickProfile = profilePicker([],{onchange:name => { move(() => { profile = name; }); syncScope(); },onclose:flushDue});
     const status = containerStatus(), problem = h("div",{class:"ui-stack"}), wrong = h("div",{class:"ui-stack"});
     const facts = h("ul",{class:"env-facts"}), calm = h("ul",{class:"env-facts"}), notes = h("div",{class:"env-body"}), engine = h("div",{class:"ui-stack"}), nothing = h("div",{});
     const prepare = button("준비",() => void start("prepare"),{kind:"main",data:{key:"prepare"}}), keep = button("세션이 끝나도 계속 실행",() => void start("keep"),{data:{key:"keep"}});
@@ -212,17 +212,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** Where new sessions start, for all projects or for the chosen one. */
     function choiceRow(own: boolean) {
         const key = own ? "own-" : "standard-", now = () => own ? offered?.project : offered?.standard;
-        const place = select([],{onchange:id => save(id ? {environment:id} : null)});
+        const place = select([],{onchange:id => save(id ? {environment:id} : null),onclose:flushDue});
         const picker = profilePicker([],{onchange:name => {
             const current = now();
             if (!current || current.environment === "local") {
                 renew.delete(picker);
-                if (picker.getAttribute("aria-expanded") === "true") setTimeout(() => { if (!disposed) draw(); });
+                if (picker.getAttribute("aria-expanded") === "true") due = true;
                 else draw();
                 return;
             }
             return save({environment:current.environment,profile:name || null});
-        }});
+        },onclose:flushDue});
         place.dataset.key = key + "environment";
         picker.dataset.key = key + "profile";
         const placeField = field(own ? "이 프로젝트의 새 세션" : "모든 프로젝트",place).root, profileField = field("프로필",picker).root;
@@ -253,7 +253,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (own) options.unshift({value:"",label:"모든 프로젝트와 같게"});
             update(place,[options,choice],() => setOptions(place,options,choice?.environment ?? "","사용할 수 없음"));
             // With one profile there is nothing to choose.
-            if (picker.getAttribute("aria-expanded") !== "true") profileField.hidden = !choice || choice.environment === "local" || only(list,choice.profile);
+            if (picker.getAttribute("aria-expanded") === "true") due = true;
+            else profileField.hidden = !choice || choice.environment === "local" || only(list,choice.profile);
             const profiles = list.profiles.map(name => ({name})), all = list.standard.profile ?? "default";
             // Its own entry for a profile that nobody picked: picking the one that applies now is a choice too, and stays when all projects change.
             const open = own ? "모든 프로젝트와 같게 (" + all + (list.profiles.includes(all) ? "" : ", 사용할 수 없음") + ")" : undefined;
@@ -293,18 +294,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     /** A button that is held down would never get its click if it were drawn anew meanwhile. */
     let due = false;
-    const isHeld = pressing(view,() => {
-        if (disposed || !due) return;
+    function flushDue() {
+        if (disposed || !due || isHeld()) return;
         due = false;
         draw();
         drawLeft(remaining.value() ?? []);
-    });
-    view.addEventListener("focusout",() => setTimeout(() => {
-        if (disposed || !due || isHeld() || view.querySelector('[aria-expanded="true"]')) return;
-        due = false;
-        draw();
-        drawLeft(remaining.value() ?? []);
-    }));
+    }
+    const isHeld = pressing(view,flushDue);
     function draw() { if (isHeld()) due = true; else steady(drawAll); }
     function drawAll() {
         const state = states.value(), now = state?.container, folders = chosen()?.checkouts ?? [];
@@ -316,7 +312,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         update(pickCheckout,[folders,checkout],() => setOptions(pickCheckout,folders.map(c => ({value:c.id,label:labelOf(c.path)})),checkout ?? folders[0]?.id));
         const profiles = (offered?.profiles ?? []).map(name => ({name})), shown = shownProfile() ?? "default";
         if (offered) update(pickProfile,[profiles,shown],() => setProfiles(pickProfile,profiles,shown));
-        if (pickProfile.getAttribute("aria-expanded") !== "true") profileField.hidden = !offered || only(offered,shown);
+        if (pickProfile.getAttribute("aria-expanded") === "true") due = true;
+        else profileField.hidden = !offered || only(offered,shown);
         drawStatus();
         const all = offered?.standard.environment, here = project ? lists.value()?.list.effective.environment : undefined, trouble = now?.state === "unavailable";
         meaning.show(all);

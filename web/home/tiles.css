@@ -18,9 +18,9 @@ body>main:has([data-page=home]:not([hidden]) .tiles){background:var(--wall)}
 /* The heading of a list stays while the list moves. */
 .tile-body header:has(>h2){position:sticky;top:0;z-index:1;background:var(--tile)}
 .tile>header+.tile-body header:has(>h2){display:none}
-.tile .ui-button{min-height:30px;padding:0 14px;border:0;border-radius:99px;background:var(--tile-fill);font-size:var(--size);font-weight:600}.tile .ui-button.main{background:var(--main)}
+.tile .ui-button{min-height:30px;padding:0 14px;border:0;border-radius:99px;background:var(--tile-fill);font-size:var(--size);font-weight:600}.tile .ui-button.main:where(:not([aria-disabled=true])){background:var(--main)}.tile .ui-button[aria-disabled=true]:not(.quiet,.icon){background:var(--hover)}
 .tile .ui-button:not(.main,[aria-disabled=true]):hover{background:var(--active)}
-.tile .ui-button:focus-visible{outline-offset:2px}.tile .ui-button.icon{width:30px;padding:0}.tile header .ui-button{margin-block:-3px;background:none;color:var(--muted)}.tile header .ui-button:hover{background:var(--tile-fill)}.tile header .ui-button:last-of-type{margin-right:-8px}
+.tile .ui-button:focus-visible{outline-offset:2px}.tile .ui-button.icon{width:30px;padding:0}.tile header .ui-button{margin-block:-3px;background:none;color:var(--muted)}.tile header .ui-button:not([aria-disabled=true]):hover{background:var(--tile-fill)}.tile header .ui-button:last-of-type{margin-right:-8px}
 .tile .ui-quiet{color:var(--muted);font-size:12.5px}.tile p.ui-quiet{margin:4px 0;font-size:13.5px}
 /* What a list can do is there when somebody turns to the tile. A finger cannot point, so there it always is, as in a tile with nothing in it yet. */
 @media(hover:hover){.tile header .ui-button{opacity:0}.tile:is(:hover,:focus-within,:has(p.ui-quiet:only-child)) header .ui-button{opacity:1}}

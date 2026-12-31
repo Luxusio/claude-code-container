@@ -526,4 +526,28 @@ export const parts = {
         assert.ok((await t.said()).some(s => String(s).includes("/work/shop-a")),"start() with default checkout must include first checkout path in notification");
         assert.equal((await t.said()).some(s => String(s).includes("프로젝트 폴더")),false,"start() must not fall back to generic 프로젝트 폴더 when project has checkouts");
     },
+    async "Pass 12 environments: deferred select updates flush immediately via onclose on Escape without needing focusout (Pass 12 environments #1)"(t) {
+        const twoProjs = [{id:"p1",name:"가게",checkouts:[{id:"c1",path:"/p1",state:"ready"}]}];
+        await t.on("projectList",{answer:{projects:twoProjs}});
+        await t.on("environmentList",{answer:{...list,profiles:["default","work"],standard:{environment:"docker",profile:"default"},effective:{environment:"docker",profile:"default"}}});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:state(null,{state:"stopped",id:"ct1",kept:false})});
+        await t.panel("environments",{project:"p1"});
+        const picker = t.page.locator('[data-key="standard-profile"]');
+        await picker.waitFor();
+        await picker.click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"work"}).waitFor();
+        // Background update adds profile "qa" while picker popover is open -> deferred in `due`:
+        const beforeList = (await t.calls("environmentList")).length;
+        await t.on("environmentList",{answer:{...list,profiles:["default","work","qa"],standard:{environment:"docker",profile:"default"},effective:{environment:"docker",profile:"default"}}});
+        await t.tell("environment.chosen",{});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "environmentList" && !c.open).length > n,beforeList);
+        await t.settle();
+        // Press Escape (focus returns to picker itself, NO focusout!) -> onclose MUST flush `due` so reopening shows "qa"!
+        await t.page.keyboard.press("Escape");
+        await t.page.locator(".ui-menu:popover-open").waitFor({state:"detached"});
+        await t.settle();
+        await picker.click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"qa"}).waitFor();
+    },
 };

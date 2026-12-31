@@ -762,4 +762,19 @@ export const parts = {
         assert.equal(await t.page.getByText("이전 완료 결과").count(),0,"reopened task must not retain stale result from raw");
         assert.equal(await t.page.getByText("npm test 통과").count(),0,"reopened task must not retain stale evidence from raw");
     },
+    async "Pass 12 tasks: empty title submit shows inline error and aria-invalid instead of native required popup (Pass 12 tasks #1)"(t) {
+        await begin(t,[]);
+        await t.panel("tasks",{});
+        await t.page.getByRole("button",{name:"작업 추가"}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        const titleInput = dlg.getByLabel("제목");
+        assert.equal(await titleInput.getAttribute("required"),null,"title input must not set native required attribute");
+        assert.equal(await titleInput.getAttribute("aria-required"),"true","title input keeps aria-required=true");
+        // Submit completely empty "" title -> MUST trigger shownTitle.read() inline error!
+        await dlg.getByRole("button",{name:"추가",exact:true}).click();
+        await dlg.getByText("제목을 입력하세요.").waitFor();
+        assert.equal(await titleInput.getAttribute("aria-invalid"),"true");
+        assert.equal((await t.calls("taskAdd")).length,0);
+    },
 };

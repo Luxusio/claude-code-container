@@ -512,4 +512,29 @@ export const parts = {
         await t.visible(true);
         await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "pluginOpen").length > n,opensBefore);
     },
+    async "Pass 12 plugins: narrow 320px version history row wraps action buttons without crushing version title (Pass 12 plugins #2)"(t) {
+        await t.page.setViewportSize({width:320,height:700});
+        await t.on("projectList",{answer:{projects:[{id:"p0",name:"가게"}]}});
+        await t.on("pluginList",{answer:list([plugin({
+            active:"v200",
+            versions:[
+                version("v200",{version:"2.0.0"}),
+                version("v150",{version:"1.5.0-long-release-tag",ran:true}),
+            ],
+        })])});
+        await t.panel("plugins",{});
+        const cardEl = t.page.locator('.plugin-card[data-id="notes"]');
+        await cardEl.waitFor();
+        await cardEl.locator("summary",{hasText:"버전 2개"}).click();
+        const priorRow = cardEl.locator(".ui-row",{hasText:"1.5.0-long-release-tag"});
+        await priorRow.waitFor();
+        const metrics = await priorRow.evaluate(el => {
+            const main = el.querySelector(".ui-row-main").getBoundingClientRect();
+            const btn = el.querySelector("button").getBoundingClientRect();
+            return {mainWidth:main.width,mainBottom:main.bottom,btnTop:btn.top,overflow:el.scrollWidth > el.clientWidth + 1};
+        });
+        assert.equal(metrics.overflow,false,"320px version history row must not overflow horizontally");
+        assert.ok(metrics.mainWidth >= 200,"320px version title must keep full row width instead of being crushed: " + JSON.stringify(metrics));
+        assert.ok(metrics.btnTop >= metrics.mainBottom - 2,"action buttons must wrap cleanly below title on 320px viewport");
+    },
 };

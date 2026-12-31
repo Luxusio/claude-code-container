@@ -51,11 +51,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const views = (["visual","code"] as const).map(v => [v,button(v === "visual" ? "화면" : "코드",() => showView(v),{kind:"quiet"})] as const);
     const add = select([],{onchange:addEntry});
     const undo = iconButton("undo","실행 취소",() => step(true)), redo = iconButton("redo","다시 실행",() => step(false));
+    const leaveButton = button("편집 끝내기",() => leave().then(() => {}));
     const save = button("변경 검토",() => review(),{kind:"main"});
     const editBar = h("div",{class:"dash-bar",hidden:true},name,
         h("div",{class:"dash-switch",attrs:{role:"group","aria-label":"편집 방법"}},...views.map(([,b]) => b)),
         add,h("div",{class:"dash-switch"},undo,redo),
-        h("div",{class:"dash-end"},button("기본값",toStandard,{kind:"quiet"}),button("편집 끝내기",() => leave().then(() => {})),save));
+        h("div",{class:"dash-end"},button("기본값",toStandard,{kind:"quiet"}),leaveButton,save));
     const note = h("p",{class:"dash-note ui-quiet",hidden:true}), problem = h("div"), main = h("div",{class:"dash-main"});
     /** Takes the focus when what had it is gone. Without it the next Ctrl+Z would be the browser's own, which changes the name field. */
     const frame = h("div",{class:"dash-root",tabIndex:-1},viewBar,editBar,note,problem,main);
@@ -197,10 +198,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         draw();
     }
     async function leave(ask = true) {
+        if (saving) return false;
         if (ask && draft?.view === "code") { applyCode(); draw(); }
         const question = {title:"저장하지 않은 변경이 있습니다",text:"편집을 끝내면 저장하지 않은 변경을 잃습니다.",action:"변경 버리기",danger:true,signal:closed.signal};
         if (ask && changed() && !await app.confirm(question)) return false;
-        if (disposed) return false;
+        if (disposed || saving) return false;
         clearTimeout(codeTimer);
         draft = undefined;
         await renew();
@@ -429,6 +431,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         offer(add,[{value:"",label:what},...addable],"");
         setButton(undo,{blocked:d.past.length || d.broken ? "" : "되돌릴 변경이 없습니다."});
         setButton(redo,{blocked:d.future.length ? "" : "다시 실행할 변경이 없습니다."});
+        setButton(leaveButton,{blocked:saving ? "저장이 끝나면 편집을 끝낼 수 있습니다." : ""});
         setButton(save,{label:saving ? "저장하는 중…" : "변경 검토",blocked:saving ? "저장이 끝나면 다시 검토할 수 있습니다." : changed() ? "" : "바꾼 내용이 없습니다."});
     }
     const reading = createReading(app), lists = reading.reader({of:() => ({kind,edition}),place:problem,
@@ -471,7 +474,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     return reading.panel({
         setVisible(next) { visible = next; grid?.setVisible(next); },
         setScope(next) { scope = next; grid?.setScope(next); },
-        dirty() { if (draft?.view === "code") applyCode(); return changed(); },
+        dirty() { if (draft?.view === "code") applyCode(); return saving || changed(); },
         dispose() {
             disposed = true;
             closed.abort();

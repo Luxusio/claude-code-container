@@ -184,6 +184,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         for (const field of form.fields) field.error();
         for (const b of submits) if (form.root.contains(b)) setButton(b,{busy:false});
         opened = form;
+        if (form === addForm) flushProviders();
         slot.replaceChildren(form.root);
         // Its buttons were out of reach if something began or ended while it was closed.
         lock();
@@ -196,13 +197,18 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         const inside = opened.root.contains(document.activeElement);
         for (const b of submits) if (opened.root.contains(b)) setButton(b,{busy:false});
         opened = opening = undefined;
+        const serviceMenu = service.popoverTargetElement as HTMLElement | null;
+        if (serviceMenu?.matches(":popover-open")) serviceMenu.hidePopover();
+        if (service.getAttribute("aria-expanded") === "true" && !serviceMenu?.matches(":popover-open")) service.setAttribute("aria-expanded","false");
         slot.replaceChildren();
         bar.hidden = false;
         if (!busyHere()) show();
-        if (!inside) return;
-        // The list may have been drawn anew meanwhile.
-        const same = opener?.isConnected ? opener : inList(opener?.dataset.key);
-        if (same) same.focus(); else restFocus(list);
+        if (inside) {
+            // The list may have been drawn anew meanwhile.
+            const same = opener?.isConnected ? opener : inList(opener?.dataset.key);
+            if (same) same.focus(); else restFocus(list);
+        }
+        flushProviders();
     }
     const inList = (key?: string) => key === undefined ? undefined : [...list.querySelectorAll<HTMLElement>("[data-key]")].find(b => b.dataset.key === key);
     function entry(action: string, send: () => Promise<void> | undefined, content: Child[], after: Child[] = [], cancel = true) {
@@ -345,7 +351,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
 
     // A repository that CCC manages
     const url = typing("저장소 주소","https://host/group/name.git","CCC가 원본을 한 번만 복제하고, 이 프로젝트용 작업 폴더를 만듭니다.");
-    const service = select([]), query = typing("이름","저장소 이름"), results = h("div");
+    const service = select([],{onclose:() => flushProviders()}), query = typing("이름","저장소 이름"), results = h("div");
     function find() {
         const asks = asker();
         return work("저장소를 찾는 중입니다.",async () => {
@@ -404,18 +410,15 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     let pendingProviders: Provider[] | undefined;
     const flushProviders = () => {
         const at = document.activeElement;
-        if (disposed || !pendingProviders || service.getAttribute("aria-expanded") === "true" || !pendingProviders.length && at && search.contains(at)) return;
+        if (disposed || !pendingProviders || service.isConnected && service.getAttribute("aria-expanded") === "true" || !pendingProviders.length && search.isConnected && at && search.contains(at)) return;
         const next = pendingProviders;
         pendingProviders = undefined;
         offerProviders(next);
     };
     search.addEventListener("focusout",() => setTimeout(flushProviders));
-    service.popoverTargetElement?.addEventListener("toggle",event => {
-        if ((event as ToggleEvent).newState === "closed") setTimeout(flushProviders);
-    });
     function offerProviders(providers: Provider[]) {
         const at = document.activeElement;
-        if (service.getAttribute("aria-expanded") === "true" || !providers.length && at && search.contains(at)) {
+        if (service.isConnected && service.getAttribute("aria-expanded") === "true" || !providers.length && search.isConnected && at && search.contains(at)) {
             pendingProviders = providers;
             return;
         }

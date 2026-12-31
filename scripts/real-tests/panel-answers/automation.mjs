@@ -963,4 +963,38 @@ export const parts = {
         const saved = (await t.calls("automationSave")).at(-1).params;
         assert.deepEqual((saved.draft ?? saved.definition).steps[0].when,[{value:"{{score}}",is:"above",to:5}]);
     },
+    async "Pass 12 automation: superseded loadChoices during project change unlocks edit view instead of leaving body.inert stuck (Pass 12 automation #1)"(t) {
+        await begin(t,{
+            rules:[line({id:"r-inert",name:"프로젝트 전환",project:"p",enabled:false,active:0})],
+            read:rule({id:"r-inert",name:"프로젝트 전환",project:"p",enabled:false,active:0}),
+            scope:{automation:"r-inert"},
+        });
+        await t.page.getByRole("button",{name:"고급",exact:true}).click();
+        await t.page.locator(".auto-fields").first().waitFor();
+
+        // Hold automationChoices & environmentList, switch project from 가게 (p) -> 창고 (q), then fire automation.rules (which triggers a superseding loadChoices turn)!
+        await t.on("automationChoices",{held:true});
+        await t.on("environmentList",{held:true});
+        const projCombo = t.page.getByRole("combobox",{name:"프로젝트"});
+        await projCombo.click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"창고"}).click();
+        const c1 = await t.open("automationChoices",0);
+        const e1 = await t.open("environmentList",0);
+        assert.equal(await t.page.locator(".auto-body").evaluate(el => el.inert),true,"body is inert while loading choices for switched project");
+
+        // Trigger background read() -> launches turn N+1 of loadChoices() superseding turn N:
+        await t.tell("automation.rules",{});
+        await t.page.waitForTimeout(350);
+        const c2 = await t.open("automationChoices",1);
+        const e2 = await t.open("environmentList",1);
+
+        // Superseded turn N finishes first, then winning turn N+1 finishes -> body.inert MUST unlock cleanly to false!
+        await t.answer(c1.number,{checkouts:[],repositories:[],profiles:[],accounts:[]});
+        await t.answer(e1.number,{effective:{environment:"local"}});
+        await t.settle();
+        await t.answer(c2.number,{checkouts:[],repositories:[],profiles:[],accounts:[]});
+        await t.answer(e2.number,{effective:{environment:"local"}});
+        await t.page.waitForFunction(() => document.querySelector(".auto-body")?.inert === false);
+        assert.equal(await t.page.locator(".auto-body").evaluate(el => el.inert),false,"winning loadChoices turn must unlock body.inert in edit view");
+    },
 };
