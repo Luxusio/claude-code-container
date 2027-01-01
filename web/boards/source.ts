@@ -34,7 +34,7 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
         if (disposed || !listed || !id) return;
         const {connection} = listed;
         if (again !== undefined && !await app.confirm({title:"다시 시작",text:issue.key + " 작업을 새로 시작합니다. 이전 세션과 변경은 그대로 둡니다.",action:"다시 시작",signal:closed.signal})) return;
-        if (disposed) return;
+        if (disposed || listed?.connection !== connection) return;
         try {
             // Pressing again after a lost answer finds the same run, because the server knows what was started for the issue.
             let before = readSeq;
@@ -51,7 +51,7 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
                 before = readSeq;
             });
             // If boardProgress returned the same JSON it already held, reading skips draw(); restore that authoritative snapshot over optimistic boardStart.
-            const latest = !disposed && listed?.connection === connection && readSeq > before && drawnSeq < readSeq && following.failure() === undefined ? following.value() : undefined;
+            const latest = !disposed && listed?.connection === connection && readSeq > before && drawnSeq < readSeq && followingReadSeq >= sourceStartSeq && followingReadSeq >= latestProgressSeq && following.failure() === undefined ? following.value() : undefined;
             if (latest) {
                 followingStale = false;
                 drawnSeq = readSeq;

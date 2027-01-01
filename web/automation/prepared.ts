@@ -64,6 +64,7 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
         const blocked = () => {
             if (fields.inert) return "선택 항목을 불러오는 중입니다.";
             if (initialError) return "선택 항목을 불러오지 못했습니다.";
+            if (!offered) return "선택 항목을 불러오지 못했습니다.";
             if (place && !project) return "프로젝트를 고르세요.";
             const empty = blanks.find(b => !b.optional && !values[b.id]?.trim());
             return empty ? "먼저 채우세요: " + empty.title : "";
@@ -183,7 +184,10 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
             offered = latestAccounts ? {...found,accounts:latestAccounts} : found;
             const after = snapDeps();
             // A single one needs no question.
-            for (const {id,type} of blanks) if (ofProject.includes(type) && found[type as keyof Choices].length === 1) values[id] = found[type as keyof Choices][0].id;
+            for (const {id,type} of blanks) {
+                if (ofProject.includes(type) && found[type as keyof Choices].length === 1) values[id] = found[type as keyof Choices][0].id;
+                else if ((type === "accounts" || type === "profiles") && values[id] && !offered[type].some(c => c.id === values[id])) delete values[id];
+            }
             clearDependents(after);
             draw();
             back();

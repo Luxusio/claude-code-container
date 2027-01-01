@@ -9,7 +9,7 @@ import { toolFor, type Tool } from "../app/tool";
 import { skillName, type Skill } from "../automation/skills";
 import { homes } from "../home/homes";
 import { lasting } from "../home/lasting";
-import { button, dialog, draftOf, field, h, loading, notice, row, select, setButton, textarea } from "../ui";
+import { button, dialog, draftOf, field, h, loading, notice, restFocus, row, select, setButton, textarea } from "../ui";
 import { closeSelect } from "../ui/molecules/select";
 import { mark } from "../ui/element";
 import { hideTipIf } from "../ui/atoms/tip";
@@ -101,15 +101,27 @@ export async function makeApplet(app: App, first = "", signal?: AbortSignal): Pr
         let skillsSeq = 0;
         async function skills() {
             const seq = ++skillsSeq, project = at.value;
+            const active = document.activeElement, hadFocus = !!active && list.contains(active);
             list.replaceChildren(loading());
+            if (hadFocus && !submitting && isOpen()) restFocus(list);
+            const settleFocus = () => {
+                if (submitting || !isOpen()) return;
+                const now = document.activeElement;
+                if (now === list || hadFocus && (!now || now === document.body)) {
+                    const next = list.querySelector<HTMLElement>("button");
+                    if (next) next.focus({preventScroll:true}); else words.focus({preventScroll:true});
+                }
+            };
             try {
                 const {skills} = await app.request<{skills: Skill[]}>("pluginSkills",{project},signal), usable = skills.filter(s => s.callable);
                 if (seq !== skillsSeq || at.value !== project || signal?.aborted) return;
                 list.replaceChildren(...(usable.length ? [h("h3",{},"있는 스킬로 만들기"),...usable.map(s => row({title:skillName(s,skills),detail:s.description,stacked:true,data:{skill:s.plugin + ":" + s.skill},open:() => { if (!submitting && isOpen()) close({skill:s,project}); }}))] : []));
+                settleFocus();
             } catch (error) {
                 if (seq !== skillsSeq || at.value !== project || signal?.aborted) return;
-                const shown = failure(app,error);
+                const shown = failure(app,error,{again:() => { if (!submitting && isOpen()) void skills(); }});
                 list.replaceChildren(...(shown ? [shown] : []));
+                settleFocus();
             }
         }
         void skills();

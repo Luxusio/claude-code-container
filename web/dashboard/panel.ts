@@ -255,8 +255,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             void store(d,d.item.revision);
         } finally { reviewing = false; }
     }
-    async function store(d: Draft, base: number): Promise<void> {
-        const sent = d.doc, id = d.item.id, of = {kind,id};
+    async function store(d: Draft, base: number, sent: Doc = d.doc): Promise<void> {
+        const id = d.item.id, of = {kind,id};
         let saveDone = false;
         saving = true;
         draw();
@@ -313,7 +313,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                         : "이전 저장은 적용됐습니다. 바꾼 내용은 다시 검토해 저장하세요.");
                     return;
                 }
-                if (!sameDocument(matched,sent)) return await store(d,theirs.revision!);
+                if (!sameDocument(matched,sent)) return await store(d,theirs.revision!,sent);
                 try {
                     const {told} = await app.change({about:area[kind] + " ‘" + title(matched) + "’",done:() => "저장했습니다.",run:send => send("dashboardSelect",of)});
                     if (disposed) return;
@@ -336,7 +336,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             }
             const choice = await askWhose(theirs,false,closed.signal);
             if (disposed || draft !== d) return;
-            if (choice === "mine") return await store(d,theirs.revision ?? 0);
+            if (choice === "mine") return await store(d,theirs.revision ?? 0,sent);
             if (choice === "theirs") await leave(false,true);
         } finally { saving = false; if (!disposed) draw(); }
     }
@@ -358,7 +358,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (isObject(parsed.doc) && parsed.doc.id !== draft.item.id) problems.push({level:"error",path:"id",message:renamed});
         if (problems.length) { draft.broken = problems; return; }
         delete draft.broken;
-        if (JSON.stringify(doc) !== JSON.stringify(draft.doc)) { draft.past.push(draft.doc); draft.future = []; draft.doc = doc; }
+        if (JSON.stringify(doc) !== JSON.stringify(draft.doc)) { draft.past.push(draft.doc); if (draft.past.length > 100) draft.past.shift(); draft.future = []; draft.doc = doc; }
     }
     function drawCode(d: Draft, replace: boolean) {
         let text = main.querySelector<HTMLTextAreaElement>(".dash-code>textarea");

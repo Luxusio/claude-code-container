@@ -38,7 +38,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     let deferredCard: HTMLElement | undefined;
     let composing = false, pendingDraft = "";
     const cardComposing = new WeakMap<HTMLTextAreaElement,{id: string; base: string | undefined; initial: string}>();
-    const composingIds = new Set<string>(), deferredWritten = new Set<string>();
+    const composingIds = new Map<string,HTMLTextAreaElement>(), deferredWritten = new Set<string>();
     let syncingDraft = false;
     const syncInput = (ta: HTMLTextAreaElement) => {
         syncingDraft = true;
@@ -241,8 +241,8 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
                     if (search.hidden || foundQuery !== activeQuery) foundRefresh = undefined;
                 }
                 const foundCoveredRules = foundRefresh ? foundRefresh.entries.flatMap(e => e.kind === "automation" ? [e.rule] : []) : [];
-                came ??= {...(now.seen === undefined ? {} : {seen:now.seen}),text:missedText(now.missed)};
-                if (!signal.aborted) {
+                if (!signal.aborted && visible && !disposed) {
+                    came ??= {...(now.seen === undefined ? {} : {seen:now.seen}),text:missedText(now.missed)};
                     lastReadAt = startedAt;
                     lastReadFoundQuery = foundRefresh ? activeQuery : "";
                 }
@@ -282,16 +282,33 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             const next = joined(known,mergedNewest);
             if (!next.kept) more = now.more;
             known = next.entries.map(e => freshMap.get(e.id) ?? e);
+            const knownRules: Record<string,boolean> = {...now.rules};
+            if (sameFound) {
+                for (const id of now.foundCoveredRules) {
+                    if (id in now.foundRules) {
+                        if (id in knownRules || id in rules || now.coveredRules.includes(id)) knownRules[id] = now.foundRules[id];
+                    } else {
+                        delete knownRules[id];
+                    }
+                }
+            }
+            const knownCoveredRules = sameFound
+                ? [...now.coveredRules,...now.foundCoveredRules.filter(id => !(id in now.foundRules) || id in knownRules || now.coveredRules.includes(id))]
+                : now.coveredRules;
             if (next.kept) {
                 work = reconcileWork(work,now.work,readSeq);
-                rules = applyRules(rules,now.rules,now.coveredRules,readSeq);
+                rules = applyRules(rules,knownRules,knownCoveredRules,readSeq);
             } else {
                 work = reconcileWork(work,now.work,readSeq,true);
-                rules = applyRules(rules,now.rules,now.coveredRules,readSeq,true);
+                rules = applyRules(rules,knownRules,knownCoveredRules,readSeq,true);
             }
             if (found) {
                 const incomingFoundWork = sameFound ? {...now.work,...now.foundWork} : now.work;
-                const incomingFoundRules = sameFound ? {...now.rules,...now.foundRules} : now.rules;
+                const incomingFoundRules: Record<string,boolean> = {...now.rules};
+                if (sameFound) {
+                    for (const id of now.foundCoveredRules) delete incomingFoundRules[id];
+                    Object.assign(incomingFoundRules,now.foundRules);
+                }
                 const coveredFoundRules = sameFound ? [...now.coveredRules,...now.foundCoveredRules] : now.coveredRules;
                 found = {
                     ...found,
@@ -617,6 +634,13 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         }
         for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
         arrange(log,wanted);
+        for (const [id,ta] of [...composingIds]) {
+            if (!log.contains(ta)) {
+                composingIds.delete(id);
+                cardComposing.delete(ta);
+                deferredWritten.delete(id);
+            }
+        }
         const hidControl = active === stop && stop.hidden
             || active === unlock && unlock.hidden
             || active === terminal && terminal.hidden
@@ -660,14 +684,14 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         const id = event.target.closest<HTMLElement>("[data-entry]")?.dataset.entry;
         if (!id) return;
         cardComposing.set(event.target,{id,base:written.known(id),initial:event.target.value});
-        composingIds.add(id);
+        composingIds.set(id,event.target);
     });
     log.addEventListener("compositionend",event => {
         if (!(event.target instanceof HTMLTextAreaElement)) return;
         const info = cardComposing.get(event.target);
         if (!info) return;
         cardComposing.delete(event.target);
-        composingIds.delete(info.id);
+        if (composingIds.get(info.id) === event.target) composingIds.delete(info.id);
         const cur = [...known,...found?.entries ?? []].find(e => e.id === info.id);
         if (cur && !isAsked(cur)) { deferredWritten.delete(info.id); return; }
         const typed = event.target.value;

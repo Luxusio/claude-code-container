@@ -88,8 +88,8 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
         if (next && !closed) change(applyWidgetChange(doc,id,next));
     }
     function additions(): MenuItem[] {
-        const hidden = now().hidden;
-        const back = parts.filter(p => (p.id !== "board" || doc.widgets.length > 0) && hidden.includes(p.id)).map(({id,title,element}) => ({label:title,run() {
+        const hidden = now().hidden, middle = center();
+        const back = parts.filter(p => p.id !== middle && (p.id !== "board" || doc.widgets.length > 0) && hidden.includes(p.id)).map(({id,title,element}) => ({label:title,run() {
             set({hidden:hidden.filter(h => h !== id)});
             show(element);
         }}));
@@ -111,8 +111,10 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
     function step(id: string, by: number) {
         const list = seen(), at = list.indexOf(id), to = list[at + by];
         if (to === undefined) return;
-        const {order} = now();
+        const active = document.activeElement, {element} = parts.find(p => p.id === id)!, {order} = now();
+        const had = active instanceof HTMLElement && element.contains(active);
         glide(parts.map(p => p.element),() => set({order:movedTo(order,id,order.indexOf(to))}));
+        if (had && document.activeElement !== active && active.isConnected) active.focus({preventScroll:true});
         live.textContent = parts.find(p => p.id === id)!.title + ": " + (at + by + 1) + "번째";
     }
     function follow(event: PointerEvent, {id,element}: HomePart) {
@@ -213,7 +215,7 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
         adding.remove();
         home.classList.remove("home-editing");
         delete page.dataset.changed;
-        if (inside && began instanceof HTMLElement && !outer?.aborted) restFocus(began.isConnected && began.checkVisibility() ? began : page);
+        if (inside && !outer?.aborted) restFocus(began instanceof HTMLElement && began !== document.body && began !== document.documentElement && began.isConnected && began.checkVisibility() ? began : page);
         ended();
     }
     outer?.addEventListener("abort",teardown,{once:true});

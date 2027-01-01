@@ -397,4 +397,52 @@ export const parts = {
         assert.equal(await boardTile.getByText("A-1 · 완료").count(),1,"older boardProgress must not roll back newer boardIssues progress");
         assert.equal(await boardTile.getByText("진행 중").count(),0,"rolled-back doing group must not reappear");
     },
+    async "Pass 22 boards: unrelated issue additions/reorders preserve focused asks textarea, and editBoard reveals restored custom query draft (Pass 22 #2, #3)"(t) {
+        const doing = {state:"attention",why:"waiting",session:{project:"p",session:"s"}};
+        const asked = {id:"n-p22",revision:1,kind:"question",state:"open",title:"질문",text:"어디에 배포할까요?",at:1,feature:"session",project:"p",session:"s",attention:true,answerable:true,reply:true,read:false,choices:[]};
+        await tile(t,[asked],{issues:[{key:"A-1",title:"알파 이슈",status:"Open",url:"https://j.example/A-1",progress:doing},{key:"A-2",title:"베타 이슈",status:"Open",url:"https://j.example/A-2"}]});
+        const boardTile = t.page.locator('.tile[data-part="widget:w"]');
+        const replyTa = boardTile.locator(".inbox-list textarea");
+        await replyTa.waitFor();
+        await replyTa.focus();
+        await replyTa.fill("작성 중");
+        await replyTa.evaluate(el => { el.dataset.sameReplyP22 = "1"; });
+        const inboxBefore = (await t.calls("inboxList")).length;
+
+        // Boards #2: Adding A-3 and reordering [A-3, A-2, A-1] must NOT reset asks or drop textarea focus!
+        await t.on("boardIssues",{answer:{connection:"c",more:false,issues:[
+            {key:"A-3",title:"감마 이슈",status:"Open",url:"https://j.example/A-3"},
+            {key:"A-2",title:"베타 이슈",status:"Open",url:"https://j.example/A-2"},
+            {key:"A-1",title:"알파 이슈",status:"Open",url:"https://j.example/A-1",progress:doing},
+        ]}});
+        await t.tell("integration.changed",{});
+        await boardTile.getByText("감마 이슈").waitFor();
+        await t.settle();
+        assert.equal((await t.calls("inboxList")).length,inboxBefore,"unrelated issue additions/reorders must not trigger inboxList refetch");
+        assert.equal(await boardTile.locator('textarea[data-same-reply-p22="1"]').count(),1,"asks reply textarea DOM node must stay intact");
+        assert.equal(await replyTa.evaluate(el => el === document.activeElement),true,"asks reply textarea must keep focus");
+
+        // Boards #3: Open 목록 설정 (starts on mine), switch to own & edit query, close via Escape, reopen -> reveals custom query & saves it!
+        await boardTile.getByRole("button",{name:"목록 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"목록 설정"}).click();
+        const dlg1 = t.page.locator("dialog[open]");
+        await dlg1.waitFor();
+        await dlg1.getByRole("combobox",{name:"보여 줄 이슈"}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"직접 쓴 조건"}).click();
+        await dlg1.locator("textarea").first().fill("project = P22CUSTOM");
+        await t.page.keyboard.press("Escape");
+        await dlg1.waitFor({state:"detached"});
+
+        await boardTile.getByRole("button",{name:"목록 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"목록 설정"}).click();
+        const dlg2 = t.page.locator("dialog[open]");
+        await dlg2.waitFor();
+        assert.equal(await dlg2.locator("textarea").first().isVisible(),true,"reopened board form must reveal restored custom query field");
+        assert.equal(await dlg2.locator("textarea").first().inputValue(),"project = P22CUSTOM");
+        await t.on("dashboardSave",{answer:{revision:2}});
+        await dlg2.getByRole("button",{name:"저장",exact:true}).click();
+        await dlg2.waitFor({state:"detached"});
+        const savedWidget = (await t.calls("dashboardSave")).at(-1)?.params?.doc?.widgets?.find(w => w.id === "w");
+        assert.equal(savedWidget?.settings?.query,"project = P22CUSTOM","saving reopened board form must persist restored custom query");
+    },
 };

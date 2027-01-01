@@ -36,7 +36,14 @@ export async function editBoard(app: App, entry?: WidgetEntry, home = homes().cu
     const mine = () => queryHelp(connection.kind).initial;
     own = settings.query ?? "";
 
-    const query = textarea({rows:2,max:5000,code:true,value:own,oninput(value) { own = value; asked.error(); }}), asked = field("조건",query);
+    const query = textarea({rows:2,max:5000,code:true,value:own,oninput(value) {
+        own = value;
+        asked.error();
+        if (which.value !== "own" && value.trim() && value !== mine()) {
+            which.value = "own";
+            drawIssues();
+        }
+    }}), asked = field("조건",query);
     const which = select([],{value:"mine",onchange:drawIssues});
     function drawIssues() {
         const known = mine();

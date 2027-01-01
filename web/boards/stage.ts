@@ -60,7 +60,7 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
         draw();
     },around.home);
     const of = (n: {project?: string; session?: string}) => n.project && n.session ? issues.find(i => i.progress?.session && at(i.progress.session) === at({project:n.project!,session:n.session!})) : undefined;
-    const notices = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!of(n),filter:n => { const i = of(n); return !!i && matches(i); },key:() => JSON.stringify(issues.map(i => i.progress?.session?.session)),
+    const notices = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!of(n),filter:n => { const i = of(n); return !!i && matches(i); },key:() => JSON.stringify([...new Set(issues.flatMap(i => i.progress?.session ? [at(i.progress.session)] : []))].sort()),
         names(n) {
             const i = of(n), project = (around.projects?.() ?? catalog.projects).find(p => p.id === n.project)?.name;
             return i && {title:i.title,detail:[i.key,project].filter(Boolean).join(" · ")};

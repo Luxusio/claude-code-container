@@ -66,12 +66,27 @@ const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[
         // As a style: the page gives every svg the size of an icon.
         svg.style.width = drawing.width + "px";
         svg.style.height = drawing.height + "px";
-        for (const e of layer.querySelectorAll<SVGGElement>(".node")) { e.setAttribute("tabindex","0"); e.dataset.key = "node:" + e.dataset.id; }
+        const sessions = new Map((answer.sessions ?? []).map(s => [s.id,s]));
+        for (const e of layer.querySelectorAll<SVGGElement>(".node")) {
+            const s = sessions.get(e.dataset.id ?? "");
+            e.removeAttribute("aria-pressed");
+            if (s && !s.external) {
+                e.setAttribute("tabindex","0");
+                e.dataset.key = "node:" + e.dataset.id;
+            } else {
+                e.removeAttribute("role");
+                e.removeAttribute("tabindex");
+                e.style.cursor = "default";
+            }
+        }
         const open = (event: Event) => {
-            const id = (event.target as Element).closest<SVGGElement>(".node")?.dataset.id, s = answer.sessions?.find(v => v.id === id);
+            const id = (event.target as Element).closest<SVGGElement>(".node")?.dataset.id, s = id ? sessions.get(id) : undefined;
             if (s && !s.external) app.select({project:s.project,session:s.id});
         };
-        const canvas = h("div",{class:"graph-canvas",onclick:open,onkeydown:e => { if ((e.key === "Enter" || e.key === " ") && (e.target as Element).closest(".node")) { e.preventDefault(); open(e); } }});
+        const canvas = h("div",{class:"graph-canvas",onclick:open,onkeydown:e => {
+            const id = (e.target as Element).closest<SVGGElement>(".node")?.dataset.id, s = id ? sessions.get(id) : undefined;
+            if ((e.key === "Enter" || e.key === " ") && s && !s.external) { e.preventDefault(); open(e); }
+        }});
         canvas.append(svg);
         return [canvas,further("세션 관계 모두 보기",() => app.open("graph"))];
     },
@@ -145,22 +160,27 @@ function actionButton(body: HTMLElement, app: App, entry: WidgetEntry, catalog: 
     const unusable = !id ? "편집에서 실행할 자동화를 고르세요." : !rule ? (catalog.automations.length > 0 ? "이 컴퓨터에 없는 자동화입니다." : "") : rule.enabled ? "" : "꺼져 있는 자동화입니다.";
     const blocked = !sample ? unusable : "";
     const starting = createIntent(), state = h("span",{class:"ui-quiet",attrs:{role:"status"}},unusable);
+    let disposed = false;
     async function start() {
+        if (sample || disposed) return;
         const again = starting.open();
         state.textContent = "시작하는 중";
         try {
             await app.change({about:"자동화 ‘" + (rule?.title ?? "이름 모름") + "’",done:() => startedText(again),
+                shown:() => !disposed,
                 run:send => starting.run("",requestId => send("dashboardStart",{automation:id,requestId}))});
+            if (disposed) return;
             state.textContent = again ? startedText(again) : "시작했습니다. " + timeText(Date.now());
         } catch (error) {
+            if (disposed) return;
             state.textContent = starting.open() ? "시작됐는지 확인하지 못했습니다. 다시 누르면 같은 실행을 요청합니다." : "시작하지 못했습니다.";
             app.failed(error,{check:() => app.open("automation")});
         }
     }
-    const run = button(rule?.title ?? "실행",start,{icon:"automation"});
+    const run = button(rule?.title ?? "실행",sample ? undefined : start,{icon:"automation",data:{key:"action:" + entry.id + ":" + (id ?? "")}});
     setButton(run,{blocked});
     body.replaceChildren(h("div",{class:"dash-action"},run,state));
-    return still;
+    return {...still,dispose() { disposed = true; }};
 }
 /** A view of a plugin works for one project: the chosen one, the one the user is in, or the only one there is. */
 function pluginView(body: HTMLElement, app: App, choice: {plugin: string; view: string; title: string}, {project,projects}: {project?: string; projects: Catalog["projects"]}, scope: Scope, configure?: () => void): Content {

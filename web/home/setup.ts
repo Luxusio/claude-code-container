@@ -59,7 +59,8 @@ export async function newHome(app: App, signal?: AbortSignal) {
 /** Applies chosen title and settings onto the current document without overwriting edits made while the form loaded. */
 export function applyHome<T extends DashboardDocument>(doc: T, {title,...settings}: HomeSettings): T {
     const {projects:_before,...kept} = (doc.home ?? {}) as Partial<Settings>;
-    return {...doc,title,home:{...kept,...settings}};
+    const hidden = settings.main && Array.isArray(kept.hidden) ? kept.hidden.filter(id => id !== settings.main) : kept.hidden;
+    return {...doc,title,home:{...kept,...(hidden ? {hidden} : {}),...settings}};
 }
 /** For the editor, which keeps the answer until everything is saved. */
 export async function changeHome(app: App, doc: Parameters<typeof settingsOf>[0] & object, signal?: AbortSignal): Promise<HomeSettings | undefined> {

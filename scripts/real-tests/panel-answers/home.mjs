@@ -2573,4 +2573,102 @@ export const parts = {
         assert.equal(await t.page.locator("dialog[open]").count(),0,"mid-check code edit must abort review dialog");
         assert.equal((await t.calls("dashboardSave")).length,0,"mid-check code edit must not trigger dashboardSave");
     },
+    async "Pass 22 applet & dashboard: header strong truncates, missing startingRun shows 다시 escape, pluginSkills retries, conflict mine sends V1, and external graph node is non-interactive (Pass 22)"(t) {
+        // Applet #1, #2, #3 on Home
+        await begin(t,{answers:{
+            projectList:{projects:[{id:"p",name:"가게"}]},
+            pluginSkills:{failure:{code:"offline",kind:"outside",text:"스킬 목록 실패"}},
+            appletRun:{run:"run-missing-p22"},
+            automationRuns:{runs:[]},
+        }});
+        // Applet #2: Submit applet on medium tile where startingRun is absent from automationRuns -> shows "시작하는 중" AND escape button "다시"!
+        const appTile = t.page.locator('.tile[data-part="widget:w"]');
+        await appTile.locator("textarea,input").first().fill("내용");
+        await appTile.getByRole("button",{name:"실행"}).click();
+        await appTile.getByText("시작하는 중").waitFor();
+        const againBtn = appTile.locator('.applet-foot [data-key="again"]');
+        await againBtn.waitFor({state:"visible"});
+        await againBtn.click();
+        await appTile.locator('.applet[data-view="form"]').waitFor();
+
+        // Applet #1: Long 60-char name in editApplet preview dialog truncates inside 24px header!
+        await appTile.getByRole("button",{name:"요약 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"앱 설정"}).click();
+        const editDlg = t.page.locator("dialog[open]");
+        await editDlg.waitFor();
+        await editDlg.getByLabel("이름",{exact:true}).fill("가".repeat(60));
+        const picInfo = await editDlg.locator(".applet-picture").evaluate(pic => {
+            pic.style.width = "240px";
+            const hdr = pic.querySelector("header");
+            const strong = hdr.querySelector("strong");
+            const cs = getComputedStyle(strong);
+            return {h:hdr.getBoundingClientRect().height,overflow:cs.overflow,ellipsis:cs.textOverflow,nowrap:cs.whiteSpace,clipped:strong.scrollWidth > strong.clientWidth};
+        });
+        assert.ok(picInfo.h <= 26,"applet-picture header must stay 24px tall, got " + picInfo.h);
+        assert.equal(picInfo.overflow,"hidden");
+        assert.equal(picInfo.ellipsis,"ellipsis");
+        assert.equal(picInfo.nowrap,"nowrap");
+        assert.equal(picInfo.clipped,true);
+        await editDlg.getByRole("button",{name:"취소"}).click();
+        await editDlg.waitFor({state:"detached"});
+
+        // Applet #3: makeApplet pluginSkills failure shows 다시 시도 and retries into callable skills!
+        await t.on("pluginSkills",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.add("앱 만들기");
+        const makeDlg = t.page.locator("dialog[open]");
+        await makeDlg.waitFor();
+        const skillsRetry = makeDlg.locator(".applet-skills").getByRole("button",{name:"다시 시도"});
+        await skillsRetry.waitFor();
+        await t.on("pluginSkills",{answer:{skills:[{plugin:"kit",skill:"sum",command:"/sum",description:"재시도 스킬",callable:true}]}});
+        await skillsRetry.click();
+        await makeDlg.locator(".applet-skills").getByText("재시도 스킬").waitFor();
+        await makeDlg.getByRole("button",{name:"취소"}).click();
+        await makeDlg.waitFor({state:"detached"});
+
+        // Dash #1 & #4: External graph node is non-interactive; conflict "내 내용으로 저장" sends reviewed V1, not mid-save V2!
+        await t.close();
+        const gDoc = {schemaVersion:1,id:"d-p22",title:"원본",columns:12,widgets:[{id:"wg",type:"ccc.graph",rect:[0,0,6,4]}]};
+        await t.on("dashboardList",{answer:{items:[{id:"d-p22",revision:1,builtin:false,doc:gDoc}],selected:"d-p22",standard:gDoc}});
+        await t.on("dashboardCatalog",{answer:{widgets:[{id:"ccc.graph",title:"관계",minimum:[4,3],settings:[],source:{query:"graph"},available:true}],automations:[],projects:[{id:"p1",name:"가게"}],panels:[]}});
+        await t.on("dashboardQuery",{answer:{sessions:[
+            {id:"s-loc",project:"p1",title:"내 세션",runtime:"claude",state:"running",completed:false,external:false},
+            {id:"s-ext",project:"p1",title:"외부 세션",runtime:"claude",state:"running",completed:false,external:true},
+        ],checkouts:[],edges:[]}});
+        await t.on("dashboardCheck",{answer:{problems:[]}});
+        await t.on("dashboardSave",{held:true});
+        await t.on("dashboardSelect",{answer:{}});
+        await t.panel("dashboard",{});
+        await t.page.locator('.node[data-id="s-loc"]').waitFor();
+        const nodeAttrs = await t.page.evaluate(() => {
+            const loc = document.querySelector('.node[data-id="s-loc"]');
+            const ext = document.querySelector('.node[data-id="s-ext"]');
+            return {
+                locRole:loc?.getAttribute("role"),locTab:loc?.getAttribute("tabindex"),locPressed:loc?.getAttribute("aria-pressed"),
+                extRole:ext?.getAttribute("role"),extTab:ext?.getAttribute("tabindex"),extPressed:ext?.getAttribute("aria-pressed"),
+                extCursor:ext ? getComputedStyle(ext).cursor : "",
+            };
+        });
+        assert.deepEqual(nodeAttrs,{locRole:"button",locTab:"0",locPressed:null,extRole:null,extTab:null,extPressed:null,extCursor:"default"});
+
+        // Dash #1: Edit title to V1 -> review & confirm save (held) -> edit to V2 -> reject changed -> click "내 내용으로 저장" -> must send V1!
+        await t.page.getByRole("button",{name:"코드",exact:true}).click();
+        const codeTa = t.page.getByLabel("대시보드 코드");
+        await codeTa.fill(JSON.stringify({...gDoc,title:"V1"},null,2));
+        await t.page.getByRole("button",{name:"변경 검토",exact:true}).click();
+        const revDlg = t.page.locator("dialog[open]");
+        await revDlg.waitFor();
+        await revDlg.getByRole("button",{name:"저장",exact:true}).click();
+        const save1 = await t.open("dashboardSave");
+        assert.equal(save1.params.doc.title,"V1");
+        await codeTa.fill(JSON.stringify({...gDoc,title:"V2"},null,2));
+        await t.fail(save1.number,{code:"changed",kind:"state",details:{revision:2,doc:{...gDoc,title:"다른 사람"},changes:[]}});
+        const confDlg = t.page.locator("dialog[open]");
+        await confDlg.waitFor();
+        await confDlg.getByRole("button",{name:"내 내용으로 저장"}).click();
+        const save2 = await t.open("dashboardSave");
+        assert.equal(save2.params.doc.title,"V1","conflict mine retry must send reviewed V1, not unreviewed mid-save V2");
+        await t.answer(save2.number,{revision:3});
+        await t.settle();
+        assert.ok((await codeTa.inputValue()).includes('"V2"'),"mid-save V2 edit must remain in code editor");
+    },
 };

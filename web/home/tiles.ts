@@ -72,7 +72,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         const before = covered.get(by) ?? new Set();
         if (sessions.length === before.size && sessions.every(s => before.has(s))) return;
         covered.set(by,new Set(sessions));
-        for (const id of ["notices","work"]) tiles.get(id)?.host.setScope(scope,true);
+        if (!disposed) for (const id of ["notices","work"]) tiles.get(id)?.host.setScope(scope,true);
     }
     async function runChunk<T>(part: () => Promise<T>, act: (mod: T) => unknown) {
         try { const mod = await load(part); if (!disposed) await act(mod); }

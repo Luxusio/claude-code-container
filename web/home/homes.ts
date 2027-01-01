@@ -13,6 +13,21 @@ function createHomes(app: App) {
     const listeners = new Set<() => void>(), {store} = page();
     let all: Home[] = [], wanted = store.home().id, told = "", standard: Home | undefined, latest = 0;
     let editing: (() => void) | undefined, asked = false, additions: (() => MenuItem[]) | undefined;
+    let pendingSelect: string | undefined, selecting = false;
+    async function flushSelect(send: Send) {
+        const target = pendingSelect;
+        if (!target || selecting || !all.some(h => h.id === target)) return;
+        selecting = true;
+        try {
+            await send("dashboardSelect",{kind:"dashboard",id:target});
+            if (pendingSelect === target) pendingSelect = undefined;
+        } finally { selecting = false; }
+    }
+    page().connection?.onChange?.(({online}) => {
+        if (online && pendingSelect && typeof app.change === "function") {
+            void app.change({about:"홈",shown:() => true,done:() => undefined,run:send => flushSelect(send)}).catch(() => undefined);
+        }
+    });
 
     const current = () => all.find(h => h.id === wanted) ?? all[0] ?? standard;
     const own = () => all.map(h => h.doc);
@@ -68,6 +83,8 @@ function createHomes(app: App) {
             standard = items.find(i => i.builtin);
             // A new device begins with the one that was chosen last on any of them.
             all = items.filter(i => !i.builtin).sort((a,b) => Number(b.id === selected) - Number(a.id === selected) || (a.doc.title ?? a.id).localeCompare(b.doc.title ?? b.id));
+            if (wanted !== undefined && !all.some(h => h.id === wanted)) wanted = all[0]?.id;
+            if (pendingSelect && (selected === pendingSelect || !all.some(h => h.id === pendingSelect))) pendingSelect = undefined;
             tell();
         })();
         reading.catch(() => undefined);
@@ -82,6 +99,7 @@ function createHomes(app: App) {
      *  is changed meanwhile goes into that as well. */
     async function save(send: Send, change: (doc: DashboardDocument) => DashboardDocument, id = current()?.id) {
         const isOwn = id !== undefined && id !== standard?.id;
+        let savedId: string | undefined, wasFirst = false;
         for (let left = 3;; left--) {
             await load();
             const found = all.find(h => h.id === id) ?? (isOwn ? undefined : all[0]);
@@ -91,13 +109,16 @@ function createHomes(app: App) {
                 const res = await send<{revision?: number}>("dashboardSave",{...of,base:found?.revision ?? 0,doc});
                 const nextRev = typeof res?.revision === "number" ? res.revision : (found?.revision ?? 0) + 1;
                 kept(doc,nextRev,first || doc.id === current()?.id);
-                if (first) await send("dashboardSelect",of);
+                savedId = doc.id;
+                wasFirst = first;
                 break;
             } catch (error) {
                 // Somebody else changed it. The change is made in what they left.
                 if (!changed(error) || !left) throw error;
             }
         }
+        if (wasFirst && savedId) pendingSelect = savedId;
+        await flushSelect(send);
         await load(undefined,send);
     }
     const blank = (title: string, id = freeId("home",[...all,...(standard ? [standard] : [])].map(h => h.id))): DashboardDocument =>
@@ -122,6 +143,7 @@ function createHomes(app: App) {
         newest = undefined;
         all = all.filter(h => h.id !== id);
         if (wanted === id) wanted = all[0]?.id;
+        if (pendingSelect === id) pendingSelect = undefined;
         tell();
     }
     const locks = new Set<object>(), defaultLock = {};
@@ -159,6 +181,7 @@ function createHomes(app: App) {
                     await load(undefined,send);
                 }
             }
+            await flushSelect(send);
             await load(undefined,send);
         },
         /** Exactly the home the user was asked about, as it was then. The one that is shown may be another by now. */

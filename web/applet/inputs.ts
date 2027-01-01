@@ -14,8 +14,8 @@ export function inputsOf(inputs: AppletInput[], first: Record<string,string> = {
         made.dataset.key = "input:" + name;
         values[name] = made.value;
         controls.set(name,{control:made,fallback:kind === "choice" && !optional ? choices[0] ?? "" : ""});
-        // A field says by its words what it is for. With several of them, or with an example in it, the name stands above.
-        return h("label",{class:"applet-field",data:{kind}},(inputs.length > 1 || hint) && h("span",{},name),made);
+        // A field says by its words what it is for. With several of them, or with an example in it, or for a select, the name stands above.
+        return h("label",{class:"applet-field",data:{kind}},(inputs.length > 1 || hint || kind === "choice") && h("span",{},name),made);
     });
     return {root:h("div",{class:"applet-inputs"},...fields),problem,values,
         /** What is missing is said once, and the cursor goes there. */

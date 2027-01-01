@@ -159,7 +159,13 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
         list.replaceChildren(...(runs.length ? [h("h3",{},"지난 실행"),...[...runs].sort((a,b) => b.createdAt - a.createdAt).map(p =>
             bare({attrs:{"aria-pressed":String(!pendingStart && p.id === r?.id)},data:{run:p.id,key:"run:" + p.id},onclick() { chosen = p.id; startingRun = undefined; fresh = false; syncCovered(); void found.refresh(); draw(); }},
                 h("span",{},p.subject?.key || applet.name),h("small",{},[p.status === "done" ? "" : runText(p),timeText(p.createdAt)].filter(Boolean).join(" · "))))] : []));
-        if (pendingStart || !r) { state.replaceChildren(...(pendingStart ? [going("시작하는 중")] : [])); answer.replaceChildren(); answer.hidden = true; foot.replaceChildren(); return; }
+        if (pendingStart || !r) {
+            state.replaceChildren(...(pendingStart ? [going("시작하는 중")] : []));
+            answer.replaceChildren();
+            answer.hidden = true;
+            foot.replaceChildren(...(!sending && awaitingStart() ? [button("다시",again,{data:{again:"",key:"again"}})] : []));
+            return;
+        }
         // What was asked is what tells one result from another.
         const about = r.subject?.key, full = shown?.id === r.id ? shown : undefined;
         const text = full?.steps.find(s => s.activity?.output?.answer !== undefined)?.activity?.output;

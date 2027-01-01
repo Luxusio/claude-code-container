@@ -19,7 +19,8 @@ const kept = 5 * 60000, retried = 60000;
 
 /** Rules keep only the values. Their names are asked for again now and then, because somebody may change them. `changed`: names came that are missing on the page. */
 export function namesFrom(app: Pick<App,"request">, changed: () => void, now: () => number = Date.now): Names {
-    const lists = new Map<string,{at: number; options?: Option[]; failed?: true; reading?: Promise<Option[]>}>();
+    const lists = new Map<string,{at: number; seq?: number; readingSeq?: number; options?: Option[]; failed?: true; reading?: Promise<Option[]>}>();
+    let seq = 0;
     /** Which fields of the form a list depends on. The first answer tells. Until then it is one list for every form. */
     const uses = new Map<string,string[]>();
     const keyOf = (from: string, given: JsonObject) => {
@@ -32,14 +33,25 @@ export function namesFrom(app: Pick<App,"request">, changed: () => void, now: ()
         lists.set(key,known);
         if (known.reading) return known.reading;
         if (known.options && now() - known.at < most) return Promise.resolve(known.options);
-        const asked = {...given};
+        const asked = {...given}, mine = ++seq;
+        known.readingSeq = mine;
         return known.reading = app.request<{choices: Option[]; uses: string[]}>("pluginChoices",{from,given:asked}).then(answer => {
+            if (known.readingSeq === mine) known.reading = undefined;
             uses.set(from,answer.uses);
-            lists.delete(key);
-            lists.set(keyOf(from,asked),{at:now(),options:answer.choices});
-            return answer.choices;
+            const nextKey = keyOf(from,asked);
+            if (nextKey !== key) lists.delete(key);
+            const existing = lists.get(nextKey);
+            if (!existing || existing === known) {
+                lists.set(nextKey,{at:now(),seq:mine,options:answer.choices});
+            } else if (mine > (existing.seq ?? 0)) {
+                existing.at = now();
+                existing.seq = mine;
+                existing.options = answer.choices;
+                delete existing.failed;
+            }
+            return existing && mine < (existing.seq ?? 0) && existing.options ? existing.options : answer.choices;
         },error => {
-            known.reading = undefined;
+            if (known.readingSeq === mine) known.reading = undefined;
             const failKey = keyOf(from,asked);
             if (failKey !== key) {
                 lists.delete(key);
@@ -64,32 +76,44 @@ export function namesFrom(app: Pick<App,"request">, changed: () => void, now: ()
 export function pick(title: string, from: string, given: JsonObject, names: Names, signal?: AbortSignal): Promise<string | undefined> {
     return dialog<string>(title + " 고르기",close => {
         const list = h("div",{class:"auto-skills"}), most = 50;
-        let options: Option[] = [];
+        let options: Option[] = [], busy = false, loaded = false, failedNotice: HTMLElement | undefined;
         const search = input({type:"search",label:title + " 찾기",placeholder:"이름으로 찾기",oninput:show});
         search.classList.add("auto-find");
         const again = button("새로고침",() => load(0),{kind:"quiet"});
         function show() {
+            if (busy) return;
+            if (!loaded && !options.length) {
+                list.replaceChildren(...(failedNotice ? [failedNotice] : []));
+                return;
+            }
             const wanted = search.value.trim().toLowerCase(), found = options.filter(o => o.label.toLowerCase().includes(wanted));
-            list.replaceChildren(...found.slice(0,most).map(o => row({title:o.label,open:() => close(o.value)})),
+            list.replaceChildren(...(failedNotice ? [failedNotice] : []),
+                ...found.slice(0,most).map(o => row({title:o.label,open:() => close(o.value)})),
                 ...(found.length > most ? [h("p",{class:"ui-quiet"},`${found.length - most}개가 더 있습니다. 이름을 적어 좁히세요.`)] : []),
                 ...(found.length ? [] : [h("p",{class:"ui-quiet"},options.length ? "맞는 이름이 없습니다." : "고를 것이 없습니다.")]));
         }
         let turn = 0;
         async function load(most: number) {
             const mine = ++turn;
+            busy = true;
+            failedNotice = undefined;
             list.replaceChildren(loading());
             try {
                 const next = await names.read(from,given,most);
                 if (mine !== turn || !list.isConnected) return;
+                busy = false;
+                loaded = true;
                 options = next;
                 show();
             } catch (error) {
                 if (mine !== turn || !list.isConnected) return;
+                busy = false;
+                loaded = false;
                 const said = explain(error);
+                failedNotice = said ? notice(said) : undefined;
                 // What was read before is better than nothing, for example while the service refuses more questions.
                 options = names.cached?.(from,given) ?? [];
-                if (options.length) show(); else list.replaceChildren();
-                if (said) list.prepend(notice(said));
+                show();
             }
         }
         // The user may just have added the bot to a channel.

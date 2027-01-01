@@ -172,7 +172,7 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
         bar.remove();
         page.classList.remove("tiles-editing");
         delete page.dataset.changed;
-        if (inside && began instanceof HTMLElement && !outer?.aborted) restFocus(began.isConnected && began.checkVisibility() ? began : page);
+        if (inside && !outer?.aborted) restFocus(began instanceof HTMLElement && began !== document.body && began !== document.documentElement && began.isConnected && began.checkVisibility() ? began : page);
         ended();
     }
     outer?.addEventListener("abort",teardown,{once:true});
