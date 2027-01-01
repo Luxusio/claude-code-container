@@ -474,4 +474,41 @@ export const parts = {
         await openChangesBtn.click();
         assert.deepEqual((await t.opened()).at(-1),["git",{project:"p",checkout:"c2"}]);
     },
+    async "Pass 17 repositories: scope switch mid-press clears old project list immediately and hiding panel closes provider select (Pass 17 W3B)"(t) {
+        const foldersP1 = [
+            {checkout:"c1",path:"/w/shop",state:"ready",sessions:0,repository:"r",branch:"main",changes:0},
+            {checkout:"c2",path:"/w/shop--a",state:"ready",sessions:0,repository:"r",copy:"cp2",branch:"feat",changes:0},
+        ];
+        await t.on("repositoryList",{answer:"=>asked.project==='p1'?{folders:" + JSON.stringify(foldersP1) + ",repositories:[{id:'r',kind:'managed',name:'shop',url:'https://host/a.git'}],others:[]}:{folders:[],repositories:[],others:[]}"});
+        await t.on("repositoryProviders",{answer:{providers:[{id:"gh",title:"GitHub"},{id:"gl",title:"GitLab"}]}});
+        await t.on("repositoryInspect",{held:true});
+        await t.panel("repositories",{project:"p1"});
+
+        // #6: hold pointer down on p1's 정리 button while switching to p2 (repositoryList held) -> old buttons clear immediately so mouse up fires 0 calls!
+        const cleanBtn = t.page.getByRole("button",{name:"정리",exact:true});
+        await cleanBtn.waitFor();
+        const b = await cleanBtn.boundingBox();
+        await t.page.mouse.move(b.x + b.width / 2,b.y + b.height / 2);
+        await t.page.mouse.down();
+        await t.on("repositoryList",{held:true});
+        await t.scope({project:"p2"});
+        assert.equal(await t.page.locator(".repos-list button").count(),0,"scope switch mid-press must immediately clear old project buttons");
+        await t.page.mouse.up();
+        await t.settle();
+        assert.equal((await t.calls("repositoryInspect")).length,0,"releasing pointer after scope switch must not invoke old project action");
+
+        // #7: open 원격 저장소 추가 form -> open service select -> setVisible(false) closes popover and resets aria-expanded!
+        const listP2 = await t.open("repositoryList");
+        await t.answer(listP2.number,{folders:[],repositories:[],others:[]});
+        await t.page.getByRole("button",{name:"원격 저장소 추가"}).click();
+        const svcSelect = t.page.locator(".repos-form .ui-select").first();
+        await svcSelect.waitFor();
+        await svcSelect.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        assert.equal(await svcSelect.getAttribute("aria-expanded"),"true");
+        await t.visible(false);
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"setVisible(false) must close repositories service select popover");
+        assert.equal(await svcSelect.getAttribute("aria-expanded"),"false","setVisible(false) must reset repositories service select aria-expanded=false");
+    },
 };

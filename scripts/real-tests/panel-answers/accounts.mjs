@@ -886,4 +886,42 @@ export const parts = {
         assert.equal((await t.calls("accountApply")).length,1,"retry after failed sessionStart must skip recreating already-created profile");
         assert.equal((await t.opened()).at(-1)?.[1]?.session,"s-p16-ok");
     },
+    async "Pass 17 accounts: add() aborts projectList on hide without calling environmentList and skips create when probe reveals existing empty profile (Pass 17 W3B)"(t) {
+        const list = {
+            real:[{key:"k1",runtime:"claude",email:"me@example.com",places:["default"],identified:true}],
+            accounts:[],
+            logins:[login("default")],
+            profiles:[profile("default")],
+        };
+        await begin(t,list,"docker");
+
+        // #1: hold projectList on add() -> hide panel -> projectList aborted and 0 environmentList calls!
+        const envBefore = (await t.calls("environmentList")).length;
+        await t.on("projectList",{held:true});
+        await t.page.getByRole("button",{name:"계정 추가"}).click();
+        const projCall = await t.open("projectList");
+        await t.visible(false);
+        await t.settle();
+        assert.equal((await t.calls("projectList")).find(c => c.number === projCall.number)?.gone,true,"hiding panel must abort add()'s projectList request");
+        assert.equal((await t.calls("environmentList")).length,envBefore,"aborted add() must not invoke environmentList");
+        assert.equal(await t.page.locator("dialog[open]").count(),0);
+
+        // #2: during probe(), accounts.refresh() discovers claude-2 already exists and is empty -> skip accountPreview/accountApply and open login directly!
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게",archived:false,checkouts:[{id:"c",path:"/p",state:"ready"}]}]}});
+        await t.on("accountPreview",{answer:{stamp:"st1",effects:[]}});
+        await t.on("accountApply",{answer:{}});
+        await t.on("sessionStart",{answer:{id:"s-p17-reuse"}});
+        await t.visible(true);
+        await t.page.getByRole("button",{name:"계정 추가"}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await t.on("environmentReady",{answer:"=>asked.profile==='default'?{ready:false,reason:'profile-missing'}:{ready:true}"});
+        await t.on("accountList",{answer:{...list,profiles:[profile("claude-2")]}});
+        await dlg.getByRole("button",{name:"로그인 화면 열기"}).click();
+        await dlg.waitFor({state:"detached"});
+        assert.equal((await t.calls("accountPreview")).length,0,"existing empty profile discovered during probe must skip accountPreview");
+        assert.equal((await t.calls("accountApply")).length,0,"existing empty profile discovered during probe must skip accountApply");
+        const startCall = (await t.calls("sessionStart")).at(-1);
+        assert.equal(startCall?.params?.profile,"claude-2","sessionStart must open directly on discovered existing claude-2 profile");
+    },
 };

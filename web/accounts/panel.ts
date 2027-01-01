@@ -169,8 +169,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (next && !signal.aborted && ready) await review(ready.change,String(ready.change.alias) + " 계정을 " + profile.name + "에 연결","적용",false,signal,ready.preview);
     }
     /** Where a CLI can be opened for a sign-in. Any folder that is there will do, so nobody has to have a project. */
-    async function anywhere() {
-        const {projects} = await app.request("projectList");
+    async function anywhere(signal?: AbortSignal) {
+        const {projects} = await app.request("projectList",{},signal);
         const open = projects.filter(p => !p.archived && !p.loose && p.checkouts[0]?.state === "ready");
         return open.find(p => p.id === scope.project) ?? open[0];
     }
@@ -301,7 +301,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         };
     }
     /** Whether new sessions of the user run on this computer. Then a new login belongs there too, and needs no Docker. */
-    const isHere = async (project?: {id: string}) => (await app.request("environmentList",project ? {project:project.id} : {})).effective.environment === "local";
+    const isHere = async (project?: {id: string}, signal?: AbortSignal) => (await app.request("environmentList",project ? {project:project.id} : {},signal)).effective.environment === "local";
     const steps = (runtime: Runtime, here: boolean) => here ? names[runtime] + "를 이 컴퓨터에서 엽니다. 거기서 로그인하면 이 컴퓨터에서 실행하는 세션이 그 계정을 씁니다."
         + (runtime === "antigravity" ? "" : " 로그인 화면이 나오지 않으면 " + (runtime === "codex" ? "/logout을 입력한 뒤 다시 여세요." : "/login을 입력하세요.")) : names[runtime] + "의 로그인 화면을 Docker 컨테이너에서 엽니다. 거기서 로그인하면 이 목록에 나타납니다."
         + (runtime === "antigravity" ? "" : " 로그인 화면이 나오지 않으면 " + (runtime === "codex" ? "/logout을 입력한 뒤 다시 여세요." : "/login을 입력하세요."));
@@ -310,7 +310,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const signal = question.next();
         let at: Scope | undefined;
         try {
-            const project = await anywhere();
+            const project = await anywhere(signal);
             if (signal.aborted) return;
             at = {...(project ? {project:project.id} : {}),profile};
             const prepared = preparer(), openLogin = opener(prepared);
@@ -336,8 +336,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const signal = question.next();
         let project: Awaited<ReturnType<typeof anywhere>>, here = false;
         try {
-            project = await anywhere();
-            here = !apart && await isHere(project);
+            project = await anywhere(signal);
+            if (signal.aborted) return;
+            here = !apart && await isHere(project,signal);
         } catch (error) {
             if (!signal.aborted) app.failed(error,{again:again(() => add(wanted,apart))});
             return;
@@ -374,23 +375,29 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                     drawDialog();
                     throw new RequestError("changed","그 사이 계정 목록이 바뀌어 저장할 프로필이 달라졌습니다. 새 프로필을 확인한 뒤 다시 누르세요.",undefined,{kind:"state"});
                 }
-                let target: Folder | undefined = project;
-                if (!here && made && profile !== "default" && !createdProfiles.has(profile)) {
+                let target: Folder | undefined = project, shouldCreate = made;
+                if (!here && shouldCreate && profile !== "default" && !createdProfiles.has(profile)) {
                     const names = currentData.profiles.map(p => p.name);
                     const candidates = names.includes("default") ? ["default",...names.filter(n => n !== "default")] : names;
                     if (candidates.length) {
                         target = await ensureFolder(folder,runtime,target);
                         await prepared.probe(target,candidates);
                         const refreshed = accounts.value()?.data;
-                        if (refreshed && placeFor(refreshed,runtime,apart).profile !== shownProfile) {
-                            prepared.end();
-                            drawDialog();
-                            throw new RequestError("changed","그 사이 계정 목록이 바뀌어 저장할 프로필이 달라졌습니다. 새 프로필을 확인한 뒤 다시 누르세요.",undefined,{kind:"state"});
+                        if (refreshed) {
+                            const nextPlace = placeFor(refreshed,runtime,apart);
+                            if (nextPlace.profile !== shownProfile) {
+                                prepared.end();
+                                drawDialog();
+                                throw new RequestError("changed","그 사이 계정 목록이 바뀌어 저장할 프로필이 달라졌습니다. 새 프로필을 확인한 뒤 다시 누르세요.",undefined,{kind:"state"});
+                            }
+                            shouldCreate = nextPlace.made;
                         }
                     }
-                    const change = {kind:"create",profile};
-                    if (!await apply(change,await look(change),profile + " 프로필 만들기")) return;
-                    createdProfiles.add(profile);
+                    if (shouldCreate) {
+                        const change = {kind:"create",profile};
+                        if (!await apply(change,await look(change),profile + " 프로필 만들기")) return;
+                        createdProfiles.add(profile);
+                    }
                 }
                 await openLogin(profile,runtime,here,target);
             } finally {

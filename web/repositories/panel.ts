@@ -5,7 +5,7 @@ import { RequestError, type App, type PanelModule, type Scope, type Send } from 
 import { explain, explainLine } from "../app/errors";
 import { examplePath } from "../app/folder";
 import { createReading } from "../app/reading";
-import { badge, button, confirm, effects, empty, field, h, iconButton, input, notice, restFocus, row, section, select, setButton, setOptions,
+import { badge, button, closeSelect, confirm, effects, empty, field, h, iconButton, input, notice, restFocus, row, section, select, setButton, setOptions,
     type ButtonOptions, type Child, type Field, type NoticeActions, type NoticeContent, type NoticeStep, type Tone } from "../ui";
 import { hideTip, resting, showTip } from "../ui/atoms/tip";
 import { pressing } from "../ui/organisms/late";
@@ -199,9 +199,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         const inside = opened.root.contains(document.activeElement);
         for (const b of submits) if (opened.root.contains(b)) setButton(b,{busy:false});
         opened = opening = undefined;
-        const serviceMenu = service.popoverTargetElement as HTMLElement | null;
-        if (serviceMenu?.matches(":popover-open")) serviceMenu.hidePopover();
-        if (service.getAttribute("aria-expanded") === "true" && !serviceMenu?.matches(":popover-open")) service.setAttribute("aria-expanded","false");
+        closeSelect(service);
         slot.replaceChildren();
         bar.hidden = false;
         if (!busyHere()) show();
@@ -633,6 +631,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         setVisible(next) {
             if (!document.hidden) inFront = next;
             visible = next;
+            if (!next) closeSelect(service);
             question.setVisible(next);
         },
         setScope(next) {
@@ -645,6 +644,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             moving = undefined;
             pressed = undefined;
             close();
+            clearList();
             results.replaceChildren();
             lock();
             show(scope.project ? doing.get(scope.project) ?? "" : "");
@@ -654,6 +654,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             disposed = true;
             visible = false;
             inFront = false;
+            closeSelect(service);
             document.removeEventListener("visibilitychange",onVisibility);
             doing.clear();
             turns.clear();

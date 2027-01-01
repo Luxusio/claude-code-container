@@ -9,7 +9,7 @@ import { explain } from "../app/errors";
 import { keepScope } from "../app/last";
 import { folderName } from "../app/dom";
 import { createReading, type Reader } from "../app/reading";
-import { button, details, dot, field, form, h, iconButton, notice, restFocus, section, select, setButton, setOptions, toggle, type Option, type Tone } from "../ui";
+import { button, closeSelect, details, dot, field, form, h, iconButton, notice, restFocus, section, select, setButton, setOptions, toggle, type Option, type Select, type Tone } from "../ui";
 import { pressing } from "../ui/organisms/late";
 import { containerActions, containerStates, containerStatus, type ContainerWork } from "./parts/container";
 import { confirmEnd, named, type Consent, type Container, type Ending, type Review } from "./end";
@@ -110,7 +110,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     };
 
     // Controls stay the same elements for the whole life of the panel, so an update never takes the focus or an open list away.
-    const socketBusy = new Set<string>();
+    const socketBusy = new Set<string>(), folderBusy = new Set<string>();
     const actionBusy = new Map<string,Set<symbol>>();
     function trackBusy(at: Scope, kind: "prepare" | "keep" | "replace" | "stop") {
         const key = JSON.stringify([canonical(at),kind]), token = Symbol();
@@ -144,6 +144,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }
         if (id !== project) { move(() => { project = id; checkout = undefined; profile = undefined; }); syncScope(); }
     };
+    const selects: Select[] = [];
+    const closeSelects = () => { for (const s of selects) closeSelect(s); };
     const pickProject = select([],{onchange:showProject,onclose:flushDue});
     const pickCheckout = select([],{onchange:id => {
         if (!chosen()?.checkouts.some(c => c.id === id)) {
@@ -155,6 +157,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         move(() => { checkout = id; }); syncScope();
     },onclose:flushDue});
     const pickProfile = profilePicker([],{onchange:name => { move(() => { profile = name; }); syncScope(); },onclose:flushDue});
+    selects.push(pickProject,pickCheckout,pickProfile);
     const status = containerStatus(), problem = h("div",{class:"ui-stack"}), wrong = h("div",{class:"ui-stack"});
     const facts = h("ul",{class:"env-facts"}), calm = h("ul",{class:"env-facts"}), notes = h("div",{class:"env-body"}), engine = h("div",{class:"ui-stack"}), nothing = h("div",{});
     const prepare = button("준비",() => void start("prepare"),{kind:"main",data:{key:"prepare"}}), keep = button("세션이 끝나도 계속 실행",() => void start("keep"),{data:{key:"keep"}});
@@ -173,12 +176,21 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         h("small",{class:"ui-quiet"},"켜면 컨테이너 안의 AI와 프로그램이 이 컴퓨터의 Docker를 쓸 수 있고, Docker를 거쳐 모든 파일에 닿을 수 있습니다."));
     const opened = h("div",{class:"env-opened"});
     function openedFolder({path,readonly,leaving}: NonNullable<State["folders"]>[number], stopBlocked: string, stopBusy: boolean) {
-        const at = target(), scopeKey = JSON.stringify(at), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+        const at = target(), scopeKey = JSON.stringify(at), busyKey = JSON.stringify([canonical(at),path]), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
         return h("div",{class:"env-left"},h("span",{},path),leaving ? h("span",{class:"ui-quiet"},"컨테이너에서 아직 쓰고 있을 수 있습니다. 컨테이너를 중지하면 끝납니다.") : !!readonly && h("span",{class:"ui-quiet"},"읽기만"),button(leaving ? "다시 거두기" : "거두기",async () => {
+            if (folderBusy.has(busyKey)) return;
+            folderBusy.add(busyKey);
+            draw();
             try { await app.change({about:name + " 폴더 거두기",of:at,shown:() => onScreen() && shows(at),done:() => "폴더를 거뒀습니다.",run:request => request("environmentFolderClose",{...at,path})}); }
             catch (error) { app.failed(error,{check:here(load,at)}); }
-            finally { if (!disposed && shows(at)) await load(); }
-        },{data:{key:"folder-" + scopeKey + "-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => void ask("stop",at),{blocked:stopBlocked,busy:stopBusy,data:{key:"folder-stop-" + scopeKey + "-" + path}}));
+            finally {
+                try { if (!disposed && shows(at)) await load(); }
+                finally {
+                    folderBusy.delete(busyKey);
+                    if (!disposed) draw();
+                }
+            }
+        },{busy:folderBusy.has(busyKey),data:{key:"folder-" + scopeKey + "-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => void ask("stop",at),{blocked:stopBlocked,busy:stopBusy,data:{key:"folder-stop-" + scopeKey + "-" + path}}));
     }
     async function allowSocket(allowed: boolean) {
         const at = target(), atKey = socketKey(at), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => onScreen() && shows(at),done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
@@ -253,6 +265,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         },onclose:flushDue});
         place.dataset.key = key + "environment";
         picker.dataset.key = key + "profile";
+        selects.push(place,picker);
         const placeField = field(own ? "이 프로젝트의 새 세션" : "모든 프로젝트",place).root, profileField = field("프로필",picker).root;
         const row = h("div",{class:"env-row"},placeField,profileField);
         /** A profile only if the user picked it here, and `null` to follow all projects again. CCC finds the one that applies otherwise. */
@@ -376,7 +389,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const at = target(), work = running(), blocked = work ? "컨테이너 " + containerActions[work.action] + " 작업이 끝난 뒤 누를 수 있습니다." : "";
         const stopBusy = !!actionBusy.get(JSON.stringify([canonical(at),"stop"]))?.size;
         const openedNow = state?.folders ?? [];
-        update(opened,[openedNow,at,now?.state === "running",blocked,stopBusy],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(f => openedFolder(f,blocked,stopBusy))] : []));
+        update(opened,[openedNow,at,now?.state === "running",blocked,stopBusy,openedNow.map(f => folderBusy.has(JSON.stringify([canonical(at),f.path])))],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(f => openedFolder(f,blocked,stopBusy))] : []));
         const choice = docker.querySelector("input")!;
         if (state && choice.getAttribute("aria-busy") !== "true") {
             choice.checked = state.newSocket;
@@ -590,6 +603,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         setVisible(next) {
             if (!document.hidden) inFront = next;
             visible = next;
+            if (!next) closeSelects();
             question.setVisible(next);
         },
         setScope:turnTo,
@@ -597,6 +611,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             disposed = true;
             visible = false;
             inFront = false;
+            closeSelects();
             document.removeEventListener("visibilitychange",onVisibility);
             asked = askedLeft = askedEnd = undefined;
             resetSocket();

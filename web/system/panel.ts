@@ -180,7 +180,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
     /** The sessions that stand in the way are listed below the reason. */
     function failed(error: unknown, again?: () => unknown) {
         const shown = explain(error);
-        if (!shown) return;
+        if (!shown) { if (!disposed) clear(); return; }
         tell(shown,again);
         if (error instanceof RequestError) blocked.show((error.details as {sessions?: Live[]} | undefined)?.sessions ?? []);
     }

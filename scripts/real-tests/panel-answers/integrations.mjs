@@ -932,4 +932,48 @@ export const parts = {
         await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "integrationRepositories").length > n,callsAfterFirstFail);
         assert.equal((await t.calls("integrationRepositories")).length,callsAfterFirstFail + 1,"repository.changed must clear failed cache and fetch repositories");
     },
+    async "Pass 17 integrations: agreed() drops stale auto-start confirm on tab switch and switching tab or hiding closes popovers (Pass 17 W3B)"(t) {
+        const w1 = watch("w1",{query:"project = A",enabled:true,autoStart:true});
+        const {tab,press} = await begin(t,state({
+            connections:[connection()],
+            watches:[w1],
+        }));
+
+        // #9a: open condition select popover in 이슈 tab -> switch to 연결 tab -> popover closes & aria-expanded resets!
+        const condSelect = t.page.locator('[data-key="watch"]');
+        await condSelect.waitFor();
+        await condSelect.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await tab("연결");
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"switching integrations tabs must close open select popovers");
+        assert.equal(await condSelect.getAttribute("aria-expanded"),"false");
+
+        // #9b: open service select in 연결 tab -> setVisible(false) closes popover!
+        await press("연결 추가");
+        const svcSelect = t.page.getByRole("combobox",{name:"서비스"});
+        await svcSelect.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await t.visible(false);
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"setVisible(false) must close integrations select popovers");
+        assert.equal(await svcSelect.getAttribute("aria-expanded"),"false");
+        await t.visible(true);
+        await press("취소");
+
+        // #8: click 조건 저장 on enabled+autoStart watch with held integrationIssues -> switch tab to 연결 -> resolve -> 0 confirms and 0 saves!
+        await tab("이슈");
+        await t.on("integrationIssues",{held:true});
+        await t.on("integrationWatchSave",{answer:w1});
+        await t.agrees(true);
+        const saidBefore = (await t.said()).length;
+        await press("조건 저장");
+        const checkCall = await t.open("integrationIssues");
+        await tab("연결");
+        await t.answer(checkCall.number,{issues:[{key:"A-1",title:"이슈",status:"open",fields:{},decision:{state:"ready",explanation:[]}}],complete:true});
+        await t.settle();
+        const newSaid = (await t.said()).slice(saidBefore);
+        assert.equal(newSaid.some(s => String(s).startsWith("?")),false,"switching tab during agreed() must not pop auto-start confirm");
+        assert.equal((await t.calls("integrationWatchSave")).length,0,"switching tab during agreed() must not call integrationWatchSave");
+    },
 };

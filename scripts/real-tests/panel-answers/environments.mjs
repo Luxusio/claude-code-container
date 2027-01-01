@@ -728,4 +728,45 @@ export const parts = {
             document.dispatchEvent(new Event("visibilitychange"));
         });
     },
+    async "Pass 17 environments: openedFolder keeps busy across implicit/explicit checkout switch and hiding panel closes open selects (Pass 17 W3B)"(t) {
+        const projects = [{id:"p",name:"가게",checkouts:[{id:"c1",path:"/p/1",state:"ready"},{id:"c2",path:"/p/2",state:"ready"}]}];
+        const withFolder = {...state(null,{state:"running",id:"ct1",kept:false}),folders:[{path:"/extra/data"}]};
+        await t.on("projectList",{answer:{projects}});
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:withFolder});
+        await t.on("environmentFolderClose",{held:true});
+        await t.panel("environments",{project:"p"});
+
+        // #4: start folder close on implicit c1 -> switch c1 -> c2 -> explicit c1 -> still aria-busy and ignores duplicate clicks!
+        const closeBtn = () => t.page.locator('.env-opened button',{hasText:"거두기"});
+        await closeBtn().waitFor();
+        await closeBtn().click();
+        const closeCall = await t.open("environmentFolderClose");
+        assert.equal(await closeBtn().getAttribute("aria-busy"),"true");
+        const folderPicker = t.page.locator('[data-key="checkout"]');
+        await folderPicker.click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:/\/p\/2|2/}).click();
+        await t.settle();
+        assert.equal(await closeBtn().getAttribute("aria-busy"),null,"c2 folder close button must stay idle while c1 closes");
+        await folderPicker.click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:/\/p\/1|1/}).click();
+        await t.settle();
+        assert.equal(await closeBtn().getAttribute("aria-busy"),"true","explicit c1 must restore folder close aria-busy started under implicit c1");
+        await closeBtn().click({force:true});
+        await t.settle();
+        assert.equal((await t.calls("environmentFolderClose")).length,1,"clicking busy folder close must not fire duplicate environmentFolderClose");
+        await t.on("environmentState",{answer:{...state(null,{state:"running",id:"ct1",kept:false}),folders:[]}});
+        await t.answer(closeCall.number,{});
+        await closeBtn().waitFor({state:"detached"});
+
+        // #5: open checkout select popover -> setVisible(false) closes popover and resets aria-expanded!
+        await folderPicker.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        assert.equal(await folderPicker.getAttribute("aria-expanded"),"true");
+        await t.visible(false);
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"setVisible(false) must close open environments select popover");
+        assert.equal(await folderPicker.getAttribute("aria-expanded"),"false","setVisible(false) must reset environments select aria-expanded=false");
+    },
 };

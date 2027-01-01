@@ -2,6 +2,7 @@ import "./panel.css";
 import { RequestError, type App, type PanelModule, type Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { h, loading, notice, restFocus, tabs } from "../ui";
+import { closePopoversIn } from "../ui/molecules/float";
 import { connectionsView } from "./connections";
 import { issuesView } from "./issues";
 import { mappingView } from "./mapping";
@@ -121,6 +122,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         {panel:content,onselect:id => show(id as Tab)});
     function show(tab: Tab) {
         const from = Object.values(views).find(view => view.element.contains(document.activeElement));
+        if (views[tab].element.hidden) closePopoversIn(root);
         bar.select(tab);
         for (const [id,view] of Object.entries(views)) view.element.hidden = id !== tab;
         // What led here is hidden now.
@@ -174,8 +176,8 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (visible) void load();
     });
     return {
-        setVisible(next) { visible = next; if (visible && stale) void load(); },
+        setVisible(next) { visible = next; if (!next) closePopoversIn(root); if (visible && stale) void load(); },
         dirty:() => Object.values(views).some(view => view.dirty?.()),
-        dispose() { visible = false; closeLoadError?.(); closeLoadError = undefined; ending.abort(); stop(); root.replaceChildren(); },
+        dispose() { visible = false; closePopoversIn(root); closeLoadError?.(); closeLoadError = undefined; ending.abort(); stop(); root.replaceChildren(); },
     };
 };

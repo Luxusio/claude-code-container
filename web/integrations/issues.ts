@@ -71,16 +71,18 @@ export function issuesView(host: Host): View {
         searched = {connection,query};
         drawList();
     }
-    async function agreed(d: Draft) {
+    const stillHere = (own: Draft) => host.alive() && host.visible?.() !== false && !element.hidden && draft === own;
+    async function agreed(d: Draft, own: Draft) {
         const {issues,complete} = await host.request<Found>("integrationIssues",{connection:d.connection,query:d.query});
+        if (!stillHere(own)) return false;
         const text = "지금 조건에 맞는 이슈는 " + issues.length + (complete ? "개" : "개 이상") + "입니다. 이 이슈와 앞으로 할당되는 이슈를 한 번에 "
             + state!.limit + "개까지 자동으로 시작합니다."
             + (openly(state!.mapping) ? " 이 컴퓨터에서 실행하는 이슈는 CCC가 격리하지 않습니다. 이슈를 쓴 사람의 내용으로 AI 도구가 내 파일과 로그인을 사용할 수 있습니다." : "");
-        return host.confirm({title:"자동 시작",text,action:"자동 시작 사용"});
+        return await host.confirm({title:"자동 시작",text,action:"자동 시작 사용"}) && stillHere(own);
     }
     /** `d` is what was there when the user pressed. They may go on with `own` meanwhile, or turn to another condition. */
     async function save(d: Draft, own: Draft) {
-        if (d.enabled && d.autoStart && (!await agreed(d) || !host.alive())) return;
+        if (d.enabled && d.autoStart && (!await agreed(d,own) || !host.alive())) return;
         const next = await host.carryOut("이슈 조건","조건을 저장했습니다.",send => send<Watch>("integrationWatchSave",d));
         const isShown = draft === own;
         if (isShown) {
