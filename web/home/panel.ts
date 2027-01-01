@@ -90,7 +90,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
         if (editing || disposed) return;
         editing = true;
         const abort = editingAbort = new AbortController();
-        homes.lock(true);
+        homes.lock(true,abort);
         try {
             const {editHome} = await load(() => import("./edit"));
             if (disposed || abort.signal.aborted) return;
@@ -100,7 +100,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
         finally {
             if (editingAbort === abort) editingAbort = undefined;
             editing = false;
-            homes.lock(false);
+            homes.lock(false,abort);
             if (!disposed) layout();
         }
     }
@@ -112,6 +112,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
         dirty:() => main.dataset.changed === "true" || made.some(({host}) => host.dirty()),
         dispose() {
             disposed = true;
+            if (editingAbort) homes.lock(false,editingAbort);
             editingAbort?.abort();
             stop();
             homes.editor(undefined);

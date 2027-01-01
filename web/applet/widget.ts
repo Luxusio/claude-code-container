@@ -107,8 +107,11 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
         if (disposed) return;
         const active = document.activeElement as HTMLElement | null, typing = form.contains(active), reading = now.contains(active), listing = list.contains(active);
         keepFocus(body,undefined,drawAll);
+        const after = document.activeElement as HTMLElement | null;
+        const lostActive = !after || after === document.body || !after.isConnected || !after.checkVisibility();
         if (typing && !form.checkVisibility()) from = active ?? undefined;
-        if (typing && !form.checkVisibility() || reading && now.checkVisibility() && document.activeElement === document.body) restFocus(now);
+        if (typing && (!form.checkVisibility() || lostActive) && now.checkVisibility() || reading && now.checkVisibility() && lostActive) restFocus(now);
+        else if (typing && lostActive) restFocus(form.checkVisibility() ? form : heading);
         else if (reading && !now.checkVisibility()) { restFocus(from?.isConnected && from.checkVisibility() ? from : form); from = undefined; }
         else if (listing && (document.activeElement === document.body || !list.checkVisibility())) restFocus(list.checkVisibility() && list.childElementCount ? list : now.checkVisibility() ? now : form.checkVisibility() ? form : heading);
     }

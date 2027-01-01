@@ -125,7 +125,7 @@ function createHomes(app: App) {
         if (wanted === id) wanted = all[0]?.id;
         tell();
     }
-    let locked = false;
+    const locks = new Set<object>(), defaultLock = {};
     return {
         load,save,use,kept,current,
         all:() => all,
@@ -175,8 +175,8 @@ function createHomes(app: App) {
         offer(items: (() => MenuItem[]) | undefined) { if (additions === items) return; additions = items; for (const listener of [...listeners]) listener(); },
         additions:() => additions,
         /** While the user arranges one, the page stays with it. */
-        lock(on: boolean) { locked = on; },
-        locked:() => locked,
+        lock(on: boolean, owner: object = defaultLock) { if (on) locks.add(owner); else locks.delete(owner); },
+        locked:() => locks.size > 0,
         edit() { if (editing) editing(); else asked = true; },
         on(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     };

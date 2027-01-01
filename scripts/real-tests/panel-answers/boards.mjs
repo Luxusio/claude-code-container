@@ -311,4 +311,50 @@ export const parts = {
         await t.settle();
         assert.equal(await boardTile.locator('button[data-same-setup="1"]').count(),1,"unrelated draw() while !known must keep setup DOM node intact");
     },
+    async "Pass 20 boards: stale boardIssues response preserves newer boardProgress state and stays in sync on later polls (Pass 20 #16)"(t) {
+        const boardDoc = {...doc,home:{order:["widget:w"],hidden:[],sizes:{"widget:w":"large"}}};
+        await t.on("dashboardList",{answer:{items:[{id:"one",revision:1,builtin:false,doc:boardDoc}],selected:"one",standard:{...boardDoc,id:"standard"}}});
+        await t.on("appletList",{answer:{applets:[]}});
+        await t.on("dashboardCatalog",{answer:{automations:[{id:"r",title:"개발",enabled:true}],projects:[{id:"p",name:"가게"}],widgets:[{id:"ccc.issues",title:"이슈",minimum:[4,2],settings:[],source:{query:"issues"},available:true}]}});
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        await t.on("integrationState",{answer:{connections:[{id:"c",name:"Jira",kind:"jira-cloud",token:true,tracks:true}],watches:[]}});
+        await t.on("boardIssues",{answer:{connection:"c",more:false,issues:[{key:"A-1",title:"알파 이슈",status:"Open",url:"https://j.example/A-1",progress:{state:"doing"}}]}});
+        await t.on("boardProgress",{answer:{progress:{"A-1":{state:"doing"}}}});
+        await t.on("assistantRead",{answer:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[],more:false,work:{},rules:{}}});
+        await t.on("inboxList",{answer:{notices:[]}});
+        await t.on("dashboardQuery",{answer:{rows:[]}});
+        await t.on("automationRuns",{answer:{runs:[]}});
+        await t.on("taskList",{answer:{tasks:[]}});
+        await t.on("automationList",{answer:{rules:[]}});
+        await t.on("boardReviews",{answer:{services:[]}});
+        await t.panel("home",{});
+
+        const boardTile = t.page.locator('.tile[data-part="widget:w"]');
+        await boardTile.getByText("진행 중").first().waitFor();
+
+        // Hold a boardIssues refresh, advance progress to "done" via boardProgress, then resolve stale boardIssues with "doing"!
+        await t.on("boardIssues",{held:true});
+        await t.tell("integration.changed",{});
+        const staleIssues = await t.open("boardIssues");
+        await t.on("boardProgress",{answer:{progress:{"A-1":{state:"done"}}}});
+        await t.tell("board.changed",{});
+        await boardTile.getByText("A-1 · 완료").waitFor({state:"attached"});
+
+        // Resolve stale boardIssues with DIFFERENT JSON (updated title + OLD progress "doing") so reading.ts does NOT dedup it -> source.draw() MUST preserve "done"!
+        await t.answer(staleIssues.number,{connection:"c",more:false,issues:[{key:"A-1",title:"알파 이슈 (갱신)",status:"Open",url:"https://j.example/A-1",progress:{state:"doing"}}]});
+        await boardTile.getByText("알파 이슈 (갱신)").waitFor({state:"attached"});
+        await t.settle();
+        assert.equal(await boardTile.getByText("A-1 · 완료").count(),1,"stale boardIssues response must not overwrite newer boardProgress state");
+        assert.equal(await boardTile.getByText("진행 중").count(),0,"old progress from stale boardIssues must stay suppressed");
+
+        // Fresh boardIssues updates progress to "attention" AND syncs following.know so returning to "done" via next boardProgress poll is NOT dropped by dedup!
+        await t.on("boardIssues",{answer:{connection:"c",more:false,issues:[{key:"A-1",title:"알파 이슈 (갱신)",status:"Open",url:"https://j.example/A-1",progress:{state:"attention",why:"asks"}}]}});
+        await t.tell("integration.changed",{});
+        await boardTile.getByText(/A-1 · 확인 필요/).waitFor();
+
+        await t.on("boardProgress",{answer:{progress:{"A-1":{state:"done"}}}});
+        await t.tell("board.changed",{});
+        await boardTile.getByText("A-1 · 완료").waitFor({state:"attached"});
+        assert.equal(await boardTile.getByText(/A-1 · 확인 필요/).count(),0,"following.know sync must allow next boardProgress returning to done to redraw");
+    },
 };

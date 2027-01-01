@@ -52,6 +52,7 @@ export function createGrid(app: App, options: GridOptions) {
         const end = (restore = false) => {
             if (endDrag === end) endDrag = undefined;
             current.abort();
+            if (handle.hasPointerCapture?.(event.pointerId)) handle.releasePointerCapture(event.pointerId);
             element.classList.remove("dash-moving");
             if (restore && !disposed) show(start);
         };
@@ -131,11 +132,13 @@ export function createGrid(app: App, options: GridOptions) {
     }
     function drawDoc(next: DashboardDocument, about: Catalog, renewId?: string) {
         if (disposed) return;
+        endDrag?.(false);
         doc = next;
         catalog = about;
         const focused = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement : undefined;
         const focusedWidget = focused?.closest<HTMLElement>(".dash-widget")?.dataset.id;
         const focusedKey = focused ? lateKeyOf(root,focused) : undefined;
+        const focusedIndex = focused ? [...root.children].findIndex(e => e.contains(focused)) : -1;
         const toRenew: (() => void)[] = [];
         for (const w of next.widgets) {
             const {rect:_rect,...rest} = w, old = parts.get(w.id);
@@ -167,11 +170,16 @@ export function createGrid(app: App, options: GridOptions) {
             if (root.children[i] !== element) keepPut(root,element,root.children[i] ?? null);
         }
         if (focused?.isConnected && document.activeElement !== focused) focused.focus();
-        else if (focused && !focused.isConnected && focusedWidget && document.activeElement === document.body) {
-            const nextEl = parts.get(focusedWidget)?.element;
+        else if (focused && !focused.isConnected && document.activeElement === document.body) {
+            const nextEl = focusedWidget ? parts.get(focusedWidget)?.element : undefined;
             const same = focusedKey === undefined ? undefined : nextEl?.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusedKey)}"]`);
             if (same && same.checkVisibility?.() !== false && !same.closest("[inert]")) same.focus({preventScroll:true});
             else if (nextEl?.isConnected) restFocus(nextEl);
+            else if (options.mode === "live") {
+                const sibling = focusedIndex >= 0 ? root.children[Math.min(focusedIndex,root.children.length - 1)] : root.firstElementChild;
+                const fallback = sibling instanceof HTMLElement ? sibling : root.closest<HTMLElement>(".dash-root") ?? root;
+                if (fallback.isConnected) restFocus(fallback);
+            }
         }
         show(next);
         if (toRenew.length) {

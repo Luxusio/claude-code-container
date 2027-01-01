@@ -14,7 +14,7 @@ interface Item { id: string; revision: number; doc: LayoutDocument }
 
 /** Connects the dock with the saved layouts, so dragging a tab and editing the code change the same document. */
 export function connectArrangement(app: App, dock: DockPort) {
-    let current: Item | undefined, timer = 0, running: Promise<void> | undefined, again = false, missed = false, gone = false;
+    let current: Item | undefined, timer = 0, running: Promise<void> | undefined, again = false, missed = false, gone = false, loadSeq = 0;
     const pendingSent: LayoutNode[] = [];
     /** A change that was not sent, because there was no connection. */
     let waiting = false;
@@ -28,6 +28,7 @@ export function connectArrangement(app: App, dock: DockPort) {
     function show(next: Item) {
         const known = current;
         if (gone) return;
+        loadSeq++;
         pendingSent.length = 0;
         current = next;
         const titles = dock.titles();
@@ -36,7 +37,11 @@ export function connectArrangement(app: App, dock: DockPort) {
         if (panelsOf(next.doc.root).some(id => titles.has(id))) dock.apply(next.doc.root);
     }
     async function load() {
+        if (gone) return;
+        if (current && (timer || running)) { missed = true; return; }
+        const seq = ++loadSeq;
         const next = await latest();
+        if (gone || seq !== loadSeq) return;
         // The user is just changing it. Saving tells whether both changed, and afterwards this is looked at again.
         if (current && (timer || running)) missed = true; else show(next);
     }
@@ -45,12 +50,14 @@ export function connectArrangement(app: App, dock: DockPort) {
         if (gone) return;
         if (next.id === base.id && sameDocument(next.doc.root,doc.root)) {
             pendingSent.length = 0;
+            loadSeq++;
             current = next;
             return;
         }
         if (next.id === base.id && (sameDocument(next.doc.root,base.doc.root) || pendingSent.some(s => sameDocument(next.doc.root,s)))) {
             // Only something else changed there (such as the name), or an earlier uncertain save landed. The arrangement of the user goes on top of it.
             pendingSent.length = 0;
+            loadSeq++;
             current = next;
             again = true;
             return;
@@ -66,14 +73,16 @@ export function connectArrangement(app: App, dock: DockPort) {
             if (!root) return;
             if (!base) {
                 // It could not be read before. Saving now would replace an arrangement that nobody has seen.
-                show(await latest());
+                const next = await latest();
+                if (gone) return;
+                show(next);
                 app.say("저장된 화면 배치를 이제 불러왔습니다. 방금 바꾼 배치는 저장하지 않았습니다.");
                 return;
             }
             // A panel that is back but not on the screen yet was not closed by the user.
             const titles = dock.titles(), doc = {...base.doc,root:adopt(base.doc.root,root,id => titles.has(id) && !absent.has(id))};
             if (sameDocument(doc,base.doc)) {
-                if (!pendingSent.length) continue;
+                if (!pendingSent.length || gone) continue;
                 await reconcile(base,doc);
                 continue;
             }
@@ -82,6 +91,7 @@ export function connectArrangement(app: App, dock: DockPort) {
                 const {value:{revision}} = await app.change({about:"화면 배치",done:() => undefined,
                     run:send => send<{revision: number}>("dashboardSave",params)});
                 pendingSent.length = 0;
+                loadSeq++;
                 current = {id:base.id,doc,revision};
             } catch (error) {
                 if ((error as {code?: string}).code !== "changed") {
@@ -89,12 +99,14 @@ export function connectArrangement(app: App, dock: DockPort) {
                     throw error;
                 }
                 // Until the new state is known the old one stays, so the next change asks again instead of being lost.
+                if (gone) return;
                 await reconcile(base,doc);
             }
         } while (again && !gone);
     }
     /** The user did not ask for a save, so the text names what could not be saved. */
     function failed(error: unknown) {
+        if (gone) return;
         // Nothing was sent and the page says already that the server is away. It is saved when the server is back.
         if (error instanceof RequestError && error.code === "offline") {
             waiting = true;
@@ -105,6 +117,7 @@ export function connectArrangement(app: App, dock: DockPort) {
         app.failed(error,{again:save,check:load,about:what + " 다음에 배치를 바꿀 때 다시 저장합니다."});
     }
     function save() {
+        if (gone) return;
         clearTimeout(timer);
         timer = 0;
         waiting = false;
@@ -130,17 +143,18 @@ export function connectArrangement(app: App, dock: DockPort) {
         load,
         /** The user moved, resized, opened or closed something. */
         changed() {
+            if (gone) return;
             clearTimeout(timer);
             timer = window.setTimeout(save,600);
         },
         /** Plugins came or went. A panel that is back takes its former place. */
         entries() {
-            if (!current) return;
+            if (gone || !current) return;
             for (const id of away()) absent.add(id);
             const titles = dock.titles();
             if (![...absent].some(id => titles.has(id))) return;
             if (timer || running) missed = true; else show(current);
         },
-        dispose() { gone = true; clearTimeout(timer); window.removeEventListener("pagehide",leave); unwatch(); },
+        dispose() { gone = true; clearTimeout(timer); timer = 0; window.removeEventListener("pagehide",leave); unwatch(); },
     };
 }

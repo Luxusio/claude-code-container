@@ -34,7 +34,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     let edition = 0;
     let draft: Draft | undefined, grid: Grid | undefined, scheme: ReturnType<typeof createScheme> | undefined;
     let listing: Listing | undefined, catalog: Catalog = {widgets:[],automations:[],projects:[]}, current = "", codeTimer = 0, typing = false;
-    let deferredBg: "bar" | "all" | undefined, deferredMenu = false;
+    let deferredBg: "bar" | "all" | undefined, deferredMenu = false, staleScheme = false;
 
     // Both bars stay in place and only change what they say, so no event replaces a button between press and release.
     const kindButtons = kinds.map(([k,label]) => button(label,() => showKind(k),{kind:"quiet"}));
@@ -199,12 +199,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         clear();
         draw();
     }
-    async function leave(ask = true) {
-        if (saving) return false;
+    async function leave(ask = true, fromSave = false) {
+        if (saving && !fromSave) return false;
         if (ask && draft?.view === "code") { applyCode(); draw(); }
         const question = {title:"저장하지 않은 변경이 있습니다",text:"편집을 끝내면 저장하지 않은 변경을 잃습니다.",action:"변경 버리기",danger:true,signal:closed.signal};
         if (ask && changed() && !await app.confirm(question)) return false;
-        if (disposed || saving) return false;
+        if (disposed || saving && !fromSave) return false;
         clearTimeout(codeTimer);
         codeTimer = 0;
         draft = undefined;
@@ -216,7 +216,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         edition++;
         return lists.refresh();
     }
-    function clear() { grid?.dispose(); grid = undefined; scheme?.dispose(); scheme = undefined; clearTimeout(codeTimer); codeTimer = 0; main.replaceChildren(); }
+    function clear() { staleScheme = false; grid?.dispose(); grid = undefined; scheme?.dispose(); scheme = undefined; clearTimeout(codeTimer); codeTimer = 0; main.replaceChildren(); }
 
     async function review() {
         if (!draft || saving || reviewing) return;
@@ -255,16 +255,18 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 d.item = {id,revision,builtin:false,doc:sent};
                 await send("dashboardSelect",of);
             }});
-            saving = false;
+            if (disposed) return;
             if (draft === d) {
                 applyCode();
                 current = id;
                 if (changed()) {
                     await lists.refresh();
+                    if (disposed) return;
                     app.say("저장했습니다. 저장하는 동안 바꾼 내용은 아직 저장하지 않았습니다.");
                     return;
                 }
-                await leave(false);
+                await leave(false,true);
+                if (disposed) return;
             }
             if (!told) app.say("저장했습니다.");
         } catch (error) {
@@ -290,8 +292,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 applyCode();
                 current = id;
                 if (d.broken || !sameDocument(sent,d.doc)) {
-                    saving = false;
                     await lists.refresh();
+                    if (disposed) return;
                     app.say(sameDocument(matched,sent)
                         ? "저장했습니다. 저장하는 동안 바꾼 내용은 아직 저장하지 않았습니다."
                         : "이전 저장은 적용됐습니다. 바꾼 내용은 다시 검토해 저장하세요.");
@@ -300,15 +302,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 if (!sameDocument(matched,sent)) return await store(d,theirs.revision!);
                 try {
                     const {told} = await app.change({about:area[kind] + " ‘" + title(matched) + "’",done:() => "저장했습니다.",run:send => send("dashboardSelect",of)});
-                    saving = false;
+                    if (disposed) return;
                     if (draft === d) {
                         applyCode();
                         if (changed()) {
                             await lists.refresh();
+                            if (disposed) return;
                             app.say("저장했습니다. 저장하는 동안 바꾼 내용은 아직 저장하지 않았습니다.");
                             return;
                         }
-                        await leave(false);
+                        await leave(false,true);
+                        if (disposed) return;
                     }
                     if (!told) app.say("저장했습니다.");
                 } catch (selectError) {
@@ -319,7 +323,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const choice = await askWhose(theirs,false,closed.signal);
             if (disposed || draft !== d) return;
             if (choice === "mine") return await store(d,theirs.revision ?? 0);
-            if (choice === "theirs") { saving = false; await leave(false); }
+            if (choice === "theirs") await leave(false,true);
         } finally { saving = false; if (!disposed) draw(); }
     }
 
@@ -377,7 +381,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (!shown) return;
         if (draft?.view === "code") return drawCode(draft,replace);
         if (kind === "layout") {
-            if (!scheme || !main.contains(scheme.element)) {
+            if (!scheme || staleScheme || !main.contains(scheme.element)) {
+                staleScheme = false;
                 scheme?.dispose();
                 scheme = createScheme(titles(),draft ? change : undefined);
                 main.replaceChildren(scheme.element,scheme.status);
@@ -461,10 +466,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 return drawBar();
             }
             const {next,about} = now;
-            if (JSON.stringify(catalog.panels) !== JSON.stringify(about.panels)) { scheme?.dispose(); scheme = undefined; } // it knows the former titles
+            if (JSON.stringify(catalog.panels) !== JSON.stringify(about.panels) && scheme) staleScheme = true; // it knows the former titles
             catalog = about;
             if (!draft && !next.items.some(i => i.id === current)) current = next.selected;
-            const onlyBar = Boolean(draft && (kind !== "layout" || scheme));
+            const onlyBar = Boolean(draft && (kind !== "layout" || !staleScheme && scheme));
             if (isPressed()) { deferredBg = deferredBg === "all" || !onlyBar ? "all" : "bar"; return; }
             if (onlyBar) drawBar(); else draw();
         }});

@@ -244,6 +244,7 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
                     draw();
                     if (selectListError) app.failed(new RequestError("not-readable","저장했지만 목록을 새로 읽지 못했습니다. 잠시 뒤 목록을 확인하세요.",undefined,{kind:"outside"}),{again:() => homes.load()});
                     else await saved()?.catch(e => { if (!closed) app.failed(e); });
+                    if (closed) return;
                     if (JSON.stringify(doc) !== before) {
                         draw();
                         app.say("저장했습니다. 저장하는 동안 바꾼 내용은 아직 저장하지 않았습니다.");
@@ -297,6 +298,7 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
                             if (closed) return;
                             if (matchedListError) app.failed(new RequestError("not-readable","저장했지만 목록을 새로 읽지 못했습니다. 잠시 뒤 목록을 확인하세요.",undefined,{kind:"outside"}),{again:() => homes.load()});
                             else await saved()?.catch(e => { if (!closed) app.failed(e); });
+                            if (closed) return;
                             if (JSON.stringify(doc) !== before) {
                                 draw();
                                 app.say("저장했습니다. 저장하는 동안 바꾼 내용은 아직 저장하지 않았습니다.");
@@ -311,12 +313,15 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
                     if (choice === "mine") { currentBase = theirs.revision ?? 0; continue; }
                     if (!choice) return;
                     await homes.load().catch(e => { if (!closed) app.failed(e); });
+                    if (closed) return;
                     await saved()?.catch(e => { if (!closed) app.failed(e); });
+                    if (closed) return;
                     break;
                 }
                 if (closed) return;
                 if (listError) app.failed(new RequestError("not-readable","저장했지만 목록을 새로 읽지 못했습니다. 잠시 뒤 목록을 확인하세요.",undefined,{kind:"outside"}),{again:() => homes.load()});
                 else await saved()?.catch(e => { if (!closed) app.failed(e); });
+                if (closed) return;
                 if (JSON.stringify(doc) !== sentJson) {
                     draw();
                     app.say("저장했습니다. 저장하는 동안 바꾼 내용은 아직 저장하지 않았습니다.");

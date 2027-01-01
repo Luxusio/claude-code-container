@@ -27,7 +27,7 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
     const blocked = !id ? "이 목록의 설정에서 시작할 자동화를 고르세요." : !rule ? "이 컴퓨터에 없는 자동화입니다. 목록의 설정에서 다시 고르세요."
         : rule.enabled ? "" : "꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.";
     const reading = createReading(app), closed = new AbortController();
-    let listed: Listed | undefined, now = new Map<string,Progress>(), disposed = false, readSeq = 0, drawnSeq = 0;
+    let listed: Listed | undefined, now = new Map<string,Progress>(), disposed = false, readSeq = 0, drawnSeq = 0, seq = 0, latestProgressSeq = 0, sourceStartSeq = 0, followingStale = false;
     const show = () => { if (!disposed && listed) draw({...listed,issues:listed.issues.map(i => ({...i,progress:now.get(i.key)}))}); };
 
     async function start(issue: Issue, again?: string) {
@@ -43,6 +43,7 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
                     run:send => send<{progress: Progress}>("boardStart",{connection,key:issue.key,automation:id,...(again === undefined ? {} : {again})})});
                 if (!disposed && listed?.connection === connection) {
                     now.set(issue.key,value.progress);
+                    latestProgressSeq = ++seq;
                     show();
                 }
                 // Snapshot readSeq right before during()'s finally runs the post-boardStart refresh, so an earlier in-flight read cannot roll back optimistic state if that refresh fails.
@@ -77,23 +78,64 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
             if (!at) return {setup:{text:wanted ? "‘" + clipText(String(settings.connectionName ?? wanted),100) + "’ 연결이 이 컴퓨터에 없습니다. 연동 설정에서 연결하세요." : "연동 설정에서 이슈 서비스를 연결하세요.",action:connect}};
             const query = typeof settings.query === "string" && settings.query.trim() || (watches.find(w => w.connection === at.id)?.query ?? "");
             if (!query) return {setup:{text:"이 목록의 설정에서 이슈 조건을 입력하세요."}};
-            return app.request<Listed>("boardIssues",{connection:at.id,query,...(entry.limit ? {limit:entry.limit} : {})},signal);
+            const mySeq = ++seq;
+            const result = await app.request<Listed>("boardIssues",{connection:at.id,query,...(entry.limit ? {limit:entry.limit} : {})},signal);
+            if (!signal.aborted) sourceStartSeq = mySeq;
+            return result;
         },
         draw(found) {
+            const prevListed = listed;
             listed = found && "issues" in found ? found : undefined;
-            now = new Map(listed?.issues.flatMap(i => i.progress ? [[i.key,i.progress] as const] : []));
-            if (listed) show(); else draw(found && "setup" in found ? found : undefined);
+            if (listed) {
+                const stale = prevListed?.connection === listed.connection && latestProgressSeq > sourceStartSeq;
+                if (stale) {
+                    const prevKeys = new Set(prevListed.issues.map(i => i.key));
+                    now = new Map(listed.issues.flatMap(i => {
+                        const p = prevKeys.has(i.key) ? now.get(i.key) : i.progress;
+                        return p ? [[i.key,p] as const] : [];
+                    }));
+                } else {
+                    now = new Map(listed.issues.flatMap(i => i.progress ? [[i.key,i.progress] as const] : []));
+                    if (following.value() !== undefined) {
+                        if (following.failure() === undefined) {
+                            following.know({progress:Object.fromEntries(now)});
+                            followingStale = false;
+                        } else followingStale = true;
+                    }
+                }
+                show();
+            } else {
+                now = new Map();
+                followingStale = false;
+                draw(found && "setup" in found ? found : undefined);
+            }
             reading.moved();
         }});
     const following = reading.reader({of:() => listed?.issues.length ? {connection:listed.connection,keys:listed.issues.map(i => i.key)} : undefined,place:problem,waiting:"",
         events:["board.changed","automation.run","task.changed","session.*","agent.*","inbox.changed"],every:60000,
         async read(of,signal) {
+            const mySeq = ++seq;
             const result = await app.request<{progress: Record<string,Progress>}>("boardProgress",of,signal);
-            if (!signal.aborted) readSeq++;
+            if (!signal.aborted) {
+                const myRead = ++readSeq;
+                if (mySeq > latestProgressSeq) latestProgressSeq = mySeq;
+                if (followingStale) {
+                    queueMicrotask(() => queueMicrotask(() => {
+                        if (disposed || signal.aborted || !followingStale || myRead !== readSeq || mySeq < sourceStartSeq || following.failure() !== undefined || listed?.connection !== of.connection) return;
+                        const latest = following.value();
+                        if (!latest) return;
+                        followingStale = false;
+                        drawnSeq = readSeq;
+                        now = new Map(Object.entries(latest.progress));
+                        show();
+                    }));
+                }
+            }
             return result;
         },
         draw(found) {
             if (!found) return;
+            followingStale = false;
             drawnSeq = readSeq;
             now = new Map(Object.entries(found.progress));
             show();

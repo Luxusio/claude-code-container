@@ -2422,4 +2422,112 @@ export const parts = {
         });
         assert.deepEqual(schemeDrag,{hadDrop1:true,cap1AfterSecond:false,escPrevented:true,cap2AfterEsc:false,dropAfterEsc:false},"scheme drag must cancel first pointer on second drag and Escape must preventDefault + release capture + clear drop highlight");
     },
+    async "Pass 20 assistant, applet & dashboard: unsure retry stays across poll, large applet recovers focus on form->now, layout defers scheme disposal mid-drag, disabled chip resets CSS, and live widget removal keeps focus off BODY (Pass 20 #11, #12, #15, #22-#25)"(t) {
+        // #11, #12 & #15: Home with large applet tile + assistant unsure retry + stale search reconciliation!
+        await t.page.evaluate(() => { delete document.documentElement.dataset.automation; });
+        // #15: Start medium so "다시" is visible -> click "다시" (data-view="form", .applet-last visible) -> switch tile to large -> focus .applet-last -> running run arrives switching form->now hiding .applet-last while .applet-form stays visible -> focus moves to .applet-now (NOT BODY)!
+        const medDoc = doc("one",{
+            widgets:[{id:"wa",type:"ccc.app",rect:[0,0,6,3],settings:{applet:"app"}}],
+            home:{order:["widget:wa"],hidden:[],sizes:{"widget:wa":"medium"}},
+        });
+        await begin(t,{
+            homes:[home("one",{revision:1,doc:medDoc})],
+            applets:[applet],
+            answers:{
+                automationRuns:{runs:[{id:"r1",createdAt:10,endedAt:20,status:"done",sessions:[]}]},
+                automationRun:{id:"r1",createdAt:10,endedAt:20,status:"done",sessions:[],event:{},steps:[{activity:{output:{answer:"끝남"}}}]},
+                assistantRead:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[{id:"u1",kind:"user",at:1,text:"다시 시도할 말",reach:"unsure"}],more:false,work:{},rules:{}},
+            },
+        });
+        await t.on("assistantSay",{failure:{code:"runtime-missing",kind:"state",text:"Claude 없음"}});
+
+        const tile = t.page.locator('.tile[data-part="widget:wa"]');
+        await tile.getByRole("button",{name:"다시",exact:true}).click();
+        await tile.evaluate(el => { el.dataset.size = "large"; });
+        const lastBtn = tile.locator(".applet-last");
+        await lastBtn.waitFor({state:"visible"});
+        await lastBtn.focus();
+        await t.on("automationRuns",{answer:{runs:[{id:"r2",createdAt:30,status:"running",sessions:[]}]}});
+        await t.tell("automation.run",{});
+        await lastBtn.waitFor({state:"hidden"});
+        const focusAfterSwitch = await t.page.evaluate(() => ({tag:document.activeElement?.tagName,inNow:!!document.activeElement?.closest(".applet-now")}));
+        assert.notEqual(focusAfterSwitch.tag,"BODY","hiding focused .applet-last on large tile form->now must not drop focus to BODY");
+        assert.equal(focusAfterSwitch.inNow,true,"focus must land inside .applet-now");
+
+        // #11 & #12: Assistant retry fails on unsure user entry -> poll keeps failure notice; then server marks read while search is held -> stale search keeps read!
+        await t.page.getByRole("button",{name:"메인 에이전트와 나눈 대화"}).click();
+        await t.page.locator(".assistant").getByRole("button",{name:"다시 보내기"}).click();
+        await t.page.locator(".assistant").getByText(/보내지 못했습니다/).waitFor();
+        await t.tell("assistant.changed",{});
+        await t.settle();
+        assert.equal(await t.page.locator(".assistant").getByText(/보내지 못했습니다/).count(),1,"poll must not erase retry failure reason on unsure user message");
+
+        await t.on("assistantSearch",{held:true});
+        await t.page.getByRole("button",{name:"대화에서 찾기"}).click();
+        await t.page.getByRole("searchbox",{name:"대화에서 찾기"}).fill("다시");
+        const staleSearch = await t.open("assistantSearch");
+        await t.on("assistantRead",{answer:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[{id:"u1",kind:"user",at:1,text:"다시 시도할 말",reach:"read"}],more:false,work:{},rules:{}}});
+        await t.tell("assistant.changed",{});
+        await t.settle();
+        await t.answer(staleSearch.number,{entries:[{id:"u1",kind:"user",at:1,text:"다시 시도할 말",reach:"unsure"}],work:{},rules:{},more:false});
+        await t.settle();
+        assert.equal(await t.page.locator(".assistant").getByText(/전달됐는지 확인하지 못했습니다/).count(),0,"stale search response must not regress read entry back to unsure");
+
+        // #22, #24 & #25: Dashboard panel layout scheme deferral mid-drag, disabled chip CSS, and live widget removal focus recovery!
+        await t.close();
+        const dLive = {
+            schemaVersion:1,id:"d-p20",title:"대시보드 P20",columns:12,
+            widgets:[
+                {id:"w1",type:"ccc.usage",rect:[0,0,6,2],settings:{}},
+                {id:"w2",type:"ccc.usage",rect:[6,0,6,2],settings:{}},
+            ],
+            home:{order:["widget:w1","widget:w2"],hidden:[]},
+        };
+        const layoutDoc = {schemaVersion:1,id:"l-p20",title:"배치 P20",root:{tabs:["session"]}};
+        const cat = (panels) => ({widgets:[{id:"ccc.usage",title:"사용량",minimum:[3,2],available:true,source:{query:"usage"},settings:[]}],automations:[],projects:[],panels});
+        await t.on("dashboardList",{answer:"=>asked.kind==='layout'?{items:[{id:'l-p20',revision:1,builtin:false,doc:" + JSON.stringify(layoutDoc) + "}],selected:'l-p20',standard:" + JSON.stringify(layoutDoc) + "}:{items:[{id:'d-p20',revision:1,builtin:false,doc:" + JSON.stringify(dLive) + "}],selected:'d-p20',standard:" + JSON.stringify(dLive) + "}"});
+        await t.on("dashboardCatalog",{answer:cat([{id:"session",title:"세션 초기"}])});
+        await t.on("usageRead",{answer:{accounts:[]}});
+        await t.panel("dashboard",{});
+
+        // #24: Focus inside live widget w1 -> remove w1 via dashboard.changed -> focus stays off BODY!
+        await t.page.locator('.dash-widget[data-id="w1"]').waitFor();
+        await t.page.evaluate(() => {
+            const w1 = document.querySelector('.dash-widget[data-id="w1"]');
+            const btn = document.createElement("button");
+            btn.textContent = "임시";
+            w1.append(btn);
+            btn.focus();
+        });
+        const dOne = {...dLive,widgets:[dLive.widgets[1]]};
+        await t.on("dashboardList",{answer:"=>asked.kind==='layout'?{items:[{id:'l-p20',revision:1,builtin:false,doc:" + JSON.stringify(layoutDoc) + "}],selected:'l-p20',standard:" + JSON.stringify(layoutDoc) + "}:{items:[{id:'d-p20',revision:2,builtin:false,doc:" + JSON.stringify(dOne) + "}],selected:'d-p20',standard:" + JSON.stringify(dOne) + "}"});
+        await t.tell("dashboard.changed",{});
+        await t.page.locator('.dash-widget[data-id="w1"]').waitFor({state:"detached"});
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","removing focused widget in live dashboard grid must keep focus off BODY");
+
+        // #25: View-mode layout chip is disabled -> computed touch-action:auto and user-select:auto!
+        await t.page.getByRole("button",{name:"화면 배치",exact:true}).click();
+        const disabledChip = t.page.locator(".dash-chip:disabled").first();
+        await disabledChip.waitFor();
+        const chipCss = await disabledChip.evaluate(el => {
+            const cs = getComputedStyle(el);
+            return {touchAction:cs.touchAction,userSelect:cs.userSelect,cursor:cs.cursor};
+        });
+        assert.deepEqual(chipCss,{touchAction:"auto",userSelect:"auto",cursor:"default"},".dash-chip:disabled must reset touch-action and user-select");
+
+        // #22: Edit layout -> hold pointerdown on chip -> plugin.changed updates catalog.panels -> scheme stays alive mid-press, rebuilds after mouse.up()!
+        await t.page.getByRole("button",{name:"편집",exact:true}).click();
+        const editChip = t.page.locator(".dash-scheme .dash-chip").first();
+        await editChip.waitFor();
+        await editChip.evaluate(el => { el.closest(".dash-scheme").dataset.sameScheme = "1"; });
+        const box = await editChip.boundingBox();
+        await t.page.mouse.move(box.x + box.width / 2,box.y + box.height / 2);
+        await t.page.mouse.down();
+        await t.on("dashboardCatalog",{answer:cat([{id:"session",title:"세션 갱신"}])});
+        await t.tell("plugin.changed",{});
+        await t.settle();
+        assert.equal(await t.page.locator('.dash-scheme[data-same-scheme="1"]').count(),1,"catalog.panels update must defer scheme disposal while pointer is pressed");
+        await t.page.mouse.up();
+        await t.page.locator(".dash-scheme").getByText("세션 갱신").waitFor();
+    },
 };

@@ -41,6 +41,6 @@
 .dash-group[data-drop=left]:after{right:60%}.dash-group[data-drop=right]:after{left:60%}
 .dash-group[data-drop=above]:after{bottom:60%}.dash-group[data-drop=below]:after{top:60%}
 .dash-chip{min-height:var(--target);padding:4px 10px;border:1px solid var(--edge);border-radius:var(--radius);background:var(--ground);color:var(--text);font:inherit;cursor:grab;touch-action:none;user-select:none}
-.dash-chip:disabled{opacity:1;cursor:default}.dash-chip:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.dash-chip:disabled{opacity:1;cursor:default;touch-action:auto;user-select:auto}.dash-chip:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .dash-chip.missing{border-style:dashed;color:var(--muted)}
 .dash-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}

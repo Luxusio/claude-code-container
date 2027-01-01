@@ -404,7 +404,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         if (!catalog) { asked = true; return; }
         asked = false;
         const abort = editingAbort = new AbortController();
-        homes.lock(true);
+        homes.lock(true,abort);
         turn(false);
         talk.inert = true;
         try {
@@ -420,7 +420,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             if (editingAbort === abort) editingAbort = undefined;
             draft = undefined;
             talk.inert = false;
-            homes.lock(false);
+            homes.lock(false,abort);
             if (!disposed) draw();
         }
     }
@@ -437,6 +437,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         dispose() {
             disposed = true;
             visible = false;
+            if (editingAbort) homes.lock(false,editingAbort);
             editingAbort?.abort();
             closed.abort();
             stop();
