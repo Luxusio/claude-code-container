@@ -159,7 +159,7 @@ export class Compare {
         const uncommitted = "아직 커밋하지 않은 변경";
         if (!this.git.full) {
             const dual = !!folder.status?.changes.some(r => r.id !== row.id && r.layer !== "conflict" && r.path === row.path);
-            if (!dual) this.git.review.relocate(uncommitted,row.path,() => spotsOf(data));
+            if (!dual && !data.truncated) this.git.review.relocate(uncommitted,row.path,() => spotsOf(data));
             return this.draw(name,data,this.remarks(uncommitted,row.path));
         }
         this.draw(name,data,folder.locked() ? {} : {verb:staged ? "스테이징 해제" : "스테이징",apply});

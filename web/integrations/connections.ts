@@ -15,6 +15,8 @@ interface Draft {
     settings: Record<string,Value>;
     /** Names of the secrets that are stored already. */
     saved: string[];
+    /** Whether a built-in token is stored already. */
+    hasToken: boolean;
     secret: string;
     secrets: Record<string,string>;
 }
@@ -23,7 +25,7 @@ const examples: Record<BuiltinKind,string> = {"jira-cloud":"https://회사.atlas
 const tokens: Record<BuiltinKind,string> = {"jira-cloud":"Atlassian 계정의 API 토큰","jira-server":"개인용 액세스 토큰",
     "github":"이슈·저장소를 읽고 PR을 만들 수 있는 토큰","gitlab":"api 권한이 있는 액세스 토큰"};
 const turnedOff = "이 연결의 플러그인이 꺼져 있습니다. 설정의 플러그인에서 켜세요.", change = "바꿀 때만 입력";
-const fresh = (): Draft => ({kind:"jira-cloud",name:"Jira",baseUrl:"",email:"",settings:{},saved:[],secret:"",secrets:{}});
+const fresh = (): Draft => ({kind:"jira-cloud",name:"Jira",baseUrl:"",email:"",settings:{},saved:[],hasToken:false,secret:"",secrets:{}});
 
 export function connectionsView(host: Host): View {
     const list = resting("list",h("div")), form = resting("form",h("div")), problem = h("div",{class:"ig-problem"});
@@ -124,7 +126,7 @@ export function connectionsView(host: Host): View {
             }
         }
         const entered = builtin ? {token:d.secret} : {secrets:d.secrets}, secret = builtin ? d.secret !== "" : Object.keys(d.secrets).length > 0;
-        const written = () => JSON.stringify([{...d,id:undefined,saved:undefined},[...badNumbers].sort()]), sent = written();
+        const written = () => JSON.stringify([{...d,id:undefined,saved:undefined,hasToken:undefined},[...badNumbers].sort()]), sent = written();
         let created = false;
         const done = await host.carryOut(named(d),"연결을 저장했습니다.",async send => {
             const {id,baseUrl,place:lead} = await send<Connection>("integrationConnectionSave",{...(d.id ? {id:d.id} : {}),kind,name,...place});
@@ -156,7 +158,7 @@ export function connectionsView(host: Host): View {
         return [
             known("baseUrl",field("주소",address,{hint:"https 주소만 사용합니다." + (d.id ? " 같은 서비스의 주소가 바뀐 때만 고치세요. 토큰은 다시 입력해야 합니다." : "")})),
             kind === "jira-cloud" && known("email",field("계정 이메일",email)),
-            field("토큰",keyed("secret",input({type:"password",value:d.secret,max:4000,placeholder:d.id ? change : "",oninput:set("secret")})),
+            field("토큰",keyed("secret",input({type:"password",value:d.secret,max:4000,placeholder:d.hasToken ? change : "",oninput:set("secret")})),
                 {hint:tokens[kind] + ". 이 컴퓨터에만 저장합니다."}).root,
         ];
     }
@@ -176,7 +178,7 @@ export function connectionsView(host: Host): View {
         const service = select(withValue(services,d.kind),{value:d.kind,onchange(value) {
             if (d.id) return;
             if (!d.name || d.name === suggested(d.kind)) d.name = suggested(value as Kind);
-            Object.assign(d,{kind:value as Kind,settings:{},secrets:{},secret:"",saved:[]});
+            Object.assign(d,{kind:value as Kind,settings:{},secrets:{},secret:"",saved:[],hasToken:false});
             touched = true;
             drawForm();
         }});
@@ -216,7 +218,7 @@ export function connectionsView(host: Host): View {
     async function removeToken(c: Connection, what: string) {
         if (!await host.confirm({title:what + " 삭제",text:c.name + "에 저장한 값을 지웁니다. 다시 입력할 때까지 이슈를 확인하지 못합니다.",action:"삭제",danger:true}) || !host.alive()) return;
         await host.carryOut(named(c),what + "을 지웠습니다.",send => send("integrationTokenSet",{id:c.id}));
-        if (draft?.id === c.id && draft.saved.length) { draft.saved = []; drawLater(); }
+        if (draft?.id === c.id && (draft.saved.length || draft.hasToken)) { draft.saved = []; draft.hasToken = false; drawLater(); }
         await host.reload();
     }
     async function remove(c: Connection) {
@@ -232,7 +234,7 @@ export function connectionsView(host: Host): View {
         const mark = h("span",{},stands(c)), stored = added ? (c.saved?.length ?? 0) > 0 : c.token;
         const check = () => host.act(() => test(c,mark),{place,again:check,login:() => correct("secret"),loginLabel:what + " 다시 입력"});
         const {id,kind,name,baseUrl} = c;
-        const correct = async (to = "name") => { if (touched && (!await sure() || !host.alive())) return; place.replaceChildren(); edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []},to); };
+        const correct = async (to = "name") => { if (touched && (!await sure() || !host.alive())) return; place.replaceChildren(); edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? [],hasToken:!added && c.token},to); };
         checks.set(id,check);
         return resting("connection:" + id,h("div",{class:"ig-item"},
             h("div",{class:"ig-title"},h("b",{},name),h("span",{class:"ui-quiet"},[kindName(kind,kinds),baseUrl].filter(Boolean).join(" · ")),mark),
@@ -263,6 +265,13 @@ export function connectionsView(host: Host): View {
                 if (live && JSON.stringify(nextSaved) !== JSON.stringify(draft.saved)) {
                     draft.saved = [...nextSaved];
                     formChanged = true;
+                }
+                if (live) {
+                    const nextToken = !isAdded(live.kind) && live.token;
+                    if (nextToken !== draft.hasToken) {
+                        draft.hasToken = nextToken;
+                        formChanged = true;
+                    }
                 }
             }
             // What the user typed is in the draft and stays.

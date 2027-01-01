@@ -831,4 +831,75 @@ export const parts = {
         assert.equal(m11?.error?.message,"작업 컴퓨터에서만 열립니다.","trailing-dot localhost. must be rejected as loopback");
         assert.ok(m12?.error?.message && m12.error.message !== "취소했습니다.","hidden-panel failed pluginChange must not be reported as 취소했습니다.: " + m12?.error?.message);
     },
+    async "Pass 23 plugins: view recovers from crash after hidden off->on, resources/read validates uri as -32602, and hidden pluginFiles failure stays quiet (Pass 23 #1-#3)"(t) {
+        // Plugins #1: Crashed view (while state stays running) recovers on setVisible(true) when plugin is healthy again, without looping when still crashed!
+        await t.on("pluginList",{answer:list([plugin({id:"notes",state:"running",active:"v1",versions:[version("v1",{version:"1.0.0"})]})])});
+        await t.on("pluginOpen",{failure:{code:"crashed",kind:"outside",text:"플러그인 충돌"}});
+        await t.pluginView("notes",{project:"p1"});
+        await t.page.locator(".panel-failed").waitFor();
+        await t.visible(false);
+        await t.settle();
+
+        // Still crashed in pluginList -> re-showing must NOT burn pluginOpen attempts!
+        const opensBefore = (await t.calls("pluginOpen")).length;
+        await t.on("pluginList",{answer:list([plugin({id:"notes",state:"running",active:"v1",problem:{code:"crashed",revision:"v1"},versions:[version("v1",{version:"1.0.0"})]})])});
+        await t.visible(true);
+        await t.settle();
+        assert.equal((await t.calls("pluginOpen")).length,opensBefore,"re-showing while plugin is still crashed must not retry pluginOpen");
+
+        // Turned off and back on while hidden -> now healthy (problem: undefined) -> re-showing MUST reload and mount iframe!
+        await t.visible(false);
+        await t.on("pluginList",{answer:list([plugin({id:"notes",state:"running",active:"v1",versions:[version("v1",{version:"1.0.0"})]})])});
+        await t.on("pluginOpen",{answer:{revision:"v1",address:"http://localhost/p23-view",html:"<p>ok</p>",tool:{name:"open"},result:{},state:[],reading:[],title:"메모"}});
+        await t.visible(true);
+        await t.page.locator('iframe[src="http://localhost/p23-view"]').waitFor();
+
+        // Plugins #3: resources/read with invalid uri returns -32602 without calling pluginRead!
+        await t.page.waitForFunction(() => {
+            const f = document.querySelector("iframe");
+            return Boolean(f?.contentWindow && f.contentDocument?.readyState === "complete");
+        });
+        await t.on("pluginRead",{answer:{contents:[]}});
+        await t.page.evaluate(() => {
+            const iframe = document.querySelector("iframe");
+            window.__p23Msgs = [];
+            iframe.contentWindow.postMessage = msg => { window.__p23Msgs.push(msg); };
+            const origin = new URL(iframe.src).origin;
+            window.dispatchEvent(new MessageEvent("message",{source:iframe.contentWindow,origin,data:{jsonrpc:"2.0",method:"ui/notifications/sandbox-proxy-ready"}}));
+            window.dispatchEvent(new MessageEvent("message",{source:iframe.contentWindow,origin,data:{jsonrpc:"2.0",id:21,method:"resources/read",params:{}}}));
+            window.dispatchEvent(new MessageEvent("message",{source:iframe.contentWindow,origin,data:{jsonrpc:"2.0",id:22,method:"resources/read",params:{uri:123}}}));
+            window.dispatchEvent(new MessageEvent("message",{source:iframe.contentWindow,origin,data:{jsonrpc:"2.0",id:23,method:"resources/read",params:{uri:""}}}));
+            window.dispatchEvent(new MessageEvent("message",{source:iframe.contentWindow,origin,data:{jsonrpc:"2.0",id:24,method:"resources/read",params:{uri:"a".repeat(1001)}}}));
+            window.dispatchEvent(new MessageEvent("message",{source:iframe.contentWindow,origin,data:{jsonrpc:"2.0",id:25,method:"resources/read",params:{uri:"ccc://ok"}}}));
+        });
+        await t.page.waitForFunction(() => window.__p23Msgs.length >= 5);
+        const msgs = await t.page.evaluate(() => window.__p23Msgs);
+        for (const id of [21,22,23,24]) {
+            const m = msgs.find(x => x.id === id);
+            assert.equal(m?.error?.code,-32602,`resources/read id=${id} must return -32602`);
+            assert.equal(m?.error?.message,"리소스 주소를 확인하세요.");
+        }
+        assert.equal((await t.calls("pluginRead")).length,1,"only valid uri must invoke pluginRead");
+        assert.equal((await t.calls("pluginRead"))[0].params.uri,"ccc://ok");
+
+        // Plugins #2: Failed pluginFiles while plugins panel is hidden must NOT pop context-less toast!
+        await t.close();
+        await t.on("pluginList",{answer:list([plugin({id:"notes",state:"running",active:"v1",versions:[version("v1",{version:"1.0.0"})]})])});
+        await t.on("projectList",{answer:{projects:[{id:"p1",name:"가게"}]}});
+        await t.on("pluginFiles",{held:true});
+        await t.panel("plugins",{});
+        const card = t.page.locator(".plugin-card",{hasText:"메모"});
+        await card.locator("summary",{hasText:"버전"}).click();
+        await card.getByRole("button",{name:"파일로 저장"}).click();
+        const pf1 = await t.open("pluginFiles");
+        const failsBefore = (await t.failures()).length;
+        await t.visible(false);
+        await t.fail(pf1.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        assert.equal((await t.failures()).length,failsBefore,"hidden pluginFiles failure must not pop global toast");
+        await t.visible(true);
+        await t.on("pluginFiles",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await card.getByRole("button",{name:"파일로 저장"}).click();
+        await t.page.waitForFunction(n => globalThis.t.failures.length > n,failsBefore);
+    },
 };

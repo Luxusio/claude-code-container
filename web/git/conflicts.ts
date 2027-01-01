@@ -81,13 +81,14 @@ export class Conflicts {
                 : "이 파일이 그 사이 바뀌어 이전 편집 내용을 자동으로 넣지 않았습니다. 아래에서 복사하세요.",rest.join("\n\n"));
         }
     }
-    private async resolve(conflict: Conflict, how: Resolution, target = this.git.folder.target()): Promise<void> {
+    private async resolve(conflict: Conflict, how: Resolution, target = this.git.folder.target(), prior?: {before?: string; typed?: string}): Promise<void> {
         const {app,folder,message,compare} = this.git, here = this.git.choices.now("folder");
         if (!target) return;
         // What was typed is in no file yet, and a resolved conflict does not open again.
         let after: Element | null = null;
-        const key = target.checkout + conflict.id, shown = () => this.view.id === conflict.id, before = shown() ? this.view.edit.text : undefined;
-        const typed = how.choice !== "content" && shown() && this.view.dirty ? this.view.edit.text : undefined;
+        const key = target.checkout + conflict.id, shown = () => this.view.id === conflict.id;
+        const before = prior ? prior.before : shown() ? this.view.edit.text : undefined;
+        const typed = prior ? prior.typed : how.choice !== "content" && shown() && this.view.dirty ? this.view.edit.text : undefined;
         if (typed !== undefined && !how.markers) {
             const instead = how.choice === "file" ? "작업 폴더에 있는 파일" : "선택한 쪽의 내용";
             const sure = await app.confirm({title:"직접 고친 내용을 쓰지 않습니다",text:`결과 칸에서 고친 내용 대신 ${toward(instead)} 해결합니다. 계속할까요?`,
@@ -127,7 +128,7 @@ export class Conflicts {
             const marked = error instanceof RequestError && error.code === "confirm";
             if (!marked || !here() || !folder.isShown(target)) this.git.failed(error,target,"충돌 해결");
             else if (await app.confirm({title:"충돌 표시가 남아 있습니다",text:"파일에 <<<<<<< 같은 표시가 남아 있습니다. 그대로 해결로 처리할까요?",
-                action:"그대로 처리",danger:true}) && here()) return await this.resolve(conflict,{...how,markers:true},target);
+                action:"그대로 처리",danger:true}) && here()) return await this.resolve(conflict,{...how,markers:true},target,{before,typed});
         } finally { this.solving.delete(key); }
         // Another folder shows its own files, and only when the user asks.
         if (!here()) return;

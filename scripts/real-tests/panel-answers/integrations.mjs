@@ -1098,4 +1098,96 @@ export const parts = {
         await t.page.waitForFunction(() => document.querySelector('[data-key="preview-issues"]')?.getAttribute("aria-disabled") === "true");
         assert.equal(await solField.inputValue(),"customLabels","dirty mapping redraw must preserve unsaved field edits");
     },
+    async "Pass 23 integrations: built-in token placeholder, per-draft search key, closed-drawer look silence, dirty watch updates, MR retry focus, and preview validation clear (Pass 23 #1-#6)"(t) {
+        const rec = record({id:"r-p23",connection:"c1",key:"BUG-23",state:"started",plan:{project:"p",repositories:[]},checkouts:[{checkout:"c",repository:"repo",branch:"feat",base:"main"}]});
+        const w1 = watch("one",{connection:"c1",query:"project = ONE"});
+        const w2 = watch("two",{connection:"c1",query:"project = TWO"});
+        const st = state({connections:[connection({id:"c1",name:"Jira1",token:true}),connection({id:"c2",name:"Jira2",token:false})],watches:[w1,w2],records:[rec]});
+        const {tab,press} = await begin(t,st);
+
+        // Integ #2: Manual 조회 button busy state does NOT bleed from watch "one" to watch "two"!
+        await t.on("integrationIssues",{held:true});
+        const searchBtn = () => t.page.getByRole("button",{name:"조회",exact:true});
+        await searchBtn().click();
+        const s1 = await t.open("integrationIssues");
+        assert.equal(await searchBtn().getAttribute("aria-busy"),"true");
+        await t.page.getByRole("combobox",{name:"조건"}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:/project = TWO/}).click();
+        await t.settle();
+        assert.equal(await searchBtn().getAttribute("aria-busy"),null,"switching watch condition must not inherit aria-busy from earlier condition's 조회");
+        await t.on("integrationIssues",{answer:{issues:[],complete:true}});
+        await searchBtn().click();
+        await t.answer(s1.number,{issues:[],complete:true});
+        await t.settle();
+
+        // Integ #4: Dirty watch form still receives remote watch additions after blur without losing unsaved query!
+        const queryInput = t.page.getByLabel("JQL");
+        await queryInput.fill("project = UNSAVED");
+        await queryInput.blur();
+        const w3 = watch("three",{connection:"c1",query:"project = THREE"});
+        await t.on("integrationState",{answer:state({connections:st.connections,watches:[w1,w2,w3],records:[rec]})});
+        await t.tell("integration.changed",{});
+        await t.settle();
+        assert.equal(await queryInput.inputValue(),"project = UNSAVED","dirty watch redraw must preserve unsaved query");
+        await t.page.getByRole("combobox",{name:"조건"}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:/project = THREE/}).waitFor();
+        await t.page.keyboard.press("Escape");
+
+        // Integ #5: Retrying failed MR lookup keeps focus on "다시 시도" after repeated failure!
+        await t.on("integrationMergeRequests",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        const item = t.page.locator(".ig-item",{hasText:"BUG-23"});
+        await item.getByRole("button",{name:"병합 요청"}).click();
+        const mrRetry = item.locator(".ig-wide").getByRole("button",{name:"다시 시도"});
+        await mrRetry.waitFor();
+        await mrRetry.focus();
+        await t.on("integrationMergeRequests",{held:true});
+        await t.page.keyboard.press("Enter");
+        const mr2 = await t.open("integrationMergeRequests");
+        await item.locator(".ig-wide",{hasText:"확인하는 중"}).waitFor();
+        await t.fail(mr2.number,{code:"offline",kind:"outside",text:"또 끊김"});
+        await mrRetry.waitFor();
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.textContent?.trim()),"다시 시도","MR lookup retry must restore focus to 다시 시도 on repeated failure");
+
+        // Integ #3: MR drawer 상태 확인 (look()) stays silent when drawer is closed mid-request!
+        await t.on("integrationMergeRequests",{answer:{repositories:[{checkout:"c",connection:"c1",repository:"repo",source:"feat",target:"main",kind:"github",requests:[]}]}});
+        await mrRetry.click();
+        await item.locator("summary",{hasText:"새로 만들기"}).click();
+        await t.on("integrationMergeCreate",{failure:{code:"unconfirmed",kind:"unsure",text:"확인 안 됨"}});
+        await item.getByRole("button",{name:"PR 만들기"}).click();
+        const checkStatusBtn = item.getByRole("button",{name:"상태 확인"});
+        await checkStatusBtn.waitFor();
+        await t.on("integrationMergeRequests",{held:true});
+        await checkStatusBtn.click();
+        const lookCall = await t.open("integrationMergeRequests");
+        const failsBeforeClose = (await t.failures()).length;
+        await item.getByRole("button",{name:"병합 요청"}).click();
+        await t.fail(lookCall.number,{code:"offline",kind:"outside",text:"닫힌 뒤 실패"});
+        await t.settle();
+        assert.equal((await t.failures()).length,failsBeforeClose,"closing MR drawer mid-look must not emit a global failure toast");
+
+        // Integ #1: Built-in connection with token=false shows empty placeholder, and removing token on token=true clears "바꿀 때만 입력"!
+        await tab("연결");
+        await t.page.locator('[data-key="edit:c2"]').click();
+        const tokenInput = () => t.page.getByLabel("토큰");
+        assert.equal(await tokenInput().getAttribute("placeholder"),"","built-in connection with token=false must not show 바꿀 때만 입력");
+        await t.page.locator('[data-key="edit:c1"]').click();
+        assert.equal(await tokenInput().getAttribute("placeholder"),"바꿀 때만 입력");
+        await t.agrees(true);
+        await t.on("integrationTokenSet",{answer:{}});
+        await t.on("integrationState",{answer:state({connections:[connection({id:"c1",name:"Jira1",token:false}),connection({id:"c2",name:"Jira2",token:false})],watches:[w1,w2,w3],records:[rec]})});
+        await t.page.locator('[data-key="clear:c1"]').click();
+        await t.page.waitForFunction(() => document.querySelector('input[type="password"]')?.getAttribute("placeholder") === "");
+
+        // Integ #6: Mapping preview client-side validation error clears stale preview result!
+        await tab("솔루션 매핑");
+        await t.on("integrationPreview",{answer:{samples:[{solution:["1.0"],cycle:[],decision:{state:"ready",plan:{solution:"s",project:"p",repositories:[],runtime:"claude",profile:"default",environment:"local"},explanation:["이전 결과 P23"]}}],issues:[]}});
+        await t.page.getByLabel("솔루션 필드 값").first().fill("1.0");
+        await press("미리보기");
+        await t.page.getByText("이전 결과 P23").waitFor();
+        await t.page.getByRole("textbox",{name:"솔루션을 정하는 필드"}).fill("");
+        await press("미리보기");
+        await t.page.getByText("필드 이름과 기본 프로필을 입력하세요.").waitFor();
+        assert.equal(await t.page.getByText("이전 결과 P23").count(),0,"client-side preview validation error must clear stale preview result");
+    },
 };

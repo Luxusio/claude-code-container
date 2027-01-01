@@ -181,7 +181,7 @@ export function issuesView(host: Host): View {
             }})),
                 d.enabled && keyed("watch-start",toggle("찾은 이슈 자동 시작",{checked:d.autoStart,onchange(on) { d.autoStart = on; }}))),
             d.enabled && h("div",{class:"ig-row"},every.root),
-            h("div",{class:"ig-row"},button(d.id ? "조건 저장" : "새 조건 저장",checkAndSave,{kind:"main",data:{key:"save-watch:" + drafts}}),button("조회",search,{data:{key:"search"}}),
+            h("div",{class:"ig-row"},button(d.id ? "조건 저장" : "새 조건 저장",checkAndSave,{kind:"main",data:{key:"save-watch:" + drafts}}),button("조회",search,{data:{key:"search:" + drafts}}),
                 d.id && h("div",{class:"ig-apart"},button("조건 삭제",() => host.act(() => removeWatch(d.id!),{place:problem,about:() => draft}),{kind:"quiet",data:{key:"remove-watch:" + d.id}}))),
             problem,status && watchStatus(status)));
     }
@@ -336,13 +336,16 @@ export function issuesView(host: Host): View {
         const box = h("div",{class:"ig-wide"}), wait = h("span",{class:"ui-quiet"},"확인하는 중");
         merges.set(r.id,box);
         drawList();
-        const answer = await host.act(() => {
-            box.replaceChildren(wait);
-            return linksOf(r);
-        },{place:box,current:() => merges.get(r.id) === box,again() { merges.delete(r.id); return links(r,issue); }});
-        if (!host.alive() || merges.get(r.id) !== box) return;
-        if (answer) box.replaceChildren(...answer.repositories.map(l => linked(r,l,issue)));
-        else if (wait.parentElement === box) { merges.delete(r.id); drawList(); }
+        async function load(): Promise<void> {
+            const answer = await host.act(() => {
+                box.replaceChildren(wait);
+                return linksOf(r);
+            },{place:box,current:() => merges.get(r.id) === box,again:load});
+            if (!host.alive() || merges.get(r.id) !== box) return;
+            if (answer) box.replaceChildren(...answer.repositories.map(l => linked(r,l,issue)));
+            else if (wait.parentElement === box) { merges.delete(r.id); drawList(); }
+        }
+        await load();
     }
     function linked(r: IssueRecord, l: Linked, issue?: Issue): HTMLElement {
         const short = !l.kind || isAdded(l.kind) ? "" : l.kind === "gitlab" ? "MR !" : "PR #";
@@ -364,8 +367,9 @@ export function issuesView(host: Host): View {
         }
         async function look() {
             const wasInBox = box.contains(document.activeElement);
-            const answer = await host.act(() => linksOf(r),{place,again:look});
-            const now = answer?.repositories.find(x => x.checkout === l.checkout);
+            const answer = await host.act(() => linksOf(r),{place,again:look,current:() => box.isConnected});
+            if (!answer || !box.isConnected || !host.alive()) return;
+            const now = answer.repositories.find(x => x.checkout === l.checkout);
             const active = document.activeElement;
             const lost = !active || active === document.body || !active.isConnected;
             const keepFocus = wasInBox && lost || box.contains(active);
@@ -486,7 +490,7 @@ export function issuesView(host: Host): View {
             const fresh = !before || !draft || gone || isOutdated;
             if (fresh) choose((isOutdated ? now : undefined) ?? next.watches[0]);
             // Do not take a half-typed query or number away.
-            if (fresh) drawForm(); else if (!dirty()) drawLater();
+            if (fresh) drawForm(); else drawLater();
             if (!before || before.limit !== next.limit && limitText === undefined && !limitBad) drawTop(); else drawTopLater();
             drawList();
             // A new connection is there a moment before its token.

@@ -281,7 +281,7 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
         try {
             let content: PackageContent;
             try { content = await app.request<PackageContent>("pluginFiles",{plugin:id,revision}); }
-            catch (error) { if (!disposed) app.failed(error); return; }
+            catch (error) { if (!disposed && visible) app.failed(error); return; }
             if (disposed || !visible) return;
             const {files} = content;
             await form({title:"파일로 저장: " + name + (version && " " + version),about:id,action:"이 내용으로 저장",wide:true,signal:ending.signal,body:[

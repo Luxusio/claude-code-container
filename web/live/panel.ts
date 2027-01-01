@@ -69,13 +69,21 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const point = iconButton("aim","화면에서 고칠 곳 고르기",() => turn(!pointing));
     const again = button("다시 열기",() => { clearFailed(); over = ""; look(); restFocus(ground); },{kind:"main"}), why = h("p"), ended = h("div",{class:"live-ended",hidden:true,attrs:{role:"status"}},why,again);
     const question = h("div",{class:"live-question",hidden:true,attrs:{role:"alertdialog","aria-label":"앱의 질문"}});
+    let dismissQuestion: (() => void) | undefined;
+    question.addEventListener("keydown",event => {
+        if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || !dismissQuestion) return;
+        event.preventDefault();
+        event.stopPropagation();
+        dismissQuestion();
+    });
     const chip = h("span",{class:"live-chip",hidden:true}), chipText = h("span",{class:"ui-clip"});
     chip.append(chipText,iconButton("close","고른 곳 지우기",() => { pick(undefined); }));
     const words = textarea({rows:1,value:scope.session ? drafts.known(scope.session) ?? "" : "",label:"고칠 점 말하기",oninput(value) { drafts.set(scope.session ?? "",value); drawWrite(); }}), send = iconButton("up","보내기",() => say());
     send.classList.add("live-send");
     const write = h("div",{class:"live-write",hidden:true},h("div",{},point,chip,words,send));
+    const foot = h("div",{class:"live-foot",hidden:true},write);
     const bar = h("div",{class:"live-bar"},only,screens,h("span",{class:"live-gap"}),size);
-    const body = h("div",{class:"live"},bar,ground,question,h("div",{class:"live-foot"},write));
+    const body = h("div",{class:"live"},bar,ground,question,foot);
     ground.append(ended);
     root.replaceChildren(problem,nothing,body);
 
@@ -215,7 +223,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         wait.hidden = ready || !!over;
         ended.hidden = !over;
         if (why.textContent !== over) why.textContent = over;
-        write.hidden = !agent;
+        foot.hidden = write.hidden = !agent;
         syncInert();
         setButton(point,{pressed:pointing,blocked:ready ? "" : "화면이 열리면 고를 수 있습니다."});
         surface.classList.toggle("pointing",pointing);
@@ -274,6 +282,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         question.hidden = !q;
         syncInert();
         if (!q) {
+            dismissQuestion = undefined;
             question.replaceChildren();
             // The keyboard belongs to the app again.
             if (answered && view && !surface.inert) { field.focus({preventScroll:true}); return false; }
@@ -283,6 +292,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         // Once: the app can ask the next question before a second press arrives, and nobody has read that one.
         let isAnswered = false;
         const answer = (accept: boolean) => { if (!isAnswered) view?.send({type:"answer",accept,text:text?.value ?? ""}); isAnswered = true; };
+        dismissQuestion = () => answer(q.kind === "alert");
         text?.addEventListener("keydown",event => {
             if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
             event.preventDefault();

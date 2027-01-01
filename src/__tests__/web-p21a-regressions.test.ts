@@ -316,7 +316,7 @@ describe("Pass 21 Wave A regressions",() => {
 
     it("live #3: .live uses column flexbox so hidden .live-question leaves no extra gap row", () => {
         const css = readFileSync(resolve(process.cwd(),"web/live/panel.css"),"utf8");
-        expect(css).toContain(".live{box-sizing:border-box;height:100%;min-height:320px;display:flex;flex-direction:column;gap:10px;padding:10px 14px 0}");
+        expect(css).toContain(".live{box-sizing:border-box;height:100%;min-height:320px;display:flex;flex-direction:column;gap:10px;padding:10px 14px 14px}");
         expect(css).toContain(".live>*{flex:none;min-width:0}");
         expect(css).toContain(".live-ground{flex:1;");
     });

@@ -43,6 +43,7 @@ const pause = (milliseconds: number, signal?: AbortSignal) => new Promise<void>(
 });
 /** The server may have carried out the request although no answer arrived. One that it cannot be reached for was never sent. */
 const lost = (error: unknown) => error instanceof RequestError && error.kind === "unsure";
+const isOffline = (error: unknown): error is RequestError => error instanceof RequestError && error.code === "offline";
 const waiting = "앞선 작업이 끝나면 누를 수 있습니다.", startAgain = "프로젝트 폴더에서 ccc agent serve를 실행하세요.";
 
 function terminalText({owner,release,update}: State) {
@@ -91,7 +92,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
     };
     document.addEventListener("visibilitychange",onVisibility);
     /** `told`: the server that the messages are about. */
-    let told = "", active: HTMLElement | undefined;
+    let told = "", active: HTMLElement | undefined, wrongOffline = false, pendingOffline: RequestError | undefined;
 
     /** Entries stay the same elements, so the keyboard focus survives a new state. */
     function sessionList() {
@@ -168,6 +169,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (held && (document.activeElement === document.body || held.isConnected && held.closest("[hidden]"))) restFocus(about);
     }
     const say = (text: string) => kept(() => {
+        wrongOffline = false;
         put(status,text);
         wrong.replaceChildren();
         blocked.show([]);
@@ -182,6 +184,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         const shown = explain(error);
         if (!shown) { if (!disposed) clear(); return; }
         tell(shown,again);
+        wrongOffline = isOffline(error);
         if (error instanceof RequestError) blocked.show((error.details as {sessions?: Live[]} | undefined)?.sessions ?? []);
     }
 
@@ -197,10 +200,20 @@ export const mount: PanelModule["mount"] = (root, app) => {
             const gen = restartGen;
             try {
                 const state = await app.request<State>("systemState",{},signal);
+                pendingOffline = undefined;
+                if (gen === restartGen && wrongOffline) clear();
                 return gen === restartGen ? state : restartingState ?? server.value() ?? state;
             } catch (error) {
                 const keep = gen === restartGen ? undefined : restartingState ?? server.value();
                 if (keep) return keep;
+                if (isOffline(error)) {
+                    if (pendingOffline) {
+                        const write = pendingOffline;
+                        pendingOffline = undefined;
+                        throw write;
+                    }
+                    if (wrongOffline) clear();
+                }
                 throw error;
             }
         },
@@ -213,6 +226,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (!state || pressed()) return;
         // What was said before is about an earlier server.
         if (state.id !== told && !restartingState) {
+            wrongOffline = false;
             put(status,"");
             wrong.replaceChildren();
             blocked.show([]);
@@ -243,8 +257,9 @@ export const mount: PanelModule["mount"] = (root, app) => {
         start.hidden = state.login === "unsupported" || state.login === "unknown";
         put(login,logins[state.login]);
     });
+    const sameOffline = (error: unknown) => isOffline(error) && isOffline(server.failure());
     /** For a write after which the state was read. One cause that also stops the reading is said once. */
-    function once(error: unknown) { if (server.says(error)) clear(); else failed(error); }
+    function once(error: unknown) { if (server.says(error) || sameOffline(error)) clear(); else failed(error); }
     async function refresh() { if (!restartingState && await server.refresh()) clear(); }
     async function setLogin(on: boolean) {
         if (busy) return false;
@@ -254,7 +269,9 @@ export const mount: PanelModule["mount"] = (root, app) => {
         try {
             await app.change({about:"로그인할 때 서버 시작",shown:onScreen,done:() => on ? "켰습니다." : "껐습니다.",
                 run:send => server.during(async () => {
-                    const answer = await send<{login?: State["login"]}>("systemLogin",{on});
+                    let answer: {login?: State["login"]};
+                    try { answer = await send<{login?: State["login"]}>("systemLogin",{on}); }
+                    catch (error) { if (isOffline(error)) pendingOffline = error; throw error; }
                     const current = server.value();
                     if (current && answer?.login) server.know({...current,login:answer.login});
                     return answer;
@@ -262,10 +279,12 @@ export const mount: PanelModule["mount"] = (root, app) => {
             clear();
         } catch (error) {
             once(error);
+        } finally {
+            pendingOffline = undefined;
+            busy = false;
+            active = undefined;
+            if (!disposed) draw();
         }
-        busy = false;
-        active = undefined;
-        if (!disposed) draw();
     }
     async function stopServer() {
         if (busy) return;
@@ -277,7 +296,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
                 // Without a server the footer says so wherever the user is.
                 await app.change({about:"서버 끄기",shown:onScreen,done:() => undefined,run:send => send("systemStop")});
                 say("서버를 껐습니다. 다시 열려면 " + startAgain);
-            } catch (error) { failed(error); }
+            } catch (error) { once(error); }
         }
         busy = false;
         active = undefined;
@@ -290,7 +309,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         draw();
         try { await replaceServer(state); }
         catch (error) {
-            if (server.says(error)) clear();
+            if (server.says(error) || sameOffline(error)) clear();
             else failed(error,() => { if (busy) return; active = undefined; return restart(); });
         }
         busy = false;

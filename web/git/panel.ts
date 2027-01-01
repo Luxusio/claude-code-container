@@ -325,7 +325,8 @@ class GitPanel implements Panel, Git {
         if (this.folder.status || this.folder.refs || this.history.graph.known || (current && current.problem !== "not-a-repository")) {
             this.closeSheet();
             this.drag.clear();
-        const closed = this.rowMenu.close();
+            const closed = this.rowMenu.close();
+            const opener = this.closeSelectPopovers();
             this.wished = undefined;
             // Clear status before compare.close() so conflicts.put() does not keep stale rows; hand back any unsaved edit.
             this.folder.status = undefined;
@@ -340,6 +341,7 @@ class GitPanel implements Panel, Git {
             this.branches.reset();
             this.draw();
             if (closed) this.restoreMenuFocus(closed.back);
+            else if (opener) this.restoreMenuFocus(opener);
         }
         const above = insideOf(error);
         if (above) this.message.say(`이 폴더의 변경은 위에 있는 저장소가 이미 기록합니다: ${above} 그 폴더를 프로젝트로 열면 여기서 볼 수 있습니다.`,

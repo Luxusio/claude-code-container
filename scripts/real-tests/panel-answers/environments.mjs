@@ -944,4 +944,60 @@ export const parts = {
         await t.page.mouse.up();
         await t.page.getByText("/gone/p22").waitFor();
     },
+    async "Pass 23 environments: allowSocket cancels refresh on project switch, aborted confirm dialogs recover focus off BODY, and pickProfile ignores deleted option (Pass 23 #1-#3)"(t) {
+        const multiList = {...list,profiles:["default","work"],standard:{environment:"docker",profile:"default"},project:{environment:"docker",profile:"default"},effective:{environment:"docker",profile:"default"}};
+        await t.on("projectList",{answer:{projects:[{id:"p1",name:"가게",checkouts:[{id:"c1",path:"/p1",state:"ready"}]},{id:"p2",name:"창고",checkouts:[{id:"c2",path:"/p2",state:"ready"}]}]}});
+        await t.on("environmentList",{answer:multiList});
+        await t.on("environmentState",{answer:{...state(null,{state:"running",id:"ct-run",kept:false}),newSocket:false}});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentSocket",{answer:{}});
+        await t.panel("environments",{project:"p1"});
+        await t.settle();
+
+        // Env #1: Confirm allowSocket(true) on p1 while post-dialog environmentState & environmentLeft are held -> switch to p2 -> p2 switch clears aria-busy and reflects p2's newSocket=false!
+        const dockerSwitch = t.page.getByRole("switch",{name:"컨테이너에서 Docker 사용"});
+        await dockerSwitch.click();
+        const sockDlg = t.page.locator("dialog[open]");
+        await sockDlg.waitFor();
+        await t.on("environmentState",{held:true});
+        await t.on("environmentLeft",{held:true});
+        await sockDlg.getByRole("button",{name:"켜기",exact:true}).click();
+        await sockDlg.waitFor({state:"detached"});
+        const heldP1State = await t.open("environmentState");
+        await t.on("environmentState",{answer:{...state(null,{state:"running",id:"ct-p2",kept:false}),newSocket:false}});
+        await t.scope({project:"p2"});
+        await t.page.waitForFunction(() => {
+            const sw = document.querySelector('input[type="checkbox"][role="switch"]');
+            return sw && sw.getAttribute("aria-busy") !== "true" && !sw.checked;
+        });
+        assert.equal(await dockerSwitch.getAttribute("aria-busy"),null,"switching project mid-allowSocket refresh must clear aria-busy");
+        assert.equal(await dockerSwitch.isChecked(),false,"p2 switch must reflect p2 newSocket=false, not p1 stale true");
+        await t.answer(heldP1State.number,{...state(null,{state:"running",id:"ct-run",kept:false}),newSocket:true});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+
+        // Env #2: Open stop confirm dialog on p2, then environment.changed hides stop button (state="none") -> dialog closes and focus recovers off BODY!
+        await t.on("environmentReview",{answer:{container:{state:"running",id:"ct-p2"},sessions:[]}});
+        await t.page.locator('[data-key="stop"]').click();
+        const stopDlg = t.page.locator("dialog[open]");
+        await stopDlg.waitFor();
+        await t.on("environmentState",{answer:{...state(null,{state:"none",id:null,kept:false}),newSocket:false}});
+        await t.tell("environment.changed",{});
+        await stopDlg.waitFor({state:"detached"});
+        await t.settle();
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","aborted stop dialog must recover focus off BODY when opener hides");
+
+        // Env #3: Open pickProfile popover with ["default","work"], delete "work" remotely, click stale "work" -> no environmentState(profile:"work") sent!
+        const profBtn = t.page.locator('[data-key="profile"]');
+        await profBtn.click();
+        const menu = t.page.locator(".ui-menu:popover-open");
+        await menu.waitFor();
+        await t.on("environmentList",{answer:{...multiList,profiles:["default"]}});
+        await t.tell("environment.chosen",{});
+        await t.settle();
+        const stateCallsBefore = (await t.calls("environmentState")).filter(c => c.params?.profile === "work").length;
+        await menu.getByRole("option",{name:"work"}).click();
+        await t.settle();
+        const stateCallsAfter = (await t.calls("environmentState")).filter(c => c.params?.profile === "work").length;
+        assert.equal(stateCallsAfter,stateCallsBefore,"clicking stale deleted profile in deferred popover must not query environmentState for deleted profile");
+    },
 };

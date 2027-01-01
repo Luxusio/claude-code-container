@@ -161,7 +161,15 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }
         move(() => { checkout = id; }); syncScope();
     },onclose:flushDue});
-    const pickProfile = profilePicker([],{onchange:name => { move(() => { profile = name; }); syncScope(); },onclose:flushDue});
+    const pickProfile = profilePicker([],{onchange:name => {
+        if (!offered?.profiles.includes(name)) {
+            renew.delete(pickProfile);
+            if (pickProfile.getAttribute("aria-expanded") === "true") due = true;
+            else draw();
+            return;
+        }
+        move(() => { profile = name; }); syncScope();
+    },onclose:flushDue});
     selects.push(pickProject,pickCheckout,pickProfile);
     const status = containerStatus(), problem = h("div",{class:"ui-stack"}), wrong = h("div",{class:"ui-stack"});
     const facts = h("ul",{class:"env-facts"}), calm = h("ul",{class:"env-facts"}), notes = h("div",{class:"env-body"}), engine = h("div",{class:"ui-stack"}), nothing = h("div",{});
@@ -215,7 +223,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                     catch (error) { app.failed(error,{check:here(load,at)}); }
                     finally {
                         try {
-                            if (!disposed && socketKey() === atKey) await load();
+                            if (!disposed && socketKey() === atKey) await states.refresh();
                         } finally {
                             socketBusy.delete(atKey);
                             if (!disposed) draw();
@@ -234,14 +242,28 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                     h("p",{},"믿을 수 있는 프로젝트에서 docker 명령이 꼭 필요할 때만 켜세요."),
                     h("p",{class:"ui-quiet"},"새로 만드는 컨테이너부터 적용됩니다. 이미 있는 컨테이너는 교체해야 합니다.")],
                 failed(error) { const about = explain(error); return about && notice(about); },submit:send});
+            recoverDialogFocus();
+            const refreshSocket = async (markBusy: boolean) => {
+                if (disposed || socketKey() !== atKey) return false;
+                if (markBusy) socketBusy.add(atKey);
+                let left = false, release: (() => void) | undefined;
+                const leftEarly = new Promise<void>(resolve => {
+                    release = () => { left = true; resolve(); };
+                    leaveSocket = release;
+                });
+                const done = states.refresh().catch(() => false).finally(() => {
+                    if (markBusy) socketBusy.delete(atKey);
+                    if (!disposed) draw();
+                });
+                await Promise.race([done,leftEarly]);
+                if (leaveSocket === release) leaveSocket = () => undefined;
+                return !left && socketKey() === atKey;
+            };
             if (!agreed) {
-                if (socketKey() === atKey) {
-                    if (!signal.aborted) await load();
-                    return false;
-                }
-                return;
+                if (signal.aborted || socketKey() !== atKey) return;
+                return await refreshSocket(false) ? false : undefined;
             }
-            if (socketKey() === atKey) await load();
+            await refreshSocket(true);
         } finally {
             setTimeout(() => { if (!disposed) draw(); });
         }
@@ -319,6 +341,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         drawing();
         const at = document.activeElement;
         if (isInside && (!at || !view.contains(at) || at.closest("[hidden]"))) restFocus(box.hidden ? view.querySelector("h3")! : status.text);
+    }
+    function recoverDialogFocus() {
+        if (disposed || !visible || document.querySelector("dialog[open]")) return;
+        const at = document.activeElement;
+        if (!at || at === document.body || at === document.documentElement) restFocus(box.hidden ? view.querySelector("h3")! : status.text);
     }
     const only = (list: List, profile = "default") => list.profiles.length < 2 && list.profiles.includes(profile);
     const preparing = createIntents(), renew = new Map<HTMLElement,string>();
@@ -574,7 +601,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     };
     const askEnd = (signal: AbortSignal, purpose: Ending, name: string, shown: Review, send: (consent: Consent) => Promise<unknown>,
         look: () => Promise<Review | undefined>, reader: Reader<unknown>, at?: Scope) =>
-        confirmEnd(app,{signal,purpose,name,shown,send:consent => whileSubmitting(() => reader.during(() => send(consent))),look:() => whileSubmitting(look),check:here(async () => { await reader.refresh(); },at)});
+        confirmEnd(app,{signal,purpose,name,shown,send:consent => whileSubmitting(() => reader.during(() => send(consent))),look:() => whileSubmitting(look),check:here(async () => { await reader.refresh(); },at)}).finally(recoverDialogFocus);
     async function ask(purpose: Ending, given: Scope = target()): Promise<void> {
         const at = canonical(given);
         const look = (abort?: AbortSignal) => app.request<Review>("environmentReview",{...at,purpose},abort);

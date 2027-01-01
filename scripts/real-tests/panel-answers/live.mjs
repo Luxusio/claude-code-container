@@ -794,4 +794,57 @@ export const parts = {
         await endedEl.waitFor({state:"visible"});
         assert.equal(await endedEl.getAttribute("role"),"status",".live-ended overlay must have role=status");
     },
+    async "Pass 23 live: ready applies canvas dimensions before first picture, !agent hides .live-foot dead space, and Escape dismisses .live-question (Pass 23 #1-#3)"(t) {
+        const sh = {...session("sh"),refs:{runtime:"shell"}};
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[]}],sessions:[sh,session("ag")]});
+        await t.on("liveList",{answer:{screens:[{id:"1",kind:"web",title:"앱",address:"http://x"}]}});
+        await t.on("liveOpen",{answer:{view:"v"}});
+        await t.on("liveRead",{held:true});
+        await t.on("liveInput",{answer:{}});
+        await t.panel("live",at("sh"));
+        const read1 = await t.open("liveRead");
+
+        // Live #1: ready with 390x844 applies immediately to canvas.width/height before any picture arrives!
+        await t.answer(read1.number,{items:[{number:1,event:{type:"ready",kind:"web",width:390,height:844,resize:true,inspect:false}}]});
+        await t.page.locator(".live-screen.ready").waitFor();
+        const dims = await t.page.locator(".live-screen canvas").evaluate(c => ({w:c.width,h:c.height,shape:c.style.getPropertyValue("--shape")}));
+        assert.deepEqual(dims,{w:390,h:844,shape:"390/844"},"ready dimensions must resize canvas before first picture");
+        const box = await t.page.locator(".live-screen canvas").boundingBox();
+        await t.page.mouse.click(box.x + box.width / 2,box.y + box.height / 2);
+        await t.settle();
+        const press = (await t.calls("liveInput")).flatMap(c => c.params.requests ?? []).find(r => r.type === "press");
+        assert.ok(press && Math.abs(press.x - 195) <= 10 && Math.abs(press.y - 422) <= 15,"click center must map to ~195,422, got " + JSON.stringify(press));
+
+        // Live #2: Non-agent shell session hides .live-foot so bottom dead space stays ~14px (not 24px)!
+        const gapInfo = await t.page.evaluate(() => {
+            const live = document.querySelector(".live").getBoundingClientRect();
+            const ground = document.querySelector(".live-ground").getBoundingClientRect();
+            const foot = document.querySelector(".live-foot");
+            return {footHidden:foot.hidden,footDisplay:getComputedStyle(foot).display,bottomGap:Math.round(live.bottom - ground.bottom)};
+        });
+        assert.equal(gapInfo.footHidden,true,".live-foot must be hidden for non-agent session");
+        assert.equal(gapInfo.footDisplay,"none");
+        assert.ok(gapInfo.bottomGap <= 16,`!agent bottom padding must be ~14px, got ${gapInfo.bottomGap}px`);
+
+        // Live #3: Escape inside .live-question cancels confirm/prompt (ignoring IME) and acknowledges alert!
+        const read2 = await t.open("liveRead");
+        await t.answer(read2.number,{items:[{number:2,event:{type:"question",question:{kind:"confirm",message:"닫을까요?",value:""}}}]});
+        await t.page.locator(".live-question").getByText("닫을까요?").waitFor();
+        await t.page.locator(".live-question button").first().focus();
+        await t.page.keyboard.press("Escape");
+        await t.settle();
+        const ansConfirm = (await t.calls("liveInput")).flatMap(c => c.params.requests ?? []).filter(r => r.type === "answer");
+        assert.equal(ansConfirm.length,1);
+        assert.equal(ansConfirm[0].accept,false,"Escape on confirm must send accept:false");
+
+        const read3 = await t.open("liveRead");
+        await t.answer(read3.number,{items:[{number:3,event:{type:"question",question:{kind:"alert",message:"알림!",value:""}}}]});
+        await t.page.locator(".live-question").getByText("알림!").waitFor();
+        await t.page.locator(".live-question button").first().focus();
+        await t.page.keyboard.press("Escape");
+        await t.settle();
+        const ansAll = (await t.calls("liveInput")).flatMap(c => c.params.requests ?? []).filter(r => r.type === "answer");
+        assert.equal(ansAll.length,2);
+        assert.equal(ansAll[1].accept,true,"Escape on alert must send accept:true");
+    },
 };

@@ -1,4 +1,4 @@
-.live{box-sizing:border-box;height:100%;min-height:320px;display:flex;flex-direction:column;gap:10px;padding:10px 14px 0}.live[hidden]{display:none}.live>*{flex:none;min-width:0}
+.live{box-sizing:border-box;height:100%;min-height:320px;display:flex;flex-direction:column;gap:10px;padding:10px 14px 14px}.live[hidden]{display:none}.live>*{flex:none;min-width:0}
 .live-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}.live-bar>.ui-select{flex:0 1 160px;min-width:90px}.live-name{font-weight:600;min-width:0;flex:0 1 auto}.live-sizes{display:flex;gap:2px}.live-gap{flex:1}.live-bar [hidden]{display:none}
 .live-ground{flex:1;position:relative;container-type:size;display:grid;place-items:center;min-height:0;border-radius:var(--radius-card);background:var(--bg-group);overflow:hidden}
 .live-screen{position:relative;display:flex;visibility:hidden;touch-action:none;user-select:none;cursor:default}.live-screen.ready{visibility:visible}.live-screen.pointing{cursor:crosshair}
@@ -11,7 +11,7 @@
 .live-ended{box-sizing:border-box;padding:16px;text-align:center;overflow:auto;place-content:safe center}.live-ended p{margin:0;max-width:100%;overflow-wrap:anywhere}
 .live-question{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 16px;border-radius:var(--radius-group);background:var(--yellow-soft)}.live-question[hidden]{display:none}
 .live-question>div:first-child{flex:1;min-width:min(200px,100%)}.live-question p{margin:4px 0 0;max-height:120px;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap}.live-question input{margin-top:8px;width:100%}
-.live-foot{padding-bottom:14px}
+.live-foot[hidden]{display:none}
 .live-write{container-type:inline-size}.live-write[hidden]{display:none}
 .live-write>div{display:flex;align-items:center;gap:8px;padding:7px 9px 7px 7px;border:1px solid var(--edge-field);border-radius:23px;background:var(--bg-field)}.live-write>div:focus-within{outline:2px solid var(--focus);outline-offset:-2px}
 .live-write textarea{flex:1;min-width:80px;max-height:160px;padding:5px 0;border:0;outline:0;box-shadow:none;background:none}

@@ -23,15 +23,18 @@ export function openView(app: App, of: {project: string; session: string}, scree
     const about = "앱 화면", change = <T>(action: string, params: object, quiet: boolean | (() => boolean) = () => life.signal.aborted) => app.change<T>({about,of,quiet,done:() => undefined,run:send => send<T>(action,params)});
     const release = (view: string) => void change("liveClose",{view},true).catch(() => { /* It ends by itself soon. */ });
 
+    function size(width: number, height: number) {
+        if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
+        if (canvas.width === width && canvas.height === height) return;
+        canvas.width = width;
+        canvas.height = height;
+        canvas.style.setProperty("--shape",width + "/" + height);
+        shows.resized?.();
+    }
     async function draw({x,y,width,height,screen,mime,data}: Picture) {
         const image = await createImageBitmap(new Blob([bytes(data)],{type:mime}));
         if (life.signal.aborted) { image.close(); return; }
-        if (canvas.width !== screen.width || canvas.height !== screen.height) {
-            canvas.width = screen.width;
-            canvas.height = screen.height;
-            canvas.style.setProperty("--shape",screen.width + "/" + screen.height);
-            shows.resized?.();
-        }
+        size(screen.width,screen.height);
         context.drawImage(image,x,y,width,height);
         image.close();
     }
@@ -40,7 +43,7 @@ export function openView(app: App, of: {project: string; session: string}, scree
         spots.clear();
     }
     function handle(event: LiveEvent) {
-        if (event.type === "ready") shows.ready(event);
+        if (event.type === "ready") { size(event.width,event.height); shows.ready(event); }
         else if (event.type === "question") shows.question(event.question);
         else if (event.type === "spot") {
             for (const [k,done] of [...spots]) if (k <= event.id) { spots.delete(k); done(k === event.id ? event.spot : null); }

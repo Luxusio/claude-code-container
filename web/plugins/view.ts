@@ -118,7 +118,10 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
                     timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,platform:"web",userAgent:"ccc"}};
             case "ui/open-link": return limited(() => confirmLink(params.url,signal));
             case "tools/call": return limited(async () => callTool(shown,params,signal));
-            case "resources/read": return limited(() => app.request("pluginRead",{project:shown.project,plugin,...(isLeaving() ? {} : {revision:shown.revision}),uri:params.uri},signal));
+            case "resources/read": return limited(() => {
+                if (typeof params.uri !== "string" || !params.uri || params.uri.length > 1000) throw new Refused(wrongInput,"리소스 주소를 확인하세요.");
+                return app.request("pluginRead",{project:shown.project,plugin,...(isLeaving() ? {} : {revision:shown.revision}),uri:params.uri},signal);
+            });
             default: throw new Refused(noMethod,"CCC가 지원하지 않는 요청입니다.");
         }
     }
@@ -257,7 +260,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         if (inRoot && visible) restFocus(root);
     }
     /** The plugin as it was when this was opened, without what only tells how it goes. */
-    let known: {version: string; state?: string} | undefined, viewEpoch = 0, checkSeq = 0, appliedSeq = 0;
+    let known: {version: string; state?: string; crashed: boolean} | undefined, viewEpoch = 0, checkSeq = 0, appliedSeq = 0;
     let looked: Promise<unknown> = Promise.resolve();
     /** The server counts how often a plugin could not start. Only the user, or another version, takes one more of these attempts. */
     let stopped = false;
@@ -283,15 +286,16 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         if (now === undefined || disposed || !visible || epoch !== viewEpoch || seq !== checkSeq || seq < appliedSeq) return;
         appliedSeq = seq;
         if (!known) {
-            known = {version:now.version,state:now.state};
+            known = now;
             if (!now.crashed) void load();
             return;
         }
         const sameConfig = now.version === known.version;
         const sameState = now.state === known.state;
-        const justFailed = sameConfig && known.state !== "disabled" && (now.state === "failed" || now.state === "review") && now.crashed;
-        known = {version:now.version,state:now.state};
-        if (sameConfig && sameState || justFailed) return;
+        const sameCrashed = now.crashed === known.crashed;
+        const justFailed = sameConfig && known.state !== "disabled" && now.crashed;
+        known = {version:now.version,state:now.state,crashed:now.crashed};
+        if (sameConfig && sameState && sameCrashed || justFailed) return;
         void load();
     }
     async function load() {
@@ -305,6 +309,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         try {
             const next = await app.request<Opened>("pluginOpen",{project,plugin,view});
             stopped = false;
+            if (known) known = {...known,crashed:false};
             if (disposed || again || !visible || isMoving || project !== scope.project) return;
             const isSame = current && next.revision === current.revision && next.address === current.address && next.html === current.html;
             if (isSame) {
@@ -319,7 +324,9 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             if (!disposed && !again && !isMoving && visible && project === scope.project) show({...next,project});
         } catch (error) {
             // A lost connection is no reason to take away what the user reads or types. The page says that it is lost.
-            if (!disposed && !again && visible && project === scope.project) stopped = error instanceof RequestError && ["activation-failed","crashed"].includes(error.code);
+            if (!disposed && !again && visible && project === scope.project) {
+                stopped = error instanceof RequestError && ["activation-failed","crashed"].includes(error.code);
+            }
             const isLost = error instanceof RequestError && error.code === "offline";
             if (!disposed && !again && visible && project === scope.project && !(isLost && current)) failed(error);
         } finally {
@@ -373,7 +380,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             looked = installed().then(now => {
                 if (disposed || !visible || epoch !== viewEpoch || seq < appliedSeq) return;
                 appliedSeq = seq;
-                known = {version:now.version,state:now.state};
+                known = now;
             },() => undefined);
             void load();
         },

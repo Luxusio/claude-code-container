@@ -2483,4 +2483,65 @@ export const parts = {
         assert.match(remarksText,/dual\.ts 2행/,"dual-layer simple-mode remark must remain on line 2");
         assert.doesNotMatch(remarksText,/dual\.ts 20행/,"dual-layer simple-mode remark must not jump to line 20");
     },
+    async "Pass 23 git: confirm retry preserves mid-flight content edits, unrecorded closes select popover off BODY, and truncated simple diff skips remark relocation (Pass 23 #1-#3)"(t) {
+        // Git #1: Editing conflict A while first content gitRun is in flight, then confirming markers -> mid-flight edits MUST be returned in .git-returned!
+        const cA = {id:"ca",path:"a.txt",layer:"conflict",code:"UU",seen:"sa"};
+        await begin(t,{one:status("one",{state:"merge",conflicts:1,changes:[cA]})});
+        await t.on("gitConflict",{answer:{id:"ca",path:"a.txt",seen:"sa",kind:"both-modified",ours:{label:"현재",exists:true,text:"o"},theirs:{label:"들어오는",exists:true,text:"t"},base:{label:"기준",exists:true,text:"b"},result:{label:"결과",exists:true,text:"A 초기",editable:true,crlf:false}}});
+        await t.on("gitRun",{held:true});
+        await t.agrees(true);
+        await t.page.getByRole("option",{name:/a\.txt/}).click();
+        const editA = t.page.locator(".git-conflict textarea");
+        await editA.waitFor();
+        await editA.fill("A v1 <<<<<<<");
+        await t.page.getByRole("button",{name:"이 내용으로 해결"}).click();
+        const run1 = await t.open("gitRun");
+        await editA.fill("A v2 추가 편집");
+        await t.fail(run1.number,{code:"confirm",kind:"state",text:"충돌 표시"});
+        const run2 = await t.open("gitRun");
+        await t.answer(run2.number,done);
+        await t.page.locator(".git-returned",{hasText:"A v2 추가 편집"}).waitFor();
+
+        // Git #3: Simple-mode truncated diff must NOT relocate a remark from line 20 to line 2!
+        await t.close();
+        const big = {id:"bg",path:"big.ts",layer:"unstaged",code:"M"};
+        await begin(t,{one:status("one",{changes:[big]})});
+        await simple(t);
+        await t.on("gitDiff",{answer:{binary:false,truncated:false,patch:"",partial:false,lines:["@@ -19,0 +20,1 @@","+return null;"]}});
+        await t.page.getByRole("option",{name:/big\.ts/}).click();
+        await t.page.locator(".git-code .gutter.talk").first().click();
+        const remarkField = t.page.getByLabel("의견",{exact:true});
+        await remarkField.waitFor();
+        await remarkField.fill("큰 파일 메모");
+        await t.page.getByRole("button",{name:"의견 추가",exact:true}).click();
+        await t.page.locator(".git-remarks").getByText(/big\.ts 20행/).waitFor();
+        await t.on("gitDiff",{answer:{binary:false,truncated:true,patch:"",partial:false,lines:["@@ -1,0 +2,1 @@","+return null;"]}});
+        await t.on("gitStatus",{answer:status("one",{stamp:"s2",changes:[big]})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+        const remarksText = await t.page.locator(".git-remarks").innerText();
+        assert.match(remarksText,/big\.ts 20행/,"truncated diff must keep remark at line 20");
+        assert.doesNotMatch(remarksText,/big\.ts 2행/,"truncated diff must not relocate remark to earlier line 2");
+
+        // Git #2: Open merge-commit parent select popover, then transition to not-a-repository -> popover closes and focus does not drop to BODY!
+        await t.close();
+        const mergeRow = {sha:"a".repeat(40),subject:"병합 커밋",author:"a",at:1,parents:["b".repeat(40),"c".repeat(40)],refs:[],lane:0,through:[],into:[],out:[]};
+        await t.page.evaluate(() => { localStorage.setItem("ccc-git-level","full"); });
+        const {now:now2} = await begin(t,{one:status("one",{head:mergeRow.sha,changes:[]})});
+        await t.on("gitGraph",{answer:{graph:"g1",total:1,capped:false,from:0,rows:[mergeRow]}});
+        await t.on("gitCommitDetail",{answer:{sha:mergeRow.sha,subject:mergeRow.subject,author:"a",email:"a@x",at:1,committer:"a",committedAt:1,body:"",parents:mergeRow.parents,files:[],truncated:false}});
+        await now2({one:status("one",{head:mergeRow.sha,changes:[],refs:"r-merge"})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.locator(".git-graph [role=option]",{hasText:"병합 커밋"}).click();
+        const parentSel = t.page.locator('.git-detail [data-key="parent"]');
+        await parentSel.waitFor();
+        await parentSel.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await t.on("gitStatus",{failure:{code:"not-a-repository",kind:"state",text:"저장소가 아닙니다."}});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.getByText(/아직 변경을 기록하지 않습니다/).waitFor();
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"not-a-repository transition must close open select popovers");
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","focus must not drop to BODY after not-a-repository closes select popover");
+    },
 };

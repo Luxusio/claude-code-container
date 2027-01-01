@@ -142,9 +142,9 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     async function preview(real: boolean) {
         const mine = ++previewTurn;
         const wrong = unfinished(draft!);
-        if (wrong) return host.wrong(previewProblem,wrong);
+        if (wrong) { result.replaceChildren(); return host.wrong(previewProblem,wrong); }
         const [watch] = state!.watches;
-        if (real && !watch) return host.wrong(previewProblem,"이슈 탭에서 조건을 먼저 저장하세요.");
+        if (real && !watch) { result.replaceChildren(); return host.wrong(previewProblem,"이슈 탭에서 조건을 먼저 저장하세요."); }
         const given = samples.filter(s => s.solution || s.cycle).map(s => ({solution:split(s.solution),cycle:split(s.cycle)}));
         type Answer = Found & {samples: {solution: string[]; cycle: string[]; decision: Decision}[]};
         const answer = await host.act(() => host.request<Answer>("integrationPreview",{mapping:draft,
