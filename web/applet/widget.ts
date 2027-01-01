@@ -36,8 +36,18 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
         return choices.includes(saved) ? saved : optional ? "" : choices[0] ?? "";
     };
     const same = (values: Record<string,string>) => applet.inputs.every(i => values[i.name] === initial(i));
+    const clean = (raw: Record<string,string>) => Object.fromEntries(applet.inputs.map(i => {
+        const v = raw[i.name] ?? applet.values?.[i.name] ?? "";
+        return [i.name,i.kind === "choice" ? ((i.choices ?? []).includes(v) ? v : i.optional ? "" : i.choices?.[0] ?? "") : v];
+    }));
+    const syncDraft = (values: Record<string,string>) => {
+        const kept = drafts.known(applet.id);
+        if (same(values)) { if (kept !== undefined) drafts.forget(applet.id); }
+        else if (kept !== undefined && JSON.stringify(kept) !== JSON.stringify(values)) drafts.set(applet.id,{...values});
+    };
     const fields = inputsOf(applet.inputs,{...applet.values,...drafts.known(applet.id)},values => { if (same(values)) drafts.forget(applet.id); else drafts.set(applet.id,values); }), label = applet.action || "실행";
-    const come = () => { const values = drafts.known(applet.id); if (values) fields.set(values); };
+    syncDraft(fields.values);
+    const come = () => { const values = drafts.known(applet.id); if (values) { fields.set({...applet.values,...values}); syncDraft(fields.values); } };
     shownFields.set(applet.id,come);
     /** The run on show. Without a choice the newest one. `fresh`: the user turned back to the inputs. */
     let chosen: string | undefined, startingRun: string | undefined, fresh = false, runs: Run[] = [], shown: Full | undefined, sending = false, askedCount = 0, disposed = false;
@@ -94,7 +104,12 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
         startingRun = undefined;
         fresh = true;
         from = undefined;
+        syncCovered();
         draw();
+        if (body.dataset.view !== "form") {
+            restFocus(now.checkVisibility() ? now : heading);
+            return;
+        }
         // In a field of one line or select a second Enter would act or open a list.
         const first = fields.root.querySelector<HTMLElement>("input,textarea,.ui-select");
         restFocus(first?.matches("textarea") ? first : first ? fields.root : heading);
@@ -198,7 +213,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
             late();
         }});
     const panel = reading.panel({});
-    return {ready:panel.ready!,setScope:panel.setScope,dirty:() => drafts.known(applet.id) !== undefined || !!notices.dirty?.(),
+    return {ready:panel.ready!,setScope:panel.setScope,dirty:() => { const kept = drafts.known(applet.id); return kept !== undefined && !same(clean(kept)) || !!notices.dirty?.(); },
         setVisible(next) { panel.setVisible(next); notices.setVisible(next); },
         dispose() { disposed = true; pending = undefined; if (shownFields.get(applet.id) === come) shownFields.delete(applet.id); panel.dispose(); notices.dispose(); covers([]); root.replaceChildren(); }};
 }

@@ -61,8 +61,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
     /** Puts every part where the home wants it. What the user types or scrolls in a part survives, because the part only moves. */
     function layout() {
         if (editing) return;
+        const active = document.activeElement, hadFocus = !!active && page.contains(active);
         const settings = homes.settings(), center = settings.main === "work" ? "work" : "assistant";
-        const aside = center !== "assistant" && !talking, away = center !== "assistant" && settings.hidden.includes("assistant");
+        const away = center !== "assistant" && settings.hidden.includes("assistant");
+        if (away) talking = false;
+        const aside = center !== "assistant" && !talking;
         inTalk = () => !aside && !away;
         page.dataset.main = center;
         page.toggleAttribute("data-aside",aside);
@@ -70,6 +73,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
         put(side,[...ordered(made.map(m => m.id),settings).filter(id => id !== center && id !== "assistant").map(id => part(id).element),foot]);
         for (const {id,element} of made) element.hidden = id !== center && settings.hidden.includes(id) || id === center && id !== "assistant" && talking;
         assistant?.setAside(aside,center !== "assistant");
+        const nowActive = document.activeElement;
+        if (hadFocus && (!nowActive || nowActive === document.body || !page.contains(nowActive) || (nowActive instanceof HTMLElement && !nowActive.checkVisibility()))) {
+            restFocus(part(center).element.checkVisibility() ? part(center).element : page);
+        }
         const now = JSON.stringify([homes.key(),aside,away]);
         if (now === looked) return;
         looked = now;

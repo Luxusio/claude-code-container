@@ -52,26 +52,28 @@ function ofTasks(tasks: TaskRow[]): Pick<Job,"detail" | "steps" | "tone"> {
 /** Each piece of work once: a session with the tasks that it and the sessions below it report, and with the automation that opened it.
  *  Tasks of sessions that no longer run are listed only if they need the user or are not finished, and those nobody began not at all. */
 export function jobs(sessions: RunningSession[], tasks: TaskRow[], runs: OpenRun[], names = new Map<string,string>()): Job[] {
-    const {below} = relations(sessions), known = new Map(sessions.map(s => [s.id,s])), covered = new Set<string>(), result: Job[] = [];
+    const {below} = relations(sessions), known = new Map(sessions.map(s => [s.id,s])), covered = new Set<string>(), owner = new Map<string,Job>(), result: Job[] = [];
     for (const {session:s,below:work} of shownSessions(sessions)) {
         const familySessions = [s,...below(s)], family = new Set(familySessions.map(f => f.id)), own = tasks.filter(t => t.session && family.has(t.session) && t.shown.state !== "done");
         // Its work is done and reported. That its program is still open is said by the list on the left.
         if (!own.length && tasks.some(t => t.session === s.id) && !work.running && !waits(s) && s.activity?.state !== "working") continue;
         // Only what is listed stands for its automation.
-        for (const id of family) covered.add(id);
         const asking = familySessions.filter(waits).map(f => f.id);
         const {label,tone} = sessionState(s), asks = asking.length > 0, told = own.length ? ofTasks(own) : undefined;
-        result.push({id:s.id,title:own.length === 1 ? own[0].title : nameOf(s).name,...told,tone:asks || told?.tone === "wait" ? "wait" : tone,
+        const job: Job = {id:s.id,title:own.length === 1 ? own[0].title : nameOf(s).name,...told,tone:asks || told?.tone === "wait" ? "wait" : tone,
             state:[runtimes[s.refs.runtime] ?? "플러그인",s.projectName,label,...(work.running ? Object.values(workTexts(work)) : [])].filter(Boolean).join(" · "),
-            session:{project:s.project,session:s.id},project:s.project,...(asks ? {asks,asking} : {}),...(own.length === 1 ? {task:own[0].id} : {}),at:s.createdAt ?? 0});
+            session:{project:s.project,session:s.id},project:s.project,...(asks ? {asks,asking} : {}),...(own.length === 1 ? {task:own[0].id} : {}),at:s.createdAt ?? 0};
+        for (const id of family) { covered.add(id); owner.set(id,job); }
+        result.push(job);
     }
     for (const t of tasks) if (t.shown.state !== "done" && t.shown.state !== "todo" && !(t.session && covered.has(t.session)))
         result.push({id:t.id,title:t.title,...ofTasks([t]),state:[names.get(t.project),states[t.shown.state].label].filter(Boolean).join(" · "),task:t.id,project:t.project,at:t.changed,
             ...(t.session && known.has(t.session) ? {session:{project:t.project,session:t.session}} : {})});
     for (const r of runs) {
-        const job = result.find(j => j.session && r.sessions?.some(s => s.session === j.session!.session)), tone = runTone(r);
+        const job = r.sessions?.map(s => owner.get(s.session)).find(Boolean)
+            ?? result.find(j => j.session && r.sessions?.some(s => s.session === j.session!.session)), tone = runTone(r);
         // What the automation itself waits for is not known by the session.
-        if (job) { if (tone === "wait" || tone === "bad") Object.assign(job,{tone,run:r.id,detail:"자동화: " + runText(r)}); }
+        if (job) { if (tone === "bad" || tone === "wait" && job.tone !== "bad") Object.assign(job,{tone,run:r.id,detail:"자동화: " + runText(r)}); }
         else if (!r.sessions?.some(s => covered.has(s.session))) result.push({id:r.id,title:r.name,tone,state:["자동화",r.project && names.get(r.project),runText(r)].filter(Boolean).join(" · "),run:r.id,...(r.project ? {project:r.project} : {}),at:r.createdAt});
     }
     const first = (j: Job) => Number(j.tone === "wait" || j.tone === "bad");

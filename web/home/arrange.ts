@@ -67,6 +67,7 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
         activeDrag = stop;
         const back = () => { stop(); set(start); };
         cover.addEventListener("pointermove",e => {
+            if (e.pointerId !== event.pointerId) return;
             const inside = (other: Shown) => { const r = other.element.getBoundingClientRect(); return e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom; };
             const over = tiles().findIndex(other => other.element !== element && inside(other)), hit = tiles()[over]?.element;
             element.style.translate = "";
@@ -83,10 +84,10 @@ export async function editTiles({app,page,board,chosen,catalog,signal:outer,tile
             const now = element.getBoundingClientRect();
             element.style.translate = `${e.clientX - x - now.left}px ${e.clientY - y - now.top}px`;
         },{signal});
-        cover.addEventListener("pointerup",stop,{signal});
-        cover.addEventListener("pointercancel",back,{signal});
-        cover.addEventListener("lostpointercapture",() => {
-            if (reordering || cover.hasPointerCapture?.(event.pointerId)) return;
+        cover.addEventListener("pointerup",e => { if (e.pointerId === event.pointerId) stop(); },{signal});
+        cover.addEventListener("pointercancel",e => { if (e.pointerId === event.pointerId) back(); },{signal});
+        cover.addEventListener("lostpointercapture",e => {
+            if (e.pointerId !== event.pointerId || reordering || cover.hasPointerCapture?.(event.pointerId)) return;
             back();
         },{signal});
         window.addEventListener("keydown",e => { if (e.key === "Escape") { e.preventDefault(); back(); } },{signal});

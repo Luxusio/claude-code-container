@@ -1435,4 +1435,65 @@ export const parts = {
         await t.settle();
         await t.page.getByRole("switch",{name:"켜짐"}).waitFor();
     },
+    async "Pass 23 automation: stale w.startIn clears on project removal, error details open/closed state survives live run updates, and reply draft clears on automationAnswer success (Pass 23 #3-#5)"(t) {
+        // Auto #3: needsProject rule selects project "p", then "p" disappears from projectList -> clicking 직접 시작 must block & not fire automationStart!
+        const rStart = rule({id:"r-p23",name:"패스23",project:undefined,needsProject:true,enabled:true,active:1,revision:1});
+        await begin(t,{
+            rules:[line({id:"r-p23",name:"패스23",project:undefined,enabled:true,active:1})],
+            read:rStart,
+            scope:{automation:"r-p23"},
+            projects:[{id:"p",name:"가게"},{id:"q",name:"창고"}],
+        });
+        await t.page.getByRole("button",{name:"고급",exact:true}).click();
+        await t.page.getByRole("combobox",{name:"시작할 프로젝트"}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"가게"}).click();
+        await t.on("projectList",{answer:{projects:[{id:"q",name:"창고"}]}});
+        const projBefore = (await t.calls("projectList")).length;
+        await t.tell("automation.rules",{});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "projectList").length > n,projBefore);
+        await t.settle();
+        await t.page.getByRole("button",{name:"직접 시작",exact:true}).click();
+        await t.page.getByText("시작할 프로젝트를 선택하세요.").waitFor();
+        assert.equal((await t.calls("automationStart")).length,0,"stale deleted project in w.startIn must not fire automationStart");
+
+        // Auto #4 & #5: Error <details> keeps both expanded (given) & collapsed (foreign) states across live automation.run redraws, and reply draft clears on successful automationAnswer!
+        const runInit = {
+            id:"run-p23",rule:"r-p23",name:"패스23",version:1,event:{type:"manual",data:{}},status:"waiting",createdAt:1,sessions:[],
+            steps:[
+                {id:"s1",type:"delay",title:"오류1",activity:{state:"failed",group:0,attempts:[],input:{},requestId:"req1",error:{code:"offline",message:"",details:{info:"d1"}}}},
+                {id:"s2",type:"delay",title:"오류2",activity:{state:"failed",group:0,attempts:[],input:{},requestId:"req2",error:{code:"code",message:"foreign boom",details:{info:"d2"}}}},
+                {id:"s3",type:"delay",title:"질문",activity:{state:"waiting",group:0,attempts:[],input:{},requestId:"req3",wait:{id:"w1",reason:"answer",question:"답하세요"}}},
+            ],
+        };
+        await t.on("automationRuns",{answer:{runs:[{id:"run-p23",rule:"r-p23",name:"패스23",event:{type:"manual"},status:"waiting",createdAt:1,sessions:[]}]}});
+        await t.on("automationRun",{answer:runInit});
+        await t.page.getByRole("tab",{name:"실행 기록"}).click();
+        await t.page.locator('[data-key="run run-p23"]').click();
+        const err1 = t.page.locator('details[data-key="error s1"]');
+        const err2 = t.page.locator('details[data-key="error s2"]');
+        await err1.waitFor();
+        await err2.waitFor();
+        assert.equal(await err1.evaluate(d => d.open),false);
+        assert.equal(await err2.evaluate(d => d.open),true);
+        await err1.locator("summary").click();
+        await err2.locator("summary").click();
+        assert.equal(await err1.evaluate(d => d.open),true);
+        assert.equal(await err2.evaluate(d => d.open),false);
+
+        // Live run update -> err1 stays open and err2 stays closed!
+        await t.on("automationRun",{answer:{...runInit,message:"업데이트 1"}});
+        await t.tell("automation.run",{run:"run-p23"});
+        await t.page.getByText("업데이트 1").waitFor();
+        assert.equal(await err1.evaluate(d => d.open),true,"expanded given-only error details must remain open across live updates");
+        assert.equal(await err2.evaluate(d => d.open),false,"user-collapsed foreign error details must stay closed across live updates");
+
+        // Auto #5: Type reply, submit -> automationAnswer succeeds -> draft cleared even if wait w1 still renders!
+        const replyInput = t.page.locator('input[data-key="run-p23 w1"]');
+        await replyInput.fill("이미 보낸 답변");
+        await t.on("automationAnswer",{answer:{}});
+        await t.on("automationRun",{answer:{...runInit,message:"업데이트 2"}});
+        await t.page.getByRole("button",{name:"답변 보내기",exact:true}).click();
+        await t.page.getByText("업데이트 2").waitFor();
+        assert.equal(await replyInput.inputValue(),"","reply draft must clear after successful automationAnswer");
+    },
 };

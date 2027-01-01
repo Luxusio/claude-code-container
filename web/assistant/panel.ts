@@ -38,7 +38,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     let deferredCard: HTMLElement | undefined;
     let composing = false, pendingDraft = "";
     const cardComposing = new WeakMap<HTMLTextAreaElement,{id: string; base: string | undefined; initial: string}>();
-    const composingIds = new Map<string,HTMLTextAreaElement>(), deferredWritten = new Set<string>();
+    const composingIds = new Map<string,HTMLTextAreaElement>(), deferredWritten = new Set<string>(), remembered = new Map<string,Entry>();
     let syncingDraft = false;
     const syncInput = (ta: HTMLTextAreaElement) => {
         syncingDraft = true;
@@ -153,13 +153,14 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         return true;
     };
     const reconcileEntry = (existing: Entry | undefined, incoming: Entry, incomingSeq: number): Entry => {
+        const knownSeq = entryFreshAt.get(incoming.id) ?? 0;
         if (!existing) {
-            entryFreshAt.set(incoming.id,incomingSeq);
+            if (incomingSeq > knownSeq) entryFreshAt.set(incoming.id,incomingSeq);
             return incoming;
         }
-        const knownSeq = entryFreshAt.get(incoming.id) ?? 0;
         if (incomingSeq < knownSeq || !isMonotonicallyNewer(existing,incoming)) return existing;
         entryFreshAt.set(incoming.id,incomingSeq);
+        if (incomingSeq > knownSeq) remembered.delete(incoming.id);
         return incoming;
     };
     const reconcileWork = (current: Record<string,Going>, incoming: Record<string,Going>, incomingSeq: number, replaceMissing = false): Record<string,Going> => {
@@ -276,7 +277,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             const sameFound = !!found && lastReadFoundQuery === foundQuery;
             const freshMap = new Map<string,Entry>();
             for (const e of [...now.entries,...now.olderEntries,...(sameFound ? now.foundEntries : [])]) {
-                freshMap.set(e.id,reconcileEntry(freshMap.get(e.id) ?? prevKnown.get(e.id) ?? prevFound.get(e.id),e,readSeq));
+                freshMap.set(e.id,reconcileEntry(freshMap.get(e.id) ?? prevKnown.get(e.id) ?? prevFound.get(e.id) ?? remembered.get(e.id),e,readSeq));
             }
             const mergedNewest = now.entries.map(e => freshMap.get(e.id) ?? e);
             const next = joined(known,mergedNewest);
@@ -347,7 +348,9 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             if (e.id !== id || e.kind !== "question" && e.kind !== "offer") return e;
             const wantsReach = e.kind === "question" || answer === "yes";
             const reach = wantsReach ? (e.reach === "handed" || e.reach === "read" ? e.reach : "waiting") : undefined;
-            return {...e,answer,...(text !== undefined && e.answer === undefined ? {text} : {}),reach} as Entry;
+            const next = {...e,answer,...(text !== undefined && e.answer === undefined ? {text} : {}),reach} as Entry;
+            remembered.set(id,next);
+            return next;
         });
         composingIds.delete(id);
         deferredWritten.delete(id);
@@ -374,6 +377,18 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         const current = draftValue();
         keep("assistant",current.trim() || own.length ? {draft:current,own} : undefined);
     }
+    function prependField(draft: string) {
+        const prev = field.value, next = joinTexts(draft,prev);
+        if (prev === next) return;
+        const focused = document.activeElement === field;
+        const start = focused ? field.selectionStart : null, end = focused ? field.selectionEnd : null, dir = focused ? field.selectionDirection : undefined;
+        const delta = prev && next.endsWith(prev) ? next.length - prev.length : undefined;
+        field.value = next;
+        if (focused && typeof field.setSelectionRange === "function") {
+            if (delta !== undefined && start !== null && end !== null) field.setSelectionRange(start + delta,end + delta,dir ?? undefined);
+            else field.setSelectionRange(next.length,next.length);
+        }
+    }
     function takeLeft() {
         const left = take("assistant");
         if (!left.length) return false;
@@ -381,7 +396,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             const {draft = "",own = []} = (value ?? {}) as {draft?: string; own?: {id: string; text: string; at: number; failed?: string}[]};
             if (draft.trim()) {
                 if (composing) pendingDraft = joinTexts(draft,pendingDraft);
-                else field.value = joinTexts(draft,field.value);
+                else prependField(draft);
             }
             for (const {id,...rest} of own) {
                 if (sending.has(id) || known.some(e => e.id === id) || found?.entries.some(e => e.id === id)) continue;
@@ -433,7 +448,12 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             await app.change({about:"메인 에이전트에게 보낸 메시지",done:() => undefined,run:send => reader.during(async () => {
                 if (!reader.value()?.agreed) await send("assistantAgree");
                 await send("assistantSay",{id,text});
-                const markSent = (entries: Entry[]) => entries.map(e => e.id === id && e.kind === "user" && e.reach === "unsure" ? {...e,reach:"waiting" as const} : e);
+                const markSent = (entries: Entry[]) => entries.map(e => {
+                    if (e.id !== id || e.kind !== "user" || e.reach !== "unsure") return e;
+                    const next = {...e,reach:"waiting" as const};
+                    remembered.set(id,next);
+                    return next;
+                });
                 entryFreshAt.set(id,++freshSeq);
                 known = markSent(known);
                 if (found) found = {...found,entries:markSent(found.entries)};
@@ -469,7 +489,12 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             const first = known[0].id, page = await app.request<Page>("assistantRead",{before:first},ac.signal);
             if (disposed || ac.signal.aborted || !visible || known[0]?.id !== first) return;
             const prevFound = new Map(found?.entries.map(e => [e.id,e]) ?? []);
-            const entries = page.entries.map(e => reconcileEntry(prevFound.get(e.id),e,startedAt));
+            let stale = false;
+            const entries = page.entries.map(e => {
+                const prev = prevFound.get(e.id) ?? remembered.get(e.id);
+                if (!prev && startedAt < (entryFreshAt.get(e.id) ?? 0)) stale = true;
+                return reconcileEntry(prev,e,startedAt);
+            });
             const knownWork = new Set(known.flatMap(e => e.kind === "work" || e.kind === "report" ? [e.session] : []));
             const knownRules = new Set(known.flatMap(e => e.kind === "automation" ? [e.rule] : []));
             const olderWork = Object.fromEntries(Object.entries(page.work).filter(([id]) => !knownWork.has(id)));
@@ -484,6 +509,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             more = page.more;
             keepScroll = true;
             draw();
+            if (stale) void reader.refresh();
         } catch (error) { if (!disposed && !ac.signal.aborted) app.failed(error); }
         finally {
             if (olderAbort === ac) {
@@ -532,7 +558,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             const page = await app.request<Page>("assistantSearch",{words:wanted},ac.signal);
             if (disposed || !visible || behind || seq !== searchSeq || ac.signal.aborted || words.value.trim() !== wanted || search.hidden) return;
             const existing = new Map([...(found?.entries ?? []),...known].map(e => [e.id,e]));
-            const entries = page.entries.map(e => reconcileEntry(existing.get(e.id),e,startedAt));
+            const entries = page.entries.map(e => reconcileEntry(existing.get(e.id) ?? remembered.get(e.id),e,startedAt));
             const reconciled = new Map(entries.map(e => [e.id,e]));
             known = known.map(e => reconciled.get(e.id) ?? e);
             let dropped = false;
@@ -721,9 +747,9 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     field.addEventListener("compositionend",() => {
         composing = false;
         if (!pendingDraft) return;
-        const next = joinTexts(pendingDraft,field.value);
+        const draft = pendingDraft;
         pendingDraft = "";
-        if (field.value !== next) field.value = next;
+        prependField(draft);
         changed();
     });
     // While Korean is composed, Enter ends the composition and sends nothing.
@@ -775,6 +801,6 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             }
         },
         dirty:() => !isSafe() && !!draftValue().trim() || written.written(id => ![...known,...found?.entries ?? []].some(e => e.id === id && !isAsked(e))) || !isSafe() && [...sending.values()].some(s => s.failed !== undefined),
-        dispose() { disposed = true; visible = false; olderAbort?.abort(); olderAbort = undefined; cancelSearch(); closed.abort(); composingIds.clear(); deferredWritten.clear(); entryFreshAt.clear(); workFresh.clear(); ruleFresh.clear(); written.end(); off(); leave("assistant"); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
+        dispose() { disposed = true; visible = false; olderAbort?.abort(); olderAbort = undefined; cancelSearch(); closed.abort(); composingIds.clear(); deferredWritten.clear(); remembered.clear(); entryFreshAt.clear(); workFresh.clear(); ruleFresh.clear(); written.end(); off(); leave("assistant"); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
     }),setAside};
 }

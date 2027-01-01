@@ -90,7 +90,7 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies,a
         return (place || looks) && h("div",{class:"ui-actions"},place,looks);
     }
     /** The failure was stored with the run, in the words of its time. */
-    function failure({error}: Activity, lost: unknown): Child[] {
+    function failure(stepId: string, {error}: Activity, lost: unknown): Child[] {
         if (!error) return [];
         const {code,message:original,details:more} = error;
         // The program of the user may speak Korean too, and must not be taken for CCC.
@@ -99,8 +99,9 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies,a
         const shown = words && (program ? {...words,title:"TypeScript 코드 오류"} : words);
         // What a program or a plugin said itself is not in the words of CCC, and the user may need it.
         const foreign = original && (program || !shown?.text.includes(original)), given = more !== undefined && lost === undefined;
-        return [shown && notice(shown,next && {next:{label:next.label,run:() => app.open(next.panel,next.scope)}}),
-            (foreign || given) && details("자세한 내용",[foreign && raw("받은 오류",original),given && raw("내용",more)],!!foreign)];
+        const detail = (foreign || given) ? details("자세한 내용",[foreign && raw("받은 오류",original),given && raw("내용",more)],!!foreign) : undefined;
+        if (detail) detail.dataset.key = "error " + stepId;
+        return [shown && notice(shown,next && {next:{label:next.label,run:() => app.open(next.panel,next.scope)}}),detail];
     }
     function step(s: Shown) {
         const a = s.activity, nested = s.id.includes("/"), content: Child[] = [];
@@ -112,7 +113,7 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies,a
             // Nothing goes on in a run that has ended, whatever it waited for.
             const wait = r.endedAt ? undefined : a.wait, targets = a.target ? [a.target] : a.targets ?? [];
             content.push(
-                ...failure(a,lost),
+                ...failure(s.id,a,lost),
                 a.note && h("p",{class:"ui-quiet"},a.note),
                 wait?.question && h("p",{class:"auto-question"},wait.question),
                 !!wait?.until && h("p",{class:"ui-quiet"},"다시 확인: " + timeText(wait.until)),

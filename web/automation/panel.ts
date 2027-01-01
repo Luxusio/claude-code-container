@@ -649,6 +649,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             clearTimeout(timer);
             stop();
             stopAccounts();
+            history.dispose();
             editor?.dispose();
             root.replaceChildren();
         },

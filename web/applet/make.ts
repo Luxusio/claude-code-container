@@ -1,6 +1,7 @@
 import { addWidget, updateWidget } from "../../src/dashboard/domain/index.js";
 import { createIntent, createStep } from "../app/change";
 import { RequestError, type App, type Panel, type Send } from "../app/contract";
+import { wasTold } from "../app/errors";
 import { failure } from "../app/failure";
 import { page } from "../app/page";
 import { createReading } from "../app/reading";
@@ -56,7 +57,7 @@ export const fromSkill = ({plugin,skill,command,hint}: Skill, project: string, r
     inputs:[{name:"입력",kind:"long",optional:true,bare:true,...(hint ? {hint} : {})}]});
 export async function addFromSkill(app: App, skill: Skill, project: string, signal?: AbortSignal): Promise<boolean> {
     const create = creator();
-    return editApplet(app,fromSkill(skill,project,usual()),{title:"홈에 앱 추가",about:project + " " + skill.plugin + " " + skill.skill,action:"홈에 추가",signal,save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "홈에 추가했습니다.",
+    return editApplet(app,fromSkill(skill,project,usual()),{title:"홈에 앱 추가",about:project + " " + skill.plugin + " " + skill.skill,action:"홈에 추가",signal,save:draft => app.change({about:"앱 ‘" + draft.name + "’",shown:() => !signal?.aborted,done:() => "홈에 추가했습니다.",
         async run(send) { await place(send,{applet:await create(send,draft)}); }})});
 }
 
@@ -132,7 +133,7 @@ export async function makeApplet(app: App, first = "", signal?: AbortSignal): Pr
             setSubmitting(true);
             problem.replaceChildren();
             try {
-                await app.change({about:"새 앱",done:() => "AI가 앱을 만들고 있습니다. 홈에서 볼 수 있습니다.",async run(send) {
+                await app.change({about:"새 앱",shown:() => isOpen() && !signal?.aborted,done:() => "AI가 앱을 만들고 있습니다. 홈에서 볼 수 있습니다.",async run(send) {
                     const ask = {project,text,runtime:usual()}, made = await begin(ask,requestId => send("appletSetup",{...ask,requestId}));
                     await place(send,{making:{project,session:made.session,text}});
                 }});
@@ -142,7 +143,7 @@ export async function makeApplet(app: App, first = "", signal?: AbortSignal): Pr
             } catch (error) {
                 if (!isOpen() || signal?.aborted) {
                     if (isOpen()) { setSubmitting(false); go.closest("dialog")?.close(leftFor); }
-                    if (!(error instanceof RequestError && error.code === "trust-needed")) app.failed(error);
+                    if (!(error instanceof RequestError && error.code === "trust-needed") && !wasTold(error)) app.failed(error);
                 } else {
                     const shown = error instanceof RequestError && error.code === "trust-needed" ? undefined : failure(app,error);
                     if (shown) problem.append(shown);

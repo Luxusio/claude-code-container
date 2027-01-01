@@ -57,8 +57,18 @@ export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,o
             if (!current() || shown === state) return;
             const same = here();
             const render = () => {
+                if (!Array.isArray(answer)) {
+                    const activeWaits = new Set(answer.endedAt ? [] : answer.steps.flatMap(s => s.activity?.wait ? [answer.id + " " + s.activity.wait.id] : []));
+                    const prefix = answer.id + " ";
+                    for (const k of replies.keys()) if (k.startsWith(prefix) && !activeWaits.has(k)) replies.delete(k);
+                } else {
+                    for (const r of answer) if (r.endedAt !== undefined) {
+                        const prefix = r.id + " ";
+                        for (const k of replies.keys()) if (k.startsWith(prefix)) replies.delete(k);
+                    }
+                }
                 const scroll = same ? body.scrollTop : 0;
-                const opened = same ? [...body.querySelectorAll<HTMLElement>("details[open]")].map(d => d.dataset.key) : [];
+                const detailsState = same ? new Map([...body.querySelectorAll<HTMLDetailsElement>("details[data-key]")].map(d => [d.dataset.key!,d.open])) : undefined;
                 const act = (r: RunDetail) => async (action: string, params = {}) => {
                     if (acting.has(r.id)) return app.say("이 실행의 앞선 요청이 끝난 뒤 다시 누르세요. 이번에 누른 것은 실행하지 않았습니다.");
                     acting.add(r.id);
@@ -66,6 +76,13 @@ export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,o
                     try {
                         await app.change({about:"‘" + r.name + "’ 실행",shown:here,done:() => "처리했습니다.",
                             run:send => send(action,{run:r.id,...params})});
+                        if (action === "automationAnswer") {
+                            const {wait,text,choice} = params as {wait?: string; text?: string; choice?: string};
+                            if (typeof wait === "string") {
+                                const replyKey = r.id + " " + wait;
+                                if (choice !== undefined || replies.get(replyKey) === text) replies.delete(replyKey);
+                            }
+                        }
                         if (here()) await again();
                     } catch (error) {
                         failed(error,{check:again});
@@ -75,7 +92,10 @@ export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,o
                     : runDetail(answer,{app,title,startedBy,replies,act:act(answer),leave:() => open(),ask});
                 const restore = back ?? keepPlace(body);
                 body.replaceChildren(...content.filter(c => !!c));
-                for (const d of body.querySelectorAll("details")) if (opened.includes(d.dataset.key ?? "")) d.open = true;
+                if (detailsState) for (const d of body.querySelectorAll<HTMLDetailsElement>("details[data-key]")) {
+                    const was = detailsState.get(d.dataset.key!);
+                    if (was !== undefined) d.open = was;
+                }
                 restore();
                 body.scrollTop = scroll;
                 shown = state;
@@ -109,5 +129,6 @@ export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,o
         shows:() => !!shown,
         /** What is on screen stays until the answer is there, so an update does not flicker. */
         draw,
+        dispose() { shown = ""; due = undefined; composing = false; replies.clear(); acting.clear(); },
     };
 }

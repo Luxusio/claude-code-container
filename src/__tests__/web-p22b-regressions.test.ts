@@ -745,7 +745,10 @@ describe("Pass 22 Wave B regressions (automation, assistant, applet, boards, hom
             if (action === "boardIssues") return {connection:"c1",more:false,issues:stageIssues};
             if (action === "boardProgress") return {progress:Object.fromEntries(stageIssues.filter(i => i.progress).map(i => [i.key,i.progress]))};
             if (action === "projectList") return {projects:[{id:"p1",name:"가게"},{id:"p2",name:"창고"}]};
-            if (action === "inboxList") return {notices:[{id:"n1",revision:1,kind:"question",state:"open",title:"질문",text:"답할까요?",at:1,feature:"session",project:"p1",session:"s1",attention:true,answerable:true,reply:true,read:false,choices:[]}]};
+            if (action === "inboxList") return {notices:[
+                {id:"n1",revision:1,kind:"question",state:"open",title:"질문",text:"답할까요?",at:1,feature:"session",project:"p1",session:"s1",attention:true,answerable:true,reply:true,read:false,choices:[]},
+                {id:"n2",revision:1,kind:"question",state:"open",title:"질문2",text:"창고에서 답할까요?",at:2,feature:"session",project:"p2",session:"s1",attention:true,answerable:true,reply:true,read:false,choices:[]},
+            ]};
             return {};
         });
         const {mountStage} = await import("../../web/boards/stage.js");
@@ -773,11 +776,15 @@ describe("Pass 22 Wave B regressions (automation, assistant, applet, boards, hom
         expect(replyTa.isConnected).toBe(true);
         expect(document.activeElement).toBe(replyTa);
 
-        // Changing A-1's project to p2 (same session ID s1) MUST refresh inboxList!
+        // Changing A-1's project to p2 (same session ID s1) swaps rendered notice from p1/s1 to p2/s1 ("A-1 · 창고") via syncNotices.late() without tearing down asks or refetching inboxList!
+        (replyTa as unknown as {blur(): void}).blur();
         stageIssues = [{key:"A-1",title:"알파",status:"Open",url:"",progress:{state:"attention",why:"waiting",session:{project:"p2",session:"s1"}}}];
         emitStage("integration.changed",{});
         await settle(260);
-        expect(stageCalls.filter(c => c.action === "inboxList").length).toBeGreaterThan(inboxBefore);
+        expect(stageCalls.filter(c => c.action === "inboxList").length).toBe(inboxBefore);
+        expect(stageRoot.textContent).toContain("A-1 · 창고");
+        expect(stageRoot.textContent).toContain("창고에서 답할까요?");
+        expect(stageRoot.textContent).not.toContain("A-1 · 가게");
         stage.dispose();
 
         // Boards #3: Draft restore reveals hidden query textarea and submits restored custom query!

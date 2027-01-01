@@ -2671,4 +2671,131 @@ export const parts = {
         await t.settle();
         assert.ok((await codeTa.inputValue()).includes('"V2"'),"mid-save V2 edit must remain in code editor");
     },
+    async "Pass 23 home/applet/dashboard: 320px applet examples wrap, automation-off hide assistant resets talking & fixed tools hide grip, actionButton keeps requestId across rebuild, and pluginView setScope keeps focus off BODY (Pass 23)"(t) {
+        // Applet #4: At 320px viewport, .applet-examples buttons wrap inside .ui-dialog without clipping!
+        const origSize = t.page.viewportSize();
+        try {
+            await t.page.setViewportSize({width:320,height:700});
+            await begin(t,{answers:{projectList:{projects:[{id:"p",name:"가게"}]},pluginSkills:{skills:[]}}});
+            await t.add("앱 만들기");
+            const makeDlg = t.page.locator("dialog[open]");
+            await makeDlg.waitFor();
+            const wrapInfo = await makeDlg.evaluate(dlg => {
+                const dr = dlg.getBoundingClientRect();
+                const btns = [...dlg.querySelectorAll(".applet-examples>.ui-button")];
+                return btns.map(b => {
+                    const r = b.getBoundingClientRect(), cs = getComputedStyle(b);
+                    return {ws:cs.whiteSpace,overflow:b.scrollWidth > b.clientWidth + 1,rightOver:r.right > dr.right + 1};
+                });
+            });
+            assert.ok(wrapInfo.length >= 3);
+            for (const b of wrapInfo) {
+                assert.equal(b.ws,"normal","example button must allow wrapping");
+                assert.equal(b.overflow,false,"example button text must not overflow horizontally at 320px");
+                assert.equal(b.rightOver,false,"example button must stay inside dialog bounds at 320px");
+            }
+            await makeDlg.getByRole("button",{name:"취소"}).click();
+            await makeDlg.waitFor({state:"detached"});
+            if (origSize) await t.page.setViewportSize(origSize);
+
+            // Home #1, #2 & #4: automation="off" Home with main="work" -> talking + hide assistant resets talking & keeps focus off BODY; edit mode sets data-fixed hiding grip with cursor:default & touch-action:auto!
+            await t.close();
+            await t.page.evaluate(() => { document.documentElement.dataset.automation = "off"; });
+            const workDoc = doc("h-off",{widgets:[],home:{main:"work",order:["todo","notices"],hidden:[]}});
+            await begin(t,{homes:[home("h-off",{revision:1,doc:workDoc})],applets:[]});
+            await t.page.locator(".talk-open").click();
+            await t.settle();
+            assert.equal(await t.page.locator('[data-part="work"]').evaluate(el => el.hidden),true,"work part should hide while talking");
+            await t.page.locator('[data-part="assistant"] textarea').first().focus();
+            await t.on("dashboardList",{answer:{items:[home("h-off",{revision:2,doc:{...workDoc,home:{main:"work",order:["todo","notices"],hidden:["assistant"]}}})],selected:"h-off"}});
+            await t.tell("dashboard.changed",{});
+            await t.page.waitForFunction(() => {
+                const w = document.querySelector('[data-part="work"]');
+                const a = document.querySelector('[data-part="assistant"]');
+                return w && !w.hidden && a && a.hidden;
+            });
+            assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","hiding assistant while talking must recover focus off BODY");
+
+            // Home #4: Enter edit mode on automation-off home -> fixed parts have data-fixed, display:none grip, cursor:default, touch-action:auto!
+            await t.edit();
+            await t.page.locator(".home-editing").waitFor();
+            const fixedInfo = await t.page.evaluate(() => {
+                const workTools = document.querySelector('[data-part="work"] .home-tools');
+                const todoTools = document.querySelector('[data-part="todo"] .home-tools');
+                const wcs = getComputedStyle(workTools);
+                const wgrip = getComputedStyle(workTools.querySelector(".home-grip"));
+                const tcs = getComputedStyle(todoTools);
+                return {
+                    workFixed:workTools.hasAttribute("data-fixed"),
+                    workCursor:wcs.cursor,
+                    workTouch:wcs.touchAction,
+                    workGripDisplay:wgrip.display,
+                    todoFixed:todoTools.hasAttribute("data-fixed"),
+                    todoCursor:tcs.cursor,
+                };
+            });
+            assert.equal(fixedInfo.workFixed,true,"center work part must have data-fixed");
+            assert.equal(fixedInfo.workCursor,"default");
+            assert.equal(fixedInfo.workTouch,"auto");
+            assert.equal(fixedInfo.workGripDisplay,"none");
+            assert.equal(fixedInfo.todoFixed,false,"movable todo part must not have data-fixed");
+            assert.equal(fixedInfo.todoCursor,"grab");
+            await t.page.getByRole("button",{name:"취소",exact:true}).click();
+            await t.settle();
+
+            // Dash #1 & #2: actionButton preserves uncertain status + requestId across widget rebuild; pluginView setScope keeps focus off BODY!
+            await t.close();
+            await t.page.evaluate(() => { delete document.documentElement.dataset.automation; });
+            const actDoc = {schemaVersion:1,id:"d-p23",title:"대시 P23",columns:12,widgets:[
+                {id:"wa",type:"ccc.action",rect:[0,0,4,2],automationId:"a1"},
+                {id:"wp",type:"plug.view",rect:[4,0,4,3],settings:{}},
+            ]};
+            const makeCat = title => ({
+                widgets:[
+                    {id:"ccc.action",title:"실행",minimum:[3,2],settings:[],source:{automation:true},available:true},
+                    {id:"plug.view",title:"뷰",plugin:"notes",minimum:[3,2],settings:[],source:{view:"main"},available:true},
+                ],
+                automations:[{id:"a1",title,enabled:true}],
+                projects:[{id:"p1",name:"가게"},{id:"p2",name:"창고"}],
+                panels:[],
+            });
+            await t.on("dashboardList",{answer:{items:[{id:"d-p23",revision:1,builtin:false,doc:actDoc}],selected:"d-p23",standard:actDoc}});
+            await t.on("dashboardCatalog",{answer:makeCat("빌드 v1")});
+            await t.on("dashboardStart",{failure:{code:"unconfirmed",kind:"unsure",text:"확인 안 됨"}});
+            await t.on("pluginList",{answer:{plugins:[]}});
+            await t.panel("dashboard",{});
+            await t.page.getByRole("button",{name:"빌드 v1",exact:true}).click();
+            await t.page.getByText("다시 누르면 같은 실행을 요청합니다.").waitFor();
+            const firstReqId = (await t.calls("dashboardStart"))[0].params.requestId;
+
+            // Rename automation via automation.rules -> actionButton rebuilds -> keeps uncertain text and reuses exact requestId!
+            await t.on("dashboardCatalog",{answer:makeCat("빌드 v2")});
+            await t.tell("automation.rules",{});
+            const rebuiltBtn = t.page.getByRole("button",{name:"빌드 v2",exact:true});
+            await rebuiltBtn.waitFor();
+            assert.equal(await t.page.getByText("다시 누르면 같은 실행을 요청합니다.").count(),1,"rebuilt actionButton must keep uncertain-status text");
+            await t.on("dashboardStart",{answer:{run:"r-ok"}});
+            await rebuiltBtn.click();
+            await t.page.waitForFunction(() => globalThis.t.calls.filter(c => c.action === "dashboardStart").length >= 2);
+            const secondReqId = (await t.calls("dashboardStart"))[1].params.requestId;
+            assert.equal(secondReqId,firstReqId,"rebuilt actionButton retry must send identical requestId");
+
+            // Dash #2: pluginView on Home (with configure -> "프로젝트 고르기") setScope flip from focused hint to root must NOT drop focus to BODY!
+            await t.close();
+            await begin(t,{
+                homes:[home("h-pv",{doc:doc("h-pv",{widgets:[{id:"wp",type:"plug.view",rect:[0,0,6,3],settings:{}}]})})],
+                applets:[],
+                answers:{dashboardCatalog:makeCat("빌드 v2"),pluginList:{plugins:[]}},
+            });
+            const pickProjBtn = t.page.getByRole("button",{name:"프로젝트 고르기"});
+            await pickProjBtn.waitFor();
+            await pickProjBtn.focus();
+            await t.scope({project:"p1"});
+            await t.settle();
+            assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","pluginView setScope hiding focused hint must keep focus off BODY");
+        } finally {
+            if (origSize) await t.page.setViewportSize(origSize);
+            await t.page.evaluate(() => { delete document.documentElement.dataset.automation; });
+        }
+    },
 };

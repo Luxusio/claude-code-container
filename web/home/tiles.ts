@@ -315,8 +315,13 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         const next = !restored && place >= 0 && document.activeElement === document.body ? list[Math.min(place,list.length - 1)] : undefined;
         if (next) back(tiles.get(next.id)!,undefined);
         else if (!restored && place >= 0 && document.activeElement === document.body) restFocus(page);
+        const inTalk = !!document.activeElement && talk.contains(document.activeElement);
         talk.hidden = settingsOf(doc).hidden.includes("assistant") && !talking;
         board.hidden = talking;
+        if (inTalk && talk.hidden && (!document.activeElement || document.activeElement === document.body || !talk.checkVisibility())) {
+            const first = list[0] && tiles.get(list[0].id)?.element;
+            restFocus(first && first.checkVisibility() ? first : page);
+        }
         page.toggleAttribute("data-talking",talking);
         show();
         const now = JSON.stringify([homes.key(),talking]);

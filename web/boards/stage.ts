@@ -55,12 +55,11 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
         more = !!now && "issues" in now && now.more;
         setup = now && "setup" in now ? now.setup : undefined;
         around.covers(issues.flatMap(i => i.progress?.session ? [i.progress.session.session] : []));
-        notices.setScope?.({});
         if (asks.isConnected) syncNotices.late(); else syncNotices.now();
         draw();
     },around.home);
     const of = (n: {project?: string; session?: string}) => n.project && n.session ? issues.find(i => i.progress?.session && at(i.progress.session) === at({project:n.project!,session:n.session!})) : undefined;
-    const notices = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!of(n),filter:n => { const i = of(n); return !!i && matches(i); },key:() => JSON.stringify([...new Set(issues.flatMap(i => i.progress?.session ? [at(i.progress.session)] : []))].sort()),
+    const notices = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!of(n),filter:n => { const i = of(n); return !!i && matches(i); },key:() => "all",
         names(n) {
             const i = of(n), project = (around.projects?.() ?? catalog.projects).find(p => p.id === n.project)?.name;
             return i && {title:i.title,detail:[i.key,project].filter(Boolean).join(" · ")};

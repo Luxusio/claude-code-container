@@ -15,14 +15,28 @@ export interface Names {
     /** Returns the sibling field names that `from` declared it depends on, once known. */
     uses?(from: string): readonly string[] | undefined;
 }
-const kept = 5 * 60000, retried = 60000;
+const kept = 5 * 60000, retried = 60000, maxLists = 200;
 
 /** Rules keep only the values. Their names are asked for again now and then, because somebody may change them. `changed`: names came that are missing on the page. */
 export function namesFrom(app: Pick<App,"request">, changed: () => void, now: () => number = Date.now): Names {
-    const lists = new Map<string,{at: number; seq?: number; readingSeq?: number; options?: Option[]; failed?: true; reading?: Promise<Option[]>}>();
+    type CacheEntry = {at: number; failedAt?: number; seq?: number; readingSeq?: number; options?: Option[]; reading?: Promise<Option[]>};
+    const lists = new Map<string,CacheEntry>();
     let seq = 0;
     /** Which fields of the form a list depends on. The first answer tells. Until then it is one list for every form. */
     const uses = new Map<string,string[]>();
+    const unknownFailed = new Map<string,number>();
+    const prune = (keepKey?: string) => {
+        if (lists.size <= maxLists) return;
+        for (const [k,v] of lists) {
+            if (lists.size <= maxLists) break;
+            if (k !== keepKey && !v.reading) lists.delete(k);
+        }
+    };
+    const touch = (key: string, entry: CacheEntry) => {
+        lists.delete(key);
+        lists.set(key,entry);
+        prune(key);
+    };
     const keyOf = (from: string, given: JsonObject) => {
         const known = uses.get(from);
         if (known) return JSON.stringify([from,...known.map(name => given[name] ?? null)]);
@@ -30,44 +44,61 @@ export function namesFrom(app: Pick<App,"request">, changed: () => void, now: ()
     };
     function read(from: string, given: JsonObject, most = kept): Promise<Option[]> {
         const key = keyOf(from,given), known = lists.get(key) ?? {at:0};
-        lists.set(key,known);
+        touch(key,known);
         if (known.reading) return known.reading;
-        if (known.options && now() - known.at < most) return Promise.resolve(known.options);
+        if (known.options && known.failedAt === undefined && now() - known.at < most) return Promise.resolve(known.options);
         const asked = {...given}, mine = ++seq;
         known.readingSeq = mine;
         return known.reading = app.request<{choices: Option[]; uses: string[]}>("pluginChoices",{from,given:asked}).then(answer => {
             if (known.readingSeq === mine) known.reading = undefined;
             uses.set(from,answer.uses);
+            unknownFailed.delete(from);
             const nextKey = keyOf(from,asked);
             if (nextKey !== key) lists.delete(key);
             const existing = lists.get(nextKey);
             if (!existing || existing === known) {
-                lists.set(nextKey,{at:now(),seq:mine,options:answer.choices});
+                touch(nextKey,{at:now(),seq:mine,options:answer.choices});
             } else if (mine > (existing.seq ?? 0)) {
                 existing.at = now();
                 existing.seq = mine;
                 existing.options = answer.choices;
-                delete existing.failed;
+                delete existing.failedAt;
+                touch(nextKey,existing);
+            } else {
+                prune(nextKey);
             }
             return existing && mine < (existing.seq ?? 0) && existing.options ? existing.options : answer.choices;
         },error => {
             if (known.readingSeq === mine) known.reading = undefined;
+            if (!uses.has(from)) unknownFailed.set(from,now());
             const failKey = keyOf(from,asked);
             if (failKey !== key) {
                 lists.delete(key);
                 const existing = lists.get(failKey);
-                if (existing?.options || existing?.reading) throw error;
-                lists.set(failKey,known);
+                if (existing && (existing.options || existing.reading || mine < (existing.seq ?? 0))) {
+                    prune(failKey);
+                    throw error;
+                }
+                touch(failKey,known);
             }
-            Object.assign(known,{at:now(),failed:true});
+            if (mine >= (known.seq ?? 0)) {
+                known.failedAt = now();
+                touch(failKey,known);
+            } else {
+                prune(failKey);
+            }
             throw error;
         });
     }
     return {read,cached:(from,given) => lists.get(keyOf(from,given))?.options,uses:from => uses.get(from),of(from,given,value) {
-        const known = lists.get(keyOf(from,given)), age = now() - (known?.at ?? 0);
-        if (!known?.reading && age > (known?.failed ? retried : kept)) void read(from,given).then(changed,changed);
+        const key = keyOf(from,given), known = lists.get(key);
+        const unlearnedFailAt = !uses.has(from) ? unknownFailed.get(from) : undefined;
+        const failAt = known?.failedAt ?? unlearnedFailAt;
+        const due = failAt !== undefined ? now() - failAt > retried : !known?.options || now() - known.at > kept;
+        if (!known?.reading && due) void read(from,given).then(changed,changed);
+        const failed = known?.failedAt !== undefined || unlearnedFailAt !== undefined;
         const name = (one: string) => known?.options?.find(o => o.value === one)?.label;
-        const all = value.split(",").map(v => v.trim()).filter(Boolean).map(v => name(v) ?? (known?.options || known?.failed ? v + " (이름을 찾지 못함)" : "확인하는 중…"));
+        const all = value.split(",").map(v => v.trim()).filter(Boolean).map(v => name(v) ?? (known?.options || failed ? v + " (이름을 찾지 못함)" : "확인하는 중…"));
         return all.join(", ");
     }};
 }

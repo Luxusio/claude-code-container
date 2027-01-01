@@ -49,14 +49,24 @@ export function workHead(ports: HeadPorts) {
 
     /** Starts the applied version by hand. */
     function starting(w: Work, rule: RuleDetail, options: {value: string; label: string}[]): Child[] {
+        if (rule.needsProject && w.startIn && !options.some(o => o.value === w.startIn)) w.startIn = undefined;
+        let where: ReturnType<typeof select> | undefined;
         // Neither the rule nor a start by hand names a project, and a step needs one.
-        const missing = () => rule.needsProject && !w.startIn ? "시작할 프로젝트를 선택하세요." : "";
+        const missing = () => {
+            if (!rule.needsProject) return "";
+            if (w.startIn && !ports.now().projects.some(p => p.id === w.startIn)) {
+                w.startIn = undefined;
+                if (where) where.value = "";
+            }
+            return !w.startIn ? "시작할 프로젝트를 선택하세요." : "";
+        };
         const go = button("직접 시작",() => {
-            if (missing()) { tell(missing()); return undefined; }
+            const problem = missing();
+            if (problem) { tell(problem); return undefined; }
             return ports.start(w,rule);
         });
-        const where = rule.needsProject && select([{value:"",label:"시작할 프로젝트 선택"},...options],{label:"시작할 프로젝트",value:w.startIn ?? "",
-            onchange(v) { w.startIn = v; tell(); }});
+        where = rule.needsProject ? select([{value:"",label:"시작할 프로젝트 선택"},...options],{label:"시작할 프로젝트",value:w.startIn ?? "",
+            onchange(v) { w.startIn = v || undefined; tell(); }}) : undefined;
         return [where,go];
     }
     const clearPanel = () => {

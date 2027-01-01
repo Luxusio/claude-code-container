@@ -3,7 +3,7 @@ import type { Blocked } from "../../src/account/domain/index.js";
 import { operations } from "../../src/git/domain/words.js";
 import { accountProblem, accountsNext } from "../accounts/parts/blocked";
 import { usageProblems, type UsageState } from "../accounts/parts/usage";
-import { createIntent, startedText } from "../app/change";
+import { createIntent, startedText, type Intent } from "../app/change";
 import { RequestError, type App, type Panel, type Scope } from "../app/contract";
 import { explain, register } from "../app/errors";
 import { runtimes } from "../app/labels";
@@ -14,7 +14,7 @@ import { lasting } from "../home/lasting";
 import { issueRow, mountIssues } from "../boards/list";
 import { drawGraph, stateOf } from "../graph/draw";
 import { noticeKinds, noticeTone, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
-import { badge, button, empty, h, loading, notice, row, setButton, timeText, type Tone, meter } from "../ui";
+import { badge, button, empty, h, loading, notice, restFocus, row, setButton, timeText, type Tone, meter } from "../ui";
 
 register("dashboardStart",{disabled:{text:"꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.",next:{label:"자동화 열기",panel:"automation"}}});
 
@@ -154,40 +154,72 @@ export interface Content { setVisible(visible: boolean): void; setScope(scope: S
 const still: Content = {setVisible() {},setScope() {},dispose() {}};
 const tell = (body: HTMLElement, value: string) => { body.replaceChildren(empty(value)); return still; };
 
-function actionButton(body: HTMLElement, app: App, entry: WidgetEntry, catalog: Catalog, sample: boolean): Content {
+const uncertainStart = "시작됐는지 확인하지 못했습니다. 다시 누르면 같은 실행을 요청합니다.";
+const actionIntents = new Map<string,{intent: Intent; running: boolean; listeners: Set<(text: string) => void>}>();
+
+function actionButton(body: HTMLElement, app: App, entry: WidgetEntry, catalog: Catalog, sample: boolean, home: string | undefined): Content {
     const id = typeof entry.automationId === "string" ? entry.automationId : undefined, rule = catalog.automations.find(a => a.id === id);
     // Without a list nobody can tell whether the rule exists, so the server decides.
     const unusable = !id ? "편집에서 실행할 자동화를 고르세요." : !rule ? (catalog.automations.length > 0 ? "이 컴퓨터에 없는 자동화입니다." : "") : rule.enabled ? "" : "꺼져 있는 자동화입니다.";
     const blocked = !sample ? unusable : "";
-    const starting = createIntent(), state = h("span",{class:"ui-quiet",attrs:{role:"status"}},unusable);
+    const actionKey = `${home ?? ""}:${entry.id}:${id ?? ""}`;
+    const existing = !sample ? actionIntents.get(actionKey) : undefined;
+    const state = h("span",{class:"ui-quiet",attrs:{role:"status"}},unusable || (existing?.running ? "시작하는 중" : existing?.intent.open() ? uncertainStart : ""));
     let disposed = false;
+    const sync = (text: string) => { if (!disposed) state.textContent = text; };
+    existing?.listeners.add(sync);
+    let activeEntry = existing;
+    const notify = (rec: NonNullable<typeof activeEntry>, text: string) => {
+        for (const fn of [...rec.listeners]) fn(text);
+    };
     async function start() {
         if (sample || disposed) return;
-        const again = starting.open();
-        state.textContent = "시작하는 중";
+        let rec = actionIntents.get(actionKey);
+        if (!rec) {
+            rec = {intent:createIntent(),running:false,listeners:new Set()};
+            actionIntents.set(actionKey,rec);
+        }
+        activeEntry = rec;
+        rec.listeners.add(sync);
+        const again = rec.intent.open();
+        rec.running = true;
+        notify(rec,"시작하는 중");
         try {
             await app.change({about:"자동화 ‘" + (rule?.title ?? "이름 모름") + "’",done:() => startedText(again),
                 shown:() => !disposed,
-                run:send => starting.run("",requestId => send("dashboardStart",{automation:id,requestId}))});
-            if (disposed) return;
-            state.textContent = again ? startedText(again) : "시작했습니다. " + timeText(Date.now());
+                run:send => rec.intent.run("",requestId => send("dashboardStart",{automation:id,requestId}))});
+            rec.running = false;
+            notify(rec,again ? startedText(again) : "시작했습니다. " + timeText(Date.now()));
+            if (!rec.intent.open() && actionIntents.get(actionKey) === rec) actionIntents.delete(actionKey);
         } catch (error) {
+            rec.running = false;
+            const open = rec.intent.open();
+            notify(rec,open ? uncertainStart : "시작하지 못했습니다.");
+            if (!open && actionIntents.get(actionKey) === rec) actionIntents.delete(actionKey);
             if (disposed) return;
-            state.textContent = starting.open() ? "시작됐는지 확인하지 못했습니다. 다시 누르면 같은 실행을 요청합니다." : "시작하지 못했습니다.";
             app.failed(error,{check:() => app.open("automation")});
         }
     }
-    const run = button(rule?.title ?? "실행",sample ? undefined : start,{icon:"automation",data:{key:"action:" + entry.id + ":" + (id ?? "")}});
+    const run = button(rule?.title ?? "실행",sample ? undefined : start,{icon:"automation",...(sample ? {} : {data:{key:"action:" + actionKey}})});
     setButton(run,{blocked});
     body.replaceChildren(h("div",{class:"dash-action"},run,state));
-    return {...still,dispose() { disposed = true; }};
+    return {...still,dispose() { disposed = true; activeEntry?.listeners.delete(sync); }};
 }
 /** A view of a plugin works for one project: the chosen one, the one the user is in, or the only one there is. */
 function pluginView(body: HTMLElement, app: App, choice: {plugin: string; view: string; title: string}, {project,projects}: {project?: string; projects: Catalog["projects"]}, scope: Scope, configure?: () => void): Content {
     let panel: Panel | undefined, visible = false, gone = false;
     const only = projects.length === 1 ? projects[0].id : undefined, at = (current: Scope) => ({project:project ?? current.project ?? only});
     const hint = empty("위젯의 설정에서 프로젝트를 고르면 표시됩니다.",configure ? {action:{label:"프로젝트 고르기",run:configure}} : {}), root = h("div",{class:"dash-view"});
-    const place = () => { hint.hidden = at(scope).project !== undefined; root.hidden = !hint.hidden; };
+    const place = () => {
+        const active = document.activeElement, hadFocus = !!active && body.contains(active);
+        const showRoot = at(scope).project !== undefined;
+        hint.hidden = showRoot;
+        root.hidden = !showRoot;
+        const nowActive = document.activeElement;
+        if (hadFocus && (!nowActive || nowActive === document.body || !body.contains(nowActive) || (nowActive instanceof HTMLElement && !nowActive.checkVisibility()))) {
+            restFocus(showRoot ? root : hint);
+        }
+    };
     import("../plugins/view").then(({mountPluginView}) => {
         if (gone) return;
         root.replaceChildren();
@@ -208,7 +240,7 @@ function pluginView(body: HTMLElement, app: App, choice: {plugin: string; view: 
 export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, catalog: Catalog, scope: Scope, sample: boolean, home: string | undefined, hear?: (figure: ReturnType<typeof figures[string]>) => void, configure?: () => void): Content {
     const widget = catalog.widgets.find(w => w.id === entry.type);
     if (!widget) return tell(body,"이 컴퓨터에 없는 위젯입니다. 설정은 그대로 보관합니다.");
-    if ("automation" in widget.source) return actionButton(body,app,entry,catalog,sample);
+    if ("automation" in widget.source) return actionButton(body,app,entry,catalog,sample,home);
     if ("applet" in widget.source) return tell(body,"앱은 홈에서 쓸 수 있습니다.");
     const {source,plugin,title} = widget;
     if ("view" in source) {

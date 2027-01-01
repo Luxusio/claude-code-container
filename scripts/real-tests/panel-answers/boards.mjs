@@ -445,4 +445,62 @@ export const parts = {
         const savedWidget = (await t.calls("dashboardSave")).at(-1)?.params?.doc?.widgets?.find(w => w.id === "w");
         assert.equal(savedWidget?.settings?.query,"project = P22CUSTOM","saving reopened board form must persist restored custom query");
     },
+    async "Pass 23 boards: unrelated issue gaining or losing a session preserves focused asks textarea without inboxList refetch or stuck flash (Pass 23 #1)"(t) {
+        const doing1 = {state:"attention",why:"waiting",session:{project:"p",session:"s1"}};
+        const doing2 = {state:"doing",session:{project:"p",session:"s2"}};
+        const asked = {id:"n-p23",revision:1,kind:"question",state:"open",title:"질문",text:"진행할까요?",at:1,feature:"session",project:"p",session:"s1",attention:true,answerable:true,reply:true,read:false,choices:[]};
+        const noNoticesDoc = {...doc,home:{order:[],hidden:["notices"]}};
+        const firstIssues = [
+            {key:"A-1",title:"알파 이슈",status:"Open",url:"https://j.example/A-1",progress:doing1},
+            {key:"A-2",title:"베타 이슈",status:"Open",url:"https://j.example/A-2"},
+        ];
+        const answers = {
+            dashboardList:{items:[{id:"one",revision:1,builtin:false,doc:noNoticesDoc}],selected:"one",standard:{...noNoticesDoc,id:"standard"}},
+            appletList:{applets:[]},
+            dashboardCatalog:{automations:[{id:"r",title:"개발",enabled:true}],projects:[{id:"p",name:"가게"}],widgets:[{id:"ccc.issues",title:"이슈",minimum:[4,2],settings:[],source:{query:"issues"},available:true}]},
+            projectList:{projects:[{id:"p",name:"가게"}]},
+            integrationState:{connections:[{id:"c",name:"Jira",kind:"jira-cloud",token:true,tracks:true}],watches:[]},
+            boardIssues:{connection:"c",more:false,issues:firstIssues},
+            boardProgress:{progress:{"A-1":doing1}},
+            assistantRead:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[],more:false,work:{},rules:{}},
+            inboxList:{notices:[asked]},dashboardQuery:{rows:[]},automationRuns:{runs:[]},taskList:{tasks:[]},automationList:{rules:[]},boardReviews:{services:[]},
+        };
+        for (const [action,answer] of Object.entries(answers)) await t.on(action,{answer});
+        await t.panel("home",{});
+        await t.settle();
+        const boardTile = t.page.locator('.tile[data-part="widget:w"]');
+        const replyTa = boardTile.locator(".inbox-list textarea");
+        await replyTa.waitFor();
+        await replyTa.focus();
+        await replyTa.fill("계속 작성 중");
+        await replyTa.evaluate(el => { el.dataset.sameReplyP23 = "1"; });
+        const inboxBefore = (await t.calls("inboxList")).length;
+
+        // A-2 gains a session s2 -> asks textarea must NOT detach, lose focus, or refetch inboxList!
+        await t.on("boardIssues",{answer:{connection:"c",more:false,issues:[
+            {key:"A-1",title:"알파 이슈",status:"Open",url:"https://j.example/A-1",progress:doing1},
+            {key:"A-2",title:"베타 이슈",status:"Open",url:"https://j.example/A-2",progress:doing2},
+        ]}});
+        await t.on("boardProgress",{answer:{progress:{"A-1":doing1,"A-2":doing2}}});
+        await t.tell("integration.changed",{});
+        await boardTile.locator("h3.board-group",{hasText:"진행 중"}).waitFor();
+        await t.settle();
+        assert.equal((await t.calls("inboxList")).length,inboxBefore,"unrelated issue gaining a session must not refetch inboxList");
+        assert.equal(await boardTile.locator('textarea[data-same-reply-p23="1"]').count(),1,"asks reply textarea must stay intact when another issue starts");
+        assert.equal(await replyTa.evaluate(el => el === document.activeElement),true,"asks reply textarea must keep focus");
+        assert.equal(await replyTa.inputValue(),"계속 작성 중");
+
+        // A-2 loses its session -> asks textarea STILL stays intact and focused without refetching inboxList!
+        await t.on("boardIssues",{answer:{connection:"c",more:false,issues:[
+            {key:"A-1",title:"알파 이슈",status:"Open",url:"https://j.example/A-1",progress:doing1},
+            {key:"A-2",title:"베타 이슈",status:"Open",url:"https://j.example/A-2"},
+        ]}});
+        await t.on("boardProgress",{answer:{progress:{"A-1":doing1}}});
+        await t.tell("integration.changed",{});
+        await boardTile.locator("h3.board-group",{hasText:"진행 중"}).waitFor({state:"detached"});
+        await t.settle();
+        assert.equal((await t.calls("inboxList")).length,inboxBefore,"unrelated issue losing a session must not refetch inboxList");
+        assert.equal(await boardTile.locator('textarea[data-same-reply-p23="1"]').count(),1,"asks reply textarea must stay intact when another issue ends");
+        assert.equal(await replyTa.evaluate(el => el === document.activeElement),true,"asks reply textarea must keep focus");
+    },
 };

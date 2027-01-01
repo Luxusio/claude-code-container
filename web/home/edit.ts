@@ -135,6 +135,7 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
         activeDrag = stop;
         const back = () => { stop(); change(start); };
         handle.addEventListener("pointermove",e => {
+            if (e.pointerId !== event.pointerId) return;
             element.style.translate = "";
             let top = element.getBoundingClientRect().top;
             const list = seen(), at = list.indexOf(id), box = (i: number) => parts.find(p => p.id === list[i])?.element.getBoundingClientRect();
@@ -154,10 +155,10 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
             from = Math.min(from,element.offsetHeight);
             element.style.translate = `0 ${e.clientY - from - top}px`;
         },{signal});
-        handle.addEventListener("pointerup",stop,{signal});
-        handle.addEventListener("pointercancel",back,{signal});
-        handle.addEventListener("lostpointercapture",() => {
-            if (reordering || handle.hasPointerCapture?.(event.pointerId)) return;
+        handle.addEventListener("pointerup",e => { if (e.pointerId === event.pointerId) stop(); },{signal});
+        handle.addEventListener("pointercancel",e => { if (e.pointerId === event.pointerId) back(); },{signal});
+        handle.addEventListener("lostpointercapture",e => {
+            if (e.pointerId !== event.pointerId || reordering || handle.hasPointerCapture?.(event.pointerId)) return;
             back();
         },{signal});
         window.addEventListener("keydown",e => { if (e.key === "Escape") { e.preventDefault(); back(); } },{signal});
@@ -183,10 +184,12 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
             next = element.nextSibling;
         }
         const placed = "가운데 화면은 홈 설정에서 바꿉니다.";
-        for (const [id,{up,down,hide}] of tools) {
+        for (const [id,{head,up,down,hide}] of tools) {
+            const isFixed = fixed(id);
+            head.toggleAttribute("data-fixed",isFixed);
             setButton(hide,{blocked:id === middle ? placed : ""});
-            setButton(up,{blocked:fixed(id) ? placed : list[0] === id ? "맨 위입니다." : ""});
-            setButton(down,{blocked:fixed(id) ? placed : list.at(-1) === id ? "맨 아래입니다." : ""});
+            setButton(up,{blocked:isFixed ? placed : list[0] === id ? "맨 위입니다." : ""});
+            setButton(down,{blocked:isFixed ? placed : list.at(-1) === id ? "맨 아래입니다." : ""});
         }
         // A widget with other settings is made anew.
         const isInside = own.contains(document.activeElement);
