@@ -93,7 +93,11 @@ export function applySettings(candidate: unknown, expected: unknown) {
     const {defaultTool, inbox, usage, sessions} = fileSchema.parse(candidate);
     const base = fileSchema.parse(expected);
     updateCccConfig(config => {
-        if (JSON.stringify(strictSettings(config)) !== JSON.stringify(base)) {
+        const checked = fileSchema.safeParse(portable(config));
+        if (!checked.success) {
+            throw new ServerError("not-readable", "저장된 설정에 사용할 수 없는 값이 있습니다. ~/.ccc/config.json 파일을 고친 뒤 다시 시도하세요.", undefined, { kind: "state" });
+        }
+        if (JSON.stringify(checked.data) !== JSON.stringify(base)) {
             throw new SettingsChanged("Settings changed since preview");
         }
         if (defaultTool !== base.defaultTool) config.defaultTool = defaultTool;

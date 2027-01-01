@@ -1538,6 +1538,23 @@ try {
     await page.emulateMedia({forcedColors:"none"});
     pass("Pass 15 ui #1-#3 & graph #1: dialog close hides popovers, layout.css owns .ui-table, toggle thumb translate:13px, and graph forced-colors");
 
+    // Pass 16 ui #1: closing a menu resets typeahead buffer so immediately reopening (<700ms) starts fresh.
+    const p16Pick = part("select (quiet)").getByRole("combobox",{name:"AI"});
+    await p16Pick.focus();
+    await page.keyboard.press("ArrowDown");
+    await entry();
+    await page.keyboard.press("c");
+    assert.equal(await focused(),"Codex","first letter c focuses Codex");
+    await page.keyboard.press("Escape");
+    await page.locator(".ui-menu:popover-open").waitFor({state:"hidden"});
+    await page.keyboard.press("ArrowDown");
+    await entry();
+    await page.keyboard.press("a");
+    assert.match(await focused(),/Antigravity/,"reopening within 700ms must reset typeahead buffer so 'a' matches Antigravity instead of stale 'ca'");
+    await page.keyboard.press("Escape");
+    await page.locator(".ui-menu:popover-open").waitFor({state:"hidden"});
+    pass("Pass 16 ui #1: menu cleanup resets typeahead buffer on reopen");
+
     assert.deepEqual(problems,[]);
     pass("nothing is wider than a phone");
 } finally {

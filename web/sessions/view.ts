@@ -77,6 +77,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const about = h("div",{class:"about"}), next = h("div",{class:"next"});
     const bar = h("div",{class:"bar",hidden:true},about,next), body = h("div",{class:"session-info",hidden:true});
     const path = h("div",{hidden:true}), work = createWork(app);
+    work.setVisible(false);
     let barDue = false;
     const barHeld = pressing(bar,() => {
         if (!barDue || closed.signal.aborted || !visible) return;
@@ -164,6 +165,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (!scope.session || !s) { talk.show(undefined,false); offer(undefined); }
         if (!scope.session) {
             surface.show(undefined);
+            work.show();
             threads.root.hidden = !p;
             missing.hidden = !!p;
             threads.show(p,chosen);
@@ -218,7 +220,13 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     const off = store.on(draw), offChoice = watchChoice(() => { shown = undefined; draw(); });
     return {
-        setVisible(next) { visible = next; surface.setVisible(next); talk.setVisible(next); if (next) draw(); else threads.setVisible(false); },
+        setVisible(next) {
+            visible = next;
+            surface.setVisible(next);
+            talk.setVisible(next);
+            if (next) { draw(); work.setVisible(true); }
+            else { work.setVisible(false); threads.setVisible(false); }
+        },
         setScope(next) { scope = next; draw(); },
         dirty:() => talk.dirty() || threads.dirty(),
         dispose() { closed.abort(); off(); offChoice(); talk.dispose(); work.dispose(); threads.dispose(); surface.dispose(); },

@@ -1,5 +1,5 @@
 import { mayBeDone } from "./change";
-import type { App, Panel, PanelEntry, Scope } from "./contract";
+import { RequestError, type App, type Panel, type PanelEntry, type Scope } from "./contract";
 import { button, details, field, h, input, loading, select, setOptions, toggle, isSelect, type Select, bare } from "../ui";
 import { restFocus } from "../ui/atoms/rest";
 import { setText } from "./dom";
@@ -91,16 +91,23 @@ function general(root: HTMLElement, app: App): Panel {
             if (themeTurn === startedTheme) done(name,before,value,back,previous);
             void page().store.loadOptions().catch(() => undefined);
         } catch (error) {
-            // What is shown must be what is stored, without clobbering another focused input.
-            await app.request<Settings>("pageSettings").then(stored => fill(stored,true,name),() => undefined);
+            // What is shown must be what is stored, without clobbering another focused input unless controls become inert.
+            const stored = await app.request<Settings>("pageSettings").catch(() => undefined);
+            const inTrouble = trouble.contains(document.activeElement), inControls = controls.contains(document.activeElement);
+            if (stored) {
+                fill(stored,!stored.problem,name);
+                setText(problem,stored.problem ?? "");
+                controls.inert = !!stored.problem;
+                if (stored.problem && last?.name !== "theme") last = undefined;
+            }
             // The theme is not kept by the server, so its last change still counts. The notice says that nobody knows.
             if (themeTurn === startedTheme && last?.name !== "theme") {
                 last = undefined;
                 say(mayBeDone(error) ? "" : "저장하지 못했습니다.");
             }
-            const inTrouble = trouble.contains(document.activeElement);
-            trouble.replaceChildren(failure(app,error,{check:() => queue(load)}) ?? "");
-            if (inTrouble) restFocus(heading());
+            const alreadyShown = !!stored?.problem && error instanceof RequestError && error.code === "not-readable";
+            trouble.replaceChildren(alreadyShown ? "" : (failure(app,error,{check:() => queue(load)}) ?? ""));
+            if (inTrouble || (stored?.problem && inControls)) restFocus(heading());
         }
     }
     const look = select(themes,{value:themeChoice(),onchange:value => setTheme(value)});

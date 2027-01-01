@@ -769,14 +769,22 @@ describe("Wave P4-D: system, environments, repositories, plugins regressions", (
         const stopChange = changeCalls.slice(beforeStopChanges).find(c => c.about?.includes("컨테이너"))!;
         expect(stopChange.of).toEqual({project:"p1",profile:"default"});
         expect(stopChange.shown?.()).toBe(true);
-        // Also verify start()'s shown() and stop's shown() both honor panel visibility & document.hidden & scope switch:
+        // Also verify start()'s shown() and stop's shown() honor panel visibility, real browser tab hide (inFront), and scope switch (updated Pass 16 env #1):
         const prepChange = changeCalls[beforeStopChanges - 1]!;
+        // Staying on panel while browser tab hides keeps shown() === true:
+        (document as unknown as {hidden: boolean}).hidden = true;
+        panel.setVisible(false);
+        expect(stopChange.shown?.()).toBe(true);
+        expect(prepChange.shown?.()).toBe(true);
+        (document as unknown as {hidden: boolean}).hidden = false;
+        panel.setVisible(true);
+        // Leaving panel while browser tab is visible sets inFront = false, even if tab later hides:
         panel.setVisible(false);
         expect(stopChange.shown?.()).toBe(false);
         expect(prepChange.shown?.()).toBe(false);
         (document as unknown as {hidden: boolean}).hidden = true;
-        expect(stopChange.shown?.()).toBe(true);
-        expect(prepChange.shown?.()).toBe(true);
+        expect(stopChange.shown?.()).toBe(false);
+        expect(prepChange.shown?.()).toBe(false);
         (document as unknown as {hidden: boolean}).hidden = false;
         panel.setVisible(true);
         panel.setScope?.({project:"p2"});

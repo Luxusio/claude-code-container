@@ -8,7 +8,7 @@ const surface = vi.hoisted(() => ({shown:[] as [string | undefined,boolean][]}))
 vi.mock("../../web/terminal/surface",() => ({createSurface:() => ({nodes:[],typing:() => false,asks:() => false,setVisible() {},dispose() {},
     show(session: {id: string} | undefined, focus = false) { surface.shown.push([session?.id,focus]); }})}));
 vi.mock("../../web/terminal/pool",() => ({terminalFor:vi.fn(),forget:vi.fn()}));
-vi.mock("../../web/sessions/work",() => ({createWork:() => ({root:document.createElement("div"),show() {},dispose() {}})}));
+vi.mock("../../web/sessions/work",() => ({createWork:() => ({root:document.createElement("div"),show() {},setVisible() {},dispose() {}})}));
 const talk = vi.hoisted(() => ({listens:false,shown:[] as [boolean,boolean][],changed:undefined as (() => void) | undefined}));
 vi.mock("../../web/talk/view",() => ({createTalk:(_app: App, acts: {changed(): void}) => {
     // The first one is that of the session. The others are those of its project.

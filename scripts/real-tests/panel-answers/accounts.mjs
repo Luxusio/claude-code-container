@@ -837,4 +837,53 @@ export const parts = {
         await t.page.keyboard.press("Escape");
         await dlg.waitFor({state:"detached"});
     },
+    async "Pass 16 accounts: create/connect call accountPreview once and add() retry skips already-created profile (Pass 16 accounts #1 & #2)"(t) {
+        const list = {
+            real:[{key:"k1",runtime:"claude",email:"me@example.com",places:["default"],identified:true}],
+            accounts:[],
+            logins:[login("default",{connected:false})],
+            profiles:[profile("default")],
+        };
+        await begin(t,list,"docker");
+        await t.on("accountPreview",{answer:{stamp:"st1",effects:[]}});
+        await t.on("accountApply",{answer:{}});
+        await t.on("environmentReady",{answer:{ready:true}});
+
+        // #1a: create profile calls accountPreview exactly ONCE between step 1 and step 2 review dialog!
+        await t.page.getByText("고급",{exact:true}).click();
+        await t.page.getByRole("button",{name:"프로필 만들기"}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await dlg.locator("input").first().fill("work");
+        await dlg.getByRole("button",{name:"계속",exact:true}).click();
+        await dlg.getByText("work 프로필 만들기").waitFor();
+        assert.equal((await t.calls("accountPreview")).length,1,"create() step 1 -> step 2 must invoke accountPreview exactly once");
+        await t.page.keyboard.press("Escape");
+        await dlg.waitFor({state:"detached"});
+
+        // #1b: connect account calls accountPreview exactly ONCE!
+        await t.page.locator('[data-key="connect:default"]').click();
+        await dlg.waitFor();
+        await dlg.locator("input").first().fill("업무");
+        await dlg.getByRole("button",{name:"계속",exact:true}).click();
+        await dlg.getByText("업무 계정을 default에 연결").waitFor();
+        assert.equal((await t.calls("accountPreview")).length,2,"connect() step 1 -> step 2 must invoke accountPreview exactly once");
+        await t.page.keyboard.press("Escape");
+        await dlg.waitFor({state:"detached"});
+
+        // #2: add() creates claude-2 -> trailing accountList refresh fails -> sessionStart fails -> retry skips accountApply & succeeds!
+        await t.on("accountApply",{answer:{}});
+        await t.on("accountList",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.on("sessionStart",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.page.getByRole("button",{name:"계정 추가"}).click();
+        await dlg.waitFor();
+        await dlg.getByRole("button",{name:"로그인 화면 열기"}).click();
+        await dlg.locator(".ui-notice").waitFor();
+        assert.equal((await t.calls("accountApply")).length,1,"first attempt creates claude-2 once");
+        await t.on("sessionStart",{answer:{id:"s-p16-ok"}});
+        await dlg.getByRole("button",{name:"로그인 화면 열기"}).click();
+        await dlg.waitFor({state:"detached"});
+        assert.equal((await t.calls("accountApply")).length,1,"retry after failed sessionStart must skip recreating already-created profile");
+        assert.equal((await t.opened()).at(-1)?.[1]?.session,"s-p16-ok");
+    },
 };

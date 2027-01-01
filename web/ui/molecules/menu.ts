@@ -52,6 +52,7 @@ function createMenu(
     const entries = () => [...list.querySelectorAll<HTMLButtonElement>("button")];
     let typed = "", typedAt = 0, still: (() => void) | undefined, stopDismiss: (() => void) | undefined;
     const cleanup = () => {
+        typed = ""; typedAt = 0;
         still?.(); still = undefined;
         stopDismiss?.(); stopDismiss = undefined;
     };

@@ -8,7 +8,7 @@ import type { Session } from "../../web/app/store.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
 
 vi.mock("../../web/terminal/surface",() => ({createSurface:() => ({nodes:[],show() {},setVisible() {},dispose() {}})}));
-vi.mock("../../web/sessions/work",() => ({createWork:() => ({root:document.createElement("div"),show() {},dispose() {}})}));
+vi.mock("../../web/sessions/work",() => ({createWork:() => ({root:document.createElement("div"),show() {},setVisible() {},dispose() {}})}));
 import * as view from "../../web/sessions/view.js";
 import { resumeSession } from "../../web/sessions/resume.js";
 

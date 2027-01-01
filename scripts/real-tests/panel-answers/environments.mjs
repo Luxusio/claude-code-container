@@ -690,4 +690,42 @@ export const parts = {
         await t.page.waitForFunction(() => !document.querySelector('.env-access input[type="checkbox"]')?.disabled);
         assert.equal(await dockerSwitch.isChecked(),false);
     },
+    async "Pass 16 environments: open checkout select defers hiding folderField and hidden tab after leaving panel still announces completion (Pass 16 env #1 & #2)"(t) {
+        const twoCheckouts = [{id:"p",name:"가게",checkouts:[{id:"c1",path:"/p/1",state:"ready"},{id:"c2",path:"/p/2",state:"ready"}]}];
+        await t.on("projectList",{answer:{projects:twoCheckouts}});
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:state(null,{state:"stopped",id:"ct1",kept:false})});
+        await t.panel("environments",{project:"p"});
+        const picker = t.page.locator('[data-key="checkout"]');
+        await picker.waitFor();
+        await picker.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+
+        // #2: drop to 1 checkout while checkout popover is open -> folderField stays visible until popover closes!
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게",checkouts:[{id:"c1",path:"/p/1",state:"ready"}]}]}});
+        await t.tell("project.changed",{project:"p"});
+        await t.page.waitForTimeout(380);
+        assert.equal(await picker.isVisible(),true,"open checkout select must not hide its container mid-interaction");
+        await t.page.keyboard.press("Escape");
+        await picker.waitFor({state:"hidden"});
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","closing checkout select and hiding folderField must not drop focus to BODY");
+
+        // #1: start prepare -> leave panel while tab visible -> hide browser tab -> resolve prepare -> off-screen toast IS announced!
+        await t.on("environmentPrepare",{held:true});
+        await t.page.locator('[data-key="prepare"]').click();
+        const prep = await t.open("environmentPrepare");
+        await t.visible(false);
+        await t.page.evaluate(() => {
+            Object.defineProperty(document,"hidden",{configurable:true,get:() => true});
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await t.answer(prep.number,{});
+        await t.settle();
+        assert.ok((await t.said()).some(s => String(s).includes("시작했습니다")),"leaving panel then hiding browser tab must treat panel as off-screen and announce completion");
+        await t.page.evaluate(() => {
+            delete document.hidden;
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+    },
 };

@@ -6,6 +6,7 @@ import { runtimes } from "../app/labels";
 import { createReading } from "../app/reading";
 import { unreadLine } from "../app/unread";
 import { button, dot, empty, h, iconButton, input, lateDrawing, restFocus, row, select, setButton, setOptions, toggle, type Child } from "../ui";
+import { closePopoverSilently } from "../ui/molecules/float";
 import { drawGraph, stateOf } from "./draw";
 import "../app/icons";
 import "./icons";
@@ -239,7 +240,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         chosen = next;
         reading.moved();
     }
+    function closeProject() {
+        const popover = project.popoverTargetElement as HTMLElement | null;
+        if (popover?.matches?.(":popover-open")) closePopoverSilently(popover);
+        project.setAttribute("aria-expanded","false");
+    }
     return reading.panel({
+        setVisible(visible) { if (!visible) closeProject(); },
         setScope({project:next,session}) {
             if (session !== own) {
                 // Whoever looks at more than one session goes on with that.
@@ -262,6 +269,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             else project.value = next;
             turnTo(next);
         },
-        dispose() { disposed = true; root.replaceChildren(); },
+        dispose() { disposed = true; closeProject(); root.replaceChildren(); },
     });
 };

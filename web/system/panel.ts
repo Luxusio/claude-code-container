@@ -58,7 +58,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
     let visible = false, inFront = false, busy = false, disposed = false;
     let restartingState: State | undefined;
     const onScreen = () => !disposed && inFront;
-    const question = questions();
+    const question = questions(), restarting = createIntent();
     let polling: AbortController | undefined, pollRequest: AbortController | undefined, wakePolling: (() => void) | undefined;
     const stopPolling = () => {
         polling?.abort();
@@ -290,7 +290,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         try {
             say("다시 시작하는 중입니다.");
             // The footer tells wherever the user is that the server is gone, and that it is back.
-            const run = (send: Send) => createIntent().run(id,requestId => send("systemRestart",{requestId}));
+            const run = (send: Send) => restarting.run(id,requestId => send("systemRestart",{requestId}));
             try { await app.change({about:"서버 다시 시작",shown:onScreen,done:() => undefined,run}); }
             catch (error) { if (!lost(error)) throw error; }
             stopPolling();
@@ -308,9 +308,20 @@ export const mount: PanelModule["mount"] = (root, app) => {
                     const req = pollRequest = new AbortController();
                     const onAbort = () => req.abort();
                     mine.signal.addEventListener("abort",onAbort,{once:true});
+                    const left = end - Date.now();
+                    const limit = checkedVisible ? Math.min(5000,Math.max(1,left)) : 5000;
+                    const timeout = setTimeout(() => req.abort(),limit);
+                    const aborted = new Promise<undefined>(done => {
+                        if (req.signal.aborted) done(undefined);
+                        else req.signal.addEventListener("abort",() => done(undefined),{once:true});
+                    });
                     try {
-                        next = await app.request<State>("systemState",{},req.signal).catch(() => undefined);
+                        next = await Promise.race([
+                            app.request<State>("systemState",{},req.signal).catch(() => undefined),
+                            aborted,
+                        ]);
                     } finally {
+                        clearTimeout(timeout);
                         mine.signal.removeEventListener("abort",onAbort);
                         if (pollRequest === req) pollRequest = undefined;
                     }

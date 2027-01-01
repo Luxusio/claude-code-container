@@ -14,8 +14,16 @@ const live = (s: Session) => s.state === "running" || s.state === "unknown";
 export function createWork(app: App) {
     const {store} = page(), root = h("div",{class:"work-strip",hidden:true});
     const results = new Map<string,string>(), asked = new Map<string,object>(), waiting = new Map<string,number>();
+    const inFlight = new Map<string,{question: object; controller: AbortController}>();
     const closed = new AbortController();
-    let session: Session | undefined, drawn = "", disposed = false;
+    let session: Session | undefined, drawn = "", visible = true, disposed = false;
+    function abortRequests() {
+        for (const [id,{question,controller}] of inFlight) {
+            if (asked.get(id) === question) asked.delete(id);
+            controller.abort();
+        }
+        inFlight.clear();
+    }
     const isHeld = pressing(root,() => { if (!disposed) draw(); });
 
     /** The user may look at another session by the end. The card of `s` is then not there. */
@@ -42,19 +50,25 @@ export function createWork(app: App) {
     function result(s: Session) {
         if (!isJob(s) || live(s)) return undefined;
         if (!asked.has(s.id)) {
-            const question = {};
+            const question = {}, controller = new AbortController();
             asked.set(s.id,question);
-            app.request<{result?: string; reading?: boolean}>("delegateResult",{project:s.project,session:s.id}).then(answer => {
+            inFlight.get(s.id)?.controller.abort();
+            inFlight.set(s.id,{question,controller});
+            app.request<{result?: string; reading?: boolean}>("delegateResult",{project:s.project,session:s.id},controller.signal).then(answer => {
+                if (inFlight.get(s.id)?.question === question) inFlight.delete(s.id);
                 // A change was reported meanwhile, so a later question has the answer that counts.
-                if (asked.get(s.id) !== question) return;
+                if (disposed || !visible || controller.signal.aborted || asked.get(s.id) !== question) return;
                 results.set(s.id,answer.result || (answer.reading ? "결과를 읽는 중입니다." : "남긴 내용이 없습니다."));
                 draw();
-            },() => { if (asked.get(s.id) === question) asked.delete(s.id); });
+            },() => {
+                if (inFlight.get(s.id)?.question === question) inFlight.delete(s.id);
+                if (asked.get(s.id) === question) asked.delete(s.id);
+            });
         }
         return results.get(s.id);
     }
     function draw() {
-        if (disposed || isHeld()) return;
+        if (disposed || !visible || isHeld()) return;
         const s = session;
         if (!s) { root.hidden = true; return; }
         const {cards,work} = relations(store.sessions(s.project)), list = cards(s), helpers = s.state === "running" ? s.subagents ?? [] : [];
@@ -90,9 +104,20 @@ export function createWork(app: App) {
     const unwatch = app.onEvents(["delegate.changed"],(events,gap) => {
         if (gap) asked.clear();
         for (const event of events) if (event.session) asked.delete(event.session);
-        draw();
+        if (visible) draw();
     });
     return {root,
-        show(next?: Session) { session = next; draw(); },
-        dispose() { disposed = true; closed.abort(); unwatch(); }};
+        show(next?: Session) {
+            if (next?.id !== session?.id || next?.project !== session?.project) abortRequests();
+            session = next;
+            if (!session) root.hidden = true;
+            draw();
+        },
+        setVisible(next: boolean) {
+            if (next === visible) return;
+            visible = next;
+            if (!next) abortRequests();
+            else draw();
+        },
+        dispose() { disposed = true; visible = false; session = undefined; abortRequests(); closed.abort(); unwatch(); }};
 }

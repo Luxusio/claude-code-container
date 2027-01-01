@@ -1,4 +1,4 @@
-import type { App, Send } from "./contract";
+import { RequestError, type App, type Send } from "./contract";
 import { withParticle } from "./particle";
 
 export interface Settings { version: 1; defaultTool: string; inbox: {showRead: boolean; refreshSeconds: number}; usage: {warningPercent: number};
@@ -48,9 +48,11 @@ export async function changeSetting(app: Pick<App,"change">, name: Name, value: 
 async function write(send: Send, name: Name, value: Value): Promise<{before: Value; saved: Settings}> {
     for (let attempt = 0; ; attempt++) {
         const current = await send<Settings>("pageSettings");
+        if (current.problem) throw new RequestError("not-readable",current.problem,undefined,{kind:"state",action:"pageSettingsApply"});
+        const {problem:_problem,...base} = current;
         try {
-            const saved = await send<Settings>("pageSettingsApply",{candidate:fields[name].set(current,value),expected:current});
-            return {before:fields[name].get(current),saved};
+            const saved = await send<Settings>("pageSettingsApply",{candidate:fields[name].set(base,value),expected:base});
+            return {before:fields[name].get(base),saved};
         } catch (error) {
             if ((error as {code?: string}).code !== "changed" || attempt === 2) throw error;
         }

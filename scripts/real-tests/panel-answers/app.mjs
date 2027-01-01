@@ -727,4 +727,28 @@ export const parts = {
         assert.notEqual(afterInert.tag,"BODY","marking focused controls inert must not drop focus to BODY");
         assert.equal(afterInert.tag,"H2","focus must land on section heading when controls become inert");
     },
+    async "Pass 16 app: saving when config became broken skips pageSettingsApply, syncs inert/banner/focus, and avoids duplicate notice (Pass 16 app #1)"(t) {
+        const base = {version:1,defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20},sessions:{nameFromPrompt:true}};
+        await t.on("pageOptions",{answer:{profiles:[],defaultTool:"claude",missing:[],refreshSeconds:10}});
+        await t.on("pageSettings",{answer:base});
+        await t.on("pageSettingsApply",{answer:base});
+        await t.settings();
+        const namesBox = t.page.getByLabel("첫 입력으로 세션 이름 붙이기");
+        await namesBox.waitFor();
+        await namesBox.focus();
+        // Config breaks on disk right before user clicks toggle -> changeSetting rejects with not-readable without calling pageSettingsApply!
+        await t.on("pageSettings",{answer:{...base,problem:"설정 파일이 손상되었습니다."}});
+        await namesBox.click();
+        await t.page.getByText("설정 파일이 손상되었습니다.").waitFor();
+        await t.settle();
+        assert.equal((await t.calls("pageSettingsApply")).length,0,"broken config must never call pageSettingsApply");
+        const state = await t.page.evaluate(() => ({
+            inert:[...document.querySelectorAll(".general .controls")].some(el => el.inert),
+            tag:document.activeElement?.tagName,
+            notices:document.querySelectorAll(".general .ui-notice").length,
+        }));
+        assert.equal(state.inert,true,"controls must become inert when save discovers broken config");
+        assert.equal(state.tag,"H2","focus must move from newly inert checkbox to section heading H2");
+        assert.equal(state.notices,0,"duplicate error notice must be suppressed when problem banner is already shown");
+    },
 };

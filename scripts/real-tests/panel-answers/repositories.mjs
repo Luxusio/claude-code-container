@@ -452,4 +452,26 @@ export const parts = {
         assert.notEqual(active.tag,"BODY","clearing .repos-list on scope change must not drop focus to BODY");
         assert.match(active.cls ?? "",/repos-list/);
     },
+    async "Pass 16 repositories: leaving panel before repositoryInspect refuses preserves 변경 열기 action in background toast (Pass 16 repositories #1)"(t) {
+        const folders = [
+            {checkout:"c1",path:"/w/shop",state:"ready",sessions:0,repository:"r",branch:"main",changes:0},
+            {checkout:"c2",path:"/w/shop--a",state:"ready",sessions:0,repository:"r",copy:"cp2",branch:"feat",changes:1},
+        ];
+        await t.on("repositoryList",{answer:{folders,repositories:[{id:"r",kind:"managed",name:"shop",url:"https://host/a.git"}],others:[]}});
+        await t.on("repositoryProviders",{answer:{providers:[]}});
+        await t.on("repositoryInspect",{held:true});
+        await t.panel("repositories",{project:"p"});
+        await t.page.getByRole("button",{name:"정리",exact:true}).click();
+        const inspect = await t.open("repositoryInspect");
+        await t.visible(false);
+        await t.answer(inspect.number,{
+            path:"/w/shop--a",branch:"feat",contents:"h",missing:false,
+            objections:[{code:"dirty",message:"변경이 남아 있습니다."}],
+            commits:[],unpushed:0,files:[{path:"a.ts",code:"M"}],submoduleWork:[],users:[],unreadable:[],nested:[],ignored:[],ignoredCount:0,tags:[],unlocated:[],
+        });
+        const openChangesBtn = t.page.locator(".ui-toast").getByRole("button",{name:"변경 열기"});
+        await openChangesBtn.waitFor();
+        await openChangesBtn.click();
+        assert.deepEqual((await t.opened()).at(-1),["git",{project:"p",checkout:"c2"}]);
+    },
 };

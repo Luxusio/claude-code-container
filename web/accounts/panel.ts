@@ -102,12 +102,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }
     }
     /** Shows what a change does and carries it out. If something changed meanwhile, the user sees the new effects and decides again. */
-    async function review(change: Change, title: string, action = "적용", danger = false, signal = question.next()): Promise<void> {
+    async function review(change: Change, title: string, action = "적용", danger = false, signal = question.next(), initial?: Preview): Promise<void> {
+        if (signal.aborted) return;
         let preview: Preview;
-        try { preview = await look(change); }
-        catch (error) {
-            if (!signal.aborted) app.failed(error,{again:again(() => review(change,title,action,danger))});
-            return;
+        if (initial) preview = initial;
+        else {
+            try { preview = await look(change); }
+            catch (error) {
+                if (!signal.aborted) app.failed(error,{again:again(() => review(change,title,action,danger))});
+                return;
+            }
+            if (signal.aborted) return;
         }
         const shown = h("div",{class:"acct-preview"});
         const show = () => shown.replaceChildren(effects(preview.effects.map(effectOf)));
@@ -126,9 +131,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         let main: (state: {blocked: string}) => void = () => undefined;
         const update = () => { own.error(); main({blocked:name.value.trim() ? "" : "이름을 입력하세요."}); };
         const change = () => ({kind:"create",profile:name.value.trim()}), signal = question.next();
+        let ready: {change: Change; preview: Preview} | undefined;
         const next = await ask({signal,title:"프로필 만들기",about:"",action:"계속",body:[h("p",{class:"ui-quiet"},"프로필마다 플러그인, Skill, MCP 설정과 로그인을 나눌 수 있습니다."),own.root],
-            opened(set) { main = set; update(); },failed:shownIn(own),submit:() => look(change())});
-        if (next) await review(change(),change().profile + " 프로필 만들기","만들기",false,signal);
+            opened(set) { main = set; update(); },failed:shownIn(own),async submit() {
+                const planned = change();
+                ready = {change:planned,preview:await look(planned)};
+            }});
+        if (next && !signal.aborted && ready) await review(ready.change,String(ready.change.profile) + " 프로필 만들기","만들기",false,signal,ready.preview);
     }
     async function rename(account: Account) {
         const alias = input({max:60,value:account.alias,oninput:() => update()}), own = field("계정 별칭",alias);
@@ -151,9 +160,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const update = () => { own.error(); main({blocked:alias.value.trim() ? "" : "별칭을 입력하세요."}); };
         const change = () => ({kind:"connect",profile:profile.name,runtime:chosen.value,alias:alias.value.trim()});
         const signal = question.next();
+        let ready: {change: Change; preview: Preview} | undefined;
         const next = await ask({signal,title:profile.name + "에 계정 연결",about:"",action:"계속",body:[field("연결할 로그인",chosen).root,own.root],
-            opened(set) { main = set; update(); },failed:shownIn(own),submit:() => look(change())});
-        if (next) await review(change(),change().alias + " 계정을 " + profile.name + "에 연결","적용",false,signal);
+            opened(set) { main = set; update(); },failed:shownIn(own),async submit() {
+                const planned = change();
+                ready = {change:planned,preview:await look(planned)};
+            }});
+        if (next && !signal.aborted && ready) await review(ready.change,String(ready.change.alias) + " 계정을 " + profile.name + "에 연결","적용",false,signal,ready.preview);
     }
     /** Where a CLI can be opened for a sign-in. Any folder that is there will do, so nobody has to have a project. */
     async function anywhere() {
@@ -331,7 +344,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }
         if (signal.aborted) return;
         let shownProfile = "", submitting = false;
-        const folder = createStep<Folder>();
+        const folder = createStep<Folder>(), createdProfiles = new Set<string>();
         const prepared = preparer(apart ? undefined : () => {
             here = true;
             drawDialog();
@@ -362,7 +375,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                     throw new RequestError("changed","그 사이 계정 목록이 바뀌어 저장할 프로필이 달라졌습니다. 새 프로필을 확인한 뒤 다시 누르세요.",undefined,{kind:"state"});
                 }
                 let target: Folder | undefined = project;
-                if (!here && made && profile !== "default") {
+                if (!here && made && profile !== "default" && !createdProfiles.has(profile)) {
                     const names = currentData.profiles.map(p => p.name);
                     const candidates = names.includes("default") ? ["default",...names.filter(n => n !== "default")] : names;
                     if (candidates.length) {
@@ -377,6 +390,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                     }
                     const change = {kind:"create",profile};
                     if (!await apply(change,await look(change),profile + " 프로필 만들기")) return;
+                    createdProfiles.add(profile);
                 }
                 await openLogin(profile,runtime,here,target);
             } finally {

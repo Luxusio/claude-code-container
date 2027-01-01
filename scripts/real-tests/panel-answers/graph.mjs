@@ -279,4 +279,24 @@ export const parts = {
             await t.page.emulateMedia({forcedColors:"none"});
         }
     },
+    async "Pass 16 graph: setVisible(false) and dispose() close open project select popover cleanly (Pass 16 graph #1)"(t) {
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        await t.on("dashboardQuery",{answer:{sessions:[session(one,"현재")],checkouts:[],edges:[],unread:[]}});
+        await t.panel("graph",{project:"p",session:one});
+        const combo = t.page.getByRole("combobox",{name:"보여 줄 범위"});
+        await combo.waitFor();
+        await combo.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        assert.equal(await combo.getAttribute("aria-expanded"),"true");
+        await t.visible(false);
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"setVisible(false) must close open project select popover");
+        assert.equal(await combo.getAttribute("aria-expanded"),"false");
+        await t.visible(true);
+        await combo.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await t.close();
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"dispose() must close open project select popover");
+    },
 };

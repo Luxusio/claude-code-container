@@ -138,10 +138,20 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
     answered = false;
     if (signal?.aborted) return Promise.resolve(undefined);
     return new Promise(done => {
-        let value: T | undefined;
+        let value: T | undefined, closed = false, opened = false;
         const giveBack = back === null ? () => {} : focusKeeper(back), heading = h("h2",{id:newId()},title);
         const box = h("dialog",{class:"ui-dialog" + (wide ? " wide" : ""),attrs:{"aria-labelledby":heading.id}},heading);
-        for (const child of body(result => { value = result; box.close(); })) if (child) box.append(child);
+        for (const child of body(result => {
+            if (closed) return;
+            closed = true;
+            value = result;
+            if (opened) box.close();
+        })) if (child) box.append(child);
+        if (closed || signal?.aborted) {
+            if (!listening) listen();
+            done(closed ? value : undefined);
+            return;
+        }
         // Enter and Escape belong to the input method while a syllable is being composed. Nothing behind the dialog gets a key.
         box.addEventListener("keydown",event => { if ((event.isComposing || event.keyCode === 229) && event.key === "Escape") event.preventDefault(); event.stopPropagation(); });
         const onAbort = () => { if (!held(box)) box.close(leftFor); };
@@ -153,7 +163,9 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
         const initial = rest ? heading : first ?? undefined;
         if (initial === heading && !heading.hasAttribute("tabindex")) heading.tabIndex = -1;
         const openerActive = document.activeElement;
+        opened = true;
         openBox(box,left => {
+            closed = true;
             signal?.removeEventListener("abort",onAbort);
             draft?.(left && value === undefined);
             const active = document.activeElement;

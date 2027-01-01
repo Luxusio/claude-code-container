@@ -914,4 +914,24 @@ export const parts = {
         assert.equal(await t.page.locator(".put-tools .ui-select").getAttribute("aria-expanded"),"false","hiding archive tools must reset aria-expanded=false synchronously");
         assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","hiding archive tools must not drop focus to BODY");
     },
+    async "Pass 16 sessions: hidden/project-view work stops firing delegateResult (Pass 16 sessions #2)"(t) {
+        // #2: open work panel on session pm1 with exited pipe child cp1 -> switch to project overview -> delegate.changed fires 0 new delegateResult RPCs!
+        const p1 = {id:"p1",name:"가게",archived:false,checkouts:[{id:"c1",path:"/p1",state:"ready"}]};
+        const pm1 = {id:"pm1",project:"p1",title:"부모",state:"running",mode:"pty",source:"ccc",refs:{runtime:"claude",environment:"local",cwdRef:"c1"}};
+        const cp1 = {id:"cp1",project:"p1",parent:"pm1",origin:"agent",title:"하위",state:"exited",mode:"pipe",source:"ccc",refs:{runtime:"claude",environment:"local",cwdRef:"c1"}};
+        await t.state({projects:[p1],sessions:[pm1,cp1]});
+        await t.on("sessionRead",{held:true});
+        await t.on("talkRead",{held:true});
+        await t.on("threadRead",{answer:{project:"p1",main:null,threads:[],decisions:[],turns:0,stopped:false,most:3}});
+        await t.on("delegateResult",{answer:{result:"완료 결과"}});
+        await t.middle({project:"p1",session:"pm1"});
+        await t.page.locator(".work-strip button").first().click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "delegateResult"));
+        const callsBeforeProject = (await t.calls("delegateResult")).length;
+        await t.scope({project:"p1"});
+        await t.settle();
+        await t.tell("delegate.changed",{project:"p1",session:"cp1"});
+        await t.settle();
+        assert.equal((await t.calls("delegateResult")).length,callsBeforeProject,"switching to project overview must clear work and stop delegateResult RPCs");
+    },
 };

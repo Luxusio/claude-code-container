@@ -74,8 +74,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const shows = (at: Scope) => canonicalKey() === canonicalKey(at);
     const question = questions();
     /** The project that the open question is about. None for a container that has no project any more. */
-    let asked: string | undefined, askedLeft: string | undefined, askedEnd: Ending | undefined, visible = false, disposed = false;
-    const onScreen = () => !disposed && (visible || document.hidden);
+    let asked: string | undefined, askedLeft: string | undefined, askedEnd: Ending | undefined, visible = false, inFront = false, disposed = false;
+    const onVisibility = () => { if (!document.hidden && !visible) inFront = false; };
+    document.addEventListener("visibilitychange",onVisibility);
+    const onScreen = () => !disposed && inFront;
     const repair = repairs(app,at => onScreen() && project === at.project && checkoutOf() === checkoutOf(at.project,at.checkout),() => { if (!disposed) draw(); });
     const syncScope = () => {
         if (!visible) return;
@@ -134,10 +136,24 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         steady(drawAll);
     };
     const showProject = (id?: string) => {
+        if (id && !projects.some(p => p.id === id)) {
+            renew.delete(pickProject);
+            if (pickProject.getAttribute("aria-expanded") === "true") due = true;
+            else draw();
+            return;
+        }
         if (id !== project) { move(() => { project = id; checkout = undefined; profile = undefined; }); syncScope(); }
     };
     const pickProject = select([],{onchange:showProject,onclose:flushDue});
-    const pickCheckout = select([],{onchange:id => { move(() => { checkout = id; }); syncScope(); },onclose:flushDue});
+    const pickCheckout = select([],{onchange:id => {
+        if (!chosen()?.checkouts.some(c => c.id === id)) {
+            renew.delete(pickCheckout);
+            if (pickCheckout.getAttribute("aria-expanded") === "true") due = true;
+            else draw();
+            return;
+        }
+        move(() => { checkout = id; }); syncScope();
+    },onclose:flushDue});
     const pickProfile = profilePicker([],{onchange:name => { move(() => { profile = name; }); syncScope(); },onclose:flushDue});
     const status = containerStatus(), problem = h("div",{class:"ui-stack"}), wrong = h("div",{class:"ui-stack"});
     const facts = h("ul",{class:"env-facts"}), calm = h("ul",{class:"env-facts"}), notes = h("div",{class:"env-body"}), engine = h("div",{class:"ui-stack"}), nothing = h("div",{});
@@ -259,7 +275,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         return {root:row,draw() {
             const list = offered;
             // The choice of another project is not known until it was read.
-            row.hidden = !list || own && !(project && lists.value());
+            const hideRow = !list || own && !(project && lists.value());
+            if (hideRow && (place.getAttribute("aria-expanded") === "true" || picker.getAttribute("aria-expanded") === "true")) { due = true; return; }
+            row.hidden = hideRow;
             if (!list || row.hidden) return;
             const choice = now(), options: Option[] = list.environments.map(e => ({value:e.id,label:places[e.id] ?? e.title}));
             if (own) options.unshift({value:"",label:"모든 프로젝트와 같게"});
@@ -316,9 +334,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function draw() { if (isHeld()) due = true; else steady(drawAll); }
     function drawAll() {
         const state = states.value(), now = state?.container, folders = chosen()?.checkouts ?? [];
-        pickers.hidden = !projects.length;
+        if (pickProject.getAttribute("aria-expanded") === "true" || pickCheckout.getAttribute("aria-expanded") === "true") due = true;
+        else pickers.hidden = !projects.length;
         update(pickProject,[projects.map(p => [p.id,p.name]),project],() => setOptions(pickProject,projects.map(p => ({value:p.id,label:p.name})),project));
-        folderField.hidden = folders.length < 2;
+        if (pickCheckout.getAttribute("aria-expanded") === "true") due = true;
+        else folderField.hidden = folders.length < 2;
         // A path cut at its end would name every working copy the same.
         const names = folders.map(c => folderName(c.path)), labelOf = (path: string) => names.filter(name => name === folderName(path)).length > 1 ? path : folderName(path);
         update(pickCheckout,[folders,checkout],() => setOptions(pickCheckout,folders.map(c => ({value:c.id,label:labelOf(c.path)})),checkout ?? folders[0]?.id));
@@ -343,7 +363,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         update(problem,[!!lists.value(),projects.length,id,step,operation?.action,operation?.code,operation?.phase,operation?.message,
             now?.state,now?.reason,now?.id,now?.socket,state?.newSocket],() => problem.replaceChildren(...problems()));
         update(nothing,!!lists.value() && !projects.length,() => nothing.replaceChildren(...lists.value() && !projects.length ? [h("p",{class:"ui-quiet"},"먼저 프로젝트를 추가하세요.")] : []));
-        box.hidden = !projects.length || !step && (trouble || here === "local" && now?.state === "none" && profile === undefined);
+        const hideBox = !projects.length || !step && (trouble || here === "local" && now?.state === "none" && profile === undefined);
+        if (hideBox && pickProfile.getAttribute("aria-expanded") === "true") due = true;
+        else box.hidden = hideBox;
         const lines = state ? told(state) : [];
         for (const [list,own] of [[facts,lines.filter(l => !l[2])],[calm,lines.filter(l => l[2])]] as const)
             update(list,own,() => list.replaceChildren(...own.map(([text,tone]) => h("li",{},dot(tone),h("span",{},text)))));
@@ -565,11 +587,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         finally { release(); if (!disposed) draw(); }
     }
     return reading.panel({
-        setVisible(next) { visible = next; question.setVisible(next); },
+        setVisible(next) {
+            if (!document.hidden) inFront = next;
+            visible = next;
+            question.setVisible(next);
+        },
         setScope:turnTo,
         dispose() {
             disposed = true;
             visible = false;
+            inFront = false;
+            document.removeEventListener("visibilitychange",onVisibility);
             asked = askedLeft = askedEnd = undefined;
             resetSocket();
             question.dispose();
