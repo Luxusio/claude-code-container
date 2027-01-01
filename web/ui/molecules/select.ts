@@ -71,6 +71,8 @@ export function select(options: Option[], {value = "",label,missing,quiet = fals
     // The first letter of a name chooses it without the list, and again the next one.
     made.addEventListener("keydown",event => {
         if (event.isComposing || event.keyCode === 229) return;
+        if (made.disabled || made.ariaDisabled === "true" || made.getAttribute("aria-disabled") === "true"
+            || made.ariaBusy === "true" || made.getAttribute("aria-busy") === "true") return;
         if (event.key.length !== 1 || event.key === " " || event.ctrlKey || event.metaKey || event.altKey) return;
         const usable = own.offered.filter(o => !o.blocked), at = usable.findIndex(o => o.value === own.value);
         const next = [...usable.slice(at + 1),...usable.slice(0,at + 1)].find(o => o.label.toLowerCase().startsWith(event.key.toLowerCase()));

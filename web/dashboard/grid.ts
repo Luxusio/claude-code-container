@@ -21,7 +21,7 @@ export function createGrid(app: App, options: GridOptions) {
     const root = h("div",{class:"dash-grid" + (options.mode === "edit" ? " dash-edit" : ""),attrs:{role:"list"}});
     const live = h("div",{class:"dash-hidden",attrs:{"aria-live":"polite"}});
     const parts = new Map<string,{element: HTMLElement; content: Content; key: string; docId: string; renew?: () => void}>();
-    let doc: DashboardDocument | undefined, catalog: Catalog, visible = false, scope: Scope = {}, drag: AbortController | undefined, disposed = false, inRenew = false;
+    let doc: DashboardDocument | undefined, catalog: Catalog, visible = false, scope: Scope = {}, endDrag: ((restore?: boolean) => void) | undefined, disposed = false, inRenew = false;
 
     const position = (element: HTMLElement, [x,y,w,height]: Rect) => { element.style.gridArea = `${y + 1} / ${x + 1} / span ${height} / span ${w}`; };
     const minimum = (id: string) => catalog.widgets.find(w => w.id === doc?.widgets.find(e => e.id === id)?.type)?.minimum;
@@ -42,14 +42,20 @@ export function createGrid(app: App, options: GridOptions) {
         const entry = doc?.widgets.find(w => w.id === id), element = parts.get(id)?.element;
         if (event.button || !entry || !element || !doc || root.closest(".dash-narrow")) return;
         event.preventDefault();
-        drag?.abort();
-        const current = drag = new AbortController(), {signal} = current, start = doc, [x,y,w,height] = entry.rect;
+        endDrag?.(true);
+        const current = new AbortController(), {signal} = current, start = doc, [x,y,w,height] = entry.rect;
         const cell = (root.clientWidth + gap) / doc.columns, top = root.getBoundingClientRect().top;
         let rect = entry.rect;
         const handle = event.currentTarget as HTMLElement;
         handle.setPointerCapture(event.pointerId);
         element.classList.add("dash-moving");
-        const end = () => { current.abort(); element.classList.remove("dash-moving"); };
+        const end = (restore = false) => {
+            if (endDrag === end) endDrag = undefined;
+            current.abort();
+            element.classList.remove("dash-moving");
+            if (restore && !disposed) show(start);
+        };
+        endDrag = end;
         handle.addEventListener("pointermove",e => {
             const dx = (e.clientX - event.clientX) / cell, dy = (e.clientY - event.clientY + top - root.getBoundingClientRect().top) / (rowHeight + gap);
             rect = resize ? bounded([x,y,w + dx,height + dy],start.columns,minimum(id)) : moved([x + dx,y + dy,w,height],start.columns);
@@ -57,8 +63,8 @@ export function createGrid(app: App, options: GridOptions) {
             element.scrollIntoView({block:"nearest"});
         },{signal});
         handle.addEventListener("pointerup",() => { end(); commit(id,rect); },{signal});
-        for (const name of ["pointercancel","lostpointercapture"] as const) handle.addEventListener(name,() => { end(); show(start); },{signal});
-        window.addEventListener("keydown",e => { if (e.key === "Escape") { e.preventDefault(); end(); show(start); } },{signal});
+        for (const name of ["pointercancel","lostpointercapture"] as const) handle.addEventListener(name,() => { end(true); },{signal});
+        window.addEventListener("keydown",e => { if (e.key === "Escape") { e.preventDefault(); end(true); } },{signal});
     }
     function keys(event: KeyboardEvent, id: string) {
         const entry = doc?.widgets.find(w => w.id === id);
@@ -179,7 +185,7 @@ export function createGrid(app: App, options: GridOptions) {
         draw(next: DashboardDocument, about: Catalog) { drawDoc(next,about); },
         setVisible(next: boolean) { visible = next; for (const {content} of parts.values()) content.setVisible(next); },
         setScope(next: Scope) { scope = next; for (const {content} of parts.values()) content.setScope(next); },
-        dispose() { disposed = true; drag?.abort(); for (const {content} of parts.values()) content.dispose(); parts.clear(); root.remove(); live.remove(); },
+        dispose() { disposed = true; endDrag?.(false); for (const {content} of parts.values()) content.dispose(); parts.clear(); root.remove(); live.remove(); },
     };
 }
 export type Grid = ReturnType<typeof createGrid>;

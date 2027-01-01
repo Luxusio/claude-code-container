@@ -2214,4 +2214,80 @@ export const parts = {
         await t.answer(secondAuthor.number,{});
         await t.page.keyboard.press("Escape");
     },
+    async "Pass 18 git: branch switch syncs with folder.blocked without refs change, and leave() closes open repository and review popovers without dropping focus (Pass 18 git #4 & #5)"(t) {
+        const refs = {
+            branches:[
+                {name:"main",ref:"refs/heads/main",sha:"1".repeat(40),current:true},
+                {name:"feat",ref:"refs/heads/feat",sha:"2".repeat(40),current:false},
+            ],
+            remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false,
+        };
+        const {now} = await begin(t,{one:status("one",{running:true,refs:"r-init"}),two:status("two",{changes:[row("a.txt")]})});
+        await t.on("gitReferences",{answer:refs});
+        await now({one:status("one",{running:true,refs:"r-loaded"}),two:status("two",{changes:[row("a.txt")]})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        const switchBtn = t.page.locator(".git-refs .git-switch").first();
+        await switchBtn.waitFor({state:"attached"});
+        assert.equal(await switchBtn.getAttribute("aria-disabled"),"true","branch switch button must be blocked while status.running is true");
+
+        // Clear status.running with IDENTICAL status.refs -> Branches.syncBlocked() must re-enable switch button!
+        await now({one:status("one",{running:false,refs:"r-loaded"}),two:status("two",{changes:[row("a.txt")]})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.waitForFunction(() => document.querySelector(".git-refs .git-switch")?.getAttribute("aria-disabled") === null);
+
+        // #5a: open 저장소 combobox popover -> setScope() switching checkout triggers leave() which closes popover and keeps focus off BODY!
+        const repoSelect = t.page.getByRole("combobox",{name:"저장소"});
+        await repoSelect.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        assert.equal(await repoSelect.getAttribute("aria-expanded"),"true");
+        await t.scope({project,checkout:"two"});
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"leave() must close open repository select popover on checkout switch");
+        assert.equal(await repoSelect.getAttribute("aria-expanded"),"false","leave() must reset repository select aria-expanded");
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","closing focused repository popover on leave() must keep focus off BODY");
+
+        // #5b & #5c (Cold-Eyes): open review target combobox popover -> switching to another checkout (empty OR ALSO having review notes with different receivers)
+        // must close popover, keep focus off BODY, and NEVER freeze stale receivers from the earlier scope!
+        await t.state({
+            projects:[{id:project,name:"가게",checkouts:[]}],
+            sessions:[
+                {id:"s1",project,title:"세션 1",state:"running",source:"ccc",refs:{runtime:"claude"}},
+                {id:"s2",project,title:"세션 2",state:"running",source:"ccc",refs:{runtime:"claude"}},
+                {id:"s3",project,title:"새 세션 3",state:"running",source:"ccc",refs:{runtime:"claude"}},
+                {id:"s4",project,title:"새 세션 4",state:"running",source:"ccc",refs:{runtime:"claude"}},
+            ],
+        });
+        await t.on("messageList",{answer:{session:{id:"s1",receives:true},others:[{id:"s2",receives:true}]}});
+        await t.on("gitDiff",{answer:{lines:["@@ -1,2 +1,2 @@"," alpha","-old","+beta"],binary:false,truncated:false,patch:"x",partial:false}});
+        await t.scope({project,checkout:"one",session:"s1"});
+        await t.settle();
+        await simple(t);
+        await t.page.getByRole("option",{name:/a\.txt/}).click();
+        await t.page.locator(".git-code .gutter.talk").first().click();
+        await t.page.getByLabel("의견",{exact:true}).fill("리뷰 메모 1");
+        await t.page.getByRole("button",{name:"의견 추가",exact:true}).click();
+        const targetSelect = t.page.getByRole("combobox",{name:"요청을 받을 세션"});
+        await targetSelect.waitFor();
+        await targetSelect.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        // #5b: switch to checkout "two" (no notes yet) -> popover closes & focus off BODY
+        await t.scope({project,checkout:"two",session:"s1"});
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"leave() must close open review target popover");
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","closing focused review target popover on leave() must keep focus off BODY");
+        // #5c: add a review note on checkout "two" too, open target popover with s1/s2, then switch back to checkout "one" (which ALSO has a note!) with new session s3 -> target must update to 새 세션 3 (NOT freeze stale 세션 1)!
+        await t.page.locator(".git-graph [role=option]").first().click();
+        await t.page.getByRole("option",{name:/a\.txt/}).click();
+        await t.page.locator(".git-code .gutter.talk").first().click();
+        await t.page.getByLabel("의견",{exact:true}).fill("리뷰 메모 2");
+        await t.page.getByRole("button",{name:"의견 추가",exact:true}).click();
+        await targetSelect.waitFor();
+        await targetSelect.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await t.on("messageList",{answer:{session:{id:"s3",receives:true},others:[{id:"s4",receives:true}]}});
+        await t.scope({project,checkout:"one",session:"s3"});
+        await t.page.waitForFunction(() => document.querySelector('.git-review .ui-select')?.textContent?.includes("새 세션 3"));
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"leave() with notes on both checkouts must close open review target popover");
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","leave() with notes on both checkouts must keep focus off BODY");
+    },
 };

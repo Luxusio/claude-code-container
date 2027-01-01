@@ -5,6 +5,7 @@ import { RequestError, type App, type ChangeNotice, type Panel, type PanelModule
 import { createIntent } from "../app/change";
 import { explain, stateByCode, wasTold } from "../app/errors";
 import { button, h, iconButton, leaveDialog, notice, restFocus, select, setButton, setOptions, tabs, setTip, toast, type NoticeStep } from "../ui";
+import { closePopoversIn } from "../ui/molecules/float";
 import { BranchActions } from "./branch-actions";
 import { Branches } from "./branches";
 import { Changes } from "./changes";
@@ -507,7 +508,7 @@ class GitPanel implements Panel, Git {
         const was = this.folder.visible;
         this.folder.show(visible);
         if (visible === was) return;
-        if (visible) void this.review.refresh(); else { this.rowMenu.close(); this.branches.leave(); }
+        if (visible) void this.review.refresh(); else { this.rowMenu.close(); closePopoversIn(this.root); this.branches.leave(); }
     }
     setScope(scope: Scope) {
         const {folder} = this, {project,session} = folder.scope;
@@ -542,8 +543,12 @@ class GitPanel implements Panel, Git {
         void this.folder.poll();
     }
     private leave(checkout?: string) {
+        const active = document.activeElement;
+        const opener = [...this.root.querySelectorAll<HTMLButtonElement>(".ui-select")].find(s => (s.popoverTargetElement as HTMLElement | null)?.contains(active));
         this.closeSheet();
         this.rowMenu.close();
+        closePopoversIn(this.root);
+        if (opener && this.folder.visible && opener.checkVisibility?.() !== false) opener.focus({preventScroll:true});
         this.wished = undefined;
         // Before the folder changes, because an unfinished edit is kept under its name.
         this.compare.close();
@@ -591,6 +596,7 @@ class GitPanel implements Panel, Git {
             this.operation.draw();
         });
         this.changes.draw();
+        this.branches.syncBlocked();
         this.commit.draw();
         this.review.arrive();
     }

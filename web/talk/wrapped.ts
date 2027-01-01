@@ -10,10 +10,12 @@ type Other = Extract<Piece,{by: "session"}>;
 const long = 700;
 const names: Record<string,string> = {coordinator:"총괄 대화",main:"메인 대화"};
 const knownName = (who: string) => Object.hasOwn(names,who) ? names[who] : undefined;
+/** An address says nothing to the user. */
+const displayName = (who: string) => knownName(who) ?? (who && !/^(uds:|local_|session_)/.test(who) ? who : "");
+const sameSender = (a: Other, b: Other) => a.who === b.who && Boolean(a.agent) === Boolean(b.agent);
 /** Only what the tag proves. Without a note of the CLI it could be typed text, so the label then says what is written there and no more. */
 export function senderOf({who,agent,quoted}: Omit<Other,"by" | "text">, isSure: boolean) {
-    // An address says nothing to the user.
-    const name = knownName(who) ?? (who && !/^(uds:|local_|session_)/.test(who) ? "‘" + who + "’" : "");
+    const raw = displayName(who), name = knownName(who) ?? (raw ? "‘" + raw + "’" : "");
     const what = agent ? (name ? "하위 에이전트 " + name : "하위 에이전트") + "의 보고" : (name || "다른 대화") + (quoted ? "의 앞선 메시지" : "의 메시지");
     return isSure ? what : what + " · 확인 안 됨";
 }
@@ -29,9 +31,11 @@ function folded(text: string, content: HTMLElement[]) {
 /** What other sessions said stands in one block, each quote in it in one of its own. */
 function others(pieces: Other[], isSure: boolean) {
     const main = pieces.find(p => !p.quoted) ?? pieces[0];
-    return h("div",{class:"talk-told"},h("div",{class:"talk-from"},icon(isSure ? "messages" : "warning"),senderOf(main,isSure)),...pieces.map(p => p.quoted
-        ? h("blockquote",{class:"talk-quote"},p.who !== main.who && h("div",{class:"talk-from"},knownName(p.who) ?? p.who),...folded(p.text,markdown(p.text)))
-        : h("div",{},...folded(p.text,markdown(p.text)))));
+    return h("div",{class:"talk-told"},h("div",{class:"talk-from"},icon(isSure ? "messages" : "warning"),senderOf(main,isSure)),...pieces.map(p => {
+        if (!p.quoted) return h("div",{},...folded(p.text,markdown(p.text)));
+        const from = displayName(p.who);
+        return h("blockquote",{class:"talk-quote"},p.who !== main.who && from && h("div",{class:"talk-from"},from),...folded(p.text,markdown(p.text)));
+    }));
 }
 /** A message that programs wrapped, by what it holds. The original is one press away, so nothing is lost. `words`: draws what the user wrote. */
 export function wrapped(raw: string, proof: Proof | undefined, words: (text: string) => Child[]): HTMLElement[] {
@@ -40,7 +44,12 @@ export function wrapped(raw: string, proof: Proof | undefined, words: (text: str
     let group: Other[] = [];
     const flush = () => { if (group.length) out.push(others(group,isSure)); group = []; };
     for (const p of pieces) {
-        if (p.by === "session") { group.push(p); continue; }
+        if (p.by === "session") {
+            const main = group.find(g => !g.quoted);
+            if (main && (p.quoted || !sameSender(main,p))) flush();
+            group.push(p);
+            continue;
+        }
         if (p.by === "machine" && p.what === "fixed") continue;
         flush();
         if (p.by === "user") out.push(own(...words(p.text),p.passed && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},isSure ? "다른 대화에서 전달됨" : "내 말로 표시된 글 · 확인 안 됨"))));

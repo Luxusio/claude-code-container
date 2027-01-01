@@ -24,7 +24,7 @@ const findFocusable = (root: HTMLElement): HTMLElement | null => {
     if (isFocusable(btn)) return btn;
     return isFocusable(root) ? root : null;
 };
-let asked = 0, pending = 0, stopPending: (() => void) | undefined;
+let asked = 0, pending = 0, stopPending: (() => void) | undefined, pendingSame: ((target: Node | null) => boolean) | undefined;
 /** Windows asks for the menu of the browser when the menu key goes up. By then the own one is open. */
 function quiet() {
     const stop = new AbortController(), {signal} = stop;
@@ -57,13 +57,17 @@ export function contextMenu<T extends HTMLElement>(element: T, items: Items): T 
             const found = (scope ?? document).querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
             return shown(found) ? found : null;
         };
+        pendingSame = target => !!target && (element.isConnected ? element.contains(target) : Boolean(findReplacement()?.contains(target)));
         if (++pending === 1) {
             const stop = new AbortController(), {signal} = stop;
             const cancel = () => { asked++; };
             const offDismiss = onDismiss(cancel);
             document.addEventListener("pointerdown",cancel,{capture:true,passive:true,signal});
             document.addEventListener("keydown",e => {
-                if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) cancel();
+                if ((e.key === "Escape" || e.key === "Tab") && !e.isComposing && e.keyCode !== 229) cancel();
+            },{capture:true,passive:true,signal});
+            document.addEventListener("focusin",e => {
+                if (pendingSame && !pendingSame(e.target as Node | null)) cancel();
             },{capture:true,passive:true,signal});
             stopPending = () => { offDismiss(); stop.abort(); };
         }
@@ -81,7 +85,7 @@ export function contextMenu<T extends HTMLElement>(element: T, items: Items): T 
                 return candidate ? (isFocusable(candidate) ? candidate : findFocusable(candidate)) : null;
             },live);
         } finally {
-            if (--pending === 0) { stopPending?.(); stopPending = undefined; }
+            if (--pending === 0) { stopPending?.(); stopPending = undefined; pendingSame = undefined; }
         }
     }
     element.addEventListener("contextmenu",event => void show(event,{x:event.clientX,y:event.clientY}));

@@ -31,6 +31,7 @@ function words(item: Reference): [name: string, about: string, all: string] {
 /** Branches, tags, stashes and working copies of the repository, with what can be done with each. */
 export class Branches {
     private items: Item[] = [];
+    private drawnBlocked = "";
     /** On the way to the history. */
     private leaving = 0;
     private readonly closed = new Set(["remote","tag"]);
@@ -70,8 +71,12 @@ export class Branches {
         this.list.home();
         this.draw();
     }
+    syncBlocked() {
+        if (this.git.folder.blocked !== this.drawnBlocked && this.items.length) this.draw();
+    }
     draw() {
         if (this.list.late(() => this.draw())) return;
+        this.drawnBlocked = this.git.folder.blocked;
         const {refs} = this.git.folder, wanted = this.filter.value.trim().toLowerCase(), has = (text: string) => text.toLowerCase().includes(wanted);
         const group = (title: string, key: string, rows: Reference[]): Item[] => {
             // There is always a working copy, and its menu is the way to another one.

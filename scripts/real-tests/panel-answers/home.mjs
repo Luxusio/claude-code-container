@@ -2167,4 +2167,68 @@ export const parts = {
         assert.equal(await t.page.locator("dialog[open]").count(),0,"aborted makeApplet must close dialog when in-flight appletSetup fails");
         assert.ok((await t.failures()).length > failsBefore,"aborted makeApplet failure must still report via app.failed");
     },
+    async "Pass 18 dashboard: second pointer drag cleans up first widget drag, and boolean setting links description via aria-describedby (Pass 18 dashboard #12 & #13)"(t) {
+        const dashDoc = {
+            schemaVersion:1,id:"d-p18",title:"대시보드 P18",columns:12,
+            widgets:[
+                {id:"w1",type:"plug.flag",rect:[0,0,6,2],settings:{}},
+                {id:"w2",type:"plug.flag",rect:[6,0,6,2],settings:{}},
+            ],
+            home:{order:["widget:w1","widget:w2"],hidden:[]},
+        };
+        const cat = {
+            widgets:[{
+                id:"plug.flag",title:"플래그 위젯",minimum:[3,2],available:true,
+                source:{query:"usage"},
+                settings:[
+                    {key:"auto",type:"boolean",title:"자동 실행",description:"변경 시 자동으로 실행합니다."},
+                ],
+            }],
+            automations:[],projects:[],panels:[],
+        };
+        await t.on("dashboardList",{answer:{items:[{id:"d-p18",revision:1,builtin:false,doc:dashDoc}],selected:"d-p18",standard:dashDoc}});
+        await t.on("dashboardCatalog",{answer:cat});
+        await t.on("dashboardCheck",{answer:{problems:[]}});
+        await t.on("usageRead",{answer:{accounts:[]}});
+        await t.panel("dashboard",{});
+        await t.page.getByRole("button",{name:"편집",exact:true}).click();
+        await t.page.locator(".dash-edit").waitFor();
+
+        // #12: pointer 1 drags w1 -> pointer 2 presses w2 -> w1 loses .dash-moving and restores initial gridArea!
+        const dragResult = await t.page.evaluate(() => {
+            const w1 = document.querySelector('.dash-widget[data-id="w1"]');
+            const w2 = document.querySelector('.dash-widget[data-id="w2"]');
+            const h1 = w1.querySelector("header");
+            const h2 = w2.querySelector("header");
+            const origArea = w1.style.gridArea;
+            const r1 = h1.getBoundingClientRect();
+            const r2 = h2.getBoundingClientRect();
+            h1.setPointerCapture = () => undefined;
+            h2.setPointerCapture = () => undefined;
+            h1.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,cancelable:true,button:0,pointerId:1,clientX:r1.left + 10,clientY:r1.top + 10}));
+            h1.dispatchEvent(new PointerEvent("pointermove",{bubbles:true,pointerId:1,clientX:r1.left + 260,clientY:r1.top + 220}));
+            const duringFirst = {moving:w1.classList.contains("dash-moving"),moved:w1.style.gridArea !== origArea};
+            h2.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,cancelable:true,button:0,pointerId:2,clientX:r2.left + 10,clientY:r2.top + 10}));
+            const afterSecond = {w1Moving:w1.classList.contains("dash-moving"),w1Restored:w1.style.gridArea === origArea,w2Moving:w2.classList.contains("dash-moving")};
+            window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));
+            return {duringFirst,afterSecond,w2AfterEsc:w2.classList.contains("dash-moving")};
+        });
+        assert.deepEqual(dragResult.duringFirst,{moving:true,moved:true},"first drag must apply .dash-moving and preview new gridArea");
+        assert.deepEqual(dragResult.afterSecond,{w1Moving:false,w1Restored:true,w2Moving:true},"second drag must remove .dash-moving and restore w1 gridArea");
+        assert.equal(dragResult.w2AfterEsc,false,"Escape must clean up second drag");
+
+        // #13: askWidget links boolean setting description via aria-describedby!
+        await t.page.locator('[data-key="settings:w1"]').click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        const descInfo = await dlg.evaluate(box => {
+            const sw = box.querySelector('input[type="checkbox"][role="switch"]');
+            const id = sw?.getAttribute("aria-describedby") ?? "";
+            return {id,text:id ? document.getElementById(id)?.textContent ?? "" : ""};
+        });
+        assert.ok(descInfo.id.length > 0,"boolean widget setting switch must set aria-describedby when description is present");
+        assert.equal(descInfo.text,"변경 시 자동으로 실행합니다.");
+        await t.page.keyboard.press("Escape");
+        await dlg.waitFor({state:"detached"});
+    },
 };

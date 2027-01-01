@@ -628,4 +628,58 @@ export const parts = {
         assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"setVisible(false) must close live screens select popover");
         assert.equal(await screensBtn.getAttribute("aria-expanded"),"false","setVisible(false) must reset live screens select aria-expanded");
     },
+    async "Pass 18 live: screens popover closes on option change and setScope, and hiding live-write restores focus to ground (Pass 18 live #7-#9)"(t) {
+        const s1 = {id:"1",kind:"web",title:"첫째 앱",address:"http://a"};
+        const s2 = {id:"2",kind:"web",title:"둘째 앱",address:"http://b"};
+        const s3 = {id:"3",kind:"web",title:"셋째 앱",address:"http://c"};
+        await t.on("liveList",{answer:{screens:[s1,s2]}});
+        await t.on("liveOpen",{answer:{view:"v"}});
+        await t.on("liveRead",{held:true});
+        await t.on("liveInput",{answer:{}});
+        await t.state({
+            projects:[{id:"p",name:"가게",checkouts:[]}],
+            sessions:[
+                {id:"a",project:"p",title:"에이전트 A",state:"running",source:"ccc",refs:{runtime:"claude"}},
+                {id:"b",project:"p",title:"에이전트 B",state:"running",source:"ccc",refs:{runtime:"claude"}},
+            ],
+        });
+        await t.panel("live",{project:"p",session:"a"});
+        await t.answer((await t.open("liveRead")).number,{items:[{number:1,event:{type:"ready",kind:"web",width:800,height:600,resize:true,inspect:true}}]});
+        await t.settle();
+
+        // #8: open screens popover -> options change [s1,s2] -> [s1,s3] (still >=2) closes stale popover & returns focus to screens button!
+        const screensBtn = t.page.locator(".live-bar .ui-select");
+        await screensBtn.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await t.on("liveList",{answer:{screens:[s1,s3]}});
+        await t.tell("session.changed",{project:"p",session:"a"});
+        await t.page.locator(".ui-menu:popover-open").waitFor({state:"hidden"});
+        assert.equal(await screensBtn.getAttribute("aria-expanded"),"false","changing live screens options while open must close stale popover");
+        assert.equal(await screensBtn.evaluate(el => el === document.activeElement),true,"closing stale screens popover must return focus to screens button");
+
+        // #7: reopen screens popover -> setScope to session b closes popover and keeps focus off BODY!
+        await screensBtn.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await t.scope({project:"p",session:"b"});
+        await t.page.locator(".ui-menu:popover-open").waitFor({state:"hidden"});
+        assert.equal(await screensBtn.getAttribute("aria-expanded"),"false","setScope must close open screens popover");
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","setScope closing focused screens menu must keep focus off BODY");
+        await t.answer((await t.open("liveRead")).number,{items:[{number:1,event:{type:"ready",kind:"web",width:800,height:600,resize:true,inspect:true}}]});
+        await t.settle();
+
+        // #9: focus composer in .live-write -> session becomes non-agent shell -> .live-write hides and focus lands on .live-ground (not BODY)!
+        const words = t.page.locator(".live-write textarea");
+        await words.focus();
+        await t.state({
+            projects:[{id:"p",name:"가게",checkouts:[]}],
+            sessions:[
+                {id:"a",project:"p",title:"에이전트 A",state:"running",source:"ccc",refs:{runtime:"claude"}},
+                {id:"b",project:"p",title:"셸 B",state:"running",source:"ccc",refs:{runtime:"shell"}},
+            ],
+        });
+        await t.on("liveList",{answer:{screens:[s1,{id:"3",kind:"web",title:"셋째 앱 갱신",address:"http://c"}]}});
+        await t.tell("session.changed",{project:"p",session:"b"});
+        await t.page.locator(".live-write").waitFor({state:"hidden"});
+        assert.match(await t.page.evaluate(() => document.activeElement?.className ?? ""),/live-ground/,"hiding focused .live-write must move focus to .live-ground, not BODY");
+    },
 };

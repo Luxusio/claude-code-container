@@ -1,4 +1,5 @@
 import { button, h, iconButton, restFocus, select, setButton, setOptions, textarea, bare } from "../ui";
+import { closeSelect } from "../ui/molecules/select";
 import { createIntent } from "../app/change";
 import { createDrafts } from "../app/drafts";
 import type { Spot } from "./diff";
@@ -208,8 +209,8 @@ export class Review {
     }
     /** The folder is only known now, and there may be remarks about it. */
     arrive() { if (this.drawn !== this.folder) { this.draw(); void this.refresh(); } }
-    draw() { this.git.held(() => this.paint()); }
-    private paint() {
+    draw(force = false) { this.git.held(() => this.paint(force)); }
+    private paint(force = false) {
         this.drawn = this.folder;
         this.resume();
         const {notes,place,receivers} = this, {app,folder:{scope}} = this.git;
@@ -223,7 +224,7 @@ export class Review {
             iconButton("close","의견 지우기",() => this.remove(note)))));
         this.listed = notes;
         const known = receivers?.map(id => ({value:id,label:scope.project && app.sessionName?.(scope.project,id) || "세션"})) ?? [];
-        if (this.targetBusy()) this.pendingReceivers = true;
+        if (!force && this.targetBusy()) this.pendingReceivers = true;
         else {
             this.pendingReceivers = false;
             setOptions(this.target,known,known.some(o => o.value === this.target.value) ? this.target.value : known[0]?.value);
@@ -239,27 +240,30 @@ export class Review {
     }
     /** Asks who can get a message. The session beside the panel comes first. */
     async refresh() {
-        const {app,folder} = this.git, {project,session} = folder.scope, turn = ++this.reading;
+        const {app,folder} = this.git, {project,session} = folder.scope, {signal} = folder, turn = ++this.reading;
         if (!folder.visible || !this.notes.length) return;
         let found: string[] | undefined, failed = false;
         if (project && session) {
             try {
-                const known = await app.request<Known>("messageList",{project,session},folder.signal);
+                const known = await app.request<Known>("messageList",{project,session},signal);
                 found = [known.session,...known.others].filter(s => s.receives).map(s => s.id);
             } catch (error) {
-                if (turn === this.reading && !folder.signal.aborted) {
+                if (turn === this.reading && !signal.aborted) {
                     failed = true;
                     app.failed(error,{about:"요청을 받을 세션을 읽지 못했습니다."});
                 }
             }
         }
-        if (turn !== this.reading) return;
+        if (turn !== this.reading || signal.aborted) return;
         this.loadFailed = failed;
         this.receivers = found;
         this.draw();
     }
     /** The user turned to another session or folder. */
     follow() {
+        const wasInTargetMenu = Boolean((this.target.popoverTargetElement as HTMLElement | null)?.contains(document.activeElement));
+        closeSelect(this.target);
+        if (wasInTargetMenu && this.git.folder.visible && this.target.checkVisibility?.() !== false) this.target.focus({preventScroll:true});
         // A line of the earlier folder. What was typed for it stays there.
         if (this.place && this.of !== this.folder) {
             this.keep(false);
@@ -268,7 +272,7 @@ export class Review {
         this.receivers = undefined;
         this.loadFailed = false;
         this.pendingReceivers = false;
-        this.draw();
+        this.draw(true);
         void this.refresh();
     }
     private async request() {

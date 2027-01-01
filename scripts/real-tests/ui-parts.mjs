@@ -1297,6 +1297,37 @@ try {
     assert.ok(fcP12.picRetry[2] >= 28,"non-image button.talk-picture meets minimum target height (Pass 13 talk #1)");
     assert.deepEqual(fcP12.picLoad,["1px",fcP9.grayText,fcP9.grayText],"disabled non-image button.talk-picture uses GrayText (Pass 13 talk #1)");
     assert.deepEqual(fcP12.gitSelDis,[fcP9.grayText,fcP9.grayText],"disabled button inside selected .git-row keeps GrayText in forced-colors (Pass 13 git #5)");
+
+    // Pass 18 ui #1: disabled buttons and blocked .tools .tool must NOT double-dim with opacity:0.5 in forced-colors (even with app.css + screen.css loaded after contrast.css)!
+    const p18Css = ["web/app/app.css","web/app/screen.css"].map(file => readFileSync(file,"utf8")).join("\n");
+    const fcP18 = await page.evaluate(css => {
+        const extra = document.createElement("style");
+        extra.textContent = css;
+        document.head.append(extra);
+        const host = document.createElement("div");
+        try {
+            const plainDis = document.createElement("button"); plainDis.disabled = true; plainDis.textContent = "비활성";
+            const selDis = document.createElement("button"); selDis.className = "ui-select"; selDis.disabled = true;
+            const picDis = document.createElement("button"); picDis.className = "talk-picture"; picDis.disabled = true;
+            const uiDis = document.createElement("button"); uiDis.className = "ui-button"; uiDis.setAttribute("aria-disabled","true");
+            const tools = document.createElement("div"); tools.className = "tools";
+            const toolDis = document.createElement("button"); toolDis.className = "tool"; toolDis.setAttribute("aria-disabled","true");
+            tools.append(toolDis);
+            host.append(plainDis,selDis,picDis,uiDis,tools);
+            document.body.append(host);
+            return {
+                plainDis:getComputedStyle(plainDis).opacity,
+                selDis:getComputedStyle(selDis).opacity,
+                picDis:getComputedStyle(picDis).opacity,
+                uiDis:getComputedStyle(uiDis).opacity,
+                toolDis:getComputedStyle(toolDis).opacity,
+            };
+        } finally {
+            host.remove();
+            extra.remove();
+        }
+    },p18Css);
+    assert.deepEqual(fcP18,{plainDis:"1",selDis:"1",picDis:"1",uiDis:"1",toolDis:"1"},"disabled buttons and blocked toolbar tools must stay opacity:1 in forced-colors (Pass 18 ui #1)");
     await page.emulateMedia({forcedColors:"none"});
 
     // Pass 10 accounts #2 (normal mode): aria-disabled .ui-toggle input dims to opacity 0.5:
@@ -1594,6 +1625,32 @@ try {
     await page.mouse.click(5,5);
     await p17SuggestList.waitFor({state:"hidden"});
     pass("Pass 17 ui #1 & #3: menu blocks disabled showPopover and menu/suggest auto-close on hidden/outside");
+
+    // Pass 18 ui #2: closed select() typeahead must ignore letter keys when aria-disabled="true" or aria-busy="true".
+    const p18Type = await p17Sel.evaluate(el => {
+        const before = el.value;
+        let changes = 0;
+        const onChange = () => { changes++; };
+        el.addEventListener("change",onChange);
+        const send = key => el.dispatchEvent(new KeyboardEvent("keydown",{key,bubbles:true,cancelable:true}));
+        el.setAttribute("aria-disabled","true");
+        send("c"); send("a");
+        const afterDis = {value:el.value,changes};
+        el.removeAttribute("aria-disabled");
+        el.setAttribute("aria-busy","true");
+        send("c"); send("a");
+        const afterBusy = {value:el.value,changes};
+        el.removeAttribute("aria-busy");
+        send("c");
+        const afterEnabled = {changed:el.value !== before,changes};
+        el.value = before;
+        el.removeEventListener("change",onChange);
+        return {before,afterDis,afterBusy,afterEnabled};
+    });
+    assert.deepEqual(p18Type.afterDis,{value:p18Type.before,changes:0},"aria-disabled select must ignore closed typeahead");
+    assert.deepEqual(p18Type.afterBusy,{value:p18Type.before,changes:0},"aria-busy select must ignore closed typeahead");
+    assert.deepEqual(p18Type.afterEnabled,{changed:true,changes:1},"enabled select still accepts closed typeahead");
+    pass("Pass 18 ui #1 & #2: forced-colors disabled button opacity:1 and blocked select typeahead guard");
 
     assert.deepEqual(problems,[]);
     pass("nothing is wider than a phone");

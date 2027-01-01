@@ -1,5 +1,6 @@
 import { isObject, updateWidget, type DashboardDocument, type WidgetEntry, type WidgetInfo } from "../../src/dashboard/domain/index.js";
 import { field, form, h, input, select, toggle, type Child, type Option } from "../ui";
+import { newId } from "../ui/element";
 import type { Catalog } from "./widgets";
 
 /** Widget edits returned by `askWidget`: top-level fields (`undefined` removes) and per-key `settings` updates (`undefined` removes a key). */
@@ -95,8 +96,12 @@ export async function askWidget(entry: WidgetEntry, catalog: Catalog, home: stri
             if (sameAsInitial) delete settingsDelta[s.key];
             else settingsDelta[s.key] = stored;
         };
-        if (s.type === "boolean") fields.push(toggle(s.title,{checked:value === true,onchange:set}),
-            s.description && h("p",{class:"ui-quiet"},s.description));
+        if (s.type === "boolean") {
+            const control = toggle(s.title,{checked:value === true,onchange:set});
+            const note = s.description ? h("p",{id:newId(),class:"ui-quiet"},s.description) : undefined;
+            if (note) control.querySelector("input")?.setAttribute("aria-describedby",note.id);
+            fields.push(control,note);
+        }
         else if (s.type === "choice") fields.push(field(s.title,select(withValue(String(value ?? ""),s.default === undefined ? [{value:"",label:""},...choices] : choices),
             {value:String(value ?? ""),onchange:set}),{hint:s.description}).root);
         else if (s.type === "number") {

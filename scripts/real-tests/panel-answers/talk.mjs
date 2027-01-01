@@ -1627,4 +1627,19 @@ export const parts = {
         await t.page.keyboard.press("Escape");
         await dlg.waitFor({state:"detached"});
     },
+    async "Pass 18 talk: wrapped splits distinct senders and kinds and suppresses raw internal quoted IDs (Pass 18 talk #10 & #11)"(t) {
+        const {hear} = await begin(t);
+        await hear({entries:[
+            {kind:"wrapped",id:"w-multi",at:1,proof:"given",raw:'<cross-session-message from-name="검색">첫 말</cross-session-message><cross-session-message from-name="빌드">둘째 말</cross-session-message>'},
+            {kind:"wrapped",id:"w-kind",at:2,proof:"given",raw:'<cross-session-message from-name="a1">일반</cross-session-message><agent-message from="a1">보고</agent-message>'},
+            {kind:"wrapped",id:"w-relay",at:3,proof:"given",raw:'<relay from="coordinator"><cited author="uds:secret-99">인용 내용</cited><note>답변 내용</note></relay>'},
+        ]});
+        await t.page.locator(".talk-from").getByText("‘빌드’의 메시지").waitFor();
+        const headers = await t.page.locator(".talk-told > .talk-from").allInnerTexts();
+        assert.deepEqual(headers.map(h => h.trim()),["‘검색’의 메시지","‘빌드’의 메시지","‘a1’의 메시지","하위 에이전트 ‘a1’의 보고","총괄 대화의 메시지"]);
+        const quote = t.page.locator(".talk-quote").first();
+        await quote.getByText("인용 내용").waitFor();
+        assert.equal(await quote.locator(".talk-from").count(),0,"raw uds: quoted sender must omit .talk-from header");
+        assert.equal((await quote.innerText()).includes("uds:secret-99"),false,"raw uds: address must not leak into quoted block");
+    },
 };
