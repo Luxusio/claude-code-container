@@ -249,7 +249,8 @@ describe("Wave P3-C: automation regressions", () => {
         (dlg.all.find(e => e.tag === "form")! as unknown as {onsubmit?(e: Event): void}).onsubmit?.(new Event("submit",{cancelable:true}));
         expect(dlg.open,dlg.textContent).toBe(false);
         await vi.waitFor(() => expect(inPage(flow.root).textContent).toContain("테스트 통과면"),{timeout:2000});
-        expect(Array.isArray(w.draft.steps[0].input.fields) && (w.draft.steps[0].input.fields as unknown[]).length === 1).toBe(true);
+        // Pass 16 automation #1: pending AI judgement condition defers mutating judge step input.fields until a block is inserted.
+        expect(w.draft.steps[0].input.fields).toBeUndefined();
 
         // Delete step a -> waiting is dropped, step a's w.formats entry is removed, step b's stays, and toast warns about dropped condition!
         const moreBtn = inPage(flow.root).all.find(e => e.tag === "button" && e.getAttribute("aria-label")?.includes("확인 메뉴"))!;
@@ -262,11 +263,11 @@ describe("Wave P3-C: automation regressions", () => {
         const toastEl = inPage(document.body).all.find(e => e.className.includes("ui-toast"))!;
         expect(toastEl.textContent).toContain("이 결과를 쓰던 빈 조건 ‘테스트 통과면’도 함께 지웠습니다.");
 
-        // Click "되돌리기" -> restores waiting (keeping step a's check1 field!) AND remaps w.formats onto the cloned StepDefinition objects!
+        // Click "되돌리기" -> restores pending waiting (still deferred until block insert) AND remaps w.formats onto the cloned StepDefinition objects!
         toastEl.all.find(e => e.tag === "button" && e.textContent === "되돌리기")!.press();
         expect(inPage(flow.root).textContent).toContain("테스트 통과면");
         expect(w.draft.steps).toHaveLength(2);
-        expect(Array.isArray(w.draft.steps[0].input.fields) && (w.draft.steps[0].input.fields as unknown[]).length === 1).toBe(true);
+        expect(w.draft.steps[0].input.fields).toBeUndefined();
         // Critical (P3C-3): w.formats keys MUST match the restored cloned StepDefinition objects in w.draft.steps!
         expect(w.formats.get(w.draft.steps[0])).toBe('{"broken-a');
         expect(w.formats.get(w.draft.steps[1])).toBe('{"broken-b');

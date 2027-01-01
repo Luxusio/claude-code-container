@@ -86,6 +86,7 @@ export async function editBoard(app: App, entry?: WidgetEntry, home = homes().cu
                 const change = {automationId,settings:{...entry?.settings as object | undefined,connection:connection.id,connectionName:connection.name,query:which.value === "own" ? own.trim() : mine()}};
                 await making.use(automationId,() => homes().save(send,doc => {
                     if (doc.widgets.some(w => w.id === widgetId)) return updateWidget(doc,widgetId,change);
+                    if (entry) throw new RequestError("not-found","이 위젯은 그 사이 삭제되었습니다.",undefined,{kind:"state"});
                     const next = addWidget(doc,"ccc.issues",[Math.min(12,doc.columns),5],widgetId);
                     const id = next.widgets.at(-1)!.id, made = updateWidget(next,id,{...change,title:"이슈"});
                     // The user works through the first one, so it comes first. Another one comes last.

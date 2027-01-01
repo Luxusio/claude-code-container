@@ -16,7 +16,7 @@ type Choices = Partial<Pick<Mapping,"runtime" | "profile" | "environment" | "pro
 export function mappingView(host: Host): View & {sample(solution: string[], cycle: string[]): void; invalidateRepositories(): void} {
     const element = resting("mapping",h("section")), result = h("div"), sampleList = resting("samples",h("div"));
     const problem = h("div",{class:"ig-problem"}), previewProblem = h("div",{class:"ig-problem"});
-    const connected = new Map<string,Repositories>(), asked = new Map<string,number>();
+    const connected = new Map<string,Repositories>(), asked = new Map<string,number>(), failed = new Set<string>();
     const expanded = new Map<string,boolean>(), customBoxes = new Map<string,HTMLDetailsElement>();
     const samples: Sample[] = [{solution:"",cycle:""}];
     let draft: Mapping | undefined, saved = "", revision = 0, state: State | undefined, projectNames = "", behind = false, previewTurn = 0, repoEpoch = 0, reposInvalidated = false;
@@ -39,18 +39,20 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     function clearRepositories() {
         connected.clear();
         asked.clear();
+        failed.clear();
         repoEpoch++;
     }
-    async function repositories(project: string) {
-        if (!project || connected.has(project) || asked.has(project)) return;
+    async function repositories(project: string, retry = false) {
+        if (!project || connected.has(project) || asked.has(project) || (!retry && failed.has(project))) return;
+        if (!host.projects().some(p => p.id === project)) return;
         const epoch = repoEpoch;
         asked.set(project,epoch);
-        const found = await host.act(() => host.request<Repositories>("integrationRepositories",{project}),{again:() => repositories(project),current:() => epoch === repoEpoch});
+        const found = await host.act(() => host.request<Repositories>("integrationRepositories",{project}),{again:() => repositories(project,true),current:() => epoch === repoEpoch});
         if (asked.get(project) === epoch) asked.delete(project);
         if (!host.alive() || epoch !== repoEpoch) return;
-        if (found) connected.set(project,found);
         // Drawing asks again for what is missing, so after a failure that waits for the user.
-        if (found) drawLater();
+        if (found) { failed.delete(project); connected.set(project,found); drawLater(); }
+        else failed.add(project);
     }
     const project = (id: string): Project | undefined => host.projects().find(p => p.id === id);
     const repositoryName = (projectId: string, id: string) => connected.get(projectId)?.repositories.find(r => r.id === id)?.name ?? "알 수 없는 저장소";
@@ -108,7 +110,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
             field(draft!.solutionField + " 값",input({value:solution.match.join(", "),placeholder:"예: TMF 5.*, TMF-LTS",
                 oninput(v) { solution.match = split(v); }}),
                 {hint:"쉼표로 구분합니다. *는 모든 글자입니다."}).root,
-            field("프로젝트",keyed("project:" + solution.id,select(projects,{value:solution.project,onchange(v) { Object.assign(solution,{project:v,repositories:[]}); draw(); }}))).root),
+            field("프로젝트",keyed("project:" + solution.id,select(projects,{value:solution.project,onchange(v) { failed.delete(v); Object.assign(solution,{project:v,repositories:[]}); draw(); }}))).root),
         ...solution.repositories.map(r => repositoryCard(solution,r)),
         solution.repositories.length > 1 && h("small",{class:"ui-quiet"},"메인 세션은 첫 번째 저장소에서 엽니다."),
         custom,

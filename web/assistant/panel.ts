@@ -36,7 +36,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     let olderAbort: AbortController | undefined, needDraw = false, pendingToEnd = false;
     let deferredCard: HTMLElement | undefined;
     let composing = false, pendingDraft = "";
-    const cardComposing = new WeakMap<HTMLTextAreaElement,{id: string; base: string}>();
+    const cardComposing = new WeakMap<HTMLTextAreaElement,{id: string; base: string | undefined; initial: string}>();
     const composingIds = new Set<string>(), deferredWritten = new Set<string>();
     let syncingDraft = false;
     const syncInput = (ta: HTMLTextAreaElement) => {
@@ -479,7 +479,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         if (!(event.target instanceof HTMLTextAreaElement)) return;
         const id = event.target.closest<HTMLElement>("[data-entry]")?.dataset.entry;
         if (!id) return;
-        cardComposing.set(event.target,{id,base:written.known(id) ?? ""});
+        cardComposing.set(event.target,{id,base:written.known(id),initial:event.target.value});
         composingIds.add(id);
     });
     log.addEventListener("compositionend",event => {
@@ -491,18 +491,26 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         const cur = [...known,...found?.entries ?? []].find(e => e.id === info.id);
         if (cur && !isAsked(cur)) { deferredWritten.delete(info.id); return; }
         const typed = event.target.value;
+        const unchanged = info.base === undefined && typed === info.initial;
         if (deferredWritten.delete(info.id)) {
-            const before = written.known(info.id) ?? "";
-            const arrived = info.base.trim() && before.endsWith("\n\n" + info.base)
-                ? before.slice(0,before.length - info.base.length - 2)
-                : before === info.base ? "" : before;
-            const next = joinTexts(arrived,typed);
-            written.set(info.id,next);
-            if (event.target.value !== next) event.target.value = next;
-            event.target.dispatchEvent(new Event("input"));
+            if (unchanged) {
+                const next = written.known(info.id) ?? info.initial;
+                if (event.target.value !== next) event.target.value = next;
+                syncInput(event.target);
+            } else {
+                const before = written.known(info.id) ?? "";
+                const base = info.base ?? "";
+                const arrived = base.trim() && before.endsWith("\n\n" + base)
+                    ? before.slice(0,before.length - base.length - 2)
+                    : before === base ? "" : before;
+                const next = joinTexts(arrived,typed);
+                written.set(info.id,next);
+                if (event.target.value !== next) event.target.value = next;
+                syncInput(event.target);
+            }
         } else {
-            written.set(info.id,typed);
-            event.target.dispatchEvent(new Event("input"));
+            if (!unchanged) written.set(info.id,typed);
+            syncInput(event.target);
         }
     });
     field.addEventListener("compositionstart",() => { composing = true; });

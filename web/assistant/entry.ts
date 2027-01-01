@@ -1,3 +1,4 @@
+import { repeatLimits } from "../../src/assistant/domain/repeat.js";
 import { RequestError } from "../app/contract";
 import type { Drafts } from "../app/drafts";
 import { explain, type Next } from "../app/errors";
@@ -88,8 +89,11 @@ function offer(entry: Entry & {kind: "offer"}, {busy}: Around, acts: Acts) {
     const {id,text,before,answer} = entry, earlier = details(`지난 부탁 ${before.length}개`,[h("ul",{class:"talk-before"},...before.map(b => h("li",{},time(b.at)," ",b.text)))]);
     if (answer) return h("div",{class:"ui-group talk-ask"},h("strong",{},answer === "yes" ? "자동화로 만들기로 했습니다" : "자동화로 만들지 않기로 했습니다"),
         quiet(answer === "yes" ? text : "이 일은 다시 권하지 않습니다."),lost(entry,busy,() => acts.decide(id,answer === "yes",text)));
-    const typed = acts.written.known(id), blocked = (value: string) => value.trim() ? "" : "자동으로 할 일을 입력하세요.";
-    const wish = textarea({rows:2,max:500,label:"자동으로 할 일",value:typed ?? text,oninput(value) { acts.written.set(id,value); setButton(make,{blocked:blocked(value)}); }});
+    const typed = acts.written.known(id), blocked = (value: string) => unsendable(value,repeatLimits.wish,"자동으로 할 일을 입력하세요.");
+    const wish = textarea({rows:2,max:repeatLimits.wish,label:"자동으로 할 일",value:typed ?? text,oninput(value) {
+        if (acts.written.known(id) !== undefined || value !== text) acts.written.set(id,value);
+        setButton(make,{blocked:blocked(value)});
+    }});
     const make = button("자동화로 만들기",() => acts.decide(id,true,wish.value.trim()),{kind:"main",busy,blocked:blocked(typed ?? text),data:sends}), shown = h("p",{class:"talk-wish"},text);
     const reveal = (focus: boolean) => {
         const was = document.activeElement === edit;

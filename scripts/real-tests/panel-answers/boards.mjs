@@ -166,4 +166,16 @@ export const parts = {
         await head.getByText("A-1 · 새가게").waitFor();
         assert.equal(await head.getByText("A-1 · 가게").count(),0,"old project name must be replaced by live project name");
     },
+    async "Pass 16 boards: saving an existing board whose widget was deleted concurrently rejects with not-found instead of recreating it (Pass 16 boards #1)"(t) {
+        await begin(t);
+        await t.page.getByRole("button",{name:"목록 설정"}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        // Widget "w" is deleted concurrently on the server before user submits save:
+        const emptyDoc = {...doc,widgets:[]};
+        await t.on("dashboardList",{answer:{items:[{id:"one",revision:2,builtin:false,doc:emptyDoc}],selected:"one",standard:{...doc,id:"standard"}}});
+        await dlg.getByRole("button",{name:"저장",exact:true}).click();
+        await dlg.getByText("이 위젯은 그 사이 삭제되었습니다.").waitFor();
+        assert.equal((await t.calls("dashboardSave")).length,0,"deleted board widget must never be recreated on save");
+    },
 };

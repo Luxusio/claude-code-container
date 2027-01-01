@@ -883,4 +883,28 @@ export const parts = {
         await t.close();
         assert.equal(await t.page.locator("dialog[open]").count(),0,"disposing tasks panel must close open 수정 dialog");
     },
+    async "Pass 16 tasks: item deduplicates staged+unstaged changed paths and panel dispose closes 새 작업 dialog (Pass 16 tasks #1 & #2)"(t) {
+        const running = {id:"s1",project:"p",title:"작업 세션",source:"ccc",state:"running",refs:{runtime:"claude",environment:"local",cwdRef:"c"}};
+        const t1 = task(1,{session:"s1"});
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/p",state:"ready"}]}],sessions:[running]});
+        await begin(t,[t1]);
+        await t.on("sessionList",{answer:{sessions:[running]}});
+        await t.on("taskRead",{answer:{task:t1}});
+        await t.on("gitStatus",{answer:{changes:[
+            {id:"s-a",path:"src/dup.ts",code:"M",layer:"staged"},
+            {id:"u-a",path:"src/dup.ts",code:"M",layer:"unstaged"},
+            {id:"u-b",path:"src/other.ts",code:"A",layer:"unstaged"},
+        ]}});
+        await t.panel("tasks",{task:id(1)});
+        await t.page.locator(".item-files").waitFor();
+        assert.equal(await t.page.locator(".item-files li").count(),2,"staged+unstaged duplicate path must collapse to 2 unique files");
+        assert.equal(await t.page.locator(".item-files").getByText("src/dup.ts").count(),1,"staged+unstaged same path must render once");
+
+        // #2: open 작업 추가 dialog from tasks list -> dispose panel -> dialog closes cleanly!
+        await t.scope({});
+        await t.page.getByRole("button",{name:"작업 추가"}).click();
+        await t.page.locator("dialog[open]").waitFor();
+        await t.close();
+        assert.equal(await t.page.locator("dialog[open]").count(),0,"disposing tasks list panel must close open 작업 추가 dialog");
+    },
 };

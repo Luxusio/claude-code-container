@@ -150,11 +150,15 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         syncMainRoom(of,value);
         // A new conversation gets its own id with the first answer of its tool. What was written for it goes along.
         const at = places.get(of);
-        for (const {id,session} of value.threads) if (session !== undefined && session !== id) {
-            beside.move("thread " + session,"thread " + id);
-            if (at?.thread === session) at.thread = id;
-            for (const w of waiting) if (w.talk === "thread " + session) w.talk = "thread " + id;
-            for (const box of [...preparing.children,...threadPreparing.children]) if ((box as HTMLElement).dataset.talk === "thread " + session) (box as HTMLElement).dataset.talk = "thread " + id;
+        for (const thread of value.threads) {
+            const {id,session} = thread;
+            if (session !== undefined && session !== id) {
+                beside.move("thread " + session,"thread " + id);
+                if (at?.thread === session) at.thread = id;
+                for (const w of waiting) if (w.talk === "thread " + session) w.talk = "thread " + id;
+                for (const box of [...preparing.children,...threadPreparing.children]) if ((box as HTMLElement).dataset.talk === "thread " + session) (box as HTMLElement).dataset.talk = "thread " + id;
+            }
+            if (at?.thread !== undefined && (id === at.thread || session === at.thread)) at.seen = thread;
         }
     }
     const reading = createReading(app), threads = reading.reader<string,Read>({
@@ -225,28 +229,33 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const life = reading.panel({});
     /** Waits for the real state of a project so nothing is sent to a guessed AI tool before threadRead answers. */
     async function ensureRead(of: string, fresh = false): Promise<Read> {
-        let seenRead: Promise<ReadOutcome> | undefined;
-        for (let wantFresh = fresh; ;) {
-            if (!wantFresh) {
+        const startDone = readDone.get(of) ?? 0;
+        const isFreshEnough = () => !fresh || (readDone.get(of) ?? 0) > startDone;
+        let seenRead: Promise<ReadOutcome> | undefined, started = false;
+        for (; ;) {
+            if (disposed) throw new RequestError("aborted","The panel was closed.");
+            if (!fresh || started) {
                 const cached = ownRead.get(of);
-                if (cached) return cached;
+                if (cached && isFreshEnough()) return cached;
                 const shared = ensureInflight.get(of);
                 if (shared) {
                     const awaited = await shared;
-                    if (awaited) return awaited;
+                    if (disposed) throw new RequestError("aborted","The panel was closed.");
+                    if (awaited && isFreshEnough()) return awaited;
                     if (ensureInflight.get(of) !== shared) continue;
                 }
                 const inflight = readingFor.get(of);
                 if (inflight && inflight !== seenRead) {
                     seenRead = inflight;
                     const outcome = await inflight;
-                    if ("value" in outcome) return outcome.value;
+                    if (disposed) throw new RequestError("aborted","The panel was closed.");
+                    if ("value" in outcome && isFreshEnough()) return outcome.value;
                     if ("error" in outcome) throw outcome.error;
                     continue;
                 }
             }
-            wantFresh = false;
             if (disposed) throw new RequestError("aborted","The panel was closed.");
+            started = true;
             const seq = nextSeq(of), req = app.request<Read>("threadRead",{project:of});
             const tracked: Promise<Read | undefined> = req.then(value => {
                 if (disposed) return value;
@@ -262,17 +271,20 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             let result: Read | undefined;
             try { result = await tracked; }
             finally { if (ensureInflight.get(of) === tracked) ensureInflight.delete(of); }
+            if (disposed) throw new RequestError("aborted","The panel was closed.");
             if (result !== undefined) return result;
             const newerEnsure = ensureInflight.get(of);
             if (newerEnsure) {
                 const awaited = await newerEnsure;
-                if (awaited) return awaited;
+                if (disposed) throw new RequestError("aborted","The panel was closed.");
+                if (awaited && isFreshEnough()) return awaited;
             }
             const newerRead = readingFor.get(of);
             if (newerRead && newerRead !== seenRead) {
                 seenRead = newerRead;
                 const outcome = await newerRead;
-                if ("value" in outcome) return outcome.value;
+                if (disposed) throw new RequestError("aborted","The panel was closed.");
+                if ("value" in outcome && isFreshEnough()) return outcome.value;
                 if ("error" in outcome) throw outcome.error;
             }
         }
@@ -866,14 +878,19 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const shownMainId = mainIdOf(read?.main), shownMainTool = read?.main?.tool;
         const resetMain = async () => {
             if (!shownMainId) return;
-            const ok = await change("새 메인 대화 시작","threadReset",{main:shownMainId},of.id);
+            let refreshed = false;
+            const ok = await change("새 메인 대화 시작","threadReset",{main:shownMainId},of.id,r => { refreshed = r; });
             if (!ok) {
                 ownRead.delete(of.id);
-                if (project?.id === of.id && visible) await threads.refresh();
+                if (!disposed && project?.id === of.id && visible) await threads.refresh();
+                return;
+            }
+            if (!refreshed) {
+                ownRead.delete(of.id);
                 return;
             }
             const at = places.get(of.id);
-            if (at && at.tool === undefined && (shownMainTool === "claude" || shownMainTool === "codex")) {
+            if (!disposed && at && at.tool === undefined && !continuesMain(ownRead.get(of.id)?.main) && (shownMainTool === "claude" || shownMainTool === "codex")) {
                 at.tool = shownMainTool;
                 if (project?.id === of.id) draw();
             }

@@ -89,7 +89,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
             const session = sessions.sessions.find(s => s.id === at), checkout = session?.refs.cwdRef, home = projects.find(p => p.id === project);
             // Without Git, or without the folder, there is nothing to list.
             const status = checkout ? await app.request<{changes?: {path: string}[]}>("gitStatus",{project:project!,checkout},signal).catch(() => undefined) : undefined;
-            return {task,origin,session,...(home && !home.loose ? {project:home.name} : {}),...(status?.changes ? {files:{project:project!,checkout:checkout!,paths:status.changes.map(c => c.path)}} : {})};
+            return {task,origin,session,...(home && !home.loose ? {project:home.name} : {}),...(status?.changes ? {files:{project:project!,checkout:checkout!,paths:[...new Set(status.changes.map(c => c.path))]}} : {})};
         },
         draw});
     // Asking means a program in the container, so not with every event of a session.

@@ -173,7 +173,8 @@ export function wording(from: Source[], d: Definition, catalog: Catalog) {
     for (const {path,label} of from) {
         const id = stepIn(path), step = id !== undefined ? [...d.steps,...d.failed ?? []].find(s => s.id === id) : undefined;
         const last = without(label.split(" › ").at(-1)!).replace(/[〔〕]/g,"");
-        const base = step ? path === "steps." + id ? titleOf(catalog,step) : titleOf(catalog,step).replace(/[〔〕]/g,"") + "의 " + last : last;
+        const title = step ? titleOf(catalog,step).replace(/[〔〕]/g,"") : "";
+        const base = step ? path === "steps." + id ? title : title + "의 " + last : last;
         let name = base;
         for (let n = 2; byName.has(name); n++) name = base + " " + n;
         byPath.set(path,name);

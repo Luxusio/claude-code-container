@@ -274,6 +274,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         if (disposed) return;
         const doc = current(), list = wanted(), ids = new Set(list.map(t => t.id)), place = [...board.children].findIndex(e => e.contains(document.activeElement));
         const homeId = draft ? draft.id : homes.current()?.id, toRenew: Shown[] = [];
+        let restored = false;
         if (!ids.has(opened) || draft) opened = "";
         for (const [i,{id,size}] of list.entries()) {
             const entry = doc?.widgets.find(w => w.id === widgetOf(id)), kind = entry ? kindOf(entry) : partKinds[id];
@@ -303,7 +304,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
                 tile = undefined;
             }
             if (!tile) tiles.set(id,tile = make(id,key,kind,entry ? widget(entry,catalog!,homeId) : parts[id],entry,homeId));
-            if (focused) back(tile,at);
+            if (focused) { restored = true; back(tile,at); }
             tile.size = fitting(size,kind);
             tile.element.dataset.size = opened === id ? "large" : tile.size;
             tile.element.toggleAttribute("data-open",opened === id);
@@ -311,9 +312,9 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         }
         for (const tile of [...tiles.values()]) if (!ids.has(tile.id)) remove(tile);
         // The tile that took the place of one that is gone gets the focus, but none of its buttons.
-        const next = place >= 0 && document.activeElement === document.body ? list[Math.min(place,list.length - 1)] : undefined;
+        const next = !restored && place >= 0 && document.activeElement === document.body ? list[Math.min(place,list.length - 1)] : undefined;
         if (next) back(tiles.get(next.id)!,undefined);
-        else if (place >= 0 && document.activeElement === document.body) restFocus(page);
+        else if (!restored && place >= 0 && document.activeElement === document.body) restFocus(page);
         talk.hidden = settingsOf(doc).hidden.includes("assistant") && !talking;
         board.hidden = talking;
         page.toggleAttribute("data-talking",talking);

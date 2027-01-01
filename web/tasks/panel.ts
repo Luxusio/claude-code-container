@@ -16,7 +16,7 @@ function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string
     /** To the row of this task, or to the heading if it is gone. */
     focusOn(task: string): void;
     drop(task: string): void} {
-    const problem = h("div"), heading = h("h2",{},"작업"), list = h("div"), reading = createReading(app);
+    const problem = h("div"), heading = h("h2",{},"작업"), list = h("div"), reading = createReading(app), ending = new AbortController();
     let allDone = false;
     const add = button("작업 추가",() => void create(),{icon:"plus",kind:"quiet"});
     root.replaceChildren(h("div",{class:"tasks"},h("header",{},heading,add),problem,list));
@@ -42,10 +42,10 @@ function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string
         const projects = now.projects.filter(p => !p.loose), adding = createIntent();
         if (!projects.length) return app.say("먼저 프로젝트를 추가하세요.");
         const title = input({max:200}), shownTitle = titleField(title), steps = stepsField(textarea({rows:4}),"한 줄에 하나씩 적습니다. 비워 두어도 됩니다."), project = select(projects.map(p => ({value:p.id,label:p.name})),{label:"프로젝트"});
-        await form({title:"작업 추가",about:"",action:"추가",failed:error => steps.failed(app,error),
+        await form({title:"작업 추가",about:"",action:"추가",signal:ending.signal,failed:error => steps.failed(app,error),
             body:[shownTitle.root,field("프로젝트",project).root,steps.root],async submit() {
                 const text = shownTitle.read(), task = {project:project.value,title:text,steps:steps.read().map(title => ({title}))};
-                await app.change({about:"작업 ‘" + text + "’",done:() => "추가했습니다.",
+                await app.change({about:"작업 ‘" + text + "’",of:{project:task.project},shown:() => true,done:() => "추가했습니다.",
                     run:send => found.during(() => adding.run(task,requestId => send("taskAdd",{...task,requestId})))});
             }});
     }
@@ -88,7 +88,7 @@ function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string
         found.know({...now,tasks:now.tasks.filter(t => t.id !== task)});
         drawNow();
     };
-    return {...reading.panel({dispose() { root.replaceChildren(); }}),focusOn,drop};
+    return {...reading.panel({dispose() { ending.abort(); root.replaceChildren(); }}),focusOn,drop};
 }
 /** The list of all tasks, or the page of the one that the scope names. */
 export const mount: PanelModule["mount"] = (root,app,scope) => {

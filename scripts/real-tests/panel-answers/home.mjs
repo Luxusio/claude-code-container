@@ -1959,4 +1959,43 @@ export const parts = {
             await t.page.emulateMedia({forcedColors:"none"});
         }
     },
+    async "Pass 16 home/assistant: offer enforces 500-char wish limit and cancelled IME preserves default offer text without concatenation (Pass 16 assistant #1 & #2)"(t) {
+        const offerEntry = {kind:"offer",id:"off-1",at:1,text:"아침마다 정리해 줘",before:[{at:1,text:"정리해 줘"},{at:2,text:"또 정리해 줘"}]};
+        await begin(t,{
+            answers:{
+                assistantRead:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[offerEntry],more:false,work:{},rules:{}},
+                assistantOffer:{},
+            },
+        });
+        await t.page.locator(".tiles-talk .talk-open").click();
+        const offerCard = t.page.locator('.assistant [data-offer="off-1"]');
+        await offerCard.waitFor();
+        await offerCard.getByRole("button",{name:"고치기"}).click();
+        const cardTa = offerCard.locator("textarea");
+        await cardTa.waitFor();
+        assert.equal(await cardTa.inputValue(),"아침마다 정리해 줘");
+
+        // #2: cancel Korean IME composition (empty compositionend) -> must NOT duplicate or concatenate default text!
+        await cardTa.focus();
+        await cardTa.evaluate(el => {
+            el.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true,data:""}));
+            el.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true,data:""}));
+        });
+        await t.settle();
+        assert.equal(await cardTa.inputValue(),"아침마다 정리해 줘","cancelled IME on default offer text must keep default text cleanly");
+
+        // #1: offer textarea enforces maxlength=500 AND unsendable blocks >500-char value (0 assistantOffer), trimming to 500 unblocks and submits assistantOffer!
+        const submitBtn = offerCard.getByRole("button",{name:"자동화로 만들기"});
+        assert.equal(await cardTa.getAttribute("maxlength"),"500","offer textarea must set maxlength=500");
+        await cardTa.evaluate(el => { el.value = "가".repeat(501); el.dispatchEvent(new Event("input",{bubbles:true})); });
+        assert.equal(await submitBtn.getAttribute("aria-disabled"),"true","offer textarea >500 chars must block submit");
+        await submitBtn.click({force:true});
+        await t.settle();
+        assert.equal((await t.calls("assistantOffer")).length,0,"over-limit offer must not submit assistantOffer");
+        await cardTa.fill("가".repeat(500));
+        assert.equal(await submitBtn.getAttribute("aria-disabled"),null,"500-char offer must unblock submit");
+        await submitBtn.click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "assistantOffer"));
+        assert.equal((await t.calls("assistantOffer")).length,1,"valid 500-char offer submits assistantOffer");
+    },
 };

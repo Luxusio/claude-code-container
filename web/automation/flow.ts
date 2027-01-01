@@ -62,8 +62,9 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     let open: string | undefined, pendingOpen: string | undefined, pendingEnv = false, pendingKeep = false, form: {dispose(): void} | undefined, before = "", problems = w.problems, skills: Skill[] = [], gone = false, held: string | undefined;
     let skillsOf: string | undefined | null = null, skillsLoading: string | undefined | null = null, skillsTurn = 0;
     const choicesReady = () => ports.choicesReady ? ports.choicesReady() : true;
+    type Waiting = {title: string; when: Group["when"]} | {title: string; phrase: string; judgeId: string};
     /** A condition that has no block yet. The engine knows none without one. */
-    let waiting: {title: string; when: Group["when"]} | undefined;
+    let waiting: Waiting | undefined;
     let rooms: {host: HTMLElement; own(p: Problem): boolean}[] = [];
     const d = () => w.draft, now = () => JSON.stringify([w.draft,w.project]);
     const agents = () => [...d().steps,...d().failed ?? []].filter(s => s.type === job);
@@ -141,7 +142,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         if (found) restFocus(found);
     }
     function kept() {
-        if (!waiting) blocks.forget(d());
+        blocks.forget(d());
         if (pendingEnv) { pendingKeep = true; return; }
         pendingKeep = false;
         ports.keep(w);
@@ -174,7 +175,8 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     function insert(place: Place, step: StepDefinition, group?: Group) {
         const first = waiting && group === waiting as unknown;
         if (first) {
-            blocks.newGroup(d(),step,waiting!.title,waiting!.when);
+            const ready = materialize(waiting!);
+            blocks.newGroup(d(),step,ready.title,ready.when);
             waiting = undefined;
         } else blocks.add(d(),place,step,group);
         open = undefined;
@@ -200,16 +202,28 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     const chooseSkill = () => askSkill(() => loadSkills(w.project),{plugins:() => ports.open("plugins"),failed:ports.failed,signal:askSignal()}).then(s => gone ? undefined : s);
 
     /** Asks for a condition. What an agent decides is asked at the nearest one before. */
-    async function condition(title: string, earlier: StepDefinition[], next: StepDefinition | undefined, given?: Group["when"]) {
+    async function pickCondition(title: string, earlier: StepDefinition[], next: StepDefinition | undefined, given?: Group["when"]): Promise<Waiting | undefined> {
         const [judge] = blocks.judges(earlier), {from,words} = look(next,"steps"), said = given && blocks.judgement(d(),given), by = said?.step ?? judge;
         const found = await askCondition(title,{from,words,...(by ? {judge:titleOf(catalog,by)} : {}),...(given ? {now:{when:given,...(said ? {phrase:said.phrase} : {})}} : {}),about:w,advanced:ports.advanced,signal:askSignal()});
         if (!found || gone) return undefined;
         if (found.phrase === undefined) return {title:blocks.sentence(found.when,from,words),when:found.when};
-        return {title:found.phrase,when:blocks.judged(by!,found.phrase)};
+        return {title:found.phrase,phrase:found.phrase,judgeId:by!.id};
     }
+    function materialize(picked: Waiting): {title: string; when: Group["when"]} {
+        if ("when" in picked) return picked;
+        const by = d().steps.find(s => s.id === picked.judgeId);
+        if (!by) throw new Error("Missing judge step: " + picked.judgeId);
+        return {title:picked.title,when:blocks.judged(by,picked.phrase)};
+    }
+    async function condition(title: string, earlier: StepDefinition[], next: StepDefinition | undefined, given?: Group["when"]) {
+        const picked = await pickCondition(title,earlier,next,given);
+        return picked && materialize(picked);
+    }
+    const waitingUses = (target: Waiting, steps: StepDefinition[]) =>
+        "when" in target ? blocks.conditionUses(target.when,steps) : steps.some(s => s.id === target.judgeId);
     async function addCondition() {
         if (waiting) return;
-        const next = await condition("언제 할까요?",d().steps,undefined);
+        const next = await pickCondition("언제 할까요?",d().steps,undefined);
         if (!next || gone || waiting) return;
         waiting = next;
         draw();
@@ -218,7 +232,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     }
 
     function deleted(steps: StepDefinition[], name: string) {
-        const users = blocks.usersOf(d(),steps), dropped = waiting && blocks.conditionUses(waiting.when,steps) ? structuredClone(waiting) : undefined;
+        const users = blocks.usersOf(d(),steps), dropped = waiting && waitingUses(waiting,steps) ? structuredClone(waiting) : undefined;
         const allBefore = allSteps(d()), old = structuredClone(d()), allOld = allSteps(old);
         const oldFormats = new Map<StepDefinition,string>();
         allBefore.forEach((step,i) => {
@@ -385,7 +399,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         if (!waiting) return [];
         const {title} = waiting;
         return [h("div",{class:"auto-group-of",attrs:{role:"group","aria-label":title}},h("div",{class:"auto-block-head"},h("div",{class:"auto-face"},...face("either",title,"이때 할 블록을 추가하세요")),
-            iconButton("close",title + " 조건 지우기",() => { waiting = undefined; changed(); })),h("div",{class:"auto-under"},adder("steps",waiting as Group)))];
+            iconButton("close",title + " 조건 지우기",() => { waiting = undefined; turn(undefined); })),h("div",{class:"auto-under"},adder("steps",waiting as Group)))];
     }
 
     function trigger() {
@@ -535,6 +549,6 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
                 actions();
             }
         },
-        dispose() { gone = true; skillsTurn++; if (waiting) { waiting = undefined; blocks.forget(d()); } life.abort(); form?.dispose(); },
+        dispose() { gone = true; skillsTurn++; waiting = undefined; life.abort(); form?.dispose(); },
     };
 }

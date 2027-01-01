@@ -915,4 +915,21 @@ export const parts = {
         await t.settle();
         assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","inline retry recovery must not drop focus to BODY");
     },
+    async "Pass 16 integrations: failed integrationRepositories does not storm on mapping redraws and recovers on repository.changed (Pass 16 integrations #1)"(t) {
+        const {tab} = await begin(t);
+        await t.on("integrationRepositories",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.tell("repository.changed",{});
+        await tab("솔루션 매핑");
+        await t.page.waitForFunction(() => globalThis.t.failures.length >= 1);
+        const callsAfterFirstFail = (await t.calls("integrationRepositories")).length;
+        // Adding another solution redraws mapping -> must NOT storm integrationRepositories for already-failed project p!
+        await t.page.getByRole("button",{name:"솔루션 추가"}).click();
+        await t.settle();
+        assert.equal((await t.calls("integrationRepositories")).length,callsAfterFirstFail,"redraw after failed integrationRepositories must not re-fetch automatically");
+        // repository.changed clears failed cache so next load succeeds cleanly!
+        await t.on("integrationRepositories",{answer:{fork:false,repositories:[{id:"g",name:"shop",checkouts:["c"]}]}});
+        await t.tell("repository.changed",{});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "integrationRepositories").length > n,callsAfterFirstFail);
+        assert.equal((await t.calls("integrationRepositories")).length,callsAfterFirstFail + 1,"repository.changed must clear failed cache and fetch repositories");
+    },
 };

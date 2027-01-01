@@ -131,7 +131,8 @@ interface State { state?: "running" | "completed" | "failed" | "cancelled" | "un
 /** The place of an app that is being designed. It then shows the app as it will be, and the user decides. */
 export function mountMaking(root: HTMLElement, app: App, making: Making, {replace,remove}: {replace(send: Send, settings: object): Promise<void>; remove(): Promise<unknown> | void}): Panel {
     const reading = createReading(app), problem = h("div"), body = h("div",{class:"applet-making"}), {project,session,text} = making, create = creator();
-    const see = () => button("세션 보기",() => app.select({project,session}),{kind:"quiet",data:{key:"see"}});
+    const key = (name: string) => "making:" + session + ":" + name;
+    const see = () => button("세션 보기",() => app.select({project,session}),{kind:"quiet",data:{key:key("see")}});
     const heading = h("h2",{},"새 앱");
     const closed = new AbortController();
     let s: State | undefined, disposed = false, busy: "add" | "drop" | "edit" | "retry" | undefined;
@@ -157,12 +158,12 @@ export function mountMaking(root: HTMLElement, app: App, making: Making, {replac
         // The agent that designs it says nothing about who will do the work.
         const draft = s.draft && {...s.draft,runtime:usual()};
         if (draft) {
-            foot.drop = button("버리기",() => runFoot("drop",async () => { await remove(); }),{kind:"quiet",data:{key:"drop"}});
-            foot.edit = button("고치기",() => runFoot("edit",() => editApplet(app,draft,{title:"홈에 앱 추가",about:session,action:"홈에 추가",open:true,signal:closed.signal,save:add})),{data:{key:"edit"}});
+            foot.drop = button("버리기",() => runFoot("drop",async () => { await remove(); }),{kind:"quiet",data:{key:key("drop")}});
+            foot.edit = button("고치기",() => runFoot("edit",() => editApplet(app,draft,{title:"홈에 앱 추가",about:session,action:"홈에 추가",open:true,signal:closed.signal,save:add})),{data:{key:key("edit")}});
             foot.add = button("홈에 추가",() => runFoot("add",async () => {
                 try { await add(draft); }
                 catch (error) { if (!disposed && !(error instanceof RequestError && error.code === "trust-needed")) app.failed(error); }
-            }),{kind:"main",data:{key:"add"}});
+            }),{kind:"main",data:{key:key("add")}});
             body.replaceChildren(
                 // An agent wrote it, and a press on the button will do it. So it comes first, where it is seen without scrolling.
                 h("div",{class:"applet-work"},h("h3",{},"맡길 일"),h("p",{},"skill" in draft.work ? "실행하는 스킬: " + skillName(draft.work.skill) : draft.work.task)),picture(draft),
@@ -172,10 +173,10 @@ export function mountMaking(root: HTMLElement, app: App, making: Making, {replac
         }
         if (s.state === "running" || s.state === undefined) return body.replaceChildren(h("p",{class:"applet-said"},text),s.waiting ? notice({kind:"input",text:"AI가 확인을 기다립니다. 세션에서 답하면 이어서 만듭니다."}) : loading("AI가 앱을 만들고 있습니다"),
             h("div",{class:"applet-foot"},see()));
-        foot.drop = button("지우기",() => runFoot("drop",async () => { await remove(); }),{kind:"quiet",data:{key:"drop"}});
+        foot.drop = button("지우기",() => runFoot("drop",async () => { await remove(); }),{kind:"quiet",data:{key:key("drop")}});
         foot.again = button("다시 만들기",() => runFoot("retry",async () => {
             if (await makeApplet(app,text,closed.signal) && !disposed) await remove();
-        }),{data:{key:"again"}});
+        }),{data:{key:key("again")}});
         body.replaceChildren(notice({kind:"state",title:"앱을 만들지 않았습니다",text:s.answer ?? s.reason ?? "AI가 결과를 알리지 않고 끝났습니다."}),
             h("div",{class:"applet-foot"},see(),foot.drop,foot.again));
         setBusy(busy);

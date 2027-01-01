@@ -1353,4 +1353,20 @@ export const parts = {
         assert.equal(await goesOn.isChecked(),false,"saved threadStop must not revert after hidden-tab write");
         await t.answer(rCall.number,read([],{most:5,stopped:true,main:{session:"s-main",tool:"claude",runs:true}}));
     },
+    async "Pass 16 threads: applyRead refreshes at.seen so hiding and returning after thread disappears keeps latest title (Pass 16 threads #3)"(t) {
+        const th1 = thread("th-live",{title:"처음 제목",state:"resting",runs:false,session:"s-th1"});
+        const {news,open,beside} = await begin(t,read([th1]));
+        await open("th-live");
+        await beside.getByLabel("세션에 할 말").fill("남긴 초안");
+        await t.page.locator(".thread-head").getByText("처음 제목").waitFor();
+        // Background threadRead updates thread title -> applyRead must refresh at.seen!
+        await news(read([{...th1,title:"최신 바뀐 제목"}]));
+        await t.page.locator(".thread-head").getByText("최신 바뀐 제목").waitFor();
+        // Hide and show again when thread disappears from threadRead -> fallback uses refreshed at.seen!
+        await t.visible(false);
+        await t.on("threadRead",{answer:read([])});
+        await t.visible(true);
+        await t.settle();
+        assert.match(await t.page.locator(".thread-head").textContent() ?? "",/최신 바뀐 제목/,"applyRead must refresh at.seen so vanished thread keeps latest title");
+    },
 };

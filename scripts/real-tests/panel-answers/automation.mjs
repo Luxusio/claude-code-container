@@ -1199,4 +1199,56 @@ export const parts = {
         assert.ok((await t.said()).includes("? 저장하지 않은 변경"),"switching away from invalid code must prompt confirm via turnTo");
         assert.equal(await t.page.getByRole("tab",{name:"전체 코드"}).getAttribute("aria-selected"),"true","cancelling confirm keeps user on 전체 코드");
     },
+    async "Pass 16 automation: removing deferred AI condition avoids bogus save and whole-step token strips 〔〕 brackets (Pass 16 automation #1 & #2)"(t) {
+        const bracketCat = {
+            ...catalog,
+            operations:[
+                ...catalog.operations,
+                {id:"check.step",title:"검토",effect:"read",input:{type:"object",properties:{}},output:{type:"string",title:"검토 결과"}},
+            ],
+        };
+        const r = rule({
+            id:"r-p16",name:"패스16",project:"p",enabled:false,revision:1,active:0,problems:[],
+            definition:{trigger:{type:"manual",settings:{}},limit:3,steps:[
+                {id:"s1",type:"check.step",title:"〔검토〕",input:{}},
+                {id:"ai1",type:"session.delegate",input:{runtime:"claude",environment:"local",prompt:"결과 확인"}},
+            ]},
+        });
+        await begin(t,{
+            rules:[line({id:"r-p16",name:"패스16",project:"p",enabled:false,active:0})],
+            read:r,
+            scope:{automation:"r-p16"},
+            answers:{
+                automationCatalog:bracketCat,
+                automationSave:{id:"r-p16",revision:2,enabled:false,active:0,problems:[],unread:[]},
+            },
+        });
+
+        // #1: add pending AI condition -> 0 automationSave calls; remove via 조건 지우기 -> STILL 0 automationSave calls!
+        const savesBefore = (await t.calls("automationSave")).length;
+        await t.page.locator('[data-key="add-steps"]').click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("menuitem",{name:"조건"}).click();
+        const condDlg = t.page.locator("dialog[open]");
+        await condDlg.waitFor();
+        await condDlg.getByLabel("어떤 경우에 할까요?").fill("긴급하면");
+        await condDlg.getByRole("button",{name:"확인",exact:true}).click();
+        await condDlg.waitFor({state:"detached"});
+        await t.page.locator('[data-key="add-steps-waiting"]').waitFor();
+        assert.equal((await t.calls("automationSave")).length,savesBefore,"adding pending AI condition must defer saving judge step");
+        await t.page.locator(".auto-group-of").getByRole("button",{name:"조건 지우기"}).click();
+        await t.settle();
+        assert.equal((await t.calls("automationSave")).length,savesBefore,"removing unused pending AI condition must send zero automationSave");
+
+        // #2: open ai1 prompt, insert whole-step token for s1 ("〔검토〕") -> rendered token must strip 〔〕 cleanly!
+        await t.page.locator('[data-block="ai1"] .auto-face').click();
+        await t.page.locator('[data-block="ai1"] .auto-open').getByRole("button",{name:"값 넣기"}).click();
+        const insertMenu = t.page.locator(".ui-menu:popover-open");
+        await insertMenu.waitFor();
+        const wholeItem = insertMenu.getByRole("menuitem",{name:/검토/}).first();
+        await wholeItem.click();
+        await t.settle();
+        const promptVal = await t.page.locator('[data-block="ai1"] .auto-open textarea').first().inputValue();
+        assert.match(promptVal,/〔검토〕/,"inserted whole-step token must use stripped title 〔검토〕: " + promptVal);
+        assert.doesNotMatch(promptVal,/〔〔|〕〕/,"inserted whole-step token must not contain nested 〔〕 brackets: " + promptVal);
+    },
 };
