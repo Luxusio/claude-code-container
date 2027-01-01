@@ -5,7 +5,7 @@ import { kindText, permissionText } from "./words";
 type Effect = {text: string; tone?: Tone};
 const changeText = {added:"추가",changed:"변경",removed:"삭제"};
 
-export const paths = (lines: string[]) => h("ul",{class:"plugin-files"},...lines.map(line => h("li",{},line)));
+export const paths = (lines: string[]) => h("ul",{class:"plugin-files",tabIndex:0},...lines.map(line => h("li",{},line)));
 /** Names that may stand for secret values, above everything that could hide them. */
 export const doubtful = (names: string[]) => names.length > 0
     && notice({kind:"state",title:"비밀 값이 없는지 확인하세요",text:names.join("\n")});

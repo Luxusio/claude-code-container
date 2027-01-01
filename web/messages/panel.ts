@@ -97,13 +97,15 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         enable();
     }
     const nobody = {value:"",label:"세션 선택"}, peer = select([nobody],{label:"연결할 세션",onchange:enable,onclose:flushPeers});
-    const peerList = () => peer.popoverTargetElement as HTMLElement | null;
-    function closePeer() {
-        pendingPeers = undefined;
-        const list = peerList();
+    const selects = [peer,runtime,mode,place];
+    const listOf = (s: HTMLButtonElement) => s.popoverTargetElement as HTMLElement | null;
+    function closeSelect(s: HTMLButtonElement) {
+        if (s === peer) pendingPeers = undefined;
+        const list = listOf(s);
         if (list?.matches?.(":popover-open")) closePopoverSilently(list);
-        peer.setAttribute("aria-expanded","false");
+        s.setAttribute("aria-expanded","false");
     }
+    const closeSelects = () => { for (const s of selects) closeSelect(s); };
     const connect = button("연결",() => { void link(peer.value,true); }), linkForm = h("div",{class:"msgs-row"},peer,connect);
     const boxOf = (row: HTMLElement) => row.querySelector("input")!;
     const allowed = checkbox("다른 세션을 만들 수 있음",{onchange:touched});
@@ -139,8 +141,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function showBelow(next: HTMLElement | undefined) {
         if (next === below) return;
         const active = document.activeElement;
-        const hadFocus = !!active && (body.contains(active) || (below === content && !!peerList()?.contains(active)));
-        if (below === content && next !== content) closePeer();
+        const hadFocus = !!active && (body.contains(active) || (below === content && selects.some(s => listOf(s)?.contains(active))));
+        if (below === content && next !== content) closeSelects();
         below = next;
         body.replaceChildren(...(next ? [next] : []));
         if (hadFocus) restFocus(next ?? body);
@@ -235,7 +237,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             h("div",{class:"msgs-row"},h("span",{class:"msgs-name"},name(m.from) + " → " + name(m.to)),badge(states[m.state],tones[m.state]),
                 h("span",{class:"ui-quiet"},timeText(m.at))),
             m.reason && h("p",{class:"ui-problem"},why(m)),
-            m.text === undefined ? quiet("본문은 남아 있지 않습니다.") : h("div",{class:"msgs-body"},bodyOf(m)),
+            m.text === undefined ? quiet("본문은 남아 있지 않습니다.") : h("div",{class:"msgs-body",tabIndex:0},bodyOf(m)),
             // The user reads what CCC wrote for the agent.
             m.from === "ccc" && !ended(m) && m.text !== undefined && quiet("AI가 읽는 글이라 영어로 씁니다."))) : [quiet("주고받은 메시지가 없습니다.")]);
 
@@ -255,7 +257,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                     labelButton(button("열기",() => app.select({project:scope.project,session:c.id}),{data:{key:"open:" + id + ":" + c.id}}),c.listed.title + " 열기"),
                     job(c,false) && labelButton(button("결과",() => result(c.id),{data:{key:"result:" + id + ":" + c.id}}),c.listed.title + " 결과"),
                     job(c,true) && labelButton(button("취소",() => cancel(c,cancelKey),{busy:busy || pendingCancel.has(cancelKey),data:{key:cancelKey,work:"1"}}),c.listed.title + " 취소")),
-                results.has(c.id) && h("div",{class:"msgs-body"},results.get(c.id)!));
+                results.has(c.id) && h("div",{class:"msgs-body",tabIndex:0},results.get(c.id)!));
         }) : [quiet("만든 세션이 없습니다.")]);
         const runs = sessionWords({state:"running"}).label, busyChildren = own.filter(o => sessionState(o.listed).life === "running").length;
         setText(childNote,[own.length ? own.length + "개" : "",busyChildren ? busyChildren + "개 " + runs : ""].filter(Boolean).join(" · "));
@@ -273,9 +275,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             h("span",{class:"msgs-name"},o.name),
             labelButton(button("해제",() => link(o.id,false),{busy,data:{key:"unlink:" + id + ":" + o.id,work:"1"}}),o.name + " 연결 해제"))) : [quiet(none)]);
         const candidates = others.filter(o => o.receives && !o.linked);
-        const peerMenu = peerList();
+        const peerMenu = listOf(peer);
         const wasInLink = !s.receives && (linkForm.contains(document.activeElement) || (peerMenu != null && peerMenu.contains(document.activeElement)));
-        if (!s.receives) closePeer();
+        if (!s.receives) closeSelect(peer);
         linkForm.hidden = !s.receives;
         if (wasInLink) restFocus(links);
         // An open list is left alone.
@@ -341,19 +343,18 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         // A session of any project can become one to link with, or stop being one.
         about:e => e.project === scope.project || e.type === "session.started" || e.type === "session.ended",
         draw(value) {
-            const peerMenu = value === undefined ? peerList() : null;
-            const hadPeerFocus = peerMenu != null && peerMenu.contains(document.activeElement);
+            const hadSelectFocus = value === undefined && selects.some(s => listOf(s)?.contains(document.activeElement));
             if (value === undefined) {
                 results.clear();
                 asked.clear();
                 staleResults.clear();
                 peer.value = "";
-                closePeer();
+                closeSelects();
                 drawn.delete(peer);
                 restore();
             }
             draw();
-            if (hadPeerFocus && (!document.activeElement || document.activeElement === document.body)) restFocus(below ?? body);
+            if (hadSelectFocus && (!document.activeElement || document.activeElement === document.body)) restFocus(below ?? body);
         },
     });
     /** Runs one change of the current session. True if the server confirmed it. */
@@ -375,31 +376,35 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         finally { if (!disposed) draw(); }
     }
     /** Removes what was sent, unless the user went on writing. */
-    function sent(id: string, field: "message" | "task", text: string) {
-        const d = drafts.known(id);
+    function sent(own: () => ReturnType<typeof draft>, field: "message" | "task", text: string, choice?: Choice) {
+        const d = own();
         let changed = false;
-        if (field === "task" && d?.choice) { d.choice = undefined; changed = true; }
-        if (d?.[field] === text) { d[field] = ""; changed = true; }
+        if (field === "task" && d.choice && d.choice === choice) { d.choice = undefined; changed = true; }
+        if (d[field].trim() === text) { d[field] = ""; changed = true; }
         if (changed) drafts.save();
         if (disposed) return;
         const element = field === "message" ? message : task;
-        if (id === key() && element.value === text) element.value = "";
+        if (drafts.known(key()) === d && element.value.trim() === text) element.value = "";
         enable();
     }
     async function sendMessage() {
-        const text = message.value, id = key();
+        const text = message.value.trim(), id = key();
+        if (!text || working.has(id)) return;
+        const own = drafts.hold(id);
         await act("메시지","보냈습니다.",async (send,target) => {
             await wishes("message " + id).run(text,requestId => send("messageSend",{...target,text,requestId}));
-            sent(id,"message",text);
+            sent(own,"message",text);
         });
     }
     async function startChild() {
-        const text = task.value, id = key(), choice = {runtime:runtime.value,mode:mode.value,...(place.value ? {environment:place.value} : {})};
-        drafts.of(id).choice = choice;
+        const text = task.value.trim(), id = key(), choice = {runtime:runtime.value,mode:mode.value,...(place.value ? {environment:place.value} : {})};
+        if (!text || working.has(id)) return;
+        const own = drafts.hold(id);
+        own().choice = choice;
         drafts.save();
         await act("작업 위임","시작했습니다.",async (send,target) => {
             await wishes("task " + id).run([text,choice],requestId => send("delegateStart",{...target,...choice,task:text,requestId}));
-            sent(id,"task",text);
+            sent(own,"task",text,choice);
         });
     }
     const link = (other: string, enabled: boolean) => act("세션 연결","바꿨습니다.",(send,target) => send("messageLink",{...target,other,enabled}));
@@ -483,6 +488,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 draw();
                 for (const id of [...staleResults]) if (asked.has(id)) void result(id);
                 staleResults.clear();
+            } else {
+                closeSelects();
             }
         },
         setScope(next) {
@@ -497,7 +504,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         dispose() {
             disposed = true;
             visible = false;
-            closePeer();
+            closeSelects();
             asked.clear();
             results.clear();
             staleResults.clear();

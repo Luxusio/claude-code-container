@@ -2127,4 +2127,91 @@ export const parts = {
             await t.page.emulateMedia({forcedColors:"none"});
         }
     },
+    async "Pass 17 git: askAuthor deduplicates Enter, search menu yields to modal, multi-select copy fallback lists all paths, and recovery menu closes on scroll (Pass 17 git #1-#4)"(t) {
+        const twoFiles = [row("a.txt","staged"),row("b.txt","staged")];
+        const refs = {
+            branches:[{name:"main",ref:"refs/heads/main",sha:"1".repeat(40),current:true}],
+            remotes:[],tags:[],
+            stashes:[{ref:"stash@{0}",sha:"3".repeat(40),message:"작업 보관",at:1}],
+            worktrees:[],remoteNames:["origin"],truncated:false,
+        };
+        const {turn} = await begin(t,{one:status("one",{changes:twoFiles})});
+        await t.on("gitReferences",{answer:refs});
+        await turn("two");
+        await turn("one");
+
+        // #3: multi-select 경로 복사 clipboard fallback announces BOTH a.txt and b.txt!
+        await t.page.evaluate(() => {
+            Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:() => Promise.reject(new Error("denied"))}});
+        });
+        await t.page.locator(".git-work [role='option']",{hasText:"a.txt"}).click({modifiers:["Control"]});
+        await t.page.locator(".git-work [role='option']",{hasText:"b.txt"}).click({modifiers:["Control"]});
+        await t.page.locator(".git-work [role='option']",{hasText:"a.txt"}).click({button:"right"});
+        await t.page.getByRole("menuitem",{name:"경로 복사"}).click();
+        await t.page.locator(".git-notice").waitFor();
+        const noticeText = await t.page.locator(".git-notice").innerText();
+        assert.match(noticeText,/a\.txt[\s\S]*b\.txt/,"multi-select clipboard fallback must show all selected paths");
+
+        // #4: recovery stash menu closes when .git-scroll scrolls even when activeElement is outside .git-scroll!
+        const entries = Array.from({length:40},(_,i) => ({sha:String(i).padStart(40,"a"),subject:"이동 " + i,action:"commit: " + i,at:i + 1,lost:false}));
+        await t.on("gitReflog",{answer:{entries}});
+        const recoveryTab = t.page.getByRole("tab",{name:"복구"});
+        await recoveryTab.click();
+        const stashMenuBtn = t.page.getByRole("button",{name:"Stash 메뉴"}).first();
+        await stashMenuBtn.waitFor();
+        // Keep focus on the recovery tab (outside .git-scroll) and invoke click programmatically so `back` is outside .git-scroll!
+        await recoveryTab.focus();
+        await stashMenuBtn.evaluate(b => b.click());
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await t.page.getByRole("group",{name:"복구"}).evaluate(el => { el.scrollTop = 180; el.dispatchEvent(new Event("scroll")); });
+        await t.page.locator(".ui-menu:popover-open").waitFor({state:"detached"});
+
+        // #2: async gitSearch resolving while a modal dialog is open must NOT open search menu or steal focus!
+        await t.page.getByRole("tab",{name:"그래프"}).click();
+        await t.on("gitSearch",{held:true});
+        const searchBox = t.page.getByRole("searchbox",{name:"커밋 찾기"});
+        await searchBox.fill("검색어");
+        await searchBox.press("Enter");
+        const searchReq = await t.open("gitSearch");
+        await t.page.getByRole("button",{name:"브랜치",exact:true}).click();
+        const modalDlg = t.page.locator("dialog[open]");
+        await modalDlg.waitFor();
+        await t.answer(searchReq.number,{commits:[{sha:"1".repeat(40),subject:"하나",author:"나",at:1},{sha:"2".repeat(40),subject:"둘",author:"나",at:2}]});
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"async gitSearch must not open popover inside unrelated modal dialog");
+        assert.equal(await t.page.evaluate(() => !!document.querySelector("dialog[open]")?.contains(document.activeElement)),true,"modal dialog must keep focus");
+        await t.page.keyboard.press("Escape");
+        await modalDlg.waitFor({state:"detached"});
+
+        // #1: askAuthor Enter deduplicates concurrent gitAuthor calls and ignores repeat Enter!
+        await t.on("gitPreview",{answer:{ids:{},warnings:[],facts:{files:[row("a.txt")]},blocked:{code:"no-author",message:"이름 없음"}}});
+        await t.on("gitAuthor",{held:true});
+        await t.page.getByLabel("커밋 메시지",{exact:true}).fill("첫 저장");
+        await t.page.getByRole("button",{name:"확인 후 커밋…"}).click();
+        const authorDlg = t.page.locator("dialog[open]");
+        const nameField = authorDlg.getByLabel("이름");
+        await nameField.waitFor();
+        await nameField.fill("Kim");
+        await authorDlg.getByLabel("이메일").fill("kim@example.com");
+        await nameField.focus();
+        const repeatPrevented = await nameField.evaluate(el => {
+            const ev = new KeyboardEvent("keydown",{key:"Enter",repeat:true,bubbles:true,cancelable:true});
+            el.dispatchEvent(ev);
+            return ev.defaultPrevented;
+        });
+        assert.equal(repeatPrevented,true,"repeat Enter in askAuthor must prevent default form submit");
+        await t.settle();
+        assert.equal((await t.calls("gitAuthor")).length,0,"repeat Enter in askAuthor must not send gitAuthor");
+        await nameField.press("Enter");
+        await nameField.press("Enter");
+        const firstAuthor = await t.open("gitAuthor");
+        await t.settle();
+        assert.equal((await t.calls("gitAuthor")).length,1,"concurrent Enter in askAuthor must send only one gitAuthor");
+        await t.fail(firstAuthor.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        await nameField.press("Enter");
+        const secondAuthor = await t.open("gitAuthor");
+        await t.answer(secondAuthor.number,{});
+        await t.page.keyboard.press("Escape");
+    },
 };

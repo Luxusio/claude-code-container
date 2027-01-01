@@ -629,4 +629,82 @@ export const parts = {
         await t.settle();
         assert.equal((await t.calls("pluginOpen")).length,callsBefore,"crashed plugin.changed during initial load must not trigger a crash loop");
     },
+    async "Pass 17 plugins: targeted update survives composition without clobbering focused sibling, hidden pack/refresh/view stay quiet, boolean description links via aria-describedby, and outputs/files are keyboard focusable (Pass 17 plugins #11, #12, #14-#17)"(t) {
+        const two = (stateA = "running", nameB = "베타") => list([
+            plugin({id:"alpha",name:"알파",state:stateA,output:"출력 내용"}),
+            plugin({
+                id:"beta",name:nameB,
+                settings:[
+                    {key:"flag",title:"켜기",type:"boolean",value:false,description:"불리언 설명입니다"},
+                    {key:"label",title:"라벨",type:"text",value:"초기"},
+                ],
+                problem:{code:"crashed",message:"실패",at:1,output:"실패 출력"},
+                waiting:version("b",{approved:false,ran:false,files:[{path:"index.js",change:"added",doubtful:false}]}),
+            }),
+        ]);
+        const {card} = await begin(t,two());
+
+        // #16: boolean setting checkbox aria-describedby links to description <p>.
+        const descText = await card("beta").locator('input[name="beta/flag"]').evaluate(el => {
+            const id = el.getAttribute("aria-describedby");
+            return id ? document.getElementById(id)?.textContent ?? null : null;
+        });
+        assert.equal(descText,"불리언 설명입니다","boolean setting checkbox must link description via aria-describedby");
+
+        // #17: .plugin-output <pre> and .plugin-files <ul> carry tabIndex=0.
+        await card("alpha").getByText("출력",{exact:true}).click();
+        assert.equal(await card("alpha").locator("pre.plugin-output").evaluate(el => el.tabIndex),0,"plugin-output must have tabIndex=0");
+        await card("beta").getByText("실패한 버전의 출력").click();
+        assert.equal(await card("beta").locator("pre.plugin-output").evaluate(el => el.tabIndex),0,"problem plugin-output must have tabIndex=0");
+        await card("beta").getByText(/개발자용 정보와 파일/).click();
+        assert.equal(await card("beta").locator("ul.plugin-files").evaluate(el => el.tabIndex),0,"plugin-files must have tabIndex=0");
+
+        // #11: compositionend after targeted act() on alpha updates alpha without clobbering focused beta input!
+        const betaInput = card("beta").locator('input[name="beta/label"]');
+        await betaInput.evaluate(el => { el.dataset.sameNode = "1"; });
+        await betaInput.focus();
+        await betaInput.evaluate(el => el.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true,data:"ㅎ"})));
+        await t.on("pluginEnable",{held:true});
+        await t.on("pluginList",{answer:two("disabled","베타 바뀜")});
+        await card("alpha").getByRole("button",{name:"끄기"}).evaluate(b => b.click());
+        const en = await t.open("pluginEnable");
+        await t.answer(en.number,two("disabled","베타 바뀜"));
+        await t.settle();
+        await betaInput.evaluate(el => el.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true,data:"한"})));
+        await t.settle();
+        assert.equal(await card("alpha").getByRole("button",{name:"켜기"}).count(),1,"targeted alpha update must apply on compositionend");
+        assert.equal(await card("beta").locator("h3").innerText(),"베타","focused sibling beta must remain protected until blur");
+        assert.equal(await card("beta").locator('input[data-same-node="1"]').count(),1,"focused beta input DOM node must stay intact");
+        await betaInput.blur();
+        await t.page.waitForFunction(() => document.querySelector('.plugin-card[data-id="beta"] h3')?.textContent === "베타 바뀜");
+
+        // #12 & #15: hiding panel while pluginFiles and pluginList are held suppresses modal & error notice!
+        await card("alpha").getByText("버전 1개").click();
+        await t.on("pluginFiles",{held:true});
+        await card("alpha").getByRole("button",{name:"파일로 저장"}).click();
+        const filesReq = await t.open("pluginFiles");
+        await t.on("pluginList",{held:true});
+        await t.tell("plugin.changed",{});
+        const listReq = await t.open("pluginList");
+        await t.visible(false);
+        await t.answer(filesReq.number,{files:[{path:"plugin.json",size:10,doubtful:false}]});
+        await t.fail(listReq.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        assert.equal(await t.page.locator("dialog[open]").count(),0,"hidden plugins panel must not open pack modal");
+        assert.equal(await t.page.locator(".plugins > div:not(.plugin-bar):not(.plugin-list) .ui-notice").count(),0,"hidden plugins panel must not render stale refresh failure notice");
+        await t.close();
+
+        // #14: hiding pluginView while pluginOpen is held suppresses hidden failure UI and retries cleanly on re-show!
+        await t.on("pluginList",{answer:list([plugin()])});
+        await t.on("pluginOpen",{held:true});
+        await t.pluginView("notes",{project:"p0"});
+        const openReq = await t.open("pluginOpen");
+        await t.visible(false);
+        await t.fail(openReq.number,{code:"crashed",kind:"state",text:"중단됨"});
+        await t.settle();
+        assert.equal(await t.page.locator(".panel-failed").count(),0,"hidden pluginView must not render error notice");
+        await t.on("pluginOpen",{answer:{revision:"v1",address:"http://localhost/p17-v1",html:"<p>ok</p>",tool:{name:"open"},result:{},state:[],reading:[],title:"화면"}});
+        await t.visible(true);
+        await t.page.locator('iframe[src="http://localhost/p17-v1"]').waitFor();
+    },
 };

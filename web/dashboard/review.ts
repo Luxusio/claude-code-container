@@ -142,6 +142,6 @@ export function mount(root: HTMLElement, app: App): Panel {
         h("p",{class:"ui-quiet"},"일반 설정, 홈, 화면 배치를 파일 하나로 다른 컴퓨터에 옮깁니다."),
         section("내보내기",[button("파일로 내보내기",() => exportFile(app,"settings"))],
             {hint:"토큰, 환경 변수, 로컬 경로로 보이는 값은 빼고 알려 줍니다. 이름과 형태로 찾으므로 다른 사람에게 주기 전에 파일을 확인하세요."}),
-        section("가져오기",[button("파일 가져오기",() => void choose())],{hint:"무엇이 바뀌는지 먼저 보여 주고, 고른 내용만 적용합니다."})));
+        section("가져오기",[button("파일 가져오기",() => choose())],{hint:"무엇이 바뀌는지 먼저 보여 주고, 고른 내용만 적용합니다."})));
     return {setVisible() {},dispose() { closed.abort(); root.replaceChildren(); }};
 }

@@ -322,4 +322,51 @@ export const parts = {
         assert.ok((await t.said()).length <= saidBefore + 1,"disposed panel must not emit duplicate app.say when delegatePermit resolves: " + JSON.stringify(await t.said()));
         assert.equal((await t.failures()).length,0,"disposed panel must produce zero errors when delegatePermit resolves");
     },
+    async "Pass 17 messages: trims 8192-char message/task on send, closes all select popovers on hide, and makes .msgs-body keyboard focusable (Pass 17 messages #18, #20, #21)"(t) {
+        const {message,send} = await begin(t);
+        const child = {id:"c",project:"p",title:"완료 자식",state:"exited",source:"ccc",mode:"job",refs:{runtime:"codex"},agent:{phase:"completed",job:true}};
+        await t.state({sessions:[session("a"),session("b"),child]});
+        await t.on("messageList",{answer:{...view("a"),others:[{id:"c",receives:false,linked:false,relation:"child"}],messages:[{id:"m1",from:"operator",to:"a",state:"received",at:1,text:"메시지 본문"}]}});
+        await t.on("delegateResult",{answer:{result:"자식 결과 본문"}});
+        await t.tell("message.changed",{project:"p"});
+        await t.settle();
+
+        // #21: both message and child result .msgs-body elements carry tabIndex=0 and accept keyboard focus!
+        await t.page.locator("summary",{hasText:"자식 세션"}).click();
+        await t.page.getByRole("button",{name:"완료 자식 결과",exact:true}).click();
+        await t.page.getByText("자식 결과 본문").waitFor();
+        const bodyChecks = await t.page.locator(".msgs-body").evaluateAll(els => els.map(el => {
+            el.focus();
+            return {tabIndex:el.tabIndex,focused:document.activeElement === el};
+        }));
+        assert.deepEqual(bodyChecks,[{tabIndex:0,focused:true},{tabIndex:0,focused:true}],"all .msgs-body elements must have tabIndex=0 and accept keyboard focus");
+
+        // #18: whitespace-padded 8192-char message & task send trimmed exact 8192 chars and clear textareas!
+        const exactMax = "x".repeat(8192);
+        await t.on("messageSend",{answer:{}});
+        await t.on("delegateStart",{answer:{}});
+        await message.fill("  " + exactMax + "\n");
+        assert.equal(await send.getAttribute("aria-disabled"),null,"padded 8192-char message must be sendable");
+        await send.click();
+        await t.settle();
+        assert.equal((await t.calls("messageSend")).at(-1).params.text,exactMax,"messageSend must send trimmed text");
+        assert.equal(await message.inputValue(),"","message textarea must clear after sending padded text");
+
+        const taskBox = t.page.getByLabel("자식 세션이 할 일");
+        const startBtn = t.page.getByRole("button",{name:"자식 만들기",exact:true});
+        await taskBox.fill("  " + exactMax + "  ");
+        assert.equal(await startBtn.getAttribute("aria-disabled"),null,"padded 8192-char task must be sendable");
+        await startBtn.click();
+        await t.settle();
+        assert.equal((await t.calls("delegateStart")).at(-1).params.task,exactMax,"delegateStart must send trimmed task");
+        assert.equal(await taskBox.inputValue(),"","task textarea must clear after starting child with padded text");
+
+        // #20: hiding panel closes open runtime select popover cleanly!
+        const runtimeSelect = t.page.getByRole("combobox",{name:"도구"});
+        await runtimeSelect.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await t.visible(false);
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"hiding messages panel must close open runtime select popover");
+        assert.equal(await runtimeSelect.getAttribute("aria-expanded"),"false","hiding messages panel must reset aria-expanded");
+    },
 };

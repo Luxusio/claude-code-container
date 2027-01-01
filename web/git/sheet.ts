@@ -190,7 +190,10 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
     function askAuthor() {
         const name = input({max:200}), email = input({type:"email",max:200,placeholder:"name@example.com"});
         const save = button("이름 저장하고 계속",() => void keep(),{kind:"main"});
+        let saving = false;
         async function keep() {
+            if (saving) return;
+            saving = true;
             setButton(save,{busy:true});
             try {
                 await host.author(name.value,email.value);
@@ -204,11 +207,14 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
                 setButton(save,{busy:false});
                 const shown = explain(error);
                 if (shown) message.replaceChildren(notice(shown));
+            } finally {
+                saving = false;
             }
         }
         const root = h("div",{class:"git-author",onkeydown(event: KeyboardEvent) {
             if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.target === save) return;
             event.preventDefault();
+            if (event.repeat) return;
             void keep();
         }},h("p",{},"Git은 변경을 저장할 때마다 누가 했는지 이름과 이메일을 함께 적습니다. 이 컴퓨터에서 한 번만 입력하면 됩니다."),
         field("이름",name).root,field("이메일",email,{hint:"저장소를 올리면 다른 사람에게도 보입니다. 가입이나 로그인에는 쓰지 않습니다."}).root,h("div",{class:"ui-actions"},save));

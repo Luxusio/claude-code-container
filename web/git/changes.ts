@@ -186,7 +186,7 @@ export class Changes {
                 {label:many + "변경 되돌리기",run:() => this.git.stashes.takeBack(usable)},
                 {label:many + "stash에 넣기…",run:() => this.git.stashes.create(usable)}]),
             {label:"변경 내용 보기",run:() => this.git.compare.openRow(row)},
-            {label:"경로 복사",run:() => navigator.clipboard.writeText(rows.map(r => r.path).join("\n")).catch(() => this.git.message.say(row.path))},
+            {label:"경로 복사",run:() => { const text = rows.map(r => r.path).join("\n"); return navigator.clipboard.writeText(text).catch(() => this.git.message.say(text)); }},
         ]);
     }
     private toggle(item: Exclude<Item,{row: Row}>) {

@@ -1,4 +1,4 @@
-import { addWidget, checkDashboard, checkLayout, difference, duplicate, formatDocument, movePanel, panelsOf, parseCode, sameDocument, updateWidget,
+import { addWidget, checkDashboard, checkLayout, difference, duplicate, formatDocument, isObject, movePanel, panelsOf, parseCode, sameDocument, updateWidget,
     type Change, type DashboardDocument, type Kind, type Known, type LayoutDocument, type Problem } from "../../src/dashboard/domain/index.js";
 import { mayBeDone } from "../app/change";
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
@@ -113,12 +113,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         return items;
     }
     async function importHere() {
-        const other = kind === "dashboard" ? "layout" : "dashboard";
+        const from = kind, other = from === "dashboard" ? "layout" : "dashboard";
+        const here = listing?.items.map(i => i.id) ?? [];
         try {
             const elsewhere = (await app.request<Listing>("dashboardList",{kind:other},closed.signal)).items.map(i => i.id);
             if (disposed) return;
-            const here = listing?.items.map(i => i.id) ?? [];
-            if (await importFile(app,k => k === kind ? here : [...elsewhere],catalog,closed.signal) && !disposed) await renew();
+            if (await importFile(app,k => [...(k === from ? (kind === from && listing ? listing.items.map(i => i.id) : here) : elsewhere)],catalog,closed.signal) && !disposed) await renew();
         } catch (error) { if (!disposed) app.failed(error,{again:importHere}); }
     }
     async function remove(now: Item) {
@@ -206,6 +206,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (ask && changed() && !await app.confirm(question)) return false;
         if (disposed || saving) return false;
         clearTimeout(codeTimer);
+        codeTimer = 0;
         draft = undefined;
         await renew();
         return true;
@@ -215,13 +216,15 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         edition++;
         return lists.refresh();
     }
-    function clear() { grid?.dispose(); grid = undefined; clearTimeout(codeTimer); main.replaceChildren(); }
+    function clear() { grid?.dispose(); grid = undefined; clearTimeout(codeTimer); codeTimer = 0; main.replaceChildren(); }
 
     async function review() {
         if (!draft || saving) return;
+        const pending = codeTimer !== 0;
         applyCode();
         const d = draft;
-        if (d.broken) return refuse(app,missingText);
+        if (d.broken) { draw(); return refuse(app,missingText); }
+        if (pending) draw();
         let problems: Problem[];
         try { ({problems} = await app.request<{problems: Problem[]}>("dashboardCheck",{kind,doc:d.doc},closed.signal)); }
         catch (error) { if (!disposed) app.failed(error,{again:review}); return; }
@@ -326,11 +329,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function applyCode() {
         if (draft?.view !== "code") return;
         clearTimeout(codeTimer);
+        codeTimer = 0;
         const parsed = parseCode(draft.text);
         if ("problem" in parsed) { draft.broken = [parsed.problem]; return; }
         const problems = structural(parsed.doc), doc = parsed.doc as Doc;
         const renamed = "ID는 여기서 바꿀 수 없습니다. 복제하면 새 ID를 씁니다: " + draft.item.id;
-        if (doc?.id !== draft.item.id) problems.push({level:"error",path:"id",message:renamed});
+        if (isObject(parsed.doc) && parsed.doc.id !== draft.item.id) problems.push({level:"error",path:"id",message:renamed});
         if (problems.length) { draft.broken = problems; return; }
         delete draft.broken;
         if (JSON.stringify(doc) !== JSON.stringify(draft.doc)) { draft.past.push(draft.doc); draft.future = []; draft.doc = doc; }
@@ -343,8 +347,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 if (!draft) return;
                 draft.text = value;
                 clearTimeout(codeTimer);
-                codeTimer = window.setTimeout(() => { applyCode(); draw(); },250);
+                codeTimer = window.setTimeout(() => { codeTimer = 0; applyCode(); draw(); },250);
             }});
+            text.style.minHeight = "";
             result = h("div");
             grid?.dispose(); grid = undefined;
             main.replaceChildren(h("div",{class:"dash-code"},text,result));
@@ -476,7 +481,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     return reading.panel({
         setVisible(next) { visible = next; grid?.setVisible(next); },
         setScope(next) { scope = next; grid?.setScope(next); },
-        dirty() { if (draft?.view === "code") applyCode(); return saving || changed(); },
+        dirty() { if (draft?.view === "code" && codeTimer) { applyCode(); draw(); } return saving || changed(); },
         dispose() {
             disposed = true;
             closed.abort();

@@ -6,6 +6,7 @@ import { hasAutomation } from "../app/offered";
 import {
     badge, button, checkbox, details, empty, field, form, h, input, loading, notice, restFocus, row, select, setButton, timeText, type Child, type Tone,
 } from "../ui";
+import { newId } from "../ui/element";
 import { pressing } from "../ui/organisms/late";
 import { addPlugin } from "./add";
 import { isPerProject, type List, type PackageContent, type Plugin, type Projects, type Setting, type Version } from "./model";
@@ -26,6 +27,7 @@ const isNew = ({waiting}: Plugin) => !!waiting && waiting.from === undefined && 
 export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
     let scope = first, list: List | undefined, visible = false, disposed = false, stopEvents: (() => void) | undefined, sequence = 0, writes = 0, reading: Promise<void> | undefined;
     let composing = false, later: false | "now" | "late" = false, addingOpen = false;
+    const laterTargets = new Set<string>();
     const ending = new AbortController();
     const busy = new Set<string>();
     /** Typed but not saved, by `<plugin>/<key>`, with what it was typed for. Kept while the list is drawn again. */
@@ -124,11 +126,11 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
         run = (async () => {
             try {
                 const next = await app.request<List>("pluginList");
-                if (disposed || mine !== sequence) return;
+                if (disposed || !visible || mine !== sequence) return;
                 accept(next);
                 draw(late);
             } catch (error) {
-                if (disposed || mine !== sequence) return;
+                if (disposed || !visible || mine !== sequence) return;
                 const shown = explain(error);
                 if (!shown) return;
                 // It stays in the panel and goes with the next reading that works.
@@ -178,8 +180,11 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
         };
         if (type === "boolean") {
             const root = checkbox(title,{checked:value === true,onchange:keep});
-            root.querySelector("input")!.name = name;
-            return {root:h("div",{},root,setting.description && h("p",{class:"ui-quiet"},setting.description)),error:() => undefined,bad:isBad};
+            const box = root.querySelector("input")!;
+            box.name = name;
+            const note = setting.description ? h("p",{id:newId(),class:"ui-quiet"},setting.description) : undefined;
+            if (note) box.setAttribute("aria-describedby",note.id);
+            return {root:h("div",{},root,note),error:() => undefined,bad:isBad};
         }
         const known = choices.includes(String(value)), meant = meanings(list!).get(name)!;
         const existing = type === "number" ? keptNumbers.get(name) : undefined;
@@ -258,7 +263,7 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
             let content: PackageContent;
             try { content = await app.request<PackageContent>("pluginFiles",{plugin:id,revision}); }
             catch (error) { if (!disposed) app.failed(error); return; }
-            if (disposed) return;
+            if (disposed || !visible) return;
             const {files} = content;
             await form({title:"파일로 저장: " + name + (version && " " + version),about:id,action:"이 내용으로 저장",wide:true,signal:ending.signal,body:[
                 h("p",{},"받는 사람은 아래 파일의 내용을 모두 볼 수 있습니다. CCC에 저장한 설정은 들어가지 않습니다."),
@@ -294,7 +299,7 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
         const message = !problem.message || saysWay(problem.message) ? problem.message
             : problem.message + (/[.!?]$/.test(problem.message) ? " " : ". ") + guidance;
         return h("div",{class:"plugin-problem"},notice({kind:"outside",title,text:message + "\n" + timeText(problem.at)}),
-            problem.output && details("실패한 버전의 출력",[h("pre",{class:"plugin-output"},problem.output)]));
+            problem.output && details("실패한 버전의 출력",[h("pre",{class:"plugin-output",tabIndex:0},problem.output)]));
     }
     function versionList(e: Plugin, off: boolean) {
         return details("버전 " + e.versions.length + "개",e.versions.map(v => {
@@ -383,7 +388,7 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
             e.settings.length > 0 && settings(id,e.settings),
             actions(e,off,reading),
             versionList(e,off),
-            e.output && details("출력",[h("pre",{class:"plugin-output"},e.output)]));
+            e.output && details("출력",[h("pre",{class:"plugin-output",tabIndex:0},e.output)]));
     }
     function usedIn({id,projects}: Plugin, off: boolean) {
         // One that is archived or gone stands in no list here.
@@ -435,16 +440,24 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
     /** Unchanged cards stay in place, so focus and an open composition survive an update. */
     function draw(late = false, target?: string) {
         if (!list || disposed) return;
-        if (blocked()) { later = later === "now" || !late ? "now" : "late"; return; }
+        if (blocked()) {
+            if (target !== undefined) { if (later !== "now") laterTargets.add(target); later ||= "late"; }
+            else { later = later === "now" || !late ? "now" : "late"; if (later === "now") laterTargets.clear(); }
+            return;
+        }
+        const wasNow = later === "now";
         later = false;
+        const targets = new Set(laterTargets);
+        laterTargets.clear();
+        if (target !== undefined && !wasNow) targets.add(target);
         const {builtin,plugins} = list, nodes: Node[] = [];
         const after: (() => void)[] = [];
         const add = (id: string, state: unknown, make: () => HTMLElement) => {
             const key = JSON.stringify([state,[...busy].filter(k => k === id || k.startsWith(id + "/")).sort()]), old = cards.get(id);
             const shown = old?.element ?? cardList.querySelector<HTMLElement>(`:scope>[data-id="${CSS.escape(id)}"]`);
             if (old?.key !== key) {
-                if (shown && id !== target && cardWorking(shown,late || target !== undefined)) {
-                    later = later === "now" || !late && target === undefined ? "now" : "late";
+                if (shown && !targets.has(id) && cardWorking(shown,!wasNow && (late || targets.size > 0))) {
+                    later = later === "now" || (!late && targets.size === 0) ? "now" : "late";
                     nodes.push(shown);
                     return;
                 }
@@ -491,6 +504,7 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
             disposed = true;
             ending.abort();
             stopEvents?.();
+            laterTargets.clear();
             keptNumbers.clear();
             drafts.end();
             root.replaceChildren();

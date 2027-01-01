@@ -1998,4 +1998,82 @@ export const parts = {
         await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "assistantOffer"));
         assert.equal((await t.calls("assistantOffer")).length,1,"valid 500-char offer submits assistantOffer");
     },
+    async "Pass 17 dashboard: code textarea fills height, non-object JSON has no ID error, dirty() flushes code UI, read-only scheme omits aria-description, importHere captures kind, and settings-file deduplicates clicks (Pass 17 dashboard #5-#10)"(t) {
+        const dashOne = home("one");
+        const dashOneCopy = home("one-copy");
+        const layoutDoc = {schemaVersion:1,id:"lay1",title:"기본 배치",root:{tabs:["session"]}};
+        const layoutItem = {id:"lay1",revision:1,builtin:false,doc:layoutDoc};
+        await t.page.setViewportSize({width:1280,height:900});
+        await t.on("dashboardCatalog",{answer:{widgets:[],automations:[],projects:[],panels:[]}});
+        await t.on("dashboardList",{answer:"=>asked.kind === 'layout' ? " + JSON.stringify({items:[layoutItem],selected:"lay1",standard:layoutDoc}) + " : " + JSON.stringify({items:[dashOne,dashOneCopy],selected:"one",standard:dashOne.doc})});
+        await t.panel("dashboard",{});
+        await t.settle();
+
+        // #5, #9, #10: desktop code textarea fills full height (> 50vh=450px, minHeight="" inline, maxHeight="none"), non-object JSON `[]` emits no ID error, and dirty() flushes problem list immediately!
+        await t.page.getByRole("button",{name:"코드",exact:true}).click();
+        const codeTa = t.page.locator(".dash-code>textarea");
+        await codeTa.waitFor();
+        const taMetrics = await codeTa.evaluate(el => ({inlineMin:el.style.minHeight,maxH:getComputedStyle(el).maxHeight,h:el.getBoundingClientRect().height}));
+        assert.equal(taMetrics.inlineMin,"","code textarea must not keep inline 72px minHeight");
+        assert.equal(taMetrics.maxH,"none","code textarea must clear 50vh max-height cap");
+        assert.ok(taMetrics.h > 460,"desktop code textarea must fill available panel height beyond 50vh: " + JSON.stringify(taMetrics));
+
+        await codeTa.fill("[]");
+        // Immediately invoke dirty() BEFORE 250ms debounce fires!
+        assert.equal(await t.dirty(),true);
+        const codeSide = await t.page.locator(".dash-code>div").innerText();
+        assert.match(codeSide,/중괄호로 시작하는 설정이어야 합니다\./,"dirty() must immediately render code view errors");
+        assert.doesNotMatch(codeSide,/ID는 여기서 바꿀 수 없습니다/,"non-object JSON must not report spurious ID mismatch");
+        await t.agrees(true);
+        await t.page.getByRole("button",{name:"편집 끝내기"}).click();
+        await t.settle();
+
+        // #8: read-only layout chips omit editing aria-description; editable chips include it!
+        await t.page.getByRole("button",{name:"화면 배치",exact:true}).click();
+        const chip = t.page.locator(".dash-chip").first();
+        await chip.waitFor();
+        assert.equal(await chip.getAttribute("aria-description"),null,"read-only layout chip must not advertise editing shortcuts");
+        await t.page.getByRole("button",{name:"편집",exact:true}).click();
+        await t.settle();
+        assert.match(await chip.getAttribute("aria-description") ?? "",/화살표/,"editable layout chip must carry keyboard shortcut description");
+        await t.page.getByRole("button",{name:"편집 끝내기"}).click();
+        await t.settle();
+
+        // #6: importHere started on dashboard captures kind even if user switches to layout mid-fetch!
+        await t.page.getByRole("button",{name:"대시보드",exact:true}).click();
+        await t.settle();
+        await t.on("dashboardList",{held:true});
+        await t.page.getByRole("button",{name:"더보기"}).click();
+        await t.page.getByRole("menuitem",{name:"가져오기"}).click();
+        const otherList = await t.open("dashboardList");
+        assert.equal(otherList.params.kind,"layout");
+        // Switch tab to 화면 배치 while importHere's layout list fetch is in flight!
+        await t.page.getByRole("button",{name:"화면 배치",exact:true}).click();
+        const reviewDoc = {schemaVersion:1,id:"one",title:"가져온 홈",columns:12,widgets:[]};
+        await t.on("settingsReview",{answer:{general:{current:{defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}},incoming:{}},documents:[{kind:"dashboard",id:"one",exists:true,used:false,revision:1,changes:[{path:"title",kind:"changed",before:"홈 one",after:"가져온 홈"}],problems:[],doc:reviewDoc}]}});
+        await t.on("settingsApply",{answer:{written:1,chosen:[]}});
+        const chooser = t.page.waitForEvent("filechooser");
+        await t.answer(otherList.number,{items:[layoutItem],selected:"lay1",standard:layoutDoc});
+        await (await chooser).setFiles({name:"ccc.json",mimeType:"application/json",buffer:Buffer.from("{}")});
+        const applyBtn = t.page.getByRole("button",{name:"적용",exact:true});
+        await applyBtn.waitFor();
+        await applyBtn.click();
+        await t.page.locator("dialog").waitFor({state:"detached"});
+        const appliedDoc = (await t.calls("settingsApply")).at(-1).params.documents[0].doc;
+        assert.equal(appliedDoc.id,"one-copy-2","copying dashboard 'one' when 'one-copy' already exists must yield 'one-copy-2' using captured dashboard IDs even after switching to layout mid-fetch");
+
+        // #7: settings-file import button sets aria-busy and deduplicates double clicks!
+        await t.close();
+        await t.on("dashboardCatalog",{held:true});
+        await t.panel("settings-file",{});
+        const beforeCat = (await t.calls("dashboardCatalog")).length;
+        const impBtn = t.page.getByRole("button",{name:"파일 가져오기"});
+        await impBtn.click();
+        await impBtn.click({force:true});
+        const catCall = await t.open("dashboardCatalog");
+        assert.equal(await impBtn.getAttribute("aria-busy"),"true","settings-file import button must show aria-busy while fetching");
+        assert.equal((await t.calls("dashboardCatalog")).length,beforeCat + 1,"settings-file import button must deduplicate concurrent clicks");
+        await t.fail(catCall.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+    },
 };

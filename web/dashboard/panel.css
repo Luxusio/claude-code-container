@@ -26,7 +26,7 @@
 .dash-narrow .dash-grid{display:flex;flex-direction:column}.dash-narrow .dash-widget{flex:none;min-height:110px}.dash-narrow .dash-body{max-height:60vh}
 .dash-narrow .dash-handle{display:none}.dash-narrow .dash-bar>input{flex:1 1 100%}
 .dash-code{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;height:100%}
-.dash-code>textarea{height:100%;min-height:260px;resize:none;line-height:1.6;tab-size:2;white-space:pre;overflow:auto}
+.dash-code>textarea{height:100%;min-height:260px;max-height:none;field-sizing:fixed;resize:none;line-height:1.6;tab-size:2;white-space:pre;overflow:auto}
 .dash-code>div{min-width:0;overflow:auto}.dash-code p{margin:4px 0 10px}
 .dash-narrow .dash-code{grid-template-columns:minmax(0,1fr);height:auto}.dash-narrow .dash-code>textarea{height:50vh}
 .dash-list{max-height:42vh;margin:8px 0;padding:0;overflow:auto;list-style:none}

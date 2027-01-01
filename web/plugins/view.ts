@@ -273,7 +273,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         try {
             const next = await app.request<Opened>("pluginOpen",{project,plugin,view});
             stopped = false;
-            if (disposed || again) return;
+            if (disposed || again || !visible || isMoving || project !== scope.project) return;
             const isSame = current && next.revision === current.revision && next.address === current.address && next.html === current.html;
             if (isSame) {
                 current!.result = next.result;
@@ -287,9 +287,9 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             if (!disposed && !again && !isMoving && visible && project === scope.project) show({...next,project});
         } catch (error) {
             // A lost connection is no reason to take away what the user reads or types. The page says that it is lost.
-            if (!disposed && !again && project === scope.project) stopped = error instanceof RequestError && ["activation-failed","crashed"].includes(error.code);
+            if (!disposed && !again && visible && project === scope.project) stopped = error instanceof RequestError && ["activation-failed","crashed"].includes(error.code);
             const isLost = error instanceof RequestError && error.code === "offline";
-            if (!disposed && !again && !(isLost && current)) failed(error);
+            if (!disposed && !again && visible && project === scope.project && !(isLost && current)) failed(error);
         } finally {
             loading = false;
             if (again) void load();
