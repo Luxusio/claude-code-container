@@ -37,13 +37,12 @@ function createHomes(app: App) {
             );
         });
     }
-    let newest: {id: number; done: Promise<void>; aborted: () => boolean} | undefined;
-    let fallback: Promise<void> | undefined;
+    let newest: {id: number; done: Promise<void>; aborted: () => boolean; fallback?: Promise<void>} | undefined;
     function load(signal?: AbortSignal, send?: Send): Promise<void> {
         const ownSignal = send ? undefined : signal;
         if (ownSignal?.aborted) return Promise.reject(ownSignal.reason ?? new DOMException("Aborted","AbortError"));
         const mine = ++latest;
-        const entry = {id:mine,aborted:() => !!ownSignal?.aborted,done:Promise.resolve()};
+        const entry: {id: number; done: Promise<void>; aborted: () => boolean; fallback?: Promise<void>} = {id:mine,aborted:() => !!ownSignal?.aborted,done:Promise.resolve()};
         const reading = (async () => {
             const {items,selected} = await (send ? send<Listing>("dashboardList",{kind:"dashboard"}) : app.request<Listing>("dashboardList",{kind:"dashboard"},signal));
             if (mine !== latest) {
@@ -59,8 +58,8 @@ function createHomes(app: App) {
                         if (newest && newest !== current) continue;
                         if (!current.aborted()) throw error;
                         // The superseding caller aborted its own signal; coalesce at most one fresh read without stale send/signal.
-                        fallback ??= load().finally(() => { fallback = undefined; });
-                        await waitSignal(fallback,ownSignal);
+                        current.fallback ??= load();
+                        await waitSignal(current.fallback,ownSignal);
                         return;
                     }
                 }

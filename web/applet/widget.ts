@@ -41,6 +41,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     shownFields.set(applet.id,come);
     /** The run on show. Without a choice the newest one. `fresh`: the user turned back to the inputs. */
     let chosen: string | undefined, startingRun: string | undefined, fresh = false, runs: Run[] = [], shown: Full | undefined, sending = false, askedCount = 0, disposed = false;
+    let pending: {runs: Run[]; shown: Full | undefined} | undefined;
     const starting = createIntent();
     const start = button(label,undefined,{kind:"main",submit:true,data:{key:"start"},blocked:applet.enabled ? "" : "꺼져 있는 앱입니다."}), last = bare({class:"applet-last",data:{key:"last"},onclick() { chosen = undefined; startingRun = undefined; fresh = false; syncCovered(); void found.refresh(); draw(); }});
     const form = h("form",{class:"applet-form",onsubmit(event: SubmitEvent) { event.preventDefault(); void run(); }},fields.root,h("div",{class:"applet-foot"},fields.problem,last,start));
@@ -102,10 +103,21 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     const over = (r: Run) => r.endedAt !== undefined || r.status === "failed";
     /** What the user pressed in the form before the run took its place. If there is no run after all, they are back at that. */
     let from: HTMLElement | undefined;
+    function commitPending() {
+        if (!pending) return;
+        const next = pending;
+        pending = undefined;
+        runs = next.runs;
+        shown = next.shown;
+        if (startingRun && runs.some(r => r.id === startingRun)) startingRun = undefined;
+        // Only the run currently shown inside this tile is covered here; concurrent runs still surface on Home.
+        syncCovered();
+    }
     /** Of the inputs and the run on show one can take the place of the other. The focus goes along, so that Tab and Escape still work here. */
     function draw() {
         if (disposed) return;
         const active = document.activeElement as HTMLElement | null, typing = form.contains(active), reading = now.contains(active), listing = list.contains(active);
+        commitPending();
         keepFocus(body,undefined,drawAll);
         const after = document.activeElement as HTMLElement | null;
         const lostActive = !after || after === document.body || !after.isConnected || !after.checkVisibility();
@@ -176,15 +188,11 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
             return {runs,shown:at && over(at) ? await app.request<Full>("automationRun",{run:at.id},signal) : undefined};
         },
         draw(next) {
-            runs = next?.runs ?? [];
-            shown = next?.shown;
-            if (startingRun && runs.some(r => r.id === startingRun)) startingRun = undefined;
-            // Only the run currently shown inside this tile is covered here; concurrent runs still surface on Home.
-            syncCovered();
+            pending = {runs:next?.runs ?? [],shown:next?.shown};
             late();
         }});
     const panel = reading.panel({});
     return {ready:panel.ready!,setScope:panel.setScope,dirty:() => drafts.known(applet.id) !== undefined || !!notices.dirty?.(),
         setVisible(next) { panel.setVisible(next); notices.setVisible(next); },
-        dispose() { disposed = true; if (shownFields.get(applet.id) === come) shownFields.delete(applet.id); panel.dispose(); notices.dispose(); covers([]); root.replaceChildren(); }};
+        dispose() { disposed = true; pending = undefined; if (shownFields.get(applet.id) === come) shownFields.delete(applet.id); panel.dispose(); notices.dispose(); covers([]); root.replaceChildren(); }};
 }

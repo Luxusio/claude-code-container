@@ -48,7 +48,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     const closed = new AbortController();
     /** How far the user had read when they came. It stays while they look, although CCC knows by then that they saw the rest. */
     let came: {seen?: string; text: string} | undefined;
-    let found: Page | undefined, foundQuery = "", searchScroll: "top" | "end" | undefined, keepScroll = false;
+    let found: Page | undefined, foundQuery = "", lastReadFoundQuery = "", searchScroll: "top" | "end" | undefined, keepScroll = false;
     const sending = new Map<string,{text: string; at: number; failed?: string; next?: Next; /** The server has taken it. */ arrived?: true}>(), cards = new Map<string,{key: string; element: HTMLElement}>(), written = createTexts("assistant-answer",(_,id) => {
         if (composingIds.has(id)) { deferredWritten.add(id); return; }
         let needsDraw = false;
@@ -129,7 +129,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         || e.kind === "offer" && (e.answer === undefined || e.answer === "yes" && e.reach !== "read");
     const hasLiveRef = (entries: Entry[]) => entries.some(e => e.kind === "work" || e.kind === "report" || e.kind === "automation" || isMutable(e));
     let freshSeq = 0, lastReadAt = 0;
-    const entryFreshAt = new Map<string,number>();
+    const entryFreshAt = new Map<string,number>(), workFresh = new Map<string,number>(), ruleFresh = new Map<string,number>();
     const reachRank = (r?: string) => r === "read" ? 3 : r === "handed" ? 2 : r === "waiting" ? 1 : r === "unsure" ? 0 : -1;
     const isMonotonicallyNewer = (existing: Entry, incoming: Entry): boolean => {
         if (existing.kind !== incoming.kind) return true;
@@ -143,10 +143,12 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             if (existing.answer !== undefined && incoming.answer !== undefined && reachRank(incoming.reach) < reachRank(existing.reach)) {
                 if (existing.reach === "read" || incoming.reach !== "unsure") return false;
             }
-        } else if (existing.kind === "user" && incoming.kind === "user" || existing.kind === "report" && incoming.kind === "report") {
+        } else if (existing.kind === "user" && incoming.kind === "user") {
             if (existing.reach !== "unsure" && reachRank(incoming.reach) < reachRank(existing.reach)) {
                 if (existing.reach === "read" || incoming.reach !== "unsure") return false;
             }
+        } else if (existing.kind === "report" && incoming.kind === "report") {
+            if (existing.reach === "read" && incoming.reach !== "read") return false;
         }
         return true;
     };
@@ -159,6 +161,46 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         if (incomingSeq < knownSeq || !isMonotonicallyNewer(existing,incoming)) return existing;
         entryFreshAt.set(incoming.id,incomingSeq);
         return incoming;
+    };
+    const reconcileWork = (current: Record<string,Going>, incoming: Record<string,Going>, incomingSeq: number, replaceMissing = false): Record<string,Going> => {
+        const next: Record<string,Going> = replaceMissing ? {} : {...current};
+        if (replaceMissing) {
+            for (const [id,val] of Object.entries(current)) {
+                if ((workFresh.get(id) ?? 0) > incomingSeq) next[id] = val;
+            }
+        }
+        for (const [id,val] of Object.entries(incoming)) {
+            if (incomingSeq >= (workFresh.get(id) ?? 0)) {
+                workFresh.set(id,incomingSeq);
+                next[id] = val;
+            } else if (id in current) {
+                next[id] = current[id];
+            }
+        }
+        return next;
+    };
+    const applyRules = (current: Record<string,boolean>, incoming: Record<string,boolean>, covered: Iterable<string>, incomingSeq: number, replaceMissing = false): Record<string,boolean> => {
+        const next: Record<string,boolean> = replaceMissing ? {} : {...current};
+        if (replaceMissing) {
+            for (const [id,val] of Object.entries(current)) {
+                if ((ruleFresh.get(id) ?? 0) > incomingSeq) next[id] = val;
+            }
+        }
+        for (const id of covered) {
+            if (incomingSeq >= (ruleFresh.get(id) ?? 0)) {
+                ruleFresh.set(id,incomingSeq);
+                delete next[id];
+            }
+        }
+        for (const [id,val] of Object.entries(incoming)) {
+            if (incomingSeq >= (ruleFresh.get(id) ?? 0)) {
+                ruleFresh.set(id,incomingSeq);
+                next[id] = val;
+            } else if (id in current) {
+                next[id] = current[id];
+            }
+        }
+        return next;
     };
     const reader = reading.reader({of:() => "all",place:problem,every:() => calm ? 30000 : 5000,
         events:["assistant.changed","task.changed","session.*","agent.*","inbox.changed","project.*","automation.rules"],
@@ -196,10 +238,14 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
                 const activeQuery = !search.hidden && found ? foundQuery : "";
                 if (activeQuery && found && found.entries.some(e => !coveredIds.has(e.id) && hasLiveRef([e]))) {
                     foundRefresh = await app.request<Page>("assistantSearch",{words:activeQuery},signal).catch(() => undefined);
+                    if (search.hidden || foundQuery !== activeQuery) foundRefresh = undefined;
                 }
                 const foundCoveredRules = foundRefresh ? foundRefresh.entries.flatMap(e => e.kind === "automation" ? [e.rule] : []) : [];
                 came ??= {...(now.seen === undefined ? {} : {seen:now.seen}),text:missedText(now.missed)};
-                if (!signal.aborted) lastReadAt = startedAt;
+                if (!signal.aborted) {
+                    lastReadAt = startedAt;
+                    lastReadFoundQuery = foundRefresh ? activeQuery : "";
+                }
                 // Which of them the user saw last changes nothing that is drawn.
                 const {seen:_seen,missed:_missed,...shown} = now;
                 return {
@@ -227,30 +273,32 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             const readSeq = lastReadAt;
             const prevKnown = new Map(known.map(e => [e.id,e]));
             const prevFound = new Map(found?.entries.map(e => [e.id,e]) ?? []);
+            const sameFound = !!found && lastReadFoundQuery === foundQuery;
             const freshMap = new Map<string,Entry>();
-            for (const e of [...now.entries,...now.olderEntries,...now.foundEntries]) {
+            for (const e of [...now.entries,...now.olderEntries,...(sameFound ? now.foundEntries : [])]) {
                 freshMap.set(e.id,reconcileEntry(freshMap.get(e.id) ?? prevKnown.get(e.id) ?? prevFound.get(e.id),e,readSeq));
             }
             const mergedNewest = now.entries.map(e => freshMap.get(e.id) ?? e);
             const next = joined(known,mergedNewest);
             if (!next.kept) more = now.more;
             known = next.entries.map(e => freshMap.get(e.id) ?? e);
+            if (next.kept) {
+                work = reconcileWork(work,now.work,readSeq);
+                rules = applyRules(rules,now.rules,now.coveredRules,readSeq);
+            } else {
+                work = reconcileWork(work,now.work,readSeq,true);
+                rules = applyRules(rules,now.rules,now.coveredRules,readSeq,true);
+            }
             if (found) {
-                const clearedFoundRules = new Set([...now.coveredRules,...now.foundCoveredRules]);
+                const incomingFoundWork = sameFound ? {...now.work,...now.foundWork} : now.work;
+                const incomingFoundRules = sameFound ? {...now.rules,...now.foundRules} : now.rules;
+                const coveredFoundRules = sameFound ? [...now.coveredRules,...now.foundCoveredRules] : now.coveredRules;
                 found = {
                     ...found,
                     entries:found.entries.map(e => freshMap.get(e.id) ?? e),
-                    work:{...found.work,...now.work,...now.foundWork},
-                    rules:{...Object.fromEntries(Object.entries(found.rules).filter(([id]) => !clearedFoundRules.has(id))),...now.rules,...now.foundRules},
+                    work:reconcileWork(found.work,incomingFoundWork,readSeq),
+                    rules:applyRules(found.rules,incomingFoundRules,coveredFoundRules,readSeq),
                 };
-            }
-            if (next.kept) {
-                work = {...work,...now.work};
-                const refreshedRules = new Set(now.coveredRules);
-                rules = {...Object.fromEntries(Object.entries(rules).filter(([id]) => !refreshedRules.has(id))),...now.rules};
-            } else {
-                work = {...now.work};
-                rules = {...now.rules};
             }
             names = new Map(now.projects);
             for (const e of [...known,...found?.entries ?? []]) if (e.kind !== "user" || e.reach !== "unsure") sending.delete(e.id);
@@ -407,12 +455,15 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             const entries = page.entries.map(e => reconcileEntry(prevFound.get(e.id),e,startedAt));
             const knownWork = new Set(known.flatMap(e => e.kind === "work" || e.kind === "report" ? [e.session] : []));
             const knownRules = new Set(known.flatMap(e => e.kind === "automation" ? [e.rule] : []));
+            const olderWork = Object.fromEntries(Object.entries(page.work).filter(([id]) => !knownWork.has(id)));
+            const olderRules = Object.fromEntries(Object.entries(page.rules).filter(([id]) => !knownRules.has(id)));
+            const olderCoveredRules = page.entries.flatMap(e => e.kind === "automation" && !knownRules.has(e.rule) ? [e.rule] : []);
             known = [...entries,...known];
             let dropped = false;
             for (const e of entries) if (e.kind !== "user" || e.reach !== "unsure") dropped = sending.delete(e.id) || dropped;
             if (dropped) save();
-            work = {...Object.fromEntries(Object.entries(page.work).filter(([id]) => !knownWork.has(id))),...work};
-            rules = {...Object.fromEntries(Object.entries(page.rules).filter(([id]) => !knownRules.has(id))),...rules};
+            work = reconcileWork(work,olderWork,startedAt);
+            rules = applyRules(rules,olderRules,olderCoveredRules,startedAt);
             more = page.more;
             keepScroll = true;
             draw();
@@ -427,13 +478,16 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     }
     function find(open: boolean) {
         if (search.hidden !== open) return;
+        const hadFound = !!found;
         cancelSearch();
         search.hidden = !open;
         found = undefined;
         foundQuery = "";
         searchScroll = undefined;
-        composingIds.clear();
-        deferredWritten.clear();
+        if (!open && hadFound) {
+            composingIds.clear();
+            deferredWritten.clear();
+        }
         words.value = "";
         finder.setAttribute("aria-expanded",String(open));
         draw(!open);
@@ -467,7 +521,16 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             let dropped = false;
             for (const e of entries) if (e.kind !== "user" || e.reach !== "unsure") dropped = sending.delete(e.id) || dropped;
             if (dropped) save();
-            found = {...page,entries};
+            const pageCoveredRules = page.entries.flatMap(e => e.kind === "automation" ? [e.rule] : []);
+            work = reconcileWork(work,page.work,startedAt);
+            rules = applyRules(rules,page.rules,pageCoveredRules,startedAt);
+            const foundWork: Record<string,Going> = {};
+            for (const id of Object.keys(page.work)) if (id in work) foundWork[id] = work[id];
+            for (const e of entries) if ((e.kind === "work" || e.kind === "report") && e.session in work) foundWork[e.session] = work[e.session];
+            const foundRules: Record<string,boolean> = {};
+            for (const id of Object.keys(page.rules)) if (id in rules) foundRules[id] = rules[id];
+            for (const e of entries) if (e.kind === "automation" && e.rule in rules) foundRules[e.rule] = rules[e.rule];
+            found = {...page,entries,work:foundWork,rules:foundRules};
             foundQuery = wanted;
             searchScroll = "top";
             draw();
@@ -688,6 +751,6 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             }
         },
         dirty:() => !isSafe() && !!draftValue().trim() || written.written(id => ![...known,...found?.entries ?? []].some(e => e.id === id && !isAsked(e))) || !isSafe() && [...sending.values()].some(s => s.failed !== undefined),
-        dispose() { disposed = true; visible = false; olderAbort?.abort(); olderAbort = undefined; cancelSearch(); closed.abort(); composingIds.clear(); deferredWritten.clear(); entryFreshAt.clear(); written.end(); off(); leave("assistant"); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
+        dispose() { disposed = true; visible = false; olderAbort?.abort(); olderAbort = undefined; cancelSearch(); closed.abort(); composingIds.clear(); deferredWritten.clear(); entryFreshAt.clear(); workFresh.clear(); ruleFresh.clear(); written.end(); off(); leave("assistant"); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
     }),setAside};
 }

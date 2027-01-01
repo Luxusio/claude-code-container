@@ -533,7 +533,10 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
             if (pendingOpen && choicesReady()) {
                 const next = pendingOpen;
                 pendingOpen = undefined;
-                if (next === "when" || [...d().steps,...d().failed ?? []].some(s => s.id === next)) return turn(next,next);
+                if (next === "when" || [...d().steps,...d().failed ?? []].some(s => s.id === next)) {
+                    const at = document.activeElement;
+                    return turn(next,!at || at === document.body || root.contains(at) ? next : undefined);
+                }
             }
             // The card with the project offers what belongs to it. Nothing is typed there.
             if (!open || open === "crew" && !root.querySelector(".ui-menu:popover-open")) draw();

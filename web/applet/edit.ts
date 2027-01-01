@@ -46,12 +46,15 @@ export function editApplet(app: App, given: AppletDraft, {title,about,action,ope
                 drawInputs();
                 restFocus(heading);
             });
+            const optional = checkbox("비워 둘 수 있음",{checked:!!i.optional,onchange(on) { if (on) i.optional = true; else delete i.optional; redraw(); }});
+            const optionalInput = optional.querySelector("input");
             const syncLabels = () => {
                 choices.setAttribute("aria-label",labelFor("고를 값"));
                 kind.setAttribute("aria-label",labelFor("종류"));
                 setButton(removeBtn,{label:labelFor("빼기")});
+                optionalInput?.setAttribute("aria-label",labelFor("비워 둘 수 있음"));
             };
-            const optional = checkbox("비워 둘 수 있음",{checked:!!i.optional,onchange(on) { if (on) i.optional = true; else delete i.optional; redraw(); }});
+            optionalInput?.setAttribute("aria-label",labelFor("비워 둘 수 있음"));
             return h("div",{class:"applet-edit"},input({label:"입력칸 이름",value:i.name,max:60,oninput(value) { i.name = value.trim(); syncLabels(); redraw(); }}),
                 kind,removeBtn,h("div",{class:"applet-more"},choices,optional));
         }));

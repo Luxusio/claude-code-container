@@ -227,18 +227,32 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const d = draft;
             if (d.broken) { draw(); return refuse(app,missingText); }
             if (pending) draw();
+            const checkedDoc = d.doc, checkedText = d.text;
             let problems: Problem[];
-            try { ({problems} = await app.request<{problems: Problem[]}>("dashboardCheck",{kind,doc:d.doc},closed.signal)); }
+            try { ({problems} = await app.request<{problems: Problem[]}>("dashboardCheck",{kind,doc:checkedDoc},closed.signal)); }
             catch (error) { if (!disposed) app.failed(error,{again:review}); return; }
             if (disposed || draft !== d || saving) return;
+            if (d.view === "code" && codeTimer) applyCode();
+            if (d.broken || d.doc !== checkedDoc || d.text !== checkedText) {
+                draw();
+                refuse(app,"검토하는 동안 내용이 바뀌었습니다. 다시 검토하세요.");
+                return;
+            }
             const blocked = problems.some(p => p.level === "error") ? missingText : "", fresh = isNew(d.item);
-            const changes = fresh ? [] : difference(d.item.doc,d.doc);
-            const summary = fresh ? h("p",{},"새 " + area[kind] + "로 저장합니다: " + title(d.doc))
+            const changes = fresh ? [] : difference(d.item.doc,checkedDoc);
+            const summary = fresh ? h("p",{},"새 " + area[kind] + "로 저장합니다: " + title(checkedDoc))
                 : changes.length ? changeList(changes) : h("p",{},"저장된 것과 화면에서 다른 점이 없습니다.");
             const yes = await dialog<boolean>("변경 검토",close => [summary,problemList(problems),blocked && h("p",{class:"ui-problem"},blocked),
                 h("div",{class:"ui-actions end"},button("계속 편집",() => close()),button("저장",() => close(true),{kind:"main",blocked}))],{signal:closed.signal});
+            if (!yes || disposed || draft !== d || saving) return;
+            if (d.view === "code" && codeTimer) applyCode();
+            if (d.broken || d.doc !== checkedDoc || d.text !== checkedText) {
+                draw();
+                refuse(app,"검토하는 동안 내용이 바뀌었습니다. 다시 검토하세요.");
+                return;
+            }
             // The answer is not awaited by the button: its own label tells about the save.
-            if (yes && !disposed && draft === d && !saving) void store(d,d.item.revision);
+            void store(d,d.item.revision);
         } finally { reviewing = false; }
     }
     async function store(d: Draft, base: number): Promise<void> {

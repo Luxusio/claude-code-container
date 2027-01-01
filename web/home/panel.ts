@@ -25,7 +25,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
     const none: ReadonlySet<string> = new Set();
     const parts: {id: string; title: string; heading?: HTMLElement; load: PanelEntry["load"]}[] = [
         {id:"assistant",title:"메인 에이전트",load:async () => ({mount(root,app) {
-            assistant = mountAssistant(root,app,{open() { talking = true; layout(); root.querySelector("textarea")?.focus(); },back() { talking = false; layout(); }});
+            assistant = mountAssistant(root,app,{open() { talking = true; layout(); root.querySelector<HTMLTextAreaElement>(".talk-write textarea")?.focus(); },back() { talking = false; layout(); }});
             layout();
             return assistant;
         }})},

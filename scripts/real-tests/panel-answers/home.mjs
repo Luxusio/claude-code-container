@@ -2530,4 +2530,47 @@ export const parts = {
         await t.page.mouse.up();
         await t.page.locator(".dash-scheme").getByText("세션 갱신").waitFor();
     },
+    async "Pass 21 home/assistant/applet/dashboard: open focuses .talk-write composer over log textarea, editApplet labels optional checkbox, and review blocks mid-check code edits (Pass 21 #30, #35, #36)"(t) {
+        // #35: Assistant has an open question textarea inside .talk-log -> opening conversation from Home must focus .talk-write textarea!
+        await begin(t,{answers:{
+            assistantRead:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:1,answers:0},
+                entries:[{id:"q-p21",at:1,kind:"question",text:"어디서 일할까요?"}],more:false,work:{},rules:{}},
+        }});
+        await t.page.locator(".talk-open").click();
+        await t.settle();
+        const focusedInWrite = await t.page.evaluate(() => !!document.activeElement?.closest(".talk-write") && document.activeElement?.tagName === "TEXTAREA");
+        assert.equal(focusedInWrite,true,"opening main assistant on Home must focus .talk-write textarea, not a question textarea inside .talk-log");
+        await t.page.getByRole("button",{name:"돌아가기"}).click();
+        await t.settle();
+
+        // #30: Open applet edit dialog -> optional checkbox has accessible label synced with input name!
+        await t.page.getByRole("button",{name:"요약 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"앱 설정"}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        const optBox = dlg.locator('input[type="checkbox"]').first();
+        assert.equal(await optBox.getAttribute("aria-label"),"글 비워 둘 수 있음");
+        await dlg.getByLabel("입력칸 이름").first().fill("문서");
+        assert.equal(await optBox.getAttribute("aria-label"),"문서 비워 둘 수 있음");
+        await dlg.getByRole("button",{name:"취소"}).click();
+        await t.settle();
+
+        // #36: Dashboard code review -> editing code while dashboardCheck is in flight must reject stale review without opening dialog!
+        const dDoc = {schemaVersion:1,id:"d-p21",title:"대시 P21",columns:12,widgets:[]};
+        await t.on("dashboardList",{answer:{items:[{id:"d-p21",revision:1,builtin:false,doc:dDoc}],selected:"d-p21",standard:dDoc}});
+        await t.on("dashboardCatalog",{answer:{widgets:[],automations:[],projects:[],panels:[]}});
+        await t.on("dashboardCheck",{held:true});
+        await t.panel("dashboard",{});
+        await t.settle();
+        await t.page.getByRole("button",{name:"코드",exact:true}).click();
+        const codeTa = t.page.getByLabel("대시보드 코드");
+        await codeTa.fill(JSON.stringify({...dDoc,title:"수정 1"},null,2));
+        await t.page.getByRole("button",{name:"변경 검토",exact:true}).click();
+        const checkCall = await t.open("dashboardCheck");
+        await codeTa.fill(JSON.stringify({...dDoc,title:"수정 2"},null,2));
+        await t.answer(checkCall.number,{problems:[]});
+        await t.settle();
+        assert.equal(await t.page.locator("dialog[open]").count(),0,"mid-check code edit must abort review dialog");
+        assert.equal((await t.calls("dashboardSave")).length,0,"mid-check code edit must not trigger dashboardSave");
+    },
 };

@@ -120,8 +120,10 @@ export function ruleActions(ports: ActionPorts) {
             finally { creating.delete(made); }
         }
         if (has !== now.text) {
+            const prev = w.sent;
             w.sent = now.text;
-            rule = await send<RuleDetail>("automationSave",{rule:rule.id,revision:rule.revision,...now.value});
+            try { rule = await send<RuleDetail>("automationSave",{rule:rule.id,revision:rule.revision,...now.value}); }
+            catch (error) { if (!uncertain(error)) w.sent = prev; throw error; }
             stored(w,rule,now.text);
         }
         await list(send);
@@ -152,8 +154,8 @@ export function ruleActions(ports: ActionPorts) {
         }
         const {id,revision} = rule, next = await send<RuleDetail>("automationActivate",{rule:id,revision,...(on ? {} : {enabled:false})});
         // Shown last, because the new buttons would have to wait while this one still works.
-        await list(send);
-        stored(w,next,sent);
+        try { await list(send); }
+        finally { stored(w,next,sent); }
         return {rule:next};
     }
     async function apply(w: Work, send: Send): Promise<End | undefined> {
@@ -252,8 +254,12 @@ export function ruleActions(ports: ActionPorts) {
         const {rule,name} = w, next = rule && renamed(w);
         if (!rule || !next || next === w.saved) return undefined;
         return once(w,async send => {
+            const prev = w.sent;
             w.sent = next;
-            stored(w,await send<RuleDetail>("automationRename",{rule:rule.id,revision:rule.revision,name}),next);
+            let saved: RuleDetail;
+            try { saved = await send<RuleDetail>("automationRename",{rule:rule.id,revision:rule.revision,name}); }
+            catch (error) { if (!uncertain(error)) w.sent = prev; throw error; }
+            stored(w,saved,next);
             await list(send);
             return {there:"저장했습니다."};
         },"name");

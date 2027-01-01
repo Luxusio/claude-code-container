@@ -129,12 +129,22 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (!w || !id || opening) return;
         await actions.settled(id);
         if (!onScreen(w)) return;
+        let gone = false;
         const rule = await app.request<RuleDetail>("automationRead",{rule:id}).catch((error: unknown) => {
-            if (!(error instanceof RequestError) || error.code !== "not-found" || !onScreen(w)) return;
+            if (error instanceof RequestError && error.code === "not-found") gone = true;
+            return undefined;
+        });
+        if (gone) {
+            do {
+                await actions.settled(id);
+                await released();
+            } while (actions.busy(w));
+            if (!onScreen(w)) return;
             w.gone = true;
             w.theirs = undefined;
             drawHead(true);
-        });
+            return;
+        }
         // Without an answer everything stays. Newer than this is what the user has done meanwhile.
         if (!rule || !onScreen(w) || rule.revision < w.rule!.revision) return;
         do {
@@ -358,6 +368,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             if (!onScreen(w)) return;
             if (turn !== openTurn) {
                 if (view === "runs") drawHead(true);
+                back();
                 return;
             }
             head.draw(!!keepRun);

@@ -29,6 +29,7 @@ export function connectArrangement(app: App, dock: DockPort) {
         const known = current;
         if (gone) return;
         loadSeq++;
+        waiting = false;
         pendingSent.length = 0;
         current = next;
         const titles = dock.titles();
@@ -73,8 +74,9 @@ export function connectArrangement(app: App, dock: DockPort) {
             if (!root) return;
             if (!base) {
                 // It could not be read before. Saving now would replace an arrangement that nobody has seen.
+                const seq = ++loadSeq;
                 const next = await latest();
-                if (gone) return;
+                if (gone || seq !== loadSeq) return;
                 show(next);
                 app.say("저장된 화면 배치를 이제 불러왔습니다. 방금 바꾼 배치는 저장하지 않았습니다.");
                 return;
@@ -133,7 +135,7 @@ export function connectArrangement(app: App, dock: DockPort) {
     const foreign = ({data}: ServerEvent) => data?.kind === "layout" && !(data.id === current?.id && data.revision === current?.revision);
     const unwatch = app.onEvents(["dashboard.changed"],(events,gap) => {
         if (!gap && !events.some(foreign)) return;
-        if (gap && waiting) {
+        if (waiting) {
             // Saving tells whether somebody else changed it too. What else was missed is read afterwards.
             missed = true;
             save();

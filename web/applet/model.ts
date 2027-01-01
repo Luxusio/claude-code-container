@@ -53,15 +53,16 @@ const content = ({name,icon,action,project,runtime,work,inputs}: AppletDraft) =>
 /** Saves one app, however often the user has to press for it. An attempt whose answer was lost may have changed it already. If the server
  *  has exactly what was sent, it goes on from there. Anything else is the change of somebody else, and stays refused. */
 export function createSave({id,revision}: Pick<Applet,"id" | "revision">) {
-    let sent: AppletDraft | undefined;
+    let sent: string | undefined;
     return async (send: Send, draft: AppletDraft) => {
         if (sent) {
             const now = (await send<{applets: Applet[]}>("appletList")).applets.find(a => a.id === id);
-            if (now && content(now) === content(sent)) ({revision} = now);
+            if (now && content(now) === sent) ({revision} = now);
         }
+        const body = structuredClone(draft);
         let saved: SavedApplet;
-        try { saved = await send<SavedApplet>("appletSave",{id,revision,draft}); ({revision} = saved); }
-        catch (error) { sent = mayBeDone(error) ? draft : undefined; throw error; }
+        try { saved = await send<SavedApplet>("appletSave",{id,revision,draft:body}); ({revision} = saved); }
+        catch (error) { sent = mayBeDone(error) ? content(body) : undefined; throw error; }
         sent = undefined;
         return saved;
     };

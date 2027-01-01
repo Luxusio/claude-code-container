@@ -56,7 +56,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     const page = h("div",{class:"tiles"},problem,talk,board);
     root.replaceChildren(page);
     const talkHost = createHost({id:"home-assistant",load:async () => ({mount(root,app) {
-        assistant = mountAssistant(root,app,{open() { turn(true); root.querySelector("textarea")?.focus(); },back() { turn(false); }});
+        assistant = mountAssistant(root,app,{open() { turn(true); root.querySelector<HTMLTextAreaElement>(".talk-write textarea")?.focus(); },back() { turn(false); }});
         assistant.setAside(!talking,true);
         return assistant;
     }})},talk,app,scope);

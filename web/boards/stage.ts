@@ -4,7 +4,7 @@ import type { App, Panel } from "../app/contract";
 import type { Catalog } from "../dashboard/widgets";
 import { kindNames, queryHelp } from "../integrations/model";
 import { mountNotices } from "../inbox/panel";
-import { details, empty, h, iconButton, input, menu } from "../ui";
+import { details, empty, h, iconButton, input, lateDrawing, menu } from "../ui";
 import { pressing } from "../ui/organisms/late";
 import { issueRow, keepAt, redraw } from "./list";
 import { createIssues, type Issue, type Setup } from "./source";
@@ -25,7 +25,7 @@ const at = (s: {project: string; session: string}) => s.project + " " + s.sessio
 export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, catalog: Catalog, around: Around): Panel {
     const problem = h("div"), content = h("div"), asks = h("div"), needs = h("div",{hidden:true}), stuck = h("div"), body = h("div",{},needs,content);
     const heading = (title: string, count: number) => h("h3",{class:"board-group"},title,h("span",{},String(count)));
-    let head = heading("확인 필요",0), issues: Issue[] = [], asked = 0, askedShown = 0, more = false, known = false, done = false, isDue = false, setup: Setup | undefined, drawnKnown = false, drawnSetup: Setup | undefined;
+    let head = heading("확인 필요",0), issues: Issue[] = [], asked = 0, askedShown = 0, more = false, known = false, done = false, isDue = false, disposed = false, setup: Setup | undefined, drawnKnown = false, drawnSetup: Setup | undefined;
     const isPressed = pressing(body,() => { if (isDue) draw(); });
     needs.append(head,asks,stuck);
     const queryOf = () => words.value.trim().toLowerCase();
@@ -56,6 +56,7 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
         setup = now && "setup" in now ? now.setup : undefined;
         around.covers(issues.flatMap(i => i.progress?.session ? [i.progress.session.session] : []));
         notices.setScope?.({});
+        if (asks.isConnected) syncNotices.late(); else syncNotices.now();
         draw();
     },around.home);
     const of = (n: {project?: string; session?: string}) => n.project && n.session ? issues.find(i => i.progress?.session && at(i.progress.session) === at({project:n.project!,session:n.session!})) : undefined;
@@ -71,6 +72,7 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
             // The notices still have to give the focus of an answered question to their list, which may be hidden then.
             queueMicrotask(() => { if (root.contains(body)) draw(); });
         }});
+    const syncNotices = lateDrawing(asks,() => { if (!disposed) notices.redraw(); });
     let answered = new Set<string>();
     menu(options,() => [{label:"새로 읽기",icon:"refresh",run:() => void refresh()},{label:"목록 설정",icon:"edit",run:() => void edit().catch(e => app.failed(e))}]);
     root.classList.add("board");
@@ -120,5 +122,5 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
     const panel = reading.panel({});
     return {ready:panel.ready!,setScope:panel.setScope,dirty:() => notices.dirty?.() ?? false,
         setVisible(next) { panel.setVisible(next); notices.setVisible(next); },
-        dispose() { stop(); panel.dispose(); notices.dispose(); root.classList.remove("board"); root.replaceChildren(); around.covers([]); }};
+        dispose() { disposed = true; stop(); panel.dispose(); notices.dispose(); root.classList.remove("board"); root.replaceChildren(); around.covers([]); }};
 }

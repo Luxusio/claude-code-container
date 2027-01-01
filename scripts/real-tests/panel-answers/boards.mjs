@@ -357,4 +357,44 @@ export const parts = {
         await boardTile.getByText("A-1 · 완료").waitFor({state:"attached"});
         assert.equal(await boardTile.getByText(/A-1 · 확인 필요/).count(),0,"following.know sync must allow next boardProgress returning to done to redraw");
     },
+    async "Pass 21 boards: stale boardProgress cannot roll back newer boardIssues, and title refresh updates/filters asks notices (Pass 21 #31, #33)"(t) {
+        const doing = {state:"attention",why:"waiting",session:{project:"p",session:"s"}};
+        const asked = {id:"n-p21",revision:1,kind:"question",state:"open",title:"질문",text:"어디에 배포할까요?",at:1,feature:"session",project:"p",session:"s",attention:true,answerable:true,read:false,choices:[{id:"1",label:"시험"}]};
+        await tile(t,[asked],{issues:[{key:"A-1",title:"알파 이슈",status:"Open",url:"https://j.example/A-1",progress:doing}]});
+        const boardTile = t.page.locator('.tile[data-part="widget:w"]');
+        await boardTile.getByText("알파 이슈").first().waitFor();
+
+        // #33: Update issue title with same session -> asks notice card title must update AND obey search filter!
+        await t.on("boardIssues",{answer:{connection:"c",more:false,issues:[{key:"A-1",title:"베타 제목",status:"Open",url:"https://j.example/A-1",progress:doing}]}});
+        await t.tell("integration.changed",{});
+        await boardTile.getByText("베타 제목").first().waitFor();
+
+        await boardTile.getByRole("button",{name:"이슈 찾기"}).click();
+        await boardTile.getByRole("searchbox",{name:"이슈 찾기"}).fill("베타");
+        await t.settle();
+        assert.equal(await boardTile.getByText("어디에 배포할까요?").count(),1,"matching notice must stay visible under search");
+
+        // Now change title to 감마 (no longer matches 베타) with same session -> asks notice must be filtered out!
+        await t.on("boardIssues",{answer:{connection:"c",more:false,issues:[{key:"A-1",title:"감마 제목",status:"Open",url:"https://j.example/A-1",progress:doing}]}});
+        await t.tell("integration.changed",{});
+        await boardTile.getByText("어디에 배포할까요?").waitFor({state:"detached"});
+        await t.settle();
+        assert.equal(await boardTile.getByText("어디에 배포할까요?").count(),0,"updated issue title not matching search must filter out asks notice");
+        await boardTile.getByRole("searchbox",{name:"이슈 찾기"}).fill("");
+        await t.settle();
+
+        // #31: Hold older boardProgress, then newer boardIssues reports "done" -> resolving older boardProgress must NOT roll back to "doing"!
+        await t.on("boardProgress",{held:true});
+        await t.tell("board.changed",{});
+        const staleProgress = await t.open("boardProgress");
+
+        await t.on("boardIssues",{answer:{connection:"c",more:false,issues:[{key:"A-1",title:"감마 제목",status:"Open",url:"https://j.example/A-1",progress:{state:"done"}}]}});
+        await t.tell("integration.changed",{});
+        await boardTile.getByText("A-1 · 완료").waitFor({state:"attached"});
+
+        await t.answer(staleProgress.number,{progress:{"A-1":{state:"doing"}}});
+        await t.settle();
+        assert.equal(await boardTile.getByText("A-1 · 완료").count(),1,"older boardProgress must not roll back newer boardIssues progress");
+        assert.equal(await boardTile.getByText("진행 중").count(),0,"rolled-back doing group must not reappear");
+    },
 };

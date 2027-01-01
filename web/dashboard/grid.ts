@@ -15,6 +15,9 @@ export interface GridOptions {
 const rowHeight = 64, gap = 10;
 const named = (entry: WidgetEntry, catalog: Catalog) =>
     typeof entry.title === "string" && entry.title || catalog.widgets.find(w => w.id === entry.type)?.title || entry.type;
+type Focusable = HTMLElement | SVGElement;
+const isFocusable = (el: Element | null): el is Focusable =>
+    el instanceof HTMLElement || (typeof SVGElement !== "undefined" && el instanceof SVGElement);
 
 /** One dashboard on the screen. Unchanged widgets keep their elements while others move. */
 export function createGrid(app: App, options: GridOptions) {
@@ -135,9 +138,10 @@ export function createGrid(app: App, options: GridOptions) {
         endDrag?.(false);
         doc = next;
         catalog = about;
-        const focused = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement : undefined;
+        const active = document.activeElement;
+        const focused = isFocusable(active) && root.contains(active) ? active : undefined;
         const focusedWidget = focused?.closest<HTMLElement>(".dash-widget")?.dataset.id;
-        const focusedKey = focused ? lateKeyOf(root,focused) : undefined;
+        const focusedKey = focused ? focused.dataset.key ?? lateKeyOf(root,focused) : undefined;
         const focusedIndex = focused ? [...root.children].findIndex(e => e.contains(focused)) : -1;
         const toRenew: (() => void)[] = [];
         for (const w of next.widgets) {
@@ -172,7 +176,8 @@ export function createGrid(app: App, options: GridOptions) {
         if (focused?.isConnected && document.activeElement !== focused) focused.focus();
         else if (focused && !focused.isConnected && document.activeElement === document.body) {
             const nextEl = focusedWidget ? parts.get(focusedWidget)?.element : undefined;
-            const same = focusedKey === undefined ? undefined : nextEl?.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusedKey)}"]`);
+            const found = focusedKey === undefined ? null : nextEl?.querySelector(`[data-key="${CSS.escape(focusedKey)}"]`) ?? null;
+            const same = isFocusable(found) ? found : undefined;
             if (same && same.checkVisibility?.() !== false && !same.closest("[inert]")) same.focus({preventScroll:true});
             else if (nextEl?.isConnected) restFocus(nextEl);
             else if (options.mode === "live") {

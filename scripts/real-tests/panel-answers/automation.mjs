@@ -1405,4 +1405,34 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.locator('.auto-body [data-keep-p20="1"]').count(),1,"stale openWork loadChoices().then() must not tear down already-switched view");
     },
+    async "Pass 21 automation: pendingOpen block does not steal focus from name input, and applied() persists activated rule even if list fails (Pass 21 #21, #22)"(t) {
+        await begin(t,{read:rule({id:"r-p21",name:"패스21",enabled:false,active:0,revision:1}),rules:[line({id:"r-p21",name:"패스21",enabled:false,active:0})],scope:{automation:"r-p21"}});
+
+        // #22: Move project to trigger choices load (held), click a block to set pendingOpen, then focus 자동화 이름 -> resolving choices must NOT steal focus from name input!
+        await t.on("automationSave",{answer:rule({id:"r-p21",name:"패스21",project:"q",enabled:false,active:0,revision:2})});
+        await t.on("automationRead",{answer:rule({id:"r-p21",name:"패스21",project:"q",enabled:false,active:0,revision:2})});
+        await t.page.getByRole("button",{name:/^맡길 AI와 프로젝트/}).click();
+        await t.on("automationChoices",{held:true});
+        await t.page.getByRole("combobox",{name:"프로젝트"}).click();
+        await t.page.getByRole("option",{name:"창고"}).click();
+        const heldChoices = await t.open("automationChoices");
+
+        await t.page.getByRole("button",{name:/^잠깐 쉬기/}).first().click();
+        const nameInput = name(t);
+        await nameInput.focus();
+        assert.equal(await nameInput.evaluate(e => e === document.activeElement),true);
+
+        await t.answer(heldChoices.number,{checkouts:[],repositories:[],profiles:[],accounts:[]});
+        await t.settle();
+        assert.equal(await nameInput.evaluate(e => e === document.activeElement),true,"flow.renew() pendingOpen must not steal focus from 자동화 이름");
+
+        // #21: Apply rule where automationActivate succeeds (revision 3, enabled true) but follow-up automationList fails -> UI must still reflect enabled/active rev 3!
+        await t.on("automationActivate",{held:true});
+        await t.page.getByRole("button",{name:"켜기",exact:true}).click();
+        const actCall = await t.open("automationActivate");
+        await t.on("automationList",{failure:{code:"offline",kind:"outside",text:"목록 실패"}});
+        await t.answer(actCall.number,rule({id:"r-p21",name:"패스21",project:"q",enabled:true,active:2,revision:3}));
+        await t.settle();
+        await t.page.getByRole("switch",{name:"켜짐"}).waitFor();
+    },
 };

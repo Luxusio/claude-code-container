@@ -27,7 +27,7 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
     const blocked = !id ? "이 목록의 설정에서 시작할 자동화를 고르세요." : !rule ? "이 컴퓨터에 없는 자동화입니다. 목록의 설정에서 다시 고르세요."
         : rule.enabled ? "" : "꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.";
     const reading = createReading(app), closed = new AbortController();
-    let listed: Listed | undefined, now = new Map<string,Progress>(), disposed = false, readSeq = 0, drawnSeq = 0, seq = 0, latestProgressSeq = 0, sourceStartSeq = 0, followingStale = false;
+    let listed: Listed | undefined, now = new Map<string,Progress>(), disposed = false, readSeq = 0, drawnSeq = 0, seq = 0, latestProgressSeq = 0, sourceStartSeq = 0, followingReadSeq = 0, followingStale = false;
     const show = () => { if (!disposed && listed) draw({...listed,issues:listed.issues.map(i => ({...i,progress:now.get(i.key)}))}); };
 
     async function start(issue: Issue, again?: string) {
@@ -44,6 +44,7 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
                 if (!disposed && listed?.connection === connection) {
                     now.set(issue.key,value.progress);
                     latestProgressSeq = ++seq;
+                    followingStale = true;
                     show();
                 }
                 // Snapshot readSeq right before during()'s finally runs the post-boardStart refresh, so an earlier in-flight read cannot roll back optimistic state if that refresh fails.
@@ -52,6 +53,7 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
             // If boardProgress returned the same JSON it already held, reading skips draw(); restore that authoritative snapshot over optimistic boardStart.
             const latest = !disposed && listed?.connection === connection && readSeq > before && drawnSeq < readSeq && following.failure() === undefined ? following.value() : undefined;
             if (latest) {
+                followingStale = false;
                 drawnSeq = readSeq;
                 now = new Map(Object.entries(latest.progress));
                 show();
@@ -118,10 +120,11 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
             const result = await app.request<{progress: Record<string,Progress>}>("boardProgress",of,signal);
             if (!signal.aborted) {
                 const myRead = ++readSeq;
-                if (mySeq > latestProgressSeq) latestProgressSeq = mySeq;
+                followingReadSeq = mySeq;
+                if (mySeq >= sourceStartSeq && mySeq > latestProgressSeq) latestProgressSeq = mySeq;
                 if (followingStale) {
                     queueMicrotask(() => queueMicrotask(() => {
-                        if (disposed || signal.aborted || !followingStale || myRead !== readSeq || mySeq < sourceStartSeq || following.failure() !== undefined || listed?.connection !== of.connection) return;
+                        if (disposed || signal.aborted || !followingStale || myRead !== readSeq || mySeq < sourceStartSeq || mySeq < latestProgressSeq || following.failure() !== undefined || listed?.connection !== of.connection) return;
                         const latest = following.value();
                         if (!latest) return;
                         followingStale = false;
@@ -135,6 +138,10 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
         },
         draw(found) {
             if (!found) return;
+            if (followingReadSeq < sourceStartSeq || followingReadSeq < latestProgressSeq) {
+                following.know({progress:Object.fromEntries(now)});
+                return;
+            }
             followingStale = false;
             drawnSeq = readSeq;
             now = new Map(Object.entries(found.progress));
