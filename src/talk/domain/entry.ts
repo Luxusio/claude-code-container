@@ -20,7 +20,12 @@ export interface KeptPlace { runtime: string; environment: string; profile: stri
 /** `unanswered`: see `isUnanswered`. Only the words are in `entries`, but this counts what the agent did as well. */
 export interface KeptTalk { entries: TalkEntry[]; more: boolean; unanswered: boolean }
 export const longest = {text:32768,about:300} as const;
-export const cut = (text: string, length: number) => text.length > length ? text.slice(0,length - 1) + "…" : text;
+export function cut(text: string, length: number) {
+    if (text.length <= length) return text;
+    let end = Math.max(0,length - 1);
+    if (end > 0 && text.charCodeAt(end - 1) >= 0xd800 && text.charCodeAt(end - 1) <= 0xdbff) end--;
+    return text.slice(0,end) + "…";
+}
 const isRecord = (value: unknown): value is Record<string,unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 export const record = (value: unknown) => isRecord(value) ? value : {};
 export const list = (value: unknown) => Array.isArray(value) ? value.map(record) : [];

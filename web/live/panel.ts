@@ -5,8 +5,8 @@ import { createTexts } from "../app/drafts";
 import { page } from "../app/page";
 import { scopeOf } from "../app/where";
 import { createReading } from "../app/reading";
-import { button, empty, h, iconButton, input, loading, restFocus, select, setButton, setOptions, textarea, setTip } from "../ui";
-import { closePopoverSilently } from "../ui/molecules/float";
+import { clipText } from "../app/text";
+import { button, closeSelect, empty, h, iconButton, input, loading, restFocus, select, setButton, setOptions, textarea, setTip } from "../ui";
 import { pressing } from "../ui/organisms/late";
 import { unsendable } from "../ui/atoms/input";
 import { addIcons } from "../ui/atoms/icon";
@@ -31,15 +31,10 @@ const endings: Record<string,string> = {taken:"다른 창에서 이 화면을 �
     "page-undrawn":"페이지가 아직 아무것도 그리지 않아 보여 줄 화면이 없습니다. 열리자마자 질문 창을 띄웠을 수 있으니, AI에게 그 창에 답하라고 한 뒤 다시 여세요."};
 const nameOf = (s: Screen) => s.title || s.address || (s.kind === "x11" ? "리눅스 화면" : "이름 없는 화면");
 const MESSAGE_LIMIT = 8192, MAX_TYPED = 6000;
-function cutUtf16(raw: string, max: number) {
-    let end = Math.min(raw.length,max);
-    if (end > 0 && end < raw.length && raw.charCodeAt(end - 1) >= 0xd800 && raw.charCodeAt(end - 1) <= 0xdbff) end--;
-    return raw.slice(0,end);
-}
 function quoted(raw: string, maxJson = 900) {
     let end = Math.min(raw.length,300);
     while (end > 0) {
-        const sliced = cutUtf16(raw,end);
+        const sliced = clipText(raw,end);
         const out = JSON.stringify(sliced);
         if (out.length <= maxJson) return out;
         end = Math.floor(sliced.length * 0.75);
@@ -107,10 +102,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const screensMenu = screens.popoverTargetElement as HTMLElement | null;
         const wasInScreens = screens.contains(document.activeElement) || Boolean(screensMenu?.contains(document.activeElement));
         const wasInside = body.contains(document.activeElement) || wasInScreens;
-        if (hideScreens && screensMenu) {
-            closePopoverSilently(screensMenu);
-            screens.setAttribute("aria-expanded","false");
-        }
+        if (hideScreens) closeSelect(screens);
         setOptions(screens,known.map(s => ({value:s.id,label:nameOf(s)})),chosen);
         screens.hidden = hideScreens;
         only.hidden = known.length !== 1;
@@ -234,12 +226,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             mark.style.left = next.at.x / canvas.width * 100 + "%";
             mark.style.top = next.at.y / canvas.height * 100 + "%";
             chipText.textContent = next.found?.name ? "‘" + next.found.name + "’" : "고른 곳";
+            setTip(chipText,next.found?.name ? chipText.textContent : "");
+        } else {
+            chipText.textContent = "";
+            setTip(chipText,"");
         }
         drawWrite();
         if (wasInChip && restore && visible) restFocus(nothing.hidden ? (body.hidden ? root : write.hidden ? ground : write) : nothing);
     }
     function contextOf(screen: Screen | undefined, at: Place | undefined, found: Spot | null | undefined) {
-        const role = found?.role ? cutUtf16(found.role,60) : "";
+        const role = found?.role ? clipText(found.role,60) : "";
         const facts = [found?.name && "요소 " + [role,quoted(found.name)].filter(Boolean).join(" "),
             at && `위치 (${at.x}, ${at.y}), 화면 크기 ${canvas.width}x${canvas.height}`,
             !at && screen?.title && "제목 " + quoted(screen.title),
@@ -344,6 +340,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             look();
             reading.moved();
         },
-        setVisible(next) { visible = next; panel.setVisible(next); look(); },
-        dispose() { disposed = true; visible = false; sending.clear(); offOnline?.(); clearFailed(); dueList = undefined; drafts.end(); look(); panel.dispose(); root.replaceChildren(); }};
+        setVisible(next) { visible = next; if (!next) closeSelect(screens); panel.setVisible(next); look(); },
+        dispose() { disposed = true; visible = false; closeSelect(screens); sending.clear(); offOnline?.(); clearFailed(); dueList = undefined; drafts.end(); look(); panel.dispose(); root.replaceChildren(); }};
 };

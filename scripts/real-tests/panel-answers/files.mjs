@@ -976,4 +976,35 @@ export const parts = {
         assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"setVisible(false) must close copies popover");
         assert.equal(await copiesBtn.getAttribute("aria-expanded"),"false");
     },
+    async "Pass 17 files: 1->2 checkout transfer focuses copies select, clean deleted file explains recreateFirst, and top status strip uses bottom border (Pass 17 files #10-#12)"(t) {
+        // #11: clean file deleted on disk shows recreateFirst aria-description on disabled save button!
+        await begin(t);
+        await open(t,"a.txt");
+        await t.on("fileRead",{failure:{code:"file-missing",kind:"state",text:"없음"}});
+        await looks(t);
+        await status(t).getByRole("button",{name:"다시 만들기"}).waitFor();
+        const saveBtn = t.page.locator(".editor [data-action=save]");
+        assert.equal(await saveBtn.getAttribute("aria-disabled"),"true");
+        assert.equal(await saveBtn.getAttribute("aria-description"),"파일이 디스크에 없습니다. 아래에서 ‘다시 만들기’를 누르세요.","clean deleted file save tooltip must guide to 다시 만들기");
+
+        // #12: top refusal .file-status:not(:last-child) uses border-bottom (0px top, 1px bottom)!
+        await t.on("fileRead",{failure:{code:"file-binary",kind:"state",text:"Binary"}});
+        await row(t,"b.txt").click();
+        const topStatus = t.page.locator(".editor > .file-status").first();
+        await topStatus.waitFor({state:"visible"});
+        const borders = await topStatus.evaluate(el => {
+            const cs = getComputedStyle(el);
+            return {top:cs.borderTopWidth,bottom:cs.borderBottomWidth};
+        });
+        assert.deepEqual(borders,{top:"0px",bottom:"1px"},"top .file-status:not(:last-child) must render bottom hairline instead of top hairline");
+
+        // #10: 1 checkout with focus on .files .file-bar > strong -> second checkout arrives -> focus moves to copies .ui-select (not BODY)!
+        const nameEl = t.page.locator(".files .file-bar > strong").first();
+        await nameEl.evaluate(el => { el.tabIndex = 0; el.focus(); });
+        assert.equal(await nameEl.evaluate(el => el === document.activeElement),true);
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/home/me/shop",state:"ready"},{id:"c2",path:"/home/me/shop2",state:"ready"}]}],scope:at});
+        await t.projects();
+        await t.settle();
+        assert.equal(await t.page.locator(".files .ui-select").first().evaluate(el => el === document.activeElement),true,"1->2 checkout upgrade while .file-bar > strong is focused must transfer focus to copies select");
+    },
 };

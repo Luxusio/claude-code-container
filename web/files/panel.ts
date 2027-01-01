@@ -214,6 +214,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const menuEl = copiesMenu();
         const inMenu = Boolean(menuEl?.contains(document.activeElement));
         const chosen = copies.contains(document.activeElement) || inMenu;
+        const onName = name.contains(document.activeElement);
         const closeCopies = (hideCopies || changed) && copiesOpen();
         if (closeCopies) closeCopiesMenu();
         if (changed) {
@@ -222,11 +223,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         }
         copies.hidden = hideCopies;
         name.hidden = !copies.hidden;
-        if (chosen && copies.hidden) restFocus(name);
-        else if (closeCopies && inMenu) restFocus(copies);
         name.textContent = own ? copyName(all,own) : "파일";
         copies.value = own?.id ?? "";
         setTip(name,own?.path); setTip(copies,own?.path);
+        if (chosen && copies.hidden) restFocus(name);
+        else if (onName && name.hidden) restFocus(copies);
+        else if (closeCopies && inMenu) restFocus(copies);
         if (loaded !== scope.project + "/" + scope.checkout) void load();
     }
     function hasFailed() {

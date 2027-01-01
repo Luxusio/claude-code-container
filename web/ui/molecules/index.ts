@@ -9,5 +9,5 @@ export { code } from "./code";
 export { clock } from "./clock";
 export { fileField } from "./file-field";
 export { suggest, type Suggestion } from "./suggest";
-export { alterOption, isSelect, select, setOptions, type Option, type Select } from "./select";
+export { alterOption, closeSelect, isSelect, select, setOptions, type Option, type Select } from "./select";
 export { tabs, type Tab } from "./tabs";

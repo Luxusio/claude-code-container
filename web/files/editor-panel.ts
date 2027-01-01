@@ -73,7 +73,7 @@ function nowhere() {
     const at = document.activeElement;
     return !at || at === document.body || !at.checkVisibility();
 }
-const nothingToSave = "저장할 변경이 없습니다.", decideFirst = "아래에서 어느 내용을 남길지 먼저 고르세요.";
+const nothingToSave = "저장할 변경이 없습니다.", decideFirst = "아래에서 어느 내용을 남길지 먼저 고르세요.", recreateFirst = "파일이 디스크에 없습니다. 아래에서 ‘다시 만들기’를 누르세요.";
 const unknown = {kind:"unsure",title:"저장됐는지 확인하지 못했습니다",text:"파일을 열어 내용을 확인하세요."} satisfies NoticeContent;
 const stillMissing: Why = {kind:"state",text:"이 위치에 만들지 못했습니다. 상위 폴더 자리에 다른 파일이나 링크가 있는지 확인하세요."};
 
@@ -387,7 +387,10 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         buffer.hidden = !d;
         setButton(save,{busy:d?.saving !== undefined,blocked:gone === "project" ? "프로젝트가 삭제되어 저장할 수 없습니다."
             : gone === "checkout" ? (d && reconnected(d) ? "이전 폴더 연결의 파일이라 저장할 수 없습니다." : "폴더 연결이 해제되어 저장할 수 없습니다.")
-                : !d || (!dirty(d) && typeof d.outside !== "string") ? nothingToSave : d.outside === undefined ? "" : decideFirst});
+                : !d ? nothingToSave
+                    : d.outside === null ? recreateFirst
+                        : d.outside !== undefined ? decideFirst
+                            : dirty(d) ? "" : nothingToSave});
         const title = d ? (dirty(d) ? "● " : "") + d.target.path : "에디터";
         if (title !== titled) {
             titled = title;

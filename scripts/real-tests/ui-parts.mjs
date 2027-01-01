@@ -1555,6 +1555,46 @@ try {
     await page.locator(".ui-menu:popover-open").waitFor({state:"hidden"});
     pass("Pass 16 ui #1: menu cleanup resets typeahead buffer on reopen");
 
+    // Pass 17 ui #1 & #3:
+    // #3: menu() blocks direct showPopover() when opener is aria-disabled/aria-busy, and auto-closes via MutationObserver when opener hides.
+    const p17Sel = part("select (quiet)").locator(".ui-select").first();
+    const p17Blocked = await p17Sel.evaluate(el => {
+        const list = el.popoverTargetElement;
+        el.setAttribute("aria-disabled","true");
+        list.showPopover();
+        const openDis = list.matches(":popover-open");
+        el.removeAttribute("aria-disabled");
+        el.setAttribute("aria-busy","true");
+        list.showPopover();
+        const openBusy = list.matches(":popover-open");
+        el.removeAttribute("aria-busy");
+        return {openDis,openBusy};
+    });
+    assert.deepEqual(p17Blocked,{openDis:false,openBusy:false},"menu beforetoggle must block direct showPopover when opener is aria-disabled or aria-busy");
+    await p17Sel.click();
+    await page.locator(".ui-menu:popover-open").waitFor();
+    await p17Sel.evaluate(el => { el.parentElement.hidden = true; });
+    await page.locator(".ui-menu:popover-open").waitFor({state:"hidden"});
+    assert.equal(await p17Sel.getAttribute("aria-expanded"),"false","hiding opener container must auto-close menu popover and reset aria-expanded");
+    await p17Sel.evaluate(el => { el.parentElement.hidden = false; });
+
+    // #1: suggest() closes when container hides and on outside pointerdown (bubble phase).
+    const p17Suggest = part("suggest").locator("input").first();
+    await p17Suggest.scrollIntoViewIfNeeded();
+    await p17Suggest.click();
+    await p17Suggest.fill("");
+    const p17SuggestList = page.locator(".ui-suggest:popover-open");
+    await p17SuggestList.waitFor();
+    await p17Suggest.evaluate(el => { el.parentElement.hidden = true; });
+    await p17SuggestList.waitFor({state:"hidden"});
+    assert.equal(await p17Suggest.getAttribute("aria-expanded"),"false","hiding suggest container must auto-close popover");
+    await p17Suggest.evaluate(el => { el.parentElement.hidden = false; });
+    await p17Suggest.click();
+    await p17SuggestList.waitFor();
+    await page.mouse.click(5,5);
+    await p17SuggestList.waitFor({state:"hidden"});
+    pass("Pass 17 ui #1 & #3: menu blocks disabled showPopover and menu/suggest auto-close on hidden/outside");
+
     assert.deepEqual(problems,[]);
     pass("nothing is wider than a phone");
 } finally {

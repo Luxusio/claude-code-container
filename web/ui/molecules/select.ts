@@ -1,6 +1,7 @@
 import { h, mark } from "../element";
 import { toolIcon } from "../atoms/icon";
 import { setTip } from "../atoms/tip";
+import { closePopoverSilently } from "./float";
 import { menu } from "./menu";
 import "./select.css";
 
@@ -25,6 +26,12 @@ export function setOptions(select: Select, options: Option[], value = select.val
     own.offered = gone ? [...options,{value,label:value,blocked:missing}] : options;
     own.value = gone || missing !== undefined && value !== "" && has ? value : (usable.find(o => o.value === value) ?? usable[0])?.value ?? "";
     own.draw();
+}
+/** Silently closes an open `select` popover and resets `aria-expanded`. */
+export function closeSelect(control: Select): void {
+    const list = control.popoverTargetElement as HTMLElement | null;
+    if (list?.matches?.(":popover-open")) closePopoverSilently(list);
+    control.setAttribute("aria-expanded","false");
 }
 /** Other words for one option, or a reason why it cannot be chosen now. What is chosen stays chosen. */
 export function alterOption(select: Select, value: string, change: Partial<Option>) {

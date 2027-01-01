@@ -934,4 +934,22 @@ export const parts = {
         await t.settle();
         assert.equal((await t.calls("delegateResult")).length,callsBeforeProject,"switching to project overview must clear work and stop delegateResult RPCs");
     },
+    async "Pass 17 sessions: hiding archive panel silently closes open project select popover (Pass 17 sessions #5)"(t) {
+        const p1 = {id:"p1",name:"가게",archived:false,checkouts:[{id:"c1",path:"/p1",state:"ready"}]};
+        const p2 = {id:"p2",name:"창고",archived:false,checkouts:[{id:"c2",path:"/p2",state:"ready"}]};
+        const s1 = {id:"s1",project:"p1",title:"가게 대화",state:"exited",completed:true,source:"ccc",refs:{runtime:"claude",cwdRef:"c1"}};
+        const s2 = {id:"s2",project:"p2",title:"창고 대화",state:"exited",completed:true,source:"ccc",refs:{runtime:"claude",cwdRef:"c2"}};
+        await t.state({projects:[p1,p2],sessions:[s1,s2]});
+        await t.on("conversationFolders",{answer:{folders:[],incomplete:false}});
+        await t.panel("archive",{});
+        const picker = t.page.getByRole("combobox",{name:"프로젝트"});
+        await picker.waitFor();
+        await picker.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        assert.equal(await picker.getAttribute("aria-expanded"),"true");
+        await t.visible(false);
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"setVisible(false) must close open archive project select popover");
+        assert.equal(await picker.getAttribute("aria-expanded"),"false","setVisible(false) must reset archive picker aria-expanded=false");
+    },
 };

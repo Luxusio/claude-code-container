@@ -8,9 +8,8 @@ import { page } from "../app/page";
 import { holds } from "../app/search";
 import type { Project, Session } from "../app/store";
 import { put } from "../app/tree";
-import { button, empty, h, input, restFocus, row, section, select, setOptions, time } from "../ui";
+import { button, closeSelect, empty, h, input, restFocus, row, section, select, setOptions, time } from "../ui";
 import { icon, toolIcon } from "../ui/atoms/icon";
-import { closePopoverSilently } from "../ui/molecules/float";
 import { pressing } from "../ui/organisms/late";
 import { archiveProject, complete } from "./menu";
 import type { FoundTalk } from "./past";
@@ -67,11 +66,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
         draw();
     });
     const selectBusy = () => chosen.getAttribute("aria-expanded") === "true";
-    function closeChosen() {
-        const popover = chosen.popoverTargetElement as HTMLElement | null;
-        if (popover?.matches?.(":popover-open")) closePopoverSilently(popover);
-        chosen.setAttribute("aria-expanded","false");
-    }
+    const closeChosen = () => closeSelect(chosen);
     let pendingOptions = false;
     const flushOptions = () => {
         if (disposed || !pendingOptions || selectBusy()) return;
@@ -148,10 +143,13 @@ export const mount: PanelModule["mount"] = (root,app) => {
         restFocus(same ?? group ?? list);
     }
     const stops = [onArchive(() => void talks.refresh()),store.on(() => { if (answer && known() !== drawn) draw(); })];
-    return reading.panel({dispose() {
-        disposed = true;
-        closeChosen();
-        for (const stop of stops) stop();
-        own.remove();
-    }});
+    return reading.panel({
+        setVisible(next) { if (!next) closeChosen(); },
+        dispose() {
+            disposed = true;
+            closeChosen();
+            for (const stop of stops) stop();
+            own.remove();
+        },
+    });
 };

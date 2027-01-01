@@ -14,6 +14,18 @@ export function closePopoverSilently(popover: HTMLElement): void {
     popover.hidePopover();
 }
 
+/** Closes any open menu popovers inside `root` silently and resets matching select comboboxes. */
+export function closePopoversIn(root: ParentNode): void {
+    for (const popover of root.querySelectorAll?.<HTMLElement>(".ui-menu:popover-open") ?? []) {
+        closePopoverSilently(popover);
+    }
+    for (const select of root.querySelectorAll?.<HTMLElement>(".ui-select") ?? []) {
+        const list = (select as HTMLButtonElement).popoverTargetElement as HTMLElement | null;
+        if (list?.matches?.(":popover-open")) closePopoverSilently(list);
+        if (select.getAttribute("aria-expanded") === "true") select.setAttribute("aria-expanded","false");
+    }
+}
+
 /** Closes all registered floating surfaces and any open auto popovers silently. Leaves `.ui-toasts` open. */
 export function dismissFloats(): void {
     for (const close of [...dismissers]) close();

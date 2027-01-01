@@ -50,11 +50,15 @@ function createMenu(
     const roleOf = ({checked}: MenuItem): Record<string,string> => choice ? {role:"option","aria-selected":String(!!checked)}
         : checked === undefined ? {role:"menuitem"} : {role:"menuitemradio","aria-checked":String(checked)};
     const entries = () => [...list.querySelectorAll<HTMLButtonElement>("button")];
-    let typed = "", typedAt = 0, still: (() => void) | undefined, stopDismiss: (() => void) | undefined;
+    let typed = "", typedAt = 0, still: (() => void) | undefined, stopDismiss: (() => void) | undefined, watchDom: MutationObserver | undefined;
+    const isBlocked = () => opener.disabled || opener.ariaDisabled === "true" || opener.getAttribute("aria-disabled") === "true"
+        || opener.ariaBusy === "true" || opener.getAttribute("aria-busy") === "true";
+    const openerVisible = () => opener.isConnected && opener.checkVisibility?.({visibilityProperty:true}) !== false;
     const cleanup = () => {
         typed = ""; typedAt = 0;
         still?.(); still = undefined;
         stopDismiss?.(); stopDismiss = undefined;
+        watchDom?.disconnect(); watchDom = undefined;
     };
     opener.popoverTargetElement = list;
     mark(opener,"aria-haspopup",choice ? "listbox" : "menu");
@@ -64,12 +68,13 @@ function createMenu(
     for (const press of ["pointerdown","click"]) opener.addEventListener(press,() => { if (!list.isConnected) opener.after(list); });
     opener.addEventListener("keydown",event => {
         if (event.isComposing || event.keyCode === 229) return;
-        if (opener.disabled || opener.ariaDisabled === "true" || opener.ariaBusy === "true") return;
+        if (isBlocked()) return;
         if (!list.isConnected) opener.after(list);
         if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); list.showPopover(); }
     });
     list.addEventListener("beforetoggle",event => {
         if ((event as ToggleEvent).newState !== "open") return;
+        if (isBlocked()) { event.preventDefault(); return; }
         const built = items();
         if (!built.length) { event.preventDefault(); return; }
         // The event that it is open can come after the first picture, which would show the list in the corner of the window.
@@ -96,6 +101,17 @@ function createMenu(
             beforeDismiss?.();
             closePopoverSilently(list);
         });
+        if (typeof MutationObserver === "function") {
+            watchDom = new MutationObserver(records => {
+                if ((!records.length || records.some(r => r.target !== list && !list.contains(r.target))) && !openerVisible()) {
+                    cleanup();
+                    beforeDismiss?.();
+                    closePopoverSilently(list);
+                    if (opener.getAttribute("aria-expanded") === "true") opener.setAttribute("aria-expanded","false");
+                }
+            });
+            watchDom.observe(document,{childList:true,subtree:true,attributes:true});
+        }
         beside(list,place?.() ?? opener,{wide:choice});
         (entries().find(e => (e.getAttribute("aria-checked") ?? e.getAttribute("aria-selected")) === "true") ?? entries()[0])?.focus();
     });

@@ -8,8 +8,10 @@ export interface Suggestion { value: string; label?: string }
 export function suggest(field: HTMLInputElement, offered: () => Suggestion[], {all = false,near = text => text}: {all?: boolean; near?(text: string): string | undefined} = {}) {
     const list = h("ul",{id:newId(),class:"ui-menu ui-suggest",popover:"manual",attrs:{role:"listbox"}});
     let shown: Suggestion[] = [], at = -1, moved = false, still: (() => void) | undefined, stopDismiss: (() => void) | undefined;
+    let watchDom: MutationObserver | undefined, outside: AbortController | undefined;
     for (const [name,value] of Object.entries({role:"combobox","aria-autocomplete":"list","aria-expanded":"false","aria-controls":list.id})) field.setAttribute(name,value);
     const isOpen = () => list.matches(":popover-open");
+    const visible = () => field.isConnected && field.checkVisibility?.({visibilityProperty:true}) !== false;
     function turn(next: number, seen = true) {
         list.children[at]?.setAttribute("aria-selected","false");
         at = next;
@@ -18,10 +20,16 @@ export function suggest(field: HTMLInputElement, offered: () => Suggestion[], {a
         if (seen) row?.scrollIntoView({block:"nearest"});
         if (row) field.setAttribute("aria-activedescendant",row.id); else field.removeAttribute("aria-activedescendant");
     }
-    function close() {
+    function detach() {
         still?.(); still = undefined;
         stopDismiss?.(); stopDismiss = undefined;
+        watchDom?.disconnect(); watchDom = undefined;
+        outside?.abort(); outside = undefined;
+    }
+    function close() {
+        detach();
         if (isOpen()) list.hidePopover();
+        if (!field.isConnected && list.isConnected) list.remove();
         field.setAttribute("aria-expanded","false");
         turn(-1,false);
     }
@@ -32,6 +40,7 @@ export function suggest(field: HTMLInputElement, offered: () => Suggestion[], {a
         close();
     }
     function open(typing: boolean) {
+        if (!visible()) return close();
         const words = field.value.trim().toLowerCase(), matches = (s: Suggestion) => (s.value + " " + (s.label ?? "")).toLowerCase().includes(words);
         shown = offered().filter(s => all || !typing || matches(s));
         if (!shown.length || !typing && field.readOnly) return close();
@@ -40,7 +49,26 @@ export function suggest(field: HTMLInputElement, offered: () => Suggestion[], {a
         if (!list.isConnected) field.after(list);
         turn(-1,false);
         moved = false;
-        if (!isOpen()) { list.showPopover(); still = whenMoved(field,close); stopDismiss = onDismiss(close); }
+        if (!isOpen()) {
+            detach();
+            list.showPopover();
+            still = whenMoved(field,close);
+            stopDismiss = onDismiss(close);
+            if (typeof MutationObserver === "function") {
+                watchDom = new MutationObserver(records => {
+                    if ((!records.length || records.some(r => r.target !== list && !list.contains(r.target))) && !visible()) close();
+                });
+                watchDom.observe(document,{childList:true,subtree:true,attributes:true});
+            }
+            outside = new AbortController();
+            // Bubble phase (not capture) so dialog.ts sees `.ui-menu:popover-open` before closing on backdrop clicks.
+            document.addEventListener("pointerdown",event => {
+                const target = event.target;
+                if (!target || field.contains(target as Node) || list.contains(target as Node)) return;
+                if ("closest" in target && (target as Element).closest?.("label")?.control === field) return;
+                close();
+            },{signal:outside.signal});
+        }
         field.setAttribute("aria-expanded","true");
         beside(list,field,{wide:true});
         const meant = all ? near(field.value) : undefined;
@@ -49,6 +77,7 @@ export function suggest(field: HTMLInputElement, offered: () => Suggestion[], {a
     // The field keeps the focus while the list is pressed.
     list.addEventListener("pointerdown",event => event.preventDefault());
     list.addEventListener("mousedown",event => event.preventDefault());
+    list.addEventListener("toggle",event => { if ((event as ToggleEvent).newState !== "open" && !isOpen()) close(); });
     field.addEventListener("click",() => { if (!isOpen()) open(false); });
     field.addEventListener("input",event => { if (event.isTrusted) open(true); });
     field.addEventListener("blur",close);

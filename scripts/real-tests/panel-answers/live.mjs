@@ -596,4 +596,36 @@ export const parts = {
         assert.ok(sentText.length <= 8192,`sent live message must stay <= 8192 chars, got ${sentText.length}`);
         assert.equal(sentText.isWellFormed(),true,"truncated role/name/address metadata must not split UTF-16 surrogate pairs");
     },
+    async "Pass 17 live: hiding panel closes screens select popover and picked chip sets and clears tooltip (Pass 17 live #6 & #7)"(t) {
+        await t.on("liveList",{answer:{screens:[{id:"1",kind:"web",title:"첫째 앱",address:"http://a"},{id:"2",kind:"web",title:"둘째 앱",address:"http://b"}]}});
+        await t.on("liveOpen",{answer:{view:"v"}});
+        await t.on("liveRead",{held:true});
+        await t.on("liveInput",{answer:{}});
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[]}],sessions:[{id:"a",project:"p",title:"s",state:"running",source:"ccc",refs:{runtime:"claude"}}]});
+        await t.panel("live",{project:"p",session:"a"});
+        await t.answer((await t.open("liveRead")).number,{items:[{number:1,event:{type:"ready",kind:"web",width:800,height:600,resize:true,inspect:true}}]});
+        await t.settle();
+
+        // #7: picked chip with named spot sets data-tip to full label and clears data-tip when chip is cleared!
+        await t.page.getByRole("button",{name:"화면에서 고칠 곳 고르기"}).click();
+        await t.page.locator(".live-screen canvas").click({position:{x:20,y:20}});
+        await t.answer((await t.open("liveRead")).number,{items:[{number:2,event:{type:"spot",id:1,spot:{role:"button",name:"아주긴버튼이름테스트",address:"http://a"}}}]});
+        const chipSpan = t.page.locator(".live-chip > span");
+        await chipSpan.waitFor({state:"visible"});
+        const tipBefore = await chipSpan.getAttribute("data-tip");
+        assert.ok(tipBefore && tipBefore.includes("아주긴버튼이름테스트"),"picked chip with name must set data-tip: " + tipBefore);
+        await t.page.getByRole("button",{name:"고른 곳 지우기"}).click();
+        await t.page.locator(".live-chip").waitFor({state:"hidden"});
+        assert.equal(await chipSpan.getAttribute("data-tip"),null,"clearing picked chip must remove data-tip");
+
+        // #6: open screens select popover -> setVisible(false) closes popover and resets aria-expanded=false!
+        const screensBtn = t.page.locator(".live-bar .ui-select");
+        await screensBtn.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        assert.equal(await screensBtn.getAttribute("aria-expanded"),"true");
+        await t.visible(false);
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"setVisible(false) must close live screens select popover");
+        assert.equal(await screensBtn.getAttribute("aria-expanded"),"false","setVisible(false) must reset live screens select aria-expanded");
+    },
 };

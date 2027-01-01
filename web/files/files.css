@@ -22,4 +22,5 @@
 .editor .cm-content{padding:12px 0}
 .editor .cm-line{padding:0 12px}
 .file-status{flex:none;max-height:35%;overflow:auto;background:var(--bg-bar);border-top:1px solid var(--border)}
+.editor>.file-status:not(:last-child){border-top:0;border-bottom:1px solid var(--border)}
 .file-status>p{margin:0;min-height:var(--target);padding:5px 12px}.file-status>.ui-notice{margin-top:-1px}

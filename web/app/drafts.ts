@@ -189,12 +189,13 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
     /** Nothing here is under an old id, so only what an earlier page left can still be. */
     function follow() { for (const id of goesOn.keys()) if (!all.has(id)) drafts.move(id,latest(id)); }
     const off = kept && onLeft(() => {
+        follow();
         for (const id of [...asked]) {
+            if (goesOn.has(id) && !all.has(id)) continue;
             came.delete(id);
             found(id);
             if (came.delete(id)) moved?.(id,id);
         }
-        follow();
     });
     const drafts: Drafts<T> = {
         of(id) {
@@ -221,7 +222,7 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
             const known = all.has(from), mine = known ? found(from) : undefined;
             // Whoever shows the thing first takes what an earlier page left for it.
             const isLeft = !!kept && !known && rename(nameOf(from),nameOf(to)), shown = all.has(to);
-            const there = known || shown ? found(to) : undefined;
+            const there = known || isLeft && shown ? found(to) : undefined;
             if (mine === undefined) { if (isLeft && shown) moved?.(from,to); return; }
             drop(from);
             all.set(to,there === undefined ? mine : joined(mine,there));

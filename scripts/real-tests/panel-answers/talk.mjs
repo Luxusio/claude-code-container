@@ -1598,4 +1598,33 @@ export const parts = {
         await t.page.locator(".talk-from").getByText("‘constructor’의 메시지").waitFor();
         assert.doesNotMatch(await t.page.locator(".talk-from").first().textContent() ?? "",/function Object/,"prototype key must never leak Object.prototype.constructor");
     },
+    async "Pass 17 talk: openFile and ask step truncation never split UTF-16 surrogate pairs (Pass 17 talk #8 & #9)"(t) {
+        // #8: openFile with UTF-16 surrogate straddling 400000-char longest limit renders well-formed text!
+        const bigStraddle = "a".repeat(399_999) + "😀" + "tail";
+        await t.on("talkFile",{answer:{data:Buffer.from(bigStraddle,"utf8").toString("base64")}});
+        const {hear} = await begin(t);
+        const qEdge = "x".repeat(38) + "😀" + "tail";
+        await hear({
+            entries:[{kind:"answer",id:"e-big",at:1,text:"파일 보기"}],
+            shown:[{id:"g-big",at:2,files:[{id:"f-big",name:"huge.txt"}]}],
+            asks:[{id:"q-surr",tool:"AskUserQuestion",about:{},choices:[
+                {question:qEdge,options:[{label:"A",description:""}],many:false},
+                {question:"둘째 질문",options:[{label:"B",description:""}],many:false},
+            ]}],
+        });
+        // #9: multi-choice ask blocked tooltip uses surrogate-safe cut(question, 40) in web/talk/ask.ts:87!
+        const answerBtn = t.page.locator(".talk-ask").getByRole("button",{name:"답하기",exact:true});
+        await answerBtn.waitFor();
+        const blockedDesc = await answerBtn.getAttribute("aria-description");
+        assert.ok(blockedDesc && blockedDesc.includes("x".repeat(38) + "…"),"multi-choice blocked tooltip must contain surrogate-safe cut prefix: " + blockedDesc);
+        assert.equal(blockedDesc.isWellFormed(),true,"multi-choice ask blocked tooltip must not split UTF-16 surrogate pairs");
+        await t.page.getByRole("button",{name:"huge.txt"}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        const preText = await dlg.locator("pre").textContent();
+        assert.equal(preText.length,399_999,"opened file preview must back off before straddling surrogate pair at 400000 limit");
+        assert.equal(preText.isWellFormed(),true,"openFile truncation must not split UTF-16 surrogate pairs");
+        await t.page.keyboard.press("Escape");
+        await dlg.waitFor({state:"detached"});
+    },
 };

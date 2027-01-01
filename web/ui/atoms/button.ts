@@ -102,7 +102,13 @@ export function setButton(button: HTMLButtonElement, state: ButtonState) {
     if (state.label !== undefined) {
         const label = button.querySelector(".ui-label");
         if (label) { if (label.textContent !== state.label) label.textContent = state.label; }
-        else { mark(button,"aria-label",state.label); setTip(button,state.label); }
+        else {
+            const keep = button.getAttribute("aria-description");
+            const owned = keep !== null && keep !== described(button);
+            mark(button,"aria-label",state.label);
+            setTip(button,state.label);
+            if (owned) mark(button,"aria-description",keep);
+        }
     }
     if ("blocked" in state) {
         mark(button,"aria-disabled",state.blocked ? "true" : undefined);

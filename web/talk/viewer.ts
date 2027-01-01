@@ -2,6 +2,7 @@ import type { Pin } from "../../src/talk/domain/shown.js";
 import { shownLimits } from "../../src/talk/domain/shown.js";
 import type { App } from "../app/contract";
 import { arrange, setText } from "../app/dom";
+import { clipText } from "../app/text";
 import { button, iconButton, setButton } from "../ui/atoms/button";
 import { textarea } from "../ui/atoms/input";
 import { restFocus } from "../ui/atoms/rest";
@@ -252,6 +253,6 @@ export function openFile(app: App, name: string, read: () => Promise<Uint8Array<
         if (type) { return place.replaceChildren(type.startsWith("video") ? h("video",{controls:true,src:url}) : h("audio",{controls:true,src:url})); }
         if (!readable.test(name)) return place.replaceChildren(h("p",{class:"ui-quiet"},"여기서는 미리 볼 수 없는 파일입니다. 저장해서 여세요."));
         const text = new TextDecoder().decode(bytes);
-        place.replaceChildren(h("pre",{tabIndex:0},text.slice(0,longest)),text.length > longest ? h("p",{class:"ui-quiet"},"앞부분만 보여 드립니다. 전체는 저장해서 여세요.") : "");
+        place.replaceChildren(h("pre",{tabIndex:0},clipText(text,longest)),text.length > longest ? h("p",{class:"ui-quiet"},"앞부분만 보여 드립니다. 전체는 저장해서 여세요.") : "");
     }).catch(error => { if (!box.open) return; box.close(); app.failed(error); });
 }
