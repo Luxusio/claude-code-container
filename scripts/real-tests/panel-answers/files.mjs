@@ -931,4 +931,49 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.locator(".file-problem .ui-notice").count(),0,"collapsing ancestor folder must suppress nested refresh error banner");
     },
+    async "Pass 16 files: undo after external conflict keeps decideFirst block, held status button defers rebuild, and hiding files closes copies popover (Pass 16 files #1, #2 & #4)"(t) {
+        await begin(t);
+        await t.on("fileRead",reads);
+        await t.on("fileWrite",writes);
+        await open(t,"a.txt");
+        // #1: edit a.txt -> external disk changes -> conflict opens -> undo local edit back to original -> save stays blocked by conflict (never cleared)!
+        await text(t).click();
+        await t.page.keyboard.type("x");
+        await t.page.evaluate(() => { globalThis.disk = "changed externally\n"; });
+        await looks(t);
+        const keepBtn = status(t).getByRole("button",{name:"내 편집으로 덮어쓰기"});
+        await keepBtn.waitFor();
+        await text(t).click();
+        await t.page.keyboard.press("Backspace");
+        const prevBtn = status(t).getByRole("button",{name:"이전 내용으로 덮어쓰기"});
+        await prevBtn.waitFor();
+        assert.equal(await t.page.locator(".editor [data-action=save]").getAttribute("aria-disabled"),"true");
+        assert.match(await t.page.locator(".editor [data-action=save]").getAttribute("aria-description") ?? "",/어느 내용을 남길지 먼저 고르세요/);
+
+        // #2: hold pointerdown on conflict button inside .file-status while disk reverts to "one\n" (changes problemsOf -> now !== told!) -> rebuild deferred while held, flushes immediately on mouse.up()!
+        await prevBtn.evaluate(el => { el.dataset.p16Kept = "1"; });
+        const box = await prevBtn.boundingBox();
+        await t.page.mouse.move(box.x + box.width / 2,box.y + box.height / 2);
+        await t.page.mouse.down();
+        await t.page.evaluate(() => { globalThis.disk = "one\n"; });
+        await looks(t);
+        await t.settle();
+        assert.equal(await prevBtn.getAttribute("data-p16-kept"),"1","holding pointer on .file-status button defers DOM rebuild when status changes");
+        await t.page.mouse.up();
+        await prevBtn.waitFor({state:"detached"});
+
+        // #4: mount files panel directly -> open copies select popover -> setVisible(false) closes popover and resets aria-expanded=false!
+        await t.close();
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/home/me/shop",state:"ready"},{id:"c2",path:"/home/me/shop2",state:"ready"}]}],scope:at});
+        await t.panel("files",at);
+        const copiesBtn = t.page.locator(".files .ui-select").first();
+        await copiesBtn.waitFor();
+        await copiesBtn.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        assert.equal(await copiesBtn.getAttribute("aria-expanded"),"true");
+        await t.visible(false);
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"setVisible(false) must close copies popover");
+        assert.equal(await copiesBtn.getAttribute("aria-expanded"),"false");
+    },
 };

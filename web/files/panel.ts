@@ -32,11 +32,16 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const reload = iconButton("refresh","파일 목록 새로고침",() => refresh(true));
     let missed = false, missedProblem = false;
     let pendingProblem: {has: boolean; error?: unknown} | undefined;
-    const turns = new WeakMap<HTMLElement,number>();
+    const turns = new WeakMap<HTMLElement,number>(), opening = new WeakSet<HTMLElement>();
     let refreshTurn = 0;
     const nextTurn = (target: HTMLElement) => { const n = (turns.get(target) ?? 0) + 1; turns.set(target,n); return n; };
     const copiesMenu = () => copies.popoverTargetElement as HTMLElement | null;
     const copiesOpen = () => copies.getAttribute("aria-expanded") === "true" || Boolean(copiesMenu()?.matches?.(":popover-open"));
+    const closeCopiesMenu = () => {
+        const menuEl = copiesMenu();
+        if (menuEl) closePopoverSilently(menuEl);
+        copies.setAttribute("aria-expanded","false");
+    };
     const flushProblem = () => {
         if (!missedProblem || pressed() || pressedProblem()) return;
         missedProblem = false;
@@ -71,14 +76,17 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             children.hidden = !children.hidden;
             line.firstElementChild!.setAttribute("aria-expanded",String(!children.hidden));
             if (children.hidden) {
+                opening.delete(children);
                 nextTurn(children);
                 shown.delete(children);
                 children.replaceChildren();
                 return;
             }
             const mine = nextTurn(children);
+            opening.add(children);
             try { await list(path,children,mine); }
             catch (error) { if (!signal.aborted && !children.hidden && tree.contains(children) && (turns.get(children) ?? 0) === mine) tell(error); }
+            finally { if ((turns.get(children) ?? 0) === mine) opening.delete(children); }
         }});
         return h("div",{},line,children);
     }
@@ -89,13 +97,14 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         try { await read(folder,target,isStale); }
         catch (error) {
             if (isStale()) return;
-            const before = shown.get(target), code = codeOf(error);
-            if (before?.failed === code) return;
+            const before = shown.get(target), rawCode = codeOf(error);
             // What was read stays while the server is away. A folder that was closed to CCC has nothing to show.
-            if (before && !before.failed && code !== "file-unreadable") throw error;
-            if (before && pressed()) { missed = true; return; }
+            if (before && !before.failed && rawCode !== "file-unreadable") throw error;
             const text = explain(error);
             if (!text) return;
+            const code = rawCode || text.incident || text.kind;
+            if (before?.failed === code) return;
+            if (before && pressed()) { missed = true; return; }
             shown.set(target,{state:"",rows:new Map(),failed:code});
             const focused = target.contains(document.activeElement);
             target.replaceChildren(why(text));
@@ -129,7 +138,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     /** A failure that belongs to no folder. The list below keeps what it had. */
     function tell(error?: unknown, force = false) {
-        const text = error === undefined ? undefined : explain(error), code = text ? codeOf(error) : "";
+        const text = error === undefined ? undefined : explain(error), code = text ? codeOf(error) || text.incident || text.kind : "";
         if (problem.dataset.code === code && !!text === !!problem.childElementCount) {
             missedProblem = false;
             pendingProblem = undefined;
@@ -177,6 +186,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                 if (stale()) return;
                 if (!button.isConnected || !tree.contains(button)) continue;
                 const children = button.parentElement!.nextElementSibling as HTMLElement;
+                if (opening.has(children)) continue;
                 // It may be gone since the list above it was read. The next round shows that.
                 await list(button.dataset.path!,children,nextTurn(children),stale).catch((error: unknown) => { if (codeOf(error) !== "file-missing") throw error; });
             }
@@ -205,10 +215,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const inMenu = Boolean(menuEl?.contains(document.activeElement));
         const chosen = copies.contains(document.activeElement) || inMenu;
         const closeCopies = (hideCopies || changed) && copiesOpen();
-        if (closeCopies) {
-            if (menuEl) closePopoverSilently(menuEl);
-            copies.setAttribute("aria-expanded","false");
-        }
+        if (closeCopies) closeCopiesMenu();
         if (changed) {
             drawn = state;
             setOptions(copies,options,own?.id);
@@ -236,6 +243,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     return {
         setVisible(next) {
             visible = next;
+            if (!visible) closeCopiesMenu();
             const before = loaded;
             draw();
             if (visible && before && before === loaded) void refresh();
@@ -251,6 +259,6 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             scope = next;
             draw();
         },
-        dispose() { visible = false; off(); back?.(); document.removeEventListener("visibilitychange",watch); clearTimeout(timer); abort.abort(); },
+        dispose() { visible = false; closeCopiesMenu(); off(); back?.(); document.removeEventListener("visibilitychange",watch); clearTimeout(timer); abort.abort(); },
     };
 };

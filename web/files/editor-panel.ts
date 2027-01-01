@@ -106,11 +106,16 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const refusal = h("div",{class:"file-status",hidden:true,attrs:{"aria-live":"polite"}});
     /** Unsaved texts of folders that left the project. The file list leads to them no more. */
     const left = h("div",{class:"file-status",hidden:true,attrs:{"aria-live":"polite"}});
-    let told = "", titled = "", leftOver = "", missedLeft = false;
+    let told = "", titled = "", leftOver = "", missedLeft = false, missedStatus = false;
     const pressingLeft = pressing(left,() => {
-        if (!missedLeft || pressingLeft()) return;
+        if (closed.signal.aborted || !missedLeft || pressingLeft()) return;
         missedLeft = false;
         drawLeft();
+    });
+    const pressingStatus = pressing(status,() => {
+        if (closed.signal.aborted || !missedStatus || pressingStatus()) return;
+        missedStatus = false;
+        tell(current());
     });
     const checkoutOf = ({project,checkout}: FileTarget) => page().store.project(project)?.checkouts.find(c => c.id === checkout);
     /** Where the user can do something about a failure. */
@@ -247,8 +252,9 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             const kind = asideKind(d);
             return [place(d.target),d.target.path,d.folderPath,folder(d.target)?.label,kind,kind === "other-folder" ? "" : ordinalOf(d),reconnected(d),dirty(d),d.saving === undefined,d.outside === null,!!d.lost,!!d.unverified];
         }));
-        if (now === leftOver) return;
+        if (now === leftOver) { missedLeft = false; return; }
         if (leftOver && pressingLeft()) { missedLeft = true; return; }
+        missedLeft = false;
         leftOver = now;
         const focused = left.contains(document.activeElement);
         left.hidden = !found.length;
@@ -343,7 +349,9 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         // The information to copy has the time in it, and every defect a new number.
         const now = JSON.stringify([d && place(d.target),d?.target.path,d?.shownOutside,Boolean(d?.refused),
             problems.length ? problems.map(p => [p.kind,p.title,p.text,p.output,p.next?.panel,p.next?.label,p.steps?.map(s => s.label)]) : text]);
-        if (now === told) return;
+        if (now === told) { missedStatus = false; return; }
+        if (told && pressingStatus()) { missedStatus = true; return; }
+        missedStatus = false;
         told = now;
         const focused = status.contains(document.activeElement);
         status.hidden = !problems.length && !text;
@@ -379,7 +387,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         buffer.hidden = !d;
         setButton(save,{busy:d?.saving !== undefined,blocked:gone === "project" ? "프로젝트가 삭제되어 저장할 수 없습니다."
             : gone === "checkout" ? (d && reconnected(d) ? "이전 폴더 연결의 파일이라 저장할 수 없습니다." : "폴더 연결이 해제되어 저장할 수 없습니다.")
-                : !d || !dirty(d) ? nothingToSave : d.outside === undefined ? "" : decideFirst});
+                : !d || (!dirty(d) && typeof d.outside !== "string") ? nothingToSave : d.outside === undefined ? "" : decideFirst});
         const title = d ? (dirty(d) ? "● " : "") + d.target.path : "에디터";
         if (title !== titled) {
             titled = title;
@@ -427,6 +435,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (d.outside !== outside) { clearReread(d); d.refused = undefined; d.reason = undefined; }
         if (typeof outside !== "string") d.shownOutside = undefined;
         else if (d.shownOutside === undefined) d.shownOutside = outside;
+        if (outside !== undefined) markLost(d);
         d.outside = outside;
         d.unread = undefined;
         d.unreadCode = undefined;
@@ -617,8 +626,6 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             // The answer to the save was lost, and the user typed on.
             else if (found !== undefined) stored(d,content.revision,found);
             else if (decided || d.saving !== undefined || dirty(d) || d.lost || d.unverified) {
-                d.unverified = false;
-                if (!dirty(d) && d.saving === undefined) markLost(d);
                 differs(d,content.revision);
             }
             else adopt(d,content,"다른 프로그램의 변경을 다시 읽었습니다.");
@@ -670,7 +677,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             const content = await read(d.target);
             if (d.gone || d.turn !== turn || d.saving !== undefined || detached(d)) return;
             // The user decided about the text of that moment. What was typed since needs a new decision.
-            if (d.editor.text() !== before) differs(d,content.revision);
+            if (d.editor.text() !== before) {
+                if (content.text === encode(d,d.editor.text())) adopt(d,content,"디스크에 같은 내용이 저장되어 있습니다.");
+                else if (content.revision === d.revision) { d.sent.clear(); d.lost = false; d.unverified = false; differs(d,undefined); }
+                else differs(d,content.revision);
+            }
             else adopt(d,content,"디스크 내용을 다시 읽었습니다.");
         } catch (error) {
             if (d.gone || d.turn !== turn || d.saving !== undefined || detached(d)) return;
@@ -818,6 +829,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             closed.abort();
             // What still loads or looks at the disk ends here. Only a save goes on.
             visible = false;
+            missedLeft = false;
+            missedStatus = false;
             viewing = undefined;
             refusedOpen = undefined;
             wanted++;

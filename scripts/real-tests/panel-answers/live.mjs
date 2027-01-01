@@ -563,4 +563,37 @@ export const parts = {
         assert.ok(boxInfo.sendRight <= 240.5,"240px .live-send must stay within viewport: " + boxInfo.sendRight);
         await t.page.setViewportSize({width:1280,height:800});
     },
+    async "Pass 16 live: refused inspect resolves cleanly and long escaped spot metadata stays within 8192-char messageSend limit (Pass 16 live #1 & #2)"(t) {
+        const words = await begin(t);
+        await t.answer((await t.open("liveOpen")).number,{view:"v"});
+        await t.on("liveInput",{answer:{}});
+        await t.on("messageSend",{answer:{}});
+        await t.answer((await t.open("liveRead")).number,{items:[{number:1,event:{type:"ready",kind:"web",width:1280,height:800,resize:true,inspect:true}}]});
+        await t.settle();
+
+        // #1: refused inspect removes & resolves id:1 so a late/replayed spot for id:1 does NOT mutate the chip!
+        const pointBtn = t.page.getByRole("button",{name:"화면에서 고칠 곳 고르기"});
+        await pointBtn.click();
+        await t.page.locator(".live-screen canvas").click({position:{x:20,y:20}});
+        await t.answer((await t.open("liveRead")).number,{items:[{number:2,event:{type:"refused",request:"inspect",id:1,reason:"busy"}}]});
+        await t.settle();
+        await t.answer((await t.open("liveRead")).number,{items:[{number:3,event:{type:"spot",id:1,spot:{role:"button",name:"늦은 점",address:"http://x"}}}]});
+        await t.settle();
+        assert.equal(await t.page.locator(".live-chip").innerText().then(s => s.includes("늦은 점")),false,"refused inspect must resolve and drop id:1 so a late spot for id:1 cannot mutate chip");
+
+        // #2: spot with role surrogate straddling 59/60 + control-char-heavy name/address (>9600 uncapped with 6000 typed chars) stays <= 8192 and well-formed UTF-16!
+        await pointBtn.click();
+        await t.page.locator(".live-screen canvas").click({position:{x:30,y:30}});
+        const roleEdge = "r".repeat(59) + "😀";
+        const controlHeavy = "\u0000".repeat(300);
+        const emojiAddr = "https://example.com/" + "a".repeat(279) + "😀";
+        await t.answer((await t.open("liveRead")).number,{items:[{number:4,event:{type:"spot",id:2,spot:{role:roleEdge,name:controlHeavy,address:emojiAddr}}}]});
+        await t.page.locator(".live-chip").waitFor({state:"visible"});
+        await words.fill("고쳐".repeat(3000));
+        await t.page.locator(".live-send").click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "messageSend"));
+        const sentText = (await t.calls("messageSend")).at(-1).params.text;
+        assert.ok(sentText.length <= 8192,`sent live message must stay <= 8192 chars, got ${sentText.length}`);
+        assert.equal(sentText.isWellFormed(),true,"truncated role/name/address metadata must not split UTF-16 surrogate pairs");
+    },
 };

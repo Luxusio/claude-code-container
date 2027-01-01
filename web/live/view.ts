@@ -4,7 +4,7 @@ import type { LiveInput } from "./input";
 export interface Question { kind: string; message: string; value: string }
 export interface Spot { role: string; name: string; address: string }
 interface Ready { kind: string; width: number; height: number; resize: boolean; inspect: boolean }
-type LiveEvent = {type: "ready"} & Ready | {type: "question"; question: Question | null} | {type: "spot"; id: number; spot: Spot | null} | {type: "refused"; reason: string; request: string} | {type: "ended"; reason: string};
+type LiveEvent = {type: "ready"} & Ready | {type: "question"; question: Question | null} | {type: "spot"; id: number; spot: Spot | null} | {type: "refused"; reason: string; request: string; id?: number} | {type: "ended"; reason: string};
 interface Picture { x: number; y: number; width: number; height: number; screen: {width: number; height: number}; mime: string; data: string }
 interface Answer { items: ({number: number} & ({event: LiveEvent; picture?: undefined} | {picture: Picture; event?: undefined}))[] }
 interface Shows {
@@ -42,7 +42,13 @@ export function openView(app: App, of: {project: string; session: string}, scree
     function handle(event: LiveEvent) {
         if (event.type === "ready") shows.ready(event);
         else if (event.type === "question") shows.question(event.question);
-        else if (event.type === "spot") { spots.get(event.id)?.(event.spot); spots.delete(event.id); }
+        else if (event.type === "spot") {
+            for (const [k,done] of [...spots]) if (k <= event.id) { spots.delete(k); done(k === event.id ? event.spot : null); }
+        }
+        else if (event.type === "refused" && event.request === "inspect") {
+            const k = event.id ?? spots.keys().next().value;
+            if (k !== undefined) { const done = spots.get(k); spots.delete(k); done?.(null); }
+        }
         else if (event.type === "ended") { life.abort(); dropSpots(); shows.ended(event.reason); }
     }
     async function watch() {

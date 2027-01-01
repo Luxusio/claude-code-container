@@ -1581,4 +1581,21 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.locator(".talk-write").isHidden(),true,"closing running session must keep composer hidden even while talkRead is pending (!now)");
     },
+    async "Pass 16 talk: exited session hides composer during pending talkRead and wrapped constructor sender does not leak Object.prototype (Pass 16 talk #2 & #5)"(t) {
+        // #2: exited session while talkRead is pending (!now) keeps composer hidden!
+        const exited = {id:"s-ex",project:"p",title:"종료 세션",source:"ccc",state:"exited",refs:{runtime:"claude"}};
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[]}],sessions:[exited]});
+        await t.on("talkRead",{held:true});
+        await t.talk();
+        await t.talkOf("p","s-ex");
+        await t.open("talkRead");
+        await t.settle();
+        assert.equal(await t.page.locator(".talk-write").isHidden(),true,"exited session must keep composer hidden while talkRead is pending (!now)");
+
+        // #5: wrapped cross-session-message with from-name="constructor" displays ‘constructor’의 메시지 (never function Object())!
+        const {hear} = await begin(t);
+        await hear({entries:[{kind:"wrapped",id:"w-proto",at:1,raw:'<cross-session-message from-name="constructor">안녕</cross-session-message>',proof:"given"}]});
+        await t.page.locator(".talk-from").getByText("‘constructor’의 메시지").waitFor();
+        assert.doesNotMatch(await t.page.locator(".talk-from").first().textContent() ?? "",/function Object/,"prototype key must never leak Object.prototype.constructor");
+    },
 };

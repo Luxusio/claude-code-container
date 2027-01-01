@@ -22,9 +22,20 @@ export async function answerAsk(app: Pick<App,"say">, send: Send, params: object
 /** By question. The card of a question is built anew whenever the user comes back to it. */
 interface Written { picked: string[]; own: string }
 /** The cards on the page, for answers that come in later. */
-const shown = new Map<string,{alive(): boolean; fill(): void}>();
-function pruneShown() { for (const [id,entry] of shown) if (!entry.alive()) shown.delete(id); }
-const drafts = createDrafts<Map<string,Written>>({moved:(_,id) => { const entry = shown.get(id); if (!entry) return; if (entry.alive()) entry.fill(); else shown.delete(id); },fresh:() => new Map(),written:all => [...all.values()].some(w => w.picked.length > 0 || !!w.own.trim()),join:(a,b) => new Map([...a,...[...b].filter(([,w]) => w.picked.length > 0 || !!w.own.trim())]),
+interface ShownEntry { alive(): boolean; fill(): void }
+const shown = new Map<string,Set<ShownEntry>>();
+function pruneShown() {
+    for (const [id,entries] of shown) {
+        for (const entry of entries) if (!entry.alive()) entries.delete(entry);
+        if (!entries.size) shown.delete(id);
+    }
+}
+const drafts = createDrafts<Map<string,Written>>({moved:(_,id) => {
+    const entries = shown.get(id);
+    if (!entries) return;
+    for (const entry of [...entries]) if (entry.alive()) entry.fill(); else entries.delete(entry);
+    if (!entries.size) shown.delete(id);
+},fresh:() => new Map(),written:all => [...all.values()].some(w => w.picked.length > 0 || !!w.own.trim()),join:(a,b) => new Map([...a,...[...b].filter(([,w]) => w.picked.length > 0 || !!w.own.trim())]),
     kept:{name:"ask",out:all => { const some = [...all].filter(([,w]) => w.picked.length > 0 || !!w.own.trim()); return some.length ? some : undefined; },in:value => new Map(value as [string,Written][])}});
 /** The argument that says most comes first, the longest last. What a tool gets is shown as it is, because the user decides about exactly this. */
 function given(about: Record<string,string>) {
@@ -143,7 +154,9 @@ export function askCard(ask: Ask, acts: Acts) {
     const card = h("div",{class:"ui-group talk-ask",data:{ask:ask.id}},...parts,h("div",{class:"ui-row"},send,more));
     let connected = false;
     pruneShown();
-    shown.set(ask.id,{alive:() => { connected ||= card.isConnected; return !connected || card.isConnected; },fill});
+    let entries = shown.get(ask.id);
+    if (!entries) shown.set(ask.id,entries = new Set());
+    entries.add({alive:() => { connected ||= card.isConnected; return !connected || card.isConnected; },fill});
     fill();
     return card;
 }

@@ -185,9 +185,14 @@ function createRooms() {
         names.forget(session);
         return session;
     }
-    const failedToasts = new Map<string,() => void>(), markToasts = new Map<string,() => void>(), pictures = new Map<string,Promise<string | undefined>>(), extraUrls = new Set<string>();
+    const failedToasts = new Map<string,() => void>(), markToasts = new Map<string,() => void>(), markMines = new WeakMap<PendingMark,() => Room>(), pictures = new Map<string,Promise<string | undefined>>(), extraUrls = new Set<string>();
     const clearFailed = (id: string) => { failedToasts.get(id)?.(); failedToasts.delete(id); };
     const clearMarkToast = (file: string) => { markToasts.get(file)?.(); markToasts.delete(file); };
+    function hasFailedMark(file: string) {
+        let found = false;
+        rooms.each(r => { if ((r.marks ?? []).some(m => m.file === file && m.failed)) found = true; });
+        return found;
+    }
     function dropMark(mine: () => Room, entry: PendingMark) {
         const list = mine().marks;
         if (list) {
@@ -196,13 +201,14 @@ function createRooms() {
             if (!list.length) delete mine().marks;
             rooms.save();
         }
-        if (!(mine().marks ?? []).some(m => m.file === entry.file && m.failed)) clearMarkToast(entry.file);
+        if (!hasFailedMark(entry.file)) clearMarkToast(entry.file);
     }
     async function sendMark(app: App, mine: () => Room, entry: PendingMark) {
         if (ended || marking.has(entry)) return;
+        markMines.set(entry,mine);
         marking.add(entry);
         delete entry.failed;
-        clearMarkToast(entry.file);
+        if (!hasFailedMark(entry.file)) clearMarkToast(entry.file);
         let next = 0;
         try {
             for (; next < entry.pins.length; next += shownLimits.pins)
@@ -216,12 +222,19 @@ function createRooms() {
             if (mayBeDone(error)) dropMark(mine,entry);
             else { entry.failed = true; rooms.save(); }
             if (ended) return;
+            const retryable = !mayBeDone(error) || hasFailedMark(entry.file);
             app.failed(error,{about:"그림에 의견 표시:",scope:entry.of,key:"talk-mark:" + entry.file,
                 onTold:close => { markToasts.set(entry.file,close); },
-                again:mayBeDone(error) ? undefined : () => {
+                again:retryable ? () => {
                     if (ended) return;
-                    for (const one of [...mine().marks ?? []]) if (one.file === entry.file && one.of.project === entry.of.project && one.failed) void sendMark(app,mine,one);
-                }});
+                    const toRetry: [() => Room,PendingMark][] = [];
+                    rooms.each(r => {
+                        for (const one of r.marks ?? [])
+                            if (one.file === entry.file && one.failed)
+                                toRetry.push([markMines.get(one) ?? (() => r),one]);
+                    });
+                    for (const [owner,one] of toRetry) void sendMark(app,owner,one);
+                } : undefined});
         } finally {
             marking.delete(entry);
         }
@@ -707,10 +720,13 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (other) {
             const prev = lookupSession(own.session!), prevOf = {project:prev?.project ?? of.project,session:own.session!};
             try {
+                let olderError: RequestError | undefined;
                 await app.change({about:"보낸 말 지우기",of:prevOf,done:() => undefined,async run(send) {
+                    olderError = undefined;
                     try { return await send<{taken: boolean}>("talkUnsay",{...prevOf,requestId:own.id}); }
                     catch (error) {
-                        if (error instanceof RequestError && (error.code === "not-found" || error.code === "older-server")) return {taken:false};
+                        if (error instanceof RequestError && error.code === "not-found") return {taken:false};
+                        if (error instanceof RequestError && error.code === "older-server") { olderError = error; return {taken:false}; }
                         throw error;
                     }
                 }});
@@ -731,6 +747,11 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                     rooms.save();
                     if (!disposed) late(redraw);
                     app.say("이미 전달된 말입니다.");
+                    return false;
+                }
+                if (olderError && answer) throw olderError;
+                if (answer && answer.said.some(s => s.id === own.id)) {
+                    app.say("그 사이에 전달되어 지울 수 없습니다.");
                     return false;
                 }
                 if (carried && carried.said.some(s => s.id === own.id) && of.session !== undefined) {
@@ -764,7 +785,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                     app.say("이미 전달된 말입니다.");
                     return false;
                 }
-                if (!ended && latest.said.some(s => s.id === own.id)) {
+                if (latest.said.some(s => s.id === own.id)) {
                     app.say("그 사이에 전달되어 지울 수 없습니다.");
                     return false;
                 }
@@ -1030,7 +1051,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         };
         if (!now) {
             const runs = session?.state === "running", isClosing = runs && session?.closed !== undefined;
-            const canSay = opening ? !opening.cannot : !isClosing;
+            const canSay = opening ? !opening.cannot : runs && !isClosing;
             takesWords = canSay;
             shutTo(!canSay);
             const same = [...mine.own.values()].filter(o => !isOtherSession(o,session));
