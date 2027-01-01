@@ -108,7 +108,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
     return {
         ready:Promise.all(made.map(m => m.host.ready)),
         setVisible(next) { for (const {host} of made) host.setVisible(next); },
-        setScope(next) { for (const {host} of made) host.setScope(next); },
+        setScope(next) { scope = next; for (const {host} of made) host.setScope(next); },
         dirty:() => main.dataset.changed === "true" || made.some(({host}) => host.dirty()),
         dispose() {
             disposed = true;

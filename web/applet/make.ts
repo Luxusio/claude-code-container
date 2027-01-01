@@ -10,6 +10,7 @@ import { skillName, type Skill } from "../automation/skills";
 import { homes } from "../home/homes";
 import { lasting } from "../home/lasting";
 import { button, dialog, draftOf, field, h, loading, notice, row, select, setButton, textarea } from "../ui";
+import { closeSelect } from "../ui/molecules/select";
 import { mark } from "../ui/element";
 import { hideTipIf } from "../ui/atoms/tip";
 import { leftFor, sendingNow } from "../ui/organisms/held";
@@ -70,22 +71,32 @@ export async function makeApplet(app: App, first = "", signal?: AbortSignal): Pr
     let added = false;
     const begin = createStep<{session: string}>();
     const chosen = await dialog<{skill: Skill; project: string}>("앱 만들기",close => {
-        const problem = h("div"), list = h("div",{class:"applet-skills"}), at = select(projects.map(p => ({value:p.id,label:p.name})),{value:homes().settings().projects?.[0] ?? projects[0].id,onchange:() => void skills()});
+        const problem = h("div"), list = h("div",{class:"applet-skills"}), at = select(projects.map(p => ({value:p.id,label:p.name})),{value:homes().settings().projects?.[0] ?? projects[0].id,onchange:() => { if (!submitting) void skills(); }});
         const go = button("만들기",undefined,{kind:"main",submit:true});
         let submitting = false;
         const isOpen = () => !!go.closest("dialog")?.open;
         const cancel = button("취소",() => { if (!submitting) close(); });
+        const words = textarea({rows:3,max:4000,value:first,label:"어떤 앱을 만들까요?",placeholder:"AI에게 자주 부탁하는 일을 한 문장으로 적으세요.",oninput:() => { if (!submitting) check(); }});
+        const check = () => setButton(go,{blocked:words.value.trim() ? "" : "먼저 한 문장으로 적으세요."});
+        const samples = h("div",{class:"applet-examples"},...examples.map(e => button(e,() => { if (submitting) return; words.value = e; check(); words.focus(); })));
         const setSubmitting = (on: boolean) => {
             submitting = on;
+            if (on) {
+                const active = document.activeElement;
+                const inSelect = active === at || Boolean((at.popoverTargetElement as HTMLElement | null)?.contains(active));
+                closeSelect(at);
+                if (samples.contains(active) || list.contains(active) || inSelect) go.focus({preventScroll:true});
+            }
             setButton(go,{busy:on});
             setButton(cancel,{blocked:on ? sendingNow : ""});
             const box = go.closest("dialog");
             if (box) mark(box,"closedby",on ? "none" : undefined);
             if (!on && box) hideTipIf(box,sendingNow);
+            words.readOnly = on;
+            at.disabled = on;
+            samples.inert = on;
             list.inert = on;
         };
-        const words = textarea({rows:3,max:4000,value:first,label:"어떤 앱을 만들까요?",placeholder:"AI에게 자주 부탁하는 일을 한 문장으로 적으세요.",oninput:() => check()});
-        const check = () => setButton(go,{blocked:words.value.trim() ? "" : "먼저 한 문장으로 적으세요."});
         check();
         let skillsSeq = 0;
         async function skills() {
@@ -125,7 +136,7 @@ export async function makeApplet(app: App, first = "", signal?: AbortSignal): Pr
                     if (shown) problem.append(shown);
                 }
             } finally { setSubmitting(false); }
-        }},words,h("div",{class:"applet-examples"},...examples.map(e => button(e,() => { words.value = e; check(); words.focus(); }))),
+        }},words,samples,
         ...(projects.length > 1 ? [field("프로젝트",at).root] : []),problem,h("div",{class:"ui-actions end"},cancel,go)),list];
     },{wide:true,signal,draft:draftOf(first)});
     return chosen && !signal?.aborted ? addFromSkill(app,chosen.skill,chosen.project,signal) : added;

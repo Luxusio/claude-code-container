@@ -7,7 +7,7 @@ import { mountNotices } from "../inbox/panel";
 import { details, empty, h, iconButton, input, menu } from "../ui";
 import { pressing } from "../ui/organisms/late";
 import { issueRow, keepAt, redraw } from "./list";
-import { createIssues, type Issue } from "./source";
+import { createIssues, type Issue, type Setup } from "./source";
 
 export interface Around {
     /** The sessions that work on the issues of the list. Other parts of the page then need not show them. */
@@ -25,7 +25,7 @@ const at = (s: {project: string; session: string}) => s.project + " " + s.sessio
 export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, catalog: Catalog, around: Around): Panel {
     const problem = h("div"), content = h("div"), asks = h("div"), needs = h("div",{hidden:true}), stuck = h("div"), body = h("div",{},needs,content);
     const heading = (title: string, count: number) => h("h3",{class:"board-group"},title,h("span",{},String(count)));
-    let head = heading("확인 필요",0), issues: Issue[] = [], asked = 0, askedShown = 0, more = false, known = false, done = false, isDue = false;
+    let head = heading("확인 필요",0), issues: Issue[] = [], asked = 0, askedShown = 0, more = false, known = false, done = false, isDue = false, setup: Setup | undefined, drawnKnown = false, drawnSetup: Setup | undefined;
     const isPressed = pressing(body,() => { if (isDue) draw(); });
     needs.append(head,asks,stuck);
     const queryOf = () => words.value.trim().toLowerCase();
@@ -53,8 +53,7 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
         known = !!now && "issues" in now;
         issues = now && "issues" in now ? now.issues : [];
         more = !!now && "issues" in now && now.more;
-        if (now && "setup" in now) content.replaceChildren(empty(now.setup.text,now.setup.action ? {action:now.setup.action} : {}));
-        else if (!now) content.replaceChildren();
+        setup = now && "setup" in now ? now.setup : undefined;
         around.covers(issues.flatMap(i => i.progress?.session ? [i.progress.session.session] : []));
         notices.setScope?.({});
         draw();
@@ -89,7 +88,17 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
         const waiting = issues.filter(i => i.progress?.state === "attention");
         const unasked = waiting.filter(i => !(i.progress!.session && answered.has(i.progress!.session.session))).length;
         around.counts?.(known ? issues.filter(i => !i.progress).length : undefined,Math.max(waiting.length,asked + unasked));
-        if (!known) { needs.hidden = true; return; }
+        if (!known) {
+            needs.hidden = true;
+            if (drawnKnown || drawnSetup !== setup) {
+                drawnKnown = false;
+                drawnSetup = setup;
+                content.replaceChildren(...(setup ? [empty(setup.text,setup.action ? {action:setup.action} : {})] : []));
+            }
+            return;
+        }
+        drawnKnown = true;
+        drawnSetup = undefined;
         const query = queryOf(), found = issues.filter(i => matches(i,query));
         const line = (i: Issue) => issueRow(i,{label,blocked,start:again => start(i,again),open:() => { if (i.progress) open(i.progress); }},true);
         const group = (state?: string) => found.filter(i => i.progress?.state === state), over = [...group("done"),...group("ended")];

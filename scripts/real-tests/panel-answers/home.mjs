@@ -2285,4 +2285,141 @@ export const parts = {
         await retryBtn.click();
         await t.page.locator(".tiles .assistant[data-aside] .talk-problem .ui-notice").waitFor({state:"detached"});
     },
+    async "Pass 19 assistant, applet & dashboard: resend clears unsure in search/offline, makeApplet locks form safely, and dashboard guards concurrent review + scheme drag + narrow header CSS (Pass 19 #9, #12, #15-#17)"(t) {
+        // #9: assistant resend of unsure user/question/offer in search view clears stale warning even if assistantRead fails offline!
+        await t.page.evaluate(() => { delete document.documentElement.dataset.automation; });
+        const unsureEntries = [
+            {id:"u1",kind:"user",at:1,text:"다시 보낼 부탁",reach:"unsure"},
+            {id:"q1",kind:"question",at:2,text:"확인할까요?",choices:[],answer:"예",reach:"unsure"},
+            {id:"o1",kind:"offer",at:3,text:"제안",before:[],answer:"yes",reach:"unsure"},
+        ];
+        await begin(t,{answers:{
+            projectList:{projects:[{id:"p1",name:"가게"},{id:"p2",name:"창고"}]},
+            pluginSkills:{skills:[]},
+            assistantRead:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:unsureEntries,more:false,work:{},rules:{}},
+            assistantSearch:{entries:unsureEntries,more:false,work:{},rules:{}},
+            assistantSay:{},
+            assistantAnswer:{},
+            assistantOffer:{},
+        }});
+        await t.page.getByRole("button",{name:"메인 에이전트와 나눈 대화"}).click();
+        const findToggle = t.page.getByRole("button",{name:"대화에서 찾기"});
+        await findToggle.click();
+        const findBox = t.page.getByRole("searchbox",{name:"대화에서 찾기"});
+        await findBox.fill("다시");
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "assistantSearch"));
+        await t.page.getByText("전달됐는지 확인하지 못했습니다.").first().waitFor();
+        await t.on("assistantRead",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        while (await t.page.locator(".assistant").getByRole("button",{name:"다시 보내기"}).count() > 0) {
+            await t.page.locator(".assistant").getByRole("button",{name:"다시 보내기"}).first().click();
+            await t.settle();
+        }
+        assert.equal(await t.page.locator(".assistant").getByText("전달됐는지 확인하지 못했습니다.").count(),0,"confirmed resend must clear stale unsure warning in search results even when assistantRead fails");
+        await findToggle.click();
+        await t.settle();
+        assert.equal(await t.page.locator(".assistant").getByText("전달됐는지 확인하지 못했습니다.").count(),0,"confirmed resend must also clear stale unsure warning in main known log");
+
+        // #12: makeApplet locks words (readOnly), project select (disabled), examples (inert), and skills (inert) during submit without dropping focus to BODY!
+        await t.on("appletSetup",{held:true});
+        await t.add("앱 만들기");
+        const makeDlg = t.page.locator("dialog[open]");
+        await makeDlg.waitFor();
+        const words = makeDlg.locator("textarea");
+        await words.fill("초기 부탁");
+        await words.focus();
+        await makeDlg.getByRole("button",{name:"만들기",exact:true}).click();
+        const setupCall = await t.open("appletSetup");
+        const lockState = await makeDlg.evaluate(box => ({
+            readOnly:box.querySelector("textarea").readOnly,
+            selectDisabled:box.querySelector(".ui-select").disabled,
+            samplesInert:box.querySelector(".applet-examples").inert,
+            listInert:box.querySelector(".applet-skills").inert,
+            activeTag:document.activeElement?.tagName,
+        }));
+        assert.deepEqual(
+            {readOnly:lockState.readOnly,selectDisabled:lockState.selectDisabled,samplesInert:lockState.samplesInert,listInert:lockState.listInert},
+            {readOnly:true,selectDisabled:true,samplesInert:true,listInert:true},
+            "makeApplet must lock textarea, project select, examples, and skills during submit",
+        );
+        assert.notEqual(lockState.activeTag,"BODY","locking makeApplet controls on submit must keep focus off BODY");
+        await t.fail(setupCall.number,{code:"offline",kind:"outside",text:"끊김"});
+        await makeDlg.locator(".ui-notice").waitFor();
+        await t.page.keyboard.press("Escape");
+        await makeDlg.waitFor({state:"detached"});
+        await t.close();
+
+        // #15, #16 & #17: dashboard narrow header CSS, concurrent review() via retry toast, and layout scheme multi-pointer/Escape drag cleanup!
+        const dashDoc = {
+            schemaVersion:1,id:"d-p19",title:"대시보드 P19",columns:12,
+            widgets:[{id:"w1",type:"ccc.usage",rect:[0,0,6,2],settings:{}}],
+            home:{order:["widget:w1"],hidden:[]},
+        };
+        const layoutDoc = {
+            schemaVersion:1,id:"l-p19",title:"배치 P19",
+            root:{split:"row",children:[{tabs:["session"]},{tabs:["files"]}]},
+        };
+        const cat = {
+            widgets:[{id:"ccc.usage",title:"사용량",minimum:[3,2],available:true,source:{query:"usage"},settings:[]}],
+            automations:[],projects:[],panels:[],
+        };
+        await t.on("dashboardList",{answer:"=>asked.kind==='layout'?{items:[{id:'l-p19',revision:1,builtin:false,doc:" + JSON.stringify(layoutDoc) + "}],selected:'l-p19',standard:" + JSON.stringify(layoutDoc) + "}:{items:[{id:'d-p19',revision:1,builtin:false,doc:" + JSON.stringify(dashDoc) + "}],selected:'d-p19',standard:" + JSON.stringify(dashDoc) + "}"});
+        await t.on("dashboardCatalog",{answer:cat});
+        await t.on("usageRead",{answer:{accounts:[]}});
+        await t.page.setViewportSize({width:500,height:700});
+        await t.panel("dashboard",{});
+        await t.page.getByRole("button",{name:"편집",exact:true}).click();
+        await t.page.locator(".dash-narrow .dash-edit .dash-widget>header").waitFor();
+
+        // #17: narrow edit widget header resets cursor, touch-action, and user-select!
+        const hdrStyle = await t.page.locator(".dash-narrow .dash-edit .dash-widget>header").evaluate(el => {
+            const cs = getComputedStyle(el);
+            return {cursor:cs.cursor,touchAction:cs.touchAction,userSelect:cs.userSelect};
+        });
+        assert.deepEqual(hdrStyle,{cursor:"default",touchAction:"auto",userSelect:"auto"},"narrow dashboard edit header must not advertise drag grab/touch-action:none");
+
+        // #15: hold dashboardCheck -> trigger review() again bypassing button aria-busy -> reviewing guard blocks overlapping dashboardCheck & stacked dialog!
+        await t.page.getByLabel("이름",{exact:true}).fill("고친 대시보드");
+        await t.on("dashboardCheck",{held:true});
+        const reviewBtn = t.page.getByRole("button",{name:"변경 검토"});
+        await reviewBtn.click();
+        const checkCall = await t.open("dashboardCheck");
+        await reviewBtn.evaluate(b => { b.removeAttribute("aria-busy"); b.click(); });
+        await t.settle();
+        assert.equal((await t.calls("dashboardCheck")).filter(c => c.open).length,1,"concurrent review() calls must not issue overlapping dashboardCheck");
+        await t.answer(checkCall.number,{problems:[]});
+        await t.page.locator("dialog[open]").waitFor();
+        assert.equal(await t.page.locator("dialog[open]").count(),1,"must open only a single 변경 검토 dialog");
+        await t.page.keyboard.press("Escape");
+        await t.page.locator("dialog[open]").waitFor({state:"detached"});
+        await t.agrees(true);
+        await t.page.getByRole("button",{name:"편집 끝내기"}).click();
+
+        // #16: layout scheme multi-pointer drag cleans up first drop target and Escape prevents default + clears drop target!
+        await t.page.setViewportSize({width:1280,height:800});
+        await t.page.getByRole("button",{name:"화면 배치",exact:true}).click();
+        await t.page.getByRole("button",{name:"편집",exact:true}).click();
+        await t.page.locator(".dash-scheme .dash-chip").first().waitFor();
+        const schemeDrag = await t.page.evaluate(() => {
+            const chips = [...document.querySelectorAll(".dash-scheme .dash-chip")];
+            const groups = [...document.querySelectorAll(".dash-scheme .dash-group")];
+            const r0 = groups[0].getBoundingClientRect();
+            const r1 = groups[1].getBoundingClientRect();
+            const cap = new Set();
+            for (const c of chips) {
+                c.setPointerCapture = id => cap.add(id);
+                c.releasePointerCapture = id => cap.delete(id);
+                c.hasPointerCapture = id => cap.has(id);
+            }
+            chips[0].dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,cancelable:true,button:0,pointerId:1,clientX:r0.left + 10,clientY:r0.top + 10}));
+            chips[0].dispatchEvent(new PointerEvent("pointermove",{bubbles:true,pointerId:1,clientX:r1.left + r1.width / 2,clientY:r1.top + r1.height / 2}));
+            const hadDrop1 = groups.some(g => g.dataset.drop !== undefined);
+            chips[1].dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,cancelable:true,button:0,pointerId:2,clientX:r1.left + 10,clientY:r1.top + 10}));
+            const cap1AfterSecond = cap.has(1);
+            chips[1].dispatchEvent(new PointerEvent("pointermove",{bubbles:true,pointerId:2,clientX:r0.left + r0.width / 2,clientY:r0.top + r0.height / 2}));
+            const esc = new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true});
+            window.dispatchEvent(esc);
+            return {hadDrop1,cap1AfterSecond,escPrevented:esc.defaultPrevented,cap2AfterEsc:cap.has(2),dropAfterEsc:groups.some(g => g.dataset.drop !== undefined)};
+        });
+        assert.deepEqual(schemeDrag,{hadDrop1:true,cap1AfterSecond:false,escPrevented:true,cap2AfterEsc:false,dropAfterEsc:false},"scheme drag must cancel first pointer on second drag and Escape must preventDefault + release capture + clear drop highlight");
+    },
 };

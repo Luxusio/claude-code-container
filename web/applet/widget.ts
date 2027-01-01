@@ -68,7 +68,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
         try {
             const {value} = await app.change({about:applet.name,shown:() => !disposed && root.checkVisibility(),done:() => "시작했습니다. 끝나면 홈의 위젯에 결과가 나옵니다.",
                 run:send => starting.run(values,requestId => send<{run: string}>("appletRun",{id:applet.id,requestId,values}))});
-            if (JSON.stringify(fields.values) === JSON.stringify(values)) drafts.forget(applet.id);
+            drafts.forget(applet.id,current => JSON.stringify(current) === JSON.stringify(values));
             if (disposed) return;
             chosen = value.run;
             startingRun = value.run;

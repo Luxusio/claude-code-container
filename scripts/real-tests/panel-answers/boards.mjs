@@ -268,4 +268,47 @@ export const parts = {
         await boardTile.getByText("베타 이슈").waitFor();
         assert.equal(await finderBtn.evaluate(el => el === document.activeElement),true,"Escape in board search must return focus to 이슈 찾기 button");
     },
+    async "Pass 19 boards: stage defers setup transition while pointer pressed, keeps focus off BODY via keepAt, and keeps setup DOM intact on search input (Pass 19 #13)"(t) {
+        const smallDoc = {...doc,home:{order:["widget:w"],hidden:[],sizes:{"widget:w":"large"}}};
+        await t.on("dashboardList",{answer:{items:[{id:"one",revision:1,builtin:false,doc:smallDoc}],selected:"one",standard:{...smallDoc,id:"standard"}}});
+        await t.on("appletList",{answer:{applets:[]}});
+        await t.on("dashboardCatalog",{answer:{automations:[{id:"r",title:"개발",enabled:true}],projects:[{id:"p",name:"가게"}],widgets:[{id:"ccc.issues",title:"이슈",minimum:[4,2],settings:[],source:{query:"issues"},available:true}]}});
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        await t.on("integrationState",{answer:{connections:[{id:"c",name:"Jira",kind:"jira-cloud",token:true,tracks:true}],watches:[]}});
+        await t.on("boardIssues",{answer:{connection:"c",more:false,issues:[{key:"A-1",title:"알파 이슈",status:"Open",url:"https://j.example/A-1"}]}});
+        await t.on("boardProgress",{answer:{progress:{}}});
+        await t.on("assistantRead",{answer:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[],more:false,work:{},rules:{}}});
+        await t.on("inboxList",{answer:{notices:[]}});
+        await t.on("dashboardQuery",{answer:{rows:[]}});
+        await t.on("automationRuns",{answer:{runs:[]}});
+        await t.on("taskList",{answer:{tasks:[]}});
+        await t.on("automationList",{answer:{rules:[]}});
+        await t.on("boardReviews",{answer:{services:[]}});
+        await t.panel("home",{});
+
+        const boardTile = t.page.locator('.tile[data-part="widget:w"]');
+        const startBtn = boardTile.getByRole("button",{name:"개발 시작"});
+        await startBtn.waitFor();
+        await startBtn.focus();
+        const box = await startBtn.boundingBox();
+        await t.page.mouse.move(box.x + box.width / 2,box.y + box.height / 2);
+        await t.page.mouse.down();
+
+        // Integration removed while pointer is down -> stage must defer replacing content until mouse.up()!
+        await t.on("integrationState",{answer:{connections:[],watches:[]}});
+        await t.tell("integration.changed",{});
+        await t.settle();
+        assert.equal(await startBtn.count(),1,"setup notice must not destroy pressed issue button mid-press");
+        await t.page.mouse.up();
+        const setupBtn = boardTile.getByRole("button",{name:"연동 설정 열기"});
+        await setupBtn.waitFor();
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","rendering setup notice after replacing focused issue button must keep focus off BODY");
+
+        // Typing into search while setup is shown must NOT recreate setup DOM node!
+        await setupBtn.evaluate(el => { el.dataset.sameSetup = "1"; });
+        await boardTile.getByRole("button",{name:"이슈 찾기"}).click();
+        await boardTile.getByRole("searchbox",{name:"이슈 찾기"}).fill("foo");
+        await t.settle();
+        assert.equal(await boardTile.locator('button[data-same-setup="1"]').count(),1,"unrelated draw() while !known must keep setup DOM node intact");
+    },
 };

@@ -28,7 +28,7 @@ const kinds: [Kind, string][] = [["dashboard","대시보드"],["layout","화면 
 const missingText = "저장하기 전에 표시된 문제를 고치세요.";
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
-    let kind: Kind = "dashboard", scope = first, visible = false, saving = false, disposed = false;
+    let kind: Kind = "dashboard", scope = first, visible = false, saving = false, reviewing = false, disposed = false;
     const closed = new AbortController();
     /** Counts up when what was read before must not be used any more. */
     let edition = 0;
@@ -216,27 +216,30 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         edition++;
         return lists.refresh();
     }
-    function clear() { grid?.dispose(); grid = undefined; clearTimeout(codeTimer); codeTimer = 0; main.replaceChildren(); }
+    function clear() { grid?.dispose(); grid = undefined; scheme?.dispose(); scheme = undefined; clearTimeout(codeTimer); codeTimer = 0; main.replaceChildren(); }
 
     async function review() {
-        if (!draft || saving) return;
-        const pending = codeTimer !== 0;
-        applyCode();
-        const d = draft;
-        if (d.broken) { draw(); return refuse(app,missingText); }
-        if (pending) draw();
-        let problems: Problem[];
-        try { ({problems} = await app.request<{problems: Problem[]}>("dashboardCheck",{kind,doc:d.doc},closed.signal)); }
-        catch (error) { if (!disposed) app.failed(error,{again:review}); return; }
-        if (disposed || draft !== d) return;
-        const blocked = problems.some(p => p.level === "error") ? missingText : "", fresh = isNew(d.item);
-        const changes = fresh ? [] : difference(d.item.doc,d.doc);
-        const summary = fresh ? h("p",{},"새 " + area[kind] + "로 저장합니다: " + title(d.doc))
-            : changes.length ? changeList(changes) : h("p",{},"저장된 것과 화면에서 다른 점이 없습니다.");
-        const yes = await dialog<boolean>("변경 검토",close => [summary,problemList(problems),blocked && h("p",{class:"ui-problem"},blocked),
-            h("div",{class:"ui-actions end"},button("계속 편집",() => close()),button("저장",() => close(true),{kind:"main",blocked}))],{signal:closed.signal});
-        // The answer is not awaited by the button: its own label tells about the save.
-        if (yes && !disposed && draft === d) void store(d,d.item.revision);
+        if (!draft || saving || reviewing) return;
+        reviewing = true;
+        try {
+            const pending = codeTimer !== 0;
+            applyCode();
+            const d = draft;
+            if (d.broken) { draw(); return refuse(app,missingText); }
+            if (pending) draw();
+            let problems: Problem[];
+            try { ({problems} = await app.request<{problems: Problem[]}>("dashboardCheck",{kind,doc:d.doc},closed.signal)); }
+            catch (error) { if (!disposed) app.failed(error,{again:review}); return; }
+            if (disposed || draft !== d || saving) return;
+            const blocked = problems.some(p => p.level === "error") ? missingText : "", fresh = isNew(d.item);
+            const changes = fresh ? [] : difference(d.item.doc,d.doc);
+            const summary = fresh ? h("p",{},"새 " + area[kind] + "로 저장합니다: " + title(d.doc))
+                : changes.length ? changeList(changes) : h("p",{},"저장된 것과 화면에서 다른 점이 없습니다.");
+            const yes = await dialog<boolean>("변경 검토",close => [summary,problemList(problems),blocked && h("p",{class:"ui-problem"},blocked),
+                h("div",{class:"ui-actions end"},button("계속 편집",() => close()),button("저장",() => close(true),{kind:"main",blocked}))],{signal:closed.signal});
+            // The answer is not awaited by the button: its own label tells about the save.
+            if (yes && !disposed && draft === d && !saving) void store(d,d.item.revision);
+        } finally { reviewing = false; }
     }
     async function store(d: Draft, base: number): Promise<void> {
         const sent = d.doc, id = d.item.id, of = {kind,id};
@@ -375,6 +378,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (draft?.view === "code") return drawCode(draft,replace);
         if (kind === "layout") {
             if (!scheme || !main.contains(scheme.element)) {
+                scheme?.dispose();
                 scheme = createScheme(titles(),draft ? change : undefined);
                 main.replaceChildren(scheme.element,scheme.status);
             }
@@ -457,7 +461,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 return drawBar();
             }
             const {next,about} = now;
-            if (JSON.stringify(catalog.panels) !== JSON.stringify(about.panels)) scheme = undefined; // it knows the former titles
+            if (JSON.stringify(catalog.panels) !== JSON.stringify(about.panels)) { scheme?.dispose(); scheme = undefined; } // it knows the former titles
             catalog = about;
             if (!draft && !next.items.some(i => i.id === current)) current = next.selected;
             const onlyBar = Boolean(draft && (kind !== "layout" || scheme));

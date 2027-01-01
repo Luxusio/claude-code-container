@@ -1,4 +1,5 @@
 import { adopt, panelsOf, sameDocument, type LayoutDocument, type LayoutNode } from "../../src/dashboard/domain/index.js";
+import { mayBeDone } from "../app/change";
 import { RequestError, type App, type ServerEvent } from "../app/contract";
 
 /** The part of the dock this module needs. */
@@ -14,6 +15,7 @@ interface Item { id: string; revision: number; doc: LayoutDocument }
 /** Connects the dock with the saved layouts, so dragging a tab and editing the code change the same document. */
 export function connectArrangement(app: App, dock: DockPort) {
     let current: Item | undefined, timer = 0, running: Promise<void> | undefined, again = false, missed = false, gone = false;
+    const pendingSent: LayoutNode[] = [];
     /** A change that was not sent, because there was no connection. */
     let waiting = false;
     /** Panels of the saved arrangement that the screen could not show, because their plugin was off or not known yet. */
@@ -26,6 +28,7 @@ export function connectArrangement(app: App, dock: DockPort) {
     function show(next: Item) {
         const known = current;
         if (gone) return;
+        pendingSent.length = 0;
         current = next;
         const titles = dock.titles();
         if (known?.id === next.id && sameDocument(known.doc.root,next.doc.root) && ![...absent].some(id => titles.has(id))) return;
@@ -36,6 +39,25 @@ export function connectArrangement(app: App, dock: DockPort) {
         const next = await latest();
         // The user is just changing it. Saving tells whether both changed, and afterwards this is looked at again.
         if (current && (timer || running)) missed = true; else show(next);
+    }
+    async function reconcile(base: Item, doc: LayoutDocument) {
+        const next = await latest();
+        if (gone) return;
+        if (next.id === base.id && sameDocument(next.doc.root,doc.root)) {
+            pendingSent.length = 0;
+            current = next;
+            return;
+        }
+        if (next.id === base.id && (sameDocument(next.doc.root,base.doc.root) || pendingSent.some(s => sameDocument(next.doc.root,s)))) {
+            // Only something else changed there (such as the name), or an earlier uncertain save landed. The arrangement of the user goes on top of it.
+            pendingSent.length = 0;
+            current = next;
+            again = true;
+            return;
+        }
+        show(next);
+        again = false;
+        app.say("다른 창에서 화면 배치를 먼저 바꿔서 그 배치를 불러왔습니다.");
     }
     async function write() {
         do {
@@ -50,27 +72,26 @@ export function connectArrangement(app: App, dock: DockPort) {
             }
             // A panel that is back but not on the screen yet was not closed by the user.
             const titles = dock.titles(), doc = {...base.doc,root:adopt(base.doc.root,root,id => titles.has(id) && !absent.has(id))};
-            if (sameDocument(doc,base.doc)) continue;
+            if (sameDocument(doc,base.doc)) {
+                if (!pendingSent.length) continue;
+                await reconcile(base,doc);
+                continue;
+            }
             try {
                 const params = {kind:"layout",id:base.id,base:base.revision,doc};
                 const {value:{revision}} = await app.change({about:"화면 배치",done:() => undefined,
                     run:send => send<{revision: number}>("dashboardSave",params)});
+                pendingSent.length = 0;
                 current = {id:base.id,doc,revision};
             } catch (error) {
-                if ((error as {code?: string}).code !== "changed") throw error;
-                // Until the new state is known the old one stays, so the next change asks again instead of being lost.
-                const next = await latest();
-                if (next.id === base.id && sameDocument(next.doc.root,base.doc.root)) {
-                    // Only something else changed there, such as the name. The arrangement of the user goes on top of it.
-                    current = next;
-                    again = true;
-                    continue;
+                if ((error as {code?: string}).code !== "changed") {
+                    if (mayBeDone(error) && !pendingSent.some(s => sameDocument(s,doc.root))) pendingSent.push(doc.root);
+                    throw error;
                 }
-                show(next);
-                again = false;
-                app.say("다른 창에서 화면 배치를 먼저 바꿔서 그 배치를 불러왔습니다.");
+                // Until the new state is known the old one stays, so the next change asks again instead of being lost.
+                await reconcile(base,doc);
             }
-        } while (again);
+        } while (again && !gone);
     }
     /** The user did not ask for a save, so the text names what could not be saved. */
     function failed(error: unknown) {

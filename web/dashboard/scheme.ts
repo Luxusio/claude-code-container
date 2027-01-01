@@ -11,7 +11,7 @@ type Split = Extract<LayoutNode,{split: string}>;
 /** The whole screen as a drawing. Panels are dragged between groups, or to an edge to split a group. */
 export function createScheme(titles: ReadonlyMap<string,string>, change?: (next: LayoutDocument) => void) {
     const root = h("div",{class:"dash-scheme"}), status = h("div",{class:"dash-hidden",attrs:{"aria-live":"polite"}});
-    let doc: LayoutDocument;
+    let doc: LayoutDocument, endDrag: (() => void) | undefined;
     const title = (id: string) => titles.get(id) ?? id;
     const groups = () => [...root.querySelectorAll<HTMLElement>(".dash-group")];
     const path = (group: HTMLElement) => group.dataset.path ? group.dataset.path.split(".").map(Number) : [];
@@ -29,12 +29,19 @@ export function createScheme(titles: ReadonlyMap<string,string>, change?: (next:
     function follow(event: PointerEvent, panel: string) {
         if (event.button || !change) return;
         event.preventDefault();
+        endDrag?.();
         const chip = event.currentTarget as HTMLElement, life = new AbortController(), {signal} = life;
         let target: {group: HTMLElement; side: Side} | undefined;
         chip.focus();
         chip.setPointerCapture(event.pointerId);
         const clear = () => { for (const g of groups()) delete g.dataset.drop; };
-        const end = () => { life.abort(); clear(); };
+        const end = () => {
+            if (endDrag === end) endDrag = undefined;
+            life.abort();
+            clear();
+            if (chip.hasPointerCapture?.(event.pointerId)) chip.releasePointerCapture(event.pointerId);
+        };
+        endDrag = end;
         chip.addEventListener("pointermove",e => {
             clear();
             const group = groups().find(g => { const r = g.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; });
@@ -43,7 +50,7 @@ export function createScheme(titles: ReadonlyMap<string,string>, change?: (next:
         },{signal});
         chip.addEventListener("pointerup",() => { end(); if (target) apply(movePanel(doc.root,panel,path(target.group),target.side),panel,"옮겼습니다."); },{signal});
         for (const name of ["pointercancel","lostpointercapture"] as const) chip.addEventListener(name,end,{signal});
-        window.addEventListener("keydown",e => { if (e.key === "Escape") end(); },{signal});
+        window.addEventListener("keydown",e => { if (e.key === "Escape") { e.preventDefault(); end(); } },{signal});
     }
     function keys(event: KeyboardEvent, panel: string) {
         if (!change || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -72,6 +79,6 @@ export function createScheme(titles: ReadonlyMap<string,string>, change?: (next:
         element.style.flex = size + " 1 0";
         return element;
     }
-    return {element:root,status,draw(next: LayoutDocument) { doc = next; root.replaceChildren(draw(next.root,[],1)); },
+    return {element:root,status,draw(next: LayoutDocument) { endDrag?.(); doc = next; root.replaceChildren(draw(next.root,[],1)); },dispose() { endDrag?.(); },
         missing: () => [...titles].filter(([id]) => !panelsOf(doc.root).includes(id))};
 }

@@ -32,7 +32,7 @@ export function editApplet(app: App, given: AppletDraft, {title,about,action,ope
     function drawInputs() {
         list.replaceChildren(...draft.inputs.map((i,at) => {
             const labelFor = (suffix: string) => i.name ? i.name + " " + suffix : suffix;
-            const choices = input({label:labelFor("고를 값"),placeholder:"쉼표로 나눠 적기",value:(i.choices ?? []).join(", "),oninput() { take(); redraw(); }});
+            const choices = input({label:labelFor("고를 값"),placeholder:"쉼표로 나눠 적기",value:(i.choices ?? []).join(", "),oninput() { if (i.kind !== "choice") return; take(); redraw(); }});
             const take = () => { i.choices = choices.value.split(",").map(v => v.trim()).filter(Boolean); };
             choices.hidden = i.kind !== "choice";
             const kind = select(Object.entries(kinds).map(([value,label]) => ({value,label})),{value:i.kind,label:labelFor("종류"),onchange(value) {
