@@ -13,6 +13,7 @@ const held = (item?: Reference) => item && "branch" in item ? item : undefined;
 export class Drag {
     private source: Held | undefined;
     constructor(private readonly git: Git) {}
+    clear() { this.source = undefined; }
     /** What dropping `from` on `to` offers. Git merges into the present branch only, so another one is switched to first. */
     offers(from: Held, to: Held): MenuItem[] {
         const {branchActions:act} = this.git, a = from.branch, b = to.branch;
@@ -32,12 +33,13 @@ export class Drag {
         const over = (event: DragEvent) => event.dataTransfer?.types.includes(kind) && offered().length > 0;
         node.draggable = true;
         node.addEventListener("dragstart",event => {
-            this.source = held(find());
-            if (!this.source || !event.dataTransfer) return event.preventDefault();
+            const source = held(find());
+            if (!source || !event.dataTransfer) { this.source = undefined; return event.preventDefault(); }
+            this.source = source;
             event.stopPropagation();
             event.dataTransfer.effectAllowed = "link";
             event.dataTransfer.setData(kind,"");
-            event.dataTransfer.setData("text/plain",this.source.branch.name);
+            event.dataTransfer.setData("text/plain",source.branch.name);
         });
         node.addEventListener("dragend",() => { this.source = undefined; });
         node.addEventListener("dragover",event => {

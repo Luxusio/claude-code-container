@@ -979,4 +979,30 @@ export const parts = {
         await t.settle();
         assert.ok((await t.failures()).length > failuresBefore || await t.page.locator(".ui-toast").count() > 0,"non-lost systemRestart failure after leaving panel must still report");
     },
+    async "Pass 20 system: stale pre-restart systemState cannot overwrite post-restart server state or wipe confirmation text (Pass 20 #3)"(t) {
+        const now = Date.now();
+        const s1 = {id:"srv-old",release:"1.0.0",startedAt:now,now,pid:111,node:"24",system:"linux",owner:{state:"running",release:"1.0.0",protocol:1},sessions:[],ended:0,login:"off"};
+        const s2 = {...s1,id:"srv-new",pid:222};
+        await t.on("systemState",{answer:s1});
+        await t.on("systemRestart",{answer:{}});
+        await t.panel("system",{});
+        await t.agrees(true);
+        await t.page.getByText("PID 111").waitFor();
+
+        // Hold a pre-restart refresh triggered by system.update, then start & complete restart on srv-new!
+        await t.on("systemState",{held:true});
+        await t.tell("system.update",{});
+        const staleCall = await t.open("systemState");
+        await t.on("systemState",{answer:s2});
+        await t.page.getByRole("button",{name:"다시 시작",exact:true}).click();
+        await t.page.locator(".sys-status").getByText("서버를 다시 시작했습니다.").waitFor();
+        await t.page.getByText("PID 222").waitFor();
+
+        // Resolving the stale pre-restart systemState with srv-old must NOT revert PID or wipe confirmation status!
+        await t.answer(staleCall.number,s1);
+        await t.settle();
+        assert.match(await t.page.locator(".sys-status").innerText(),/서버를 다시 시작했습니다\./,"stale pre-restart systemState must not clear restart confirmation");
+        assert.equal(await t.page.getByText("PID 222").count(),1,"post-restart PID 222 must remain shown");
+        assert.equal(await t.page.getByText("PID 111").count(),0,"stale pre-restart PID 111 must not reappear");
+    },
 };

@@ -837,4 +837,34 @@ export const parts = {
         assert.equal(await picker.getAttribute("aria-expanded"),"false");
         assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","closing focused checkout select on project switch must keep focus off BODY");
     },
+    async "Pass 20 environments: removing implicit c1 refreshes state for c2 and does not bleed folder close aria-busy from c1 to c2 (Pass 20 #7 & #8)"(t) {
+        const projects = [{id:"p",name:"가게",checkouts:[{id:"c1",path:"/p/1",state:"ready"},{id:"c2",path:"/p/2",state:"ready"}]}];
+        await t.on("projectList",{answer:{projects}});
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:{...state(null,{state:"running",id:"ct-c1",kept:false}),folders:[{path:"/shared",readonly:false,leaving:false}]}});
+        await t.on("environmentFolderClose",{held:true});
+        await t.panel("environments",{project:"p"});
+
+        const closeBtn = t.page.locator('[data-key=\'folder-{"project":"p","profile":"default"}-/shared\']');
+        await closeBtn.waitFor();
+        await closeBtn.click();
+        const closeC1 = await t.open("environmentFolderClose");
+        assert.equal(closeC1.params.checkout,"c1");
+        assert.equal(await closeBtn.getAttribute("aria-busy"),"true");
+
+        // Remove c1 leaving only c2 -> states reader MUST re-read for c2 (sending implicit checkout:undefined), and c2's /shared button must NOT bleed aria-busy!
+        const statesBefore = (await t.calls("environmentState")).length;
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게",checkouts:[{id:"c2",path:"/p/2",state:"ready"}]}]}});
+        await t.on("environmentState",{answer:{...state(null,{state:"stopped",id:"ct-c2",kept:false}),folders:[{path:"/shared",readonly:false,leaving:false}]}});
+        await t.tell("project.changed",{project:"p"});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "environmentState").length > n,statesBefore);
+        await t.settle();
+        assert.equal((await t.calls("environmentState")).at(-1)?.params?.checkout,undefined,"implicit checkout fallback keeps environmentState params.checkout undefined");
+        assert.equal(await closeBtn.getAttribute("aria-busy"),null,"c2 folder close button must not inherit aria-busy from c1");
+        await t.on("environmentFolderClose",{answer:{}});
+        await closeBtn.click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "environmentFolderClose" && c.params?.checkout === "c2"));
+        await t.answer(closeC1.number,{});
+    },
 };

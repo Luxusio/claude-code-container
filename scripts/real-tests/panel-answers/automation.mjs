@@ -1369,4 +1369,40 @@ export const parts = {
         await t.page.keyboard.press("Escape");
         await dlg.waitFor({state:"detached"});
     },
+    async "Pass 20 automation: stale openWork loadChoices().then() does not tear down view switched before choices arrive (Pass 20 #10)"(t) {
+        const runSummary = {id:"run-p20",rule:"r-p20",name:"패스20",event:{type:"manual"},status:"done",createdAt:1,endedAt:2,sessions:[]};
+        await begin(t,{
+            rules:[line({id:"r-p20",name:"패스20",project:"p",enabled:false,active:0})],
+            read:rule({id:"r-p20",name:"패스20",project:"p",enabled:false,revision:1,active:0}),
+            scope:{automation:"r-p20"},
+            answers:{automationRuns:{runs:[runSummary]},automationRun:{...runSummary,steps:[]}},
+        });
+        // Enter runs view and open run-p20 so keepRun is truthy (main.inert stays false during reread -> openWork)!
+        await t.page.getByRole("button",{name:"고급",exact:true}).click();
+        await t.page.getByRole("tab",{name:"실행 기록"}).click();
+        await t.page.locator('[data-key="run run-p20"]').click();
+        await t.page.getByRole("button",{name:"← 목록"}).waitFor();
+        await t.settle();
+
+        // Hold reread()'s automationRead so read()'s own loadChoices() finishes first; then hold automationChoices before resolving automationRead so ONLY openWork()'s loadChoices() is held!
+        await t.on("automationRead",{held:true});
+        await t.tell("automation.rules",{});
+        const rereadCall = await t.open("automationRead");
+        await t.on("automationChoices",{held:true});
+        await t.answer(rereadCall.number,rule({id:"r-p20",name:"패스20 갱신",project:"p",enabled:false,revision:2,active:0}));
+        const heldChoices = await t.open("automationChoices");
+
+        // While openWork's loadChoices() is pending, switch to 블록 tab (SAME work, newer turn) and mark body DOM!
+        await t.page.getByRole("tab",{name:"블록"}).click();
+        await t.settle();
+        await t.page.locator(".auto-body").evaluate(el => {
+            const m = document.createElement("span");
+            m.dataset.keepP20 = "1";
+            el.append(m);
+        });
+        // Resolving stale openWork loadChoices() must NOT tear down the mounted blocks view!
+        await t.answer(heldChoices.number,{checkouts:[],repositories:[],profiles:[],accounts:[]});
+        await t.settle();
+        assert.equal(await t.page.locator('.auto-body [data-keep-p20="1"]').count(),1,"stale openWork loadChoices().then() must not tear down already-switched view");
+    },
 };

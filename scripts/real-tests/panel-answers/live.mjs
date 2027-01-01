@@ -706,4 +706,32 @@ export const parts = {
         await t.settle();
         assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","empty liveList after setScope must keep focus off BODY");
     },
+    async "Pass 20 live: pressing action button in .live-nothing defers screen arrival so click succeeds and hides with focus off BODY (Pass 20 #1 & #2)"(t) {
+        await t.on("liveList",{answer:{screens:[],reason:"older"}});
+        await t.on("liveOpen",{answer:{view:"v"}});
+        await t.on("liveRead",{held:true});
+        await t.state({
+            projects:[{id:"p",name:"가게",checkouts:[]}],
+            sessions:[{id:"a",project:"p",title:"에이전트 A",state:"running",source:"ccc",refs:{runtime:"claude"}}],
+        });
+        await t.panel("live",{project:"p",session:"a"});
+        const openEnvBtn = t.page.locator(".live-nothing").getByRole("button",{name:"실행 환경 열기"});
+        await openEnvBtn.waitFor();
+        await openEnvBtn.focus();
+        const box = await openEnvBtn.boundingBox();
+        await t.page.mouse.move(box.x + box.width / 2,box.y + box.height / 2);
+        await t.page.mouse.down();
+
+        // Screen arrives mid-press -> .live-nothing must stay visible until pointerup so the click completes!
+        await t.on("liveList",{answer:{screens:[{id:"1",kind:"web",title:"첫째 앱",address:"http://a"}]}});
+        await t.tell("session.changed",{project:"p",session:"a"});
+        await t.settle();
+        assert.equal(await openEnvBtn.isVisible(),true,"mid-press screen arrival must defer hiding .live-nothing");
+        await t.page.mouse.up();
+        await t.settle();
+        assert.equal((await t.opened()).at(-1)?.[0],"environments","completing press on 실행 환경 열기 must open environments");
+        // After mouseup flushes the deferred screen, .live-nothing hides and focus moves off BODY!
+        await t.page.locator(".live-nothing").waitFor({state:"hidden"});
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","hiding focused .live-nothing must recover focus off BODY");
+    },
 };

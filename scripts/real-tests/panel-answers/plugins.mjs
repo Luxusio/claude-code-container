@@ -730,4 +730,26 @@ export const parts = {
         await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "pluginSettings"));
         assert.deepEqual((await t.calls("pluginSettings")).at(-1)?.params?.values,{label:"fresh"},"saving unrelated setting must not transmit removed stale choice draft");
     },
+    async "Pass 20 plugins: pluginView suppresses extra pluginOpen when initial running snapshot flips to failed on crash, then reloads on enable (Pass 20 #9)"(t) {
+        await t.on("pluginList",{answer:list([plugin({id:"notes",state:"running",active:"v1",versions:[version("v1",{version:"1.0.0"})]})])});
+        await t.on("pluginOpen",{held:true});
+        await t.pluginView("notes",{project:"p0"});
+        const open1 = await t.open("pluginOpen");
+        await t.settle();
+        const callsAfterInitial = (await t.calls("pluginOpen")).length;
+
+        // Server transitions state running -> failed with same config/active and emits plugin.changed!
+        await t.on("pluginList",{answer:list([plugin({id:"notes",state:"failed",active:"v1",problem:{code:"crashed",revision:"v1",text:"중단됨"},versions:[version("v1",{version:"1.0.0"})]})])});
+        await t.fail(open1.number,{code:"crashed",kind:"state",text:"중단됨"});
+        await t.tell("plugin.changed",{plugin:"notes"});
+        await t.settle();
+        assert.equal((await t.calls("pluginOpen")).length,callsAfterInitial,"running -> failed crash transition must not trigger an extra pluginOpen");
+
+        // User re-enables plugin (failed -> running) -> MUST reload and mount iframe!
+        await t.on("pluginList",{answer:list([plugin({id:"notes",state:"running",active:"v1",versions:[version("v1",{version:"1.0.0"})]})])});
+        await t.on("pluginOpen",{answer:{revision:"v1",address:"http://localhost/p20-ok",html:"<p>ok</p>",tool:{name:"open"},result:{},state:[],reading:[],title:"메모"}});
+        await t.tell("plugin.changed",{plugin:"notes"});
+        await t.page.locator('iframe[src="http://localhost/p20-ok"]').waitFor();
+        assert.equal((await t.calls("pluginOpen")).length,callsAfterInitial + 1,"failed -> running enable must trigger pluginOpen");
+    },
 };

@@ -347,7 +347,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         asking = undefined;
         view = at;
         run = keepRun;
-        turn++;
+        const openTurn = ++turn;
         syncPlace();
         layOut();
         drawList();
@@ -356,6 +356,10 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (!keepRun) main.inert = true;
         void loadChoices().then(() => {
             if (!onScreen(w)) return;
+            if (turn !== openTurn) {
+                if (view === "runs") drawHead(true);
+                return;
+            }
             head.draw(!!keepRun);
             void draw(!!keepRun);
             back();

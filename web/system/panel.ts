@@ -4,7 +4,7 @@ import { questions } from "../accounts/parts/question";
 import { createIntent } from "../app/change";
 import { RequestError, type PanelModule, type Send } from "../app/contract";
 import { explain } from "../app/errors";
-import { createReading } from "../app/reading";
+import { createReading, type Reader } from "../app/reading";
 import { button, h, notice, restFocus, row, section, setButton, toggle, type ButtonOptions, type Child, type NoticeContent } from "../ui";
 import { hideTip, resting, showTip } from "../ui/atoms/tip";
 import { pressing } from "../ui/organisms/late";
@@ -56,7 +56,7 @@ function terminalText({owner,release,update}: State) {
 
 export const mount: PanelModule["mount"] = (root, app) => {
     let visible = false, inFront = false, busy = false, disposed = false;
-    let restartingState: State | undefined;
+    let restartingState: State | undefined, restartGen = 0;
     const onScreen = () => !disposed && inFront;
     const question = questions(), restarting = createIntent();
     let polling: AbortController | undefined, pollRequest: AbortController | undefined, wakePolling: (() => void) | undefined;
@@ -185,8 +185,23 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (error instanceof RequestError) blocked.show((error.details as {sessions?: Live[]} | undefined)?.sessions ?? []);
     }
 
-    const reading = createReading(app), server = reading.reader<string,State>({of:() => "it",place:problem,events:["system.update","session.started","session.ended"],
-        read:(_it,signal) => restartingState ? Promise.resolve(restartingState) : app.request<State>("systemState",{},signal),
+    const reading = createReading(app), server: Reader<State> = reading.reader<string,State>({of:() => "it",place:problem,events:["system.update","session.started","session.ended"],
+        async read(_it,signal) {
+            const held = restartingState;
+            if (held) {
+                await Promise.resolve();
+                return restartingState ?? server.value() ?? held;
+            }
+            const gen = restartGen;
+            try {
+                const state = await app.request<State>("systemState",{},signal);
+                return gen === restartGen ? state : restartingState ?? server.value() ?? state;
+            } catch (error) {
+                const keep = gen === restartGen ? undefined : restartingState ?? server.value();
+                if (keep) return keep;
+                throw error;
+            }
+        },
         draw(state) {
             if (!state) return;
             draw();
@@ -286,7 +301,9 @@ export const mount: PanelModule["mount"] = (root, app) => {
             + "이 화면은 잠시 끊겼다가 다시 연결됩니다."
             + (update && !sessions.length && ended ? " 끝난 세션의 화면 기록은 지워질 수 있습니다." : "");
         if (!await app.confirm({signal:question.next(),title:"서버를 다시 시작할까요?",text,action:"다시 시작"}) || disposed || !visible) return;
-        restartingState = state;
+        restartingState = server.value() ?? state;
+        restartGen++;
+        void server.refresh();
         try {
             say("다시 시작하는 중입니다.");
             // The footer tells wherever the user is that the server is gone, and that it is back.
@@ -338,7 +355,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
                 wakePolling = undefined;
             }
             if (disposed || !inFront || mine.signal.aborted) return disposed ? undefined : clear();
-            if (next) { told = next.id; server.know(next); }
+            if (next) { told = next.id; restartGen++; server.know(next); }
             const newer = next && next.release !== release ? " 새 버전의 화면을 쓰려면 이 페이지를 새로고침하세요." : "";
             if (next && next.id !== id) return say("서버를 다시 시작했습니다." + newer);
             if (next) return tell({kind:"state",retryable:true,title:"서버가 바뀌지 않았습니다",text:"지금 서버는 계속 실행 중입니다. 잠시 뒤 다시 시도하거나 터미널에서 서버를 직접 다시 시작하세요."},() => { active = undefined; return restart(); });

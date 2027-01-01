@@ -201,6 +201,7 @@ class GitPanel implements Panel, Git {
         this.full = full;
         this.root.dataset.level = full ? "full" : "simple";
         keepFull(full);
+        this.drag.clear();
         const closed = this.rowMenu.close();
         this.history.show("graph");
         this.detail.close();
@@ -247,11 +248,13 @@ class GitPanel implements Panel, Git {
         const left = this.main.dataset.tab !== tab;
         this.main.dataset.tab = tab;
         this.tabs.select(tab);
+        const closed = left ? this.rowMenu.close() : null;
         if (left) {
             this.branches.leave();
             this.detail.leave();
         }
         this.history.graph.redraw();
+        if (closed) this.restoreMenuFocus(closed.back);
     }
     menu: Git["menu"] = (at,items) => this.rowMenu.open(at,items);
     private openGit(target: Target): NoticeStep {
@@ -310,7 +313,8 @@ class GitPanel implements Panel, Git {
         const current = this.folder.repositories.find(r => r.checkout === this.folder.checkout);
         if (this.folder.status || this.folder.refs || this.history.graph.known || (current && current.problem !== "not-a-repository")) {
             this.closeSheet();
-            const closed = this.rowMenu.close();
+            this.drag.clear();
+        const closed = this.rowMenu.close();
             this.wished = undefined;
             // Clear status before compare.close() so conflicts.put() does not keep stale rows; hand back any unsaved edit.
             this.folder.status = undefined;
@@ -523,7 +527,7 @@ class GitPanel implements Panel, Git {
         const was = this.folder.visible;
         this.folder.show(visible);
         if (visible === was) return;
-        if (visible) void this.review.refresh(); else { this.rowMenu.close(); closePopoversIn(this.root); this.branches.leave(); }
+        if (visible) void this.review.refresh(); else { this.drag.clear(); this.rowMenu.close(); closePopoversIn(this.root); this.branches.leave(); }
     }
     setScope(scope: Scope) {
         const {folder} = this, {project,session} = folder.scope;
@@ -531,7 +535,8 @@ class GitPanel implements Panel, Git {
         folder.scope = scope;
         if (same) {
             if (scope.session !== session) {
-                const closed = this.rowMenu.close();
+                this.drag.clear();
+        const closed = this.rowMenu.close();
                 this.choices.change("session");
                 this.history.resetPoints();
                 this.review.follow();
@@ -562,6 +567,7 @@ class GitPanel implements Panel, Git {
         const active = document.activeElement;
         const opener = [...this.root.querySelectorAll<HTMLButtonElement>(".ui-select")].find(s => (s.popoverTargetElement as HTMLElement | null)?.contains(active));
         this.closeSheet();
+        this.drag.clear();
         const closed = this.rowMenu.close();
         closePopoversIn(this.root);
         if (opener && this.folder.visible && opener.checkVisibility?.() !== false) opener.focus({preventScroll:true});

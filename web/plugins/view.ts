@@ -230,18 +230,18 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         root.replaceChildren(frame);
     }
     /** The plugin as it was when this was opened, without what only tells how it goes. */
-    let version: string | undefined, viewEpoch = 0, checkSeq = 0, appliedSeq = 0;
+    let known: {version: string; state?: string} | undefined, viewEpoch = 0, checkSeq = 0, appliedSeq = 0;
     let looked: Promise<unknown> = Promise.resolve();
     /** The server counts how often a plugin could not start. Only the user, or another version, takes one more of these attempts. */
     let stopped = false;
     async function installed() {
         const own = (await app.request<{plugins: {id: string; state?: string; active?: string; problem?: {code?: string; revision?: string}}[]}>("pluginList")).plugins.find(p => p.id === plugin);
-        const {problem,output:_output,inUse:_inUse,...rest} = own as Record<string,unknown> ?? {};
+        const {problem,output:_output,inUse:_inUse,state,...rest} = own as Record<string,unknown> ?? {};
         const p = problem && typeof problem === "object" ? problem as {code?: unknown; revision?: unknown} : undefined;
         const crashed = !!own && own.state !== "disabled" && !!p
             && ["activation-failed","crashed"].includes(String(p.code))
             && (!p.revision || !own.active || p.revision === own.active);
-        return {version:JSON.stringify(rest),crashed};
+        return {version:JSON.stringify(rest),state:typeof state === "string" ? state : undefined,crashed};
     }
     /** Opening starts the server of the plugin, and a failed start is a change of the plugin too. Opened again for that, it would use up
      *  its attempts at once. So only another version, other settings or a switch count. */
@@ -253,13 +253,16 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         const now = await installed().catch(() => undefined);
         if (now === undefined || disposed || !visible || epoch !== viewEpoch || seq !== checkSeq || seq < appliedSeq) return;
         appliedSeq = seq;
-        if (version === undefined) {
-            version = now.version;
+        if (!known) {
+            known = {version:now.version,state:now.state};
             if (!now.crashed) void load();
             return;
         }
-        if (now.version === version) return;
-        version = now.version;
+        const sameConfig = now.version === known.version;
+        const sameState = now.state === known.state;
+        const justFailed = sameConfig && known.state !== "disabled" && now.state === "failed" && now.crashed;
+        known = {version:now.version,state:now.state};
+        if (sameConfig && sameState || justFailed) return;
         void load();
     }
     async function load() {
@@ -337,7 +340,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             looked = installed().then(now => {
                 if (disposed || !visible || epoch !== viewEpoch || seq < appliedSeq) return;
                 appliedSeq = seq;
-                version = now.version;
+                known = {version:now.version,state:now.state};
             },() => undefined);
             void load();
         },

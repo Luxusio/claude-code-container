@@ -2344,4 +2344,61 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"hiding +N ref button before delayed submenu setTimeout must not open orphaned menu");
     },
+    async "Pass 20 git: conflict switch to changes tab in narrow mode closes open rowMenu with focus off BODY and hiding clears active Drag source (Pass 20 #4 & #6)"(t) {
+        const refs = {
+            branches:[
+                {name:"main",ref:"refs/heads/main",sha:"1".repeat(40),current:true},
+                {name:"feat",ref:"refs/heads/feat",sha:"2".repeat(40),current:false},
+            ],
+            remotes:[],tags:[],
+            stashes:[{ref:"stash@{0}",sha:"3".repeat(40),message:"보관",at:1}],
+            worktrees:[],remoteNames:["origin"],truncated:false,
+        };
+        const commitRow = {sha:"1".repeat(40),subject:"커밋 1",author:"나",at:1,refs:[{name:"main",kind:"head",current:true}],through:[],into:[],out:[],parents:[],lane:0};
+        const {now} = await begin(t,{one:status("one",{changes:[row("a.txt","unstaged")],refs:"r-init"})});
+        await t.on("gitReferences",{answer:refs});
+        await t.on("gitGraph",{answer:{graph:"g1",total:1,capped:false,from:0,rows:[commitRow]}});
+        await t.on("gitRun",{held:true});
+        await now({one:status("one",{changes:[row("a.txt","unstaged")],refs:"r-p20"})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+
+        // #6: Start dragging feat branch onto main -> setVisible(false) clears Drag.source -> subsequent drop does NOT open branch drag menu!
+        const branchNodes = t.page.locator(".git-refs .git-row[draggable='true']");
+        await branchNodes.nth(1).waitFor({state:"attached"});
+        await t.page.evaluate(() => {
+            const rows = [...document.querySelectorAll(".git-refs .git-row[draggable='true']")];
+            const dt = new DataTransfer();
+            rows[1].dispatchEvent(new DragEvent("dragstart",{bubbles:true,cancelable:true,dataTransfer:dt}));
+        });
+        await t.visible(false);
+        await t.visible(true);
+        await t.page.evaluate(() => {
+            const rows = [...document.querySelectorAll(".git-refs .git-row[draggable='true']")];
+            const dt = new DataTransfer();
+            dt.setData("application/x-ccc-branch","");
+            rows[0].dispatchEvent(new DragEvent("drop",{bubbles:true,cancelable:true,dataTransfer:dt}));
+        });
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"setVisible(false) must clear Drag.source so stale drop opens no menu");
+
+        // #4: Narrow viewport -> start direct stash Pop (no confirmation sheet) -> switch to 기록 tab & open rowMenu -> Pop resolves with conflict -> showTab("work") closes rowMenu and keeps focus off BODY!
+        await t.page.setViewportSize({width:520,height:700});
+        try {
+            await t.page.getByRole("button",{name:"Pop",exact:true}).click();
+            const popRun = await t.open("gitRun");
+
+            await t.page.getByRole("tab",{name:"기록"}).click();
+            await t.page.locator(".git-graph [role='option']",{hasText:"커밋 1"}).click({button:"right"});
+            await t.page.locator('.ui-menu:popover-open [role="menuitem"]').first().waitFor();
+            await t.page.waitForFunction(() => !!document.activeElement?.closest(".ui-menu:popover-open"));
+            await t.answer(popRun.number,{state:"conflict"});
+            await t.page.waitForFunction(() => document.querySelector(".git-main")?.dataset.tab === "work");
+            await t.settle();
+            assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"programmatic conflict tab switch must close open rowMenu");
+            assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","closing focused rowMenu on showTab() must keep focus off BODY");
+        } finally {
+            await t.page.setViewportSize({width:1280,height:800});
+        }
+    },
 };

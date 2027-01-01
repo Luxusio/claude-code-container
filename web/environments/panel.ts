@@ -181,7 +181,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const opened = h("div",{class:"env-opened"});
     function openedFolder({path,readonly,leaving}: NonNullable<State["folders"]>[number], stopBlocked: string, stopBusy: boolean) {
         const raw = target(), at = canonical(raw), scopeKey = JSON.stringify(raw), busyKey = JSON.stringify([at,path]), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
-        return h("div",{class:"env-left"},h("span",{},path),leaving ? h("span",{class:"ui-quiet"},"컨테이너에서 아직 쓰고 있을 수 있습니다. 컨테이너를 중지하면 끝납니다.") : !!readonly && h("span",{class:"ui-quiet"},"읽기만"),button(leaving ? "다시 거두기" : "거두기",async () => {
+        const closeFolder = async () => {
             if (folderBusy.has(busyKey)) return;
             folderBusy.add(busyKey);
             draw();
@@ -194,7 +194,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                     if (!disposed) draw();
                 }
             }
-        },{busy:folderBusy.has(busyKey),data:{key:"folder-" + scopeKey + "-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => void ask("stop",at),{blocked:stopBlocked,busy:stopBusy,data:{key:"folder-stop-" + scopeKey + "-" + path}}));
+        };
+        return h("div",{class:"env-left"},h("span",{},path),leaving ? h("span",{class:"ui-quiet"},"컨테이너에서 아직 쓰고 있을 수 있습니다. 컨테이너를 중지하면 끝납니다.") : !!readonly && h("span",{class:"ui-quiet"},"읽기만"),button(leaving ? "다시 거두기" : "거두기",() => { void closeFolder(); },{busy:folderBusy.has(busyKey),data:{key:"folder-" + scopeKey + "-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => void ask("stop",at),{blocked:stopBlocked,busy:stopBusy,data:{key:"folder-stop-" + scopeKey + "-" + path}}));
     }
     async function allowSocket(allowed: boolean) {
         const at = canonical(), atKey = socketKey(at), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => onScreen() && shows(at),done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
@@ -524,9 +525,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             }
             draw();
         }});
-    const states: Reader<State> = reading.reader({of:() => lists.value() && project ? target() : undefined,place:wrong,waiting:"",
+    const states: Reader<State> = reading.reader({of:() => lists.value() && project ? {at:target(),key:canonical()} : undefined,place:wrong,waiting:"",
         events:["environment.changed","environment.chosen","session.started","session.ended","project.changed"],about:own,failed:() => drawStatus(),
-        read:(at,signal) => app.request<State>("environmentState",at,signal),
+        read:({at},signal) => app.request<State>("environmentState",at,signal),
         draw(state) {
             if (askedEnd && asked === project && state && (askedEnd === "stop" ? state.container.state !== "running" : !state.container.id)) endQuestion();
             draw();
@@ -538,8 +539,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             return ending && looks <= 6 ? 2000 : undefined;
         }});
     /** Reads only the saved progress. Docker is asked again when the operation ends. */
-    const progress = reading.reader({of:() => running() && {...target(),id:running()!.id},place:wrong,waiting:"",every:1000,
-        async read({id:_id,...at},signal) {
+    const progress = reading.reader({of:() => running() && {at:target(),key:canonical(),id:running()!.id},place:wrong,waiting:"",every:1000,
+        async read({at},signal) {
             const {operation} = await app.request<{operation: Operation | null}>("environmentOperation",at,signal);
             return {operation,at:Date.now()};
         },

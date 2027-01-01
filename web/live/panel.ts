@@ -92,12 +92,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const session = () => store.sessions(scope.project ?? "").find(s => s.id === scope.session);
 
     function draw(value: List | undefined) {
+        if (value && !nothing.hidden && nothingHeld()) { dueList = {value}; return; }
+        dueList = undefined;
         const known = value?.screens ?? [];
         // An open screen stays, also while its page moves on to another address.
         // Another one that takes its place opens by itself.
         if (!known.some(s => s.id === chosen)) { clearFailed(); chosen = known[0]?.id ?? ""; over = ""; }
-        if (!chosen && nothingHeld()) { dueList = {value}; return; }
-        dueList = undefined;
         const nextOptions = known.map(s => ({value:s.id,label:nameOf(s)}));
         const optionsChanged = nextOptions.length !== screens.offered.length
             || nextOptions.some((o,i) => o.value !== screens.offered[i].value || o.label !== screens.offered[i].label);
@@ -105,6 +105,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const screensMenu = screens.popoverTargetElement as HTMLElement | null;
         const wasInScreensMenu = Boolean(screensMenu?.contains(document.activeElement));
         const wasInScreens = screens.contains(document.activeElement) || wasInScreensMenu;
+        const wasInNothing = nothing.contains(document.activeElement);
         const wasInside = body.contains(document.activeElement) || wasInScreens;
         if (hideScreens || optionsChanged) closeSelect(screens);
         setOptions(screens,nextOptions,chosen);
@@ -117,7 +118,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (!scope.session) nothing.replaceChildren(empty("세션을 선택하세요."));
         else if (value && !chosen) nothing.replaceChildren(value.reason === "older" ? empty(none.older,{action:{label:"실행 환경 열기",run:toContainer}})
             : empty(value.reason ? none[value.reason] : "AI가 브라우저나 리눅스 앱을 켜면 여기에서 같은 화면을 보고 직접 누를 수 있습니다.",!awaited(value) ? {} : {title:"켜져 있는 앱이 없습니다"}));
+        const stillInNothing = nothing.contains(document.activeElement);
         if (wasInside && !chosen) restFocus(nothing.hidden ? root : nothing);
+        else if (wasInNothing && visible && (nothing.hidden || !stillInNothing)) restFocus(nothing.hidden ? (body.hidden ? root : ground) : nothing);
         else if (wasInScreens && hideScreens && chosen && visible) restFocus(only.hidden ? ground : only);
         else if (wasInScreensMenu && optionsChanged && !hideScreens && chosen && visible) screens.focus({preventScroll:true});
         look();
