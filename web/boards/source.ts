@@ -4,6 +4,7 @@ import type { App } from "../app/contract";
 import { register } from "../app/errors";
 import { load } from "../app/page";
 import { createReading } from "../app/reading";
+import { clipText } from "../app/text";
 import type { Catalog } from "../dashboard/widgets";
 import { isAdded, trackers } from "../integrations/model";
 
@@ -68,8 +69,8 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
             const at = wanted ? connectionOf(connections,settings) : connections.find(c => c.id === watch?.connection) ?? connections[0];
             const connect = {label:"연동 설정 열기",run:() => app.open("integrations")};
             const shut = !at && wanted ? connectionOf(locked,settings) : undefined;
-            if (shut) return {setup:{text:"‘" + shut.name.slice(0,100) + "’ 연결" + (isAdded(shut.kind) ? "의 플러그인이 꺼져 있습니다. 설정의 플러그인에서 켜세요." : "에 저장한 토큰이 없습니다. 연동 설정에서 토큰을 입력하세요."),action:connect}};
-            if (!at) return {setup:{text:wanted ? "‘" + String(settings.connectionName ?? wanted).slice(0,100) + "’ 연결이 이 컴퓨터에 없습니다. 연동 설정에서 연결하세요." : "연동 설정에서 이슈 서비스를 연결하세요.",action:connect}};
+            if (shut) return {setup:{text:"‘" + clipText(shut.name,100) + "’ 연결" + (isAdded(shut.kind) ? "의 플러그인이 꺼져 있습니다. 설정의 플러그인에서 켜세요." : "에 저장한 토큰이 없습니다. 연동 설정에서 토큰을 입력하세요."),action:connect}};
+            if (!at) return {setup:{text:wanted ? "‘" + clipText(String(settings.connectionName ?? wanted),100) + "’ 연결이 이 컴퓨터에 없습니다. 연동 설정에서 연결하세요." : "연동 설정에서 이슈 서비스를 연결하세요.",action:connect}};
             const query = typeof settings.query === "string" && settings.query.trim() || (watches.find(w => w.connection === at.id)?.query ?? "");
             if (!query) return {setup:{text:"이 목록의 설정에서 이슈 조건을 입력하세요."}};
             return app.request<Listed>("boardIssues",{connection:at.id,query,...(entry.limit ? {limit:entry.limit} : {})},signal);

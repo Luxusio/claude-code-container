@@ -15,7 +15,9 @@
 .auto-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-left:auto}.auto-actions .ui-select{max-width:200px}
 .auto-problems{display:contents}.auto-card h3{overflow-wrap:anywhere}.auto-nested{margin-left:18px}
 .auto-fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:0 16px;align-items:start;flex:1;min-width:0}.auto-fields>.wide{grid-column:1/-1}
-.auto-value{position:relative;min-width:0}.auto-value .ui-field>label,.auto-value>.auto-group>.auto-name,.auto-value:has(>.auto-connect)>.auto-switch>.ui-toggle{padding-right:96px;overflow-wrap:anywhere}
+.auto-value{position:relative;min-width:0}
+.auto-value .ui-field>label,.auto-value>.auto-group>.auto-name,.auto-value>.auto-switch>.ui-toggle{overflow-wrap:anywhere}
+.auto-value:has(>.auto-connect)>.ui-field>label,.auto-value:has(>.auto-connect)>.auto-group>.auto-name,.auto-value:has(>.auto-connect)>.auto-switch>.ui-toggle{padding-right:96px}
 .auto-value>.auto-connect{position:absolute;top:4px;right:0;width:88px;padding:2px 4px;border-color:transparent;background-color:transparent;color:var(--muted);font-size:var(--size-small)}
 .auto-value>.auto-connect:is(:hover,:focus){color:var(--text);background-color:var(--hover)}
 .auto-value:has(>.auto-connect) .ui-field{gap:9px 0}.auto-value:has(>.auto-connect) .ui-field>small{margin-top:-5px}

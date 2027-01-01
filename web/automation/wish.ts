@@ -1,3 +1,4 @@
+import { clipText } from "../app/text";
 import type { Json, JsonObject } from "./model";
 
 /** What one sentence of the user says. Only words that name a time or an event are read; whoever starts the rule still confirms every part.
@@ -102,7 +103,7 @@ const tidy = (text: string) => text.replace(/\s+/g," ").replace(/^[\s,]+|[\s,]+$
 /** Short enough for a list, and without the polite end of a request. */
 export function nameOf(task: string) {
     const [line] = task.split("\n"), short = tidy(line.replace(/\s*(?:해|하여)?\s*(?:줘|줘요|주세요|줄래요?)?[.!?~\s]*$/,"").replace(/[을를](?=\s)/g,""));
-    return (short.length > 40 ? short.slice(0,39).trimEnd() + "…" : short) || "새 자동화";
+    return (short.length > 40 ? clipText(short,39).trimEnd() + "…" : short) || "새 자동화";
 }
 export function readWish(said: string, projects: {id: string; name: string}[], zone: string): Wish {
     const text = said.trim();

@@ -907,4 +907,57 @@ export const parts = {
         await t.close();
         assert.equal(await t.page.locator("dialog[open]").count(),0,"disposing tasks list panel must close open 작업 추가 dialog");
     },
+    async "Pass 17 tasks: hiding or switching tasks closes modals and switching mid-IME does not leak draft into next task (Pass 17 W3A)"(t) {
+        const running = {id:"s1",project:"p",title:"작업 세션",source:"ccc",state:"running",refs:{runtime:"claude",environment:"local",cwdRef:"c"}};
+        const t1 = task(1,{title:"첫 작업",session:"s1"});
+        const t2 = task(2,{title:"둘째 작업",session:"s1"});
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/p",state:"ready"}]}],sessions:[running]});
+        await begin(t,[t1,t2]);
+        await t.on("sessionList",{answer:{sessions:[running]}});
+        await t.on("taskRead",{answer:"=>asked.id===" + JSON.stringify(id(1)) + "?{task:" + JSON.stringify(t1) + "}:{task:" + JSON.stringify(t2) + "}"});
+        await t.on("gitStatus",{answer:{changes:[]}});
+
+        // 1) tasks/panel.ts: hiding list panel closes open "작업 추가" modal!
+        await t.panel("tasks",{});
+        await t.page.getByRole("button",{name:"작업 추가"}).click();
+        await t.page.locator("dialog[open]").waitFor();
+        await t.visible(false);
+        await t.page.locator("dialog[open]").waitFor({state:"detached"});
+        await t.visible(true);
+
+        // 2) tasks/item.ts: hiding or switching task closes open "수정" modal!
+        await t.scope({task:id(1)});
+        await t.page.locator("h2",{hasText:"첫 작업"}).waitFor();
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"수정"}).click();
+        await t.page.locator("dialog[open]").waitFor();
+        await t.visible(false);
+        await t.page.locator("dialog[open]").waitFor({state:"detached"});
+        await t.visible(true);
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"수정"}).click();
+        await t.page.locator("dialog[open]").waitFor();
+        await t.scope({task:id(2)});
+        await t.page.locator("dialog[open]").waitFor({state:"detached"});
+
+        // 3) tasks/item.ts: switching task mid-IME composition settles draft onto task 1 and ignores late compositionend on task 2!
+        await t.scope({task:id(1)});
+        await t.page.locator("h2",{hasText:"첫 작업"}).waitFor();
+        const composer = t.page.getByLabel("이 작업에 대해 말하기");
+        await composer.focus();
+        await composer.evaluate(el => {
+            el.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true}));
+            el.value = "한글조합초안";
+            el.dispatchEvent(new Event("input",{bubbles:true}));
+        });
+        await t.scope({task:id(2)});
+        await t.page.locator("h2",{hasText:"둘째 작업"}).waitFor();
+        // Simulate late compositionend firing after task switch:
+        await composer.evaluate(el => { el.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true})); });
+        await t.settle();
+        assert.equal(await composer.inputValue(),"","task 2 composer must stay empty after switching mid-IME from task 1");
+        await t.scope({task:id(1)});
+        await t.page.locator("h2",{hasText:"첫 작업"}).waitFor();
+        assert.equal(await composer.inputValue(),"한글조합초안","task 1 draft composed before switch must be preserved on task 1");
+    },
 };

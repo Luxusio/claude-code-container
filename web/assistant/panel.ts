@@ -6,6 +6,7 @@ import { isSafe, keep, leave, onLeft, take } from "../app/written";
 import { explain, explainLine, type Next } from "../app/errors";
 import { nextButton } from "../app/failure";
 import { createReading } from "../app/reading";
+import { clipText } from "../app/text";
 import { runtimes } from "../app/labels";
 import { button, iconButton, setButton } from "../ui/atoms/button";
 import { input, textarea, tooLong } from "../ui/atoms/input";
@@ -91,13 +92,15 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     older.classList.add("talk-older");
     const terminal = iconButton("terminal","터미널에서 보기",() => acts.terminal?.()), finder = iconButton("search","대화에서 찾기",() => find(search.hidden !== false));
     const stop = button("멈추기",() => act("멈추기",send => send("assistantStop")),{kind:"quiet"}), unlock = button("터미널 열기",() => acts.terminal?.(),{kind:"quiet"});
-    let typed: ReturnType<typeof setTimeout> | undefined, searchAbort: AbortController | undefined, searchSeq = 0;
-    function cancelSearch() {
+    let typed: ReturnType<typeof setTimeout> | undefined, searchAbort: AbortController | undefined, searchSeq = 0, searchDirty = false;
+    function cancelSearch(retry = false) {
+        const pending = typed !== undefined || searchAbort !== undefined;
         clearTimeout(typed);
         typed = undefined;
         searchSeq++;
         searchAbort?.abort();
         searchAbort = undefined;
+        searchDirty = retry ? searchDirty || pending : false;
     }
     const words = input({type:"search",label:"대화에서 찾기",placeholder:"찾을 말",oninput() { clearTimeout(typed); typed = setTimeout(() => void look(),250); }});
     const search = h("div",{class:"talk-search",id:newId(),hidden:true},words);
@@ -106,7 +109,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     const begin = h("div",{hidden:true},h("p",{class:"ui-quiet"},"할 일을 말하면 알맞은 프로젝트의 스레드에 맡기고, 끝나거나 결정이 필요하면 여기서 먼저 알려 드립니다."),
         h("div",{class:"talk-examples"},...examples.map(text => button(text,() => { pendingDraft = ""; field.value = text; changed(); field.focus(); }))));
     const field = textarea({rows:1,label:"메인 에이전트에게 부탁하기",placeholder:"할 일을 말해 주세요",oninput:changed});
-    const submit = iconButton("up","보내기",() => write()), over = h("p",{class:"ui-problem",hidden:true,attrs:{role:"status"}});
+    const submit = iconButton("up","보내기",() => { void write(); }), over = h("p",{class:"ui-problem",hidden:true,attrs:{role:"status"}});
     submit.classList.add("talk-send");
     const talk = iconButton("messages","메인 에이전트와 나눈 대화",() => aside?.open()), back = button("돌아가기",() => aside?.back(),{kind:"quiet"});
     talk.classList.add("talk-open");
@@ -338,12 +341,13 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     async function look() {
         clearTimeout(typed);
         typed = undefined;
+        searchDirty = false;
         const seq = ++searchSeq;
         searchAbort?.abort();
         searchAbort = undefined;
+        if (disposed || !visible || behind || search.hidden) return;
         const wanted = words.value.trim();
         if (!wanted) {
-            if (disposed || search.hidden) return;
             found = undefined;
             searchScroll = "end";
             draw();
@@ -352,12 +356,12 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         const ac = searchAbort = new AbortController();
         try {
             const page = await app.request<Page>("assistantSearch",{words:wanted},ac.signal);
-            if (disposed || seq !== searchSeq || ac.signal.aborted || words.value.trim() !== wanted || search.hidden) return;
+            if (disposed || !visible || behind || seq !== searchSeq || ac.signal.aborted || words.value.trim() !== wanted || search.hidden) return;
             found = page;
             searchScroll = "top";
             draw();
         } catch (error) {
-            if (disposed || seq !== searchSeq || ac.signal.aborted || words.value.trim() !== wanted || search.hidden) return;
+            if (disposed || !visible || behind || seq !== searchSeq || ac.signal.aborted || words.value.trim() !== wanted || search.hidden) return;
             app.failed(error);
         } finally {
             if (searchAbort === ac) searchAbort = undefined;
@@ -368,7 +372,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         const place = entry.kind === "work" || entry.kind === "report" ? entry : undefined, sent = sending.get(entry.id);
         const nowStatus = reader.value()?.status, canTerminal = Boolean(nowStatus?.session && nowStatus.state !== "off");
         // Which CLI it is and its number are of no use here.
-        const name = place && (app.sessionName?.(place.project,place.session)?.replace(numbered,"") ?? known.flatMap(e => e.kind === "work" && e.session === place.session ? [e.text.split("\n")[0].slice(0,80)] : [])[0]);
+        const name = place && (app.sessionName?.(place.project,place.session)?.replace(numbered,"") ?? known.flatMap(e => e.kind === "work" && e.session === place.session ? [clipText(e.text.split("\n")[0],80)] : [])[0]);
         // What is typed in a question or an offer stays while other entries come.
         return {isLast:(isLast || entry.id === reader.value()?.status.notice) && !isAsked(entry) && entry.kind !== "offer",busy:busy && entry.kind !== "user" && !isAsked(entry),...(entry.kind === "system" ? {canTerminal} : {}),...(entry.kind === "automation" ? {on:on[entry.rule]} : {}),...(sent ? {sending:sent.failed === undefined ? "now" : {failed:sent.failed,...(sent.next ? {next:sent.next} : {})}} : {}),...(place ? {name,project:names.get(place.project),going:going[place.session]} : {})};
     }
@@ -538,7 +542,8 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         root.toggleAttribute("data-aside",on);
         talk.hidden = !on;
         back.hidden = on || !returns;
-        if (on) pendingToEnd = false;
+        if (on) { pendingToEnd = false; cancelSearch(true); }
+        else if (visible && !search.hidden && searchDirty) void look();
         draw(!on);
     }
     const off = onLeft(() => { if (!disposed && takeLeft()) draw(); });
@@ -548,11 +553,15 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             visible = next;
             if (!next) {
                 came = undefined;
+                cancelSearch(true);
                 olderAbort?.abort();
                 olderAbort = undefined;
                 loading = false;
                 setButton(older,{busy:false});
-            } else if (needDraw) draw(pendingToEnd);
+            } else {
+                if (needDraw) draw(pendingToEnd);
+                if (!behind && !search.hidden && searchDirty) void look();
+            }
         },
         dirty:() => !isSafe() && !!draftValue().trim() || written.written(id => ![...known,...found?.entries ?? []].some(e => e.id === id && !isAsked(e))) || !isSafe() && [...sending.values()].some(s => s.failed !== undefined),
         dispose() { disposed = true; visible = false; olderAbort?.abort(); olderAbort = undefined; cancelSearch(); closed.abort(); composingIds.clear(); deferredWritten.clear(); written.end(); off(); leave("assistant"); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },

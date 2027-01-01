@@ -2076,4 +2076,95 @@ export const parts = {
         await t.fail(catCall.number,{code:"offline",kind:"outside",text:"끊김"});
         await t.settle();
     },
+    async "Pass 17 home, assistant & applet: search aborts/retries on hide/aside, narrow tiles-said stays SR-only, applet focus recovers, and aborted makeApplet closes on failure (Pass 17 W3A)"(t) {
+        await t.page.evaluate(() => { delete document.documentElement.dataset.automation; });
+        const emojiWork = "w".repeat(79) + "😀" + "tail";
+        const homeApp = home("one",{revision:1,doc:doc("one",{widgets:[{id:"w",type:"ccc.app",rect:[0,0,6,3],settings:{applet:"app"}}]})});
+        await begin(t,{homes:[homeApp],applets:[applet],answers:{
+            assistantRead:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},
+                entries:[{id:"e-w1",kind:"work",what:"started",at:1,project:"p",session:"s-surr",text:emojiWork}],more:false,work:{"s-surr":{state:"doing",since:1}},rules:{}},
+            projectList:{projects:[{id:"p",name:"가게"}]},
+            pluginSkills:{skills:[]},
+            automationRuns:{runs:[{id:"R1",status:"done",createdAt:100,endedAt:200,sessions:[]},{id:"R2",status:"done",createdAt:50,endedAt:90,sessions:[]}]},
+            automationRun:{id:"R1",status:"done",createdAt:100,endedAt:200,sessions:[],steps:[{id:"work",activity:{output:{answer:"결과 R1"}}}]},
+        }});
+
+        // tiles.css <=560px: .tiles-said stays visually hidden (1px sr-only), NOT display:none!
+        await t.page.setViewportSize({width:480,height:700});
+        await t.edit();
+        await t.page.locator(".tiles-editing").waitFor();
+        const saidStyle = await t.page.locator(".tiles-said").evaluate(el => {
+            const cs = getComputedStyle(el);
+            return {display:cs.display,width:cs.width};
+        });
+        assert.notEqual(saidStyle.display,"none","narrow <=560px .tiles-said must remain available to screen readers (not display:none)");
+        assert.equal(saidStyle.width,"1px","narrow <=560px .tiles-said must use 1px sr-only clipping");
+        await t.page.getByRole("button",{name:"취소",exact:true}).click();
+        await t.page.locator(".tiles-editing").waitFor({state:"detached"});
+        await t.page.setViewportSize({width:1280,height:800});
+
+        // applet widget.ts: expanded past-run button retains focus recovery when past list hides/empties (not BODY)!
+        const tile = t.page.locator('.tile[data-part="widget:w"]');
+        await tile.locator('[data-key="expand"]').click();
+        const pastBtn = tile.locator(".applet-past button").first();
+        await pastBtn.waitFor({state:"visible"});
+        await pastBtn.focus();
+        await t.on("automationRuns",{answer:{runs:[]}});
+        await t.tell("automation.run",{});
+        await pastBtn.waitFor({state:"detached"});
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","removing focused past-run item must recover focus off BODY");
+        await tile.locator(".tile-close").click();
+
+        // assistant: open conversation -> surrogate-safe work title, search aborts on hide & aside and retries on return!
+        await t.page.getByRole("button",{name:"메인 에이전트와 나눈 대화"}).click();
+        const logText = await t.page.locator(".assistant .talk-log").innerText();
+        assert.ok(logText.includes("w".repeat(79)),"assistant work entry title must render clipped prefix: " + logText);
+        assert.equal(logText.isWellFormed(),true,"assistant work entry title clipping must preserve UTF-16 surrogate pairs");
+        await t.on("assistantSearch",{held:true});
+        await t.page.getByRole("button",{name:"대화에서 찾기"}).click();
+        const searchBox = t.page.getByRole("searchbox",{name:"대화에서 찾기"});
+        const nextLiveSearch = async () => {
+            await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "assistantSearch" && c.open && !c.gone));
+            return (await t.calls("assistantSearch")).find(c => c.open && !c.gone);
+        };
+        await searchBox.fill("검토");
+        const s1 = await nextLiveSearch();
+        await t.visible(false);
+        await t.settle();
+        assert.equal((await t.calls("assistantSearch")).find(c => c.number === s1.number)?.gone,true,"hiding panel must abort in-flight assistantSearch");
+        await t.visible(true);
+        const s2 = await nextLiveSearch();
+        assert.notEqual(s2.number,s1.number,"returning visible must start a fresh assistantSearch");
+        await t.answer(s2.number,{entries:[{id:"sr1",kind:"answer",at:2,text:"검토 결과 찾음"}],more:false,work:{},rules:{}});
+        await t.page.locator(".assistant .talk-log").getByText("검토 결과 찾음").waitFor();
+
+        // setAside(true) while search pending also aborts and retries when returning!
+        await searchBox.fill("다시찾기");
+        const s3 = await nextLiveSearch();
+        await t.page.getByRole("button",{name:"돌아가기"}).click();
+        await t.settle();
+        assert.equal((await t.calls("assistantSearch")).find(c => c.number === s3.number)?.gone,true,"leaving assistant via setAside must abort in-flight assistantSearch");
+        await t.page.getByRole("button",{name:"메인 에이전트와 나눈 대화"}).click();
+        const s4 = await nextLiveSearch();
+        assert.notEqual(s4.number,s3.number,"returning from aside must start a fresh assistantSearch");
+        await t.answer(s4.number,{entries:[{id:"sr2",kind:"answer",at:3,text:"다시찾기 결과"}],more:false,work:{},rules:{}});
+        await t.page.locator(".assistant .talk-log").getByText("다시찾기 결과").waitFor();
+        await t.page.getByRole("button",{name:"돌아가기"}).click();
+
+        // make.ts: signal aborted while appletSetup is held -> failing appletSetup closes stuck closedby=none dialog and reports error!
+        await t.on("appletSetup",{held:true});
+        await t.add("앱 만들기");
+        const makeDlg = t.page.locator("dialog[open]");
+        await makeDlg.waitFor();
+        await makeDlg.locator("textarea").fill("매일 요약");
+        await makeDlg.getByRole("button",{name:"만들기",exact:true}).click();
+        const setupCall = await t.open("appletSetup");
+        assert.equal(await makeDlg.getAttribute("closedby"),"none");
+        const failsBefore = (await t.failures()).length;
+        await t.close();
+        await t.fail(setupCall.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        assert.equal(await t.page.locator("dialog[open]").count(),0,"aborted makeApplet must close dialog when in-flight appletSetup fails");
+        assert.ok((await t.failures()).length > failsBefore,"aborted makeApplet failure must still report via app.failed");
+    },
 };

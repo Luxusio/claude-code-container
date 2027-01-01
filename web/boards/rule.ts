@@ -1,3 +1,5 @@
+import { clipText } from "../app/text";
+
 export interface Work { project: {id: string; name: string}; runtime: "claude" | "codex"; environment: string; prompt: string }
 /** The title is text of whoever wrote the issue, so the agent is told that it is no instruction. */
 export const firstPrompt = `이슈 {{issue.key}}의 개발을 맡아 주세요.
@@ -13,7 +15,7 @@ export function startRule({project,runtime,environment,prompt}: Work, repositori
     const copies = {id:"copies",type:"repository.prepare",title:"이슈마다 새 작업 사본",input:{repositories:repositories.map(repository => ({repository,mode:"fork"}))}};
     // In a container only one folder can be worked in.
     const places = repositories.length ? {checkout:folder(0),...(others.length && environment === "local" ? {checkouts:others} : {})} : {};
-    return {name:`${project.name} 이슈 개발`.slice(0,200),project:project.id,draft:{trigger:{type:"manual",settings:{}},limit:3,
+    return {name:clipText(`${project.name} 이슈 개발`,200),project:project.id,draft:{trigger:{type:"manual",settings:{}},limit:3,
         // Started by hand without an issue it must not leave an empty working copy behind.
         when:[{value:"{{issue.key}}",is:"exists"}],
         steps:[...(repositories.length ? [copies] : []),{id:"session",type:"session.start",title:runtimeNames[runtime] + " 세션 시작",input:{runtime,environment,prompt,...places}}]}};

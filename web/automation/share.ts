@@ -2,6 +2,7 @@ import { at, blanked, candidates, type Candidate } from "../../src/plugin/domain
 import type { App } from "../app/contract";
 import { explain } from "../app/errors";
 import { examplePath } from "../app/folder";
+import { clipText } from "../app/text";
 import { button, checkbox, choice, details, dialog, effects, field, form, h, input, loading, marked, notice, textarea } from "../ui";
 import type { Catalog, Choices, Definition, JsonObject } from "./model";
 import { isPluginList } from "./names";
@@ -26,7 +27,7 @@ export async function share(app: App, {rule,name,definition,catalog,choices,sign
         const document = definition as unknown as Record<string,unknown>, found = candidates(document,catalog as unknown as Parameters<typeof candidates>[1]);
         const always = found.filter(c => c.always), offered = found.filter(c => !c.always), chosen = new Set<Candidate>();
         const slug = name.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"").slice(0,60);
-        const title = input({value:name.slice(0,100),max:100}), id = input({value:slug,code:true,max:64,placeholder:"alert-cause"}), about = textarea({rows:2,max:500});
+        const title = input({value:clipText(name,100),max:100}), id = input({value:slug,code:true,max:64,placeholder:"alert-cause"}), about = textarea({rows:2,max:500});
         const named = field("영문 이름",id,{hint:"설치할 때 구분하는 이름입니다. 소문자, 숫자, 줄표만 씁니다."});
         const blanksHost = h("div",{class:"ui-stack"});
         let ready = found.length === 0, main: (state: {blocked?: string}) => void = () => undefined;
@@ -36,7 +37,7 @@ export async function share(app: App, {rule,name,definition,catalog,choices,sign
                 const connections = found.some(c => c.type === "connection") ? await connectionsOf(app,loadSignal).catch(() => []) : [];
                 if (loadSignal.aborted) return;
                 async function shown({type,value,at:[place]}: Candidate) {
-                    if (type === "text") return value.length > 60 ? value.slice(0,59) + "…" : value;
+                    if (type === "text") return value.length > 60 ? clipText(value,59) + "…" : value;
                     if (type === "connection") return connections.find(c => c.value === value)?.label ?? value;
                     if (!isPluginList(type)) return choices[type as keyof Choices]?.find(c => c.id === value)?.label ?? value;
                     const given = at(document,place.slice(0,-1)) as JsonObject;

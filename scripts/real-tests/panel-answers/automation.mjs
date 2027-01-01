@@ -1251,4 +1251,81 @@ export const parts = {
         assert.match(promptVal,/〔검토〕/,"inserted whole-step token must use stripped title 〔검토〕: " + promptVal);
         assert.doesNotMatch(promptVal,/〔〔|〕〕/,"inserted whole-step token must not contain nested 〔〕 brackets: " + promptVal);
     },
+    async "Pass 17 automation: hiding panel closes share/prepare dialogs, mapped issue create skips environmentList, auto-value pads only with auto-connect, and share clips surrogates (Pass 17 W3A)"(t) {
+        const longEmojiName = "a".repeat(99) + "😀" + "tail";
+        const catWithOut = {
+            ...catalog,
+            triggers:[
+                {id:"schedule",title:"정한 시각",output:{type:"object",properties:{}}},
+                {id:"manual",title:"직접",output:{type:"object",properties:{}}},
+                {id:"issue.assigned",title:"이슈 배정",output:{type:"object",properties:{}}},
+            ],
+            operations:[
+                ...catalog.operations,
+                {id:"check.step",title:"검토",effect:"read",input:{type:"object",properties:{}},output:{type:"string",title:"검토 결과"}},
+            ],
+        };
+        const r = rule({
+            id:"r-p17",name:longEmojiName,project:"p",enabled:false,revision:1,active:0,problems:[],
+            definition:{trigger:{type:"manual",settings:{}},limit:3,steps:[
+                {id:"d1",type:"delay",input:{minutes:5}},
+                {id:"s1",type:"check.step",input:{}},
+                {id:"ai1",type:"session.delegate",input:{runtime:"claude",environment:"local",prompt:"실행"}},
+            ]},
+        });
+        const prepAuto = {
+            plugin:"plg",id:"p17",title:"준비 모달",from:"플러그인",version:"1.0.0",description:"설명",missing:[],
+            blanks:[{id:"msg",title:"메모",type:"text",optional:true}],
+            definition:{trigger:{type:"manual",settings:{}},limit:3,steps:[]},
+        };
+        await begin(t,{
+            rules:[line({id:"r-p17",name:longEmojiName,project:"p",enabled:false,active:0})],
+            read:r,
+            scope:{automation:"r-p17"},
+            projects:[{id:"p",name:"가게"}],
+            answers:{
+                automationCatalog:catWithOut,
+                pluginAutomations:{automations:[prepAuto]},
+                integrationState:{connections:[{id:"c1",name:"Jira",kind:"jira-cloud",token:true,tracks:true}],watches:[],mapping:{solutions:[{solution:"web",project:"p"}],fields:[],environment:"docker"}},
+                automationCreate:{id:"r-p17-new",name:"검토",revision:1,enabled:false,active:0,problems:[],unread:[],versions:[],reviewed:[],since:0,definition:{trigger:{type:"issue.assigned",settings:{}},limit:1,steps:[]}},
+            },
+        });
+
+        // 1) In 고급 (visualEditor): .auto-value label padding-right is 0px without .auto-connect and 96px with .auto-connect!
+        await t.page.getByRole("button",{name:"고급",exact:true}).click();
+        const withoutConnect = t.page.locator(".auto-value:not(:has(>.auto-connect)) > .ui-field > label").first();
+        await withoutConnect.waitFor();
+        assert.equal(await withoutConnect.evaluate(el => getComputedStyle(el).paddingRight),"0px","field without .auto-connect must not reserve 96px right padding");
+        const withConnect = t.page.locator(".auto-value:has(>.auto-connect) > .ui-field > label").first();
+        await withConnect.waitFor();
+        assert.equal(await withConnect.evaluate(el => getComputedStyle(el).paddingRight),"96px","field with .auto-connect must reserve 96px right padding");
+
+        // 2) share dialog clips surrogate-safely AND closes when panel hides (setVisible(false))!
+        await t.page.locator(".auto-top").getByRole("button",{name:"자동화 메뉴"}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("menuitem",{name:"공유하기"}).click();
+        const shareDlg = t.page.locator("dialog[open]");
+        await shareDlg.waitFor();
+        const shareTitle = await shareDlg.getByLabel("제목").inputValue();
+        assert.ok(shareTitle.length <= 100);
+        assert.equal(shareTitle.isWellFormed(),true,"share title input must not split UTF-16 surrogate pairs");
+        await t.visible(false);
+        await shareDlg.waitFor({state:"detached"});
+        await t.visible(true);
+
+        // 3) prepare dialog closes when panel hides (setVisible(false))!
+        await t.scope({create:true});
+        await t.page.locator(".auto-prepared").getByRole("button",{name:/준비 모달/}).click();
+        const prepDlg = t.page.locator("dialog[open]");
+        await prepDlg.waitFor();
+        await t.visible(false);
+        await prepDlg.waitFor({state:"detached"});
+        await t.visible(true);
+
+        // 4) make() for mapped issue.assigned rule (place=only()="p", ground.solutions=1, no named project) skips environmentList!
+        const envBefore = (await t.calls("environmentList")).length;
+        await t.on("environmentList",{failure:{code:"offline",kind:"outside",text:"environmentList must not be called for mapped issue rule"}});
+        await t.page.locator(".auto-start").getByRole("button",{name:/새 Jira 이슈가 배정되면 개발 시작/}).click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "automationCreate"));
+        assert.equal((await t.calls("environmentList")).length,envBefore,"mapped issue.assigned rule must skip environmentList");
+    },
 };

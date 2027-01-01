@@ -1,5 +1,6 @@
 import "./item.css";
 import type { Entry, Piece } from "../../src/task/domain/index.js";
+import { questions } from "../accounts/parts/question";
 import type { Notice } from "../app/answers";
 import { createIntents } from "../app/change";
 import type { App, Panel } from "../app/contract";
@@ -34,7 +35,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
     const steps = h("section",{hidden:true}), ways = h("section"), log = h("section",{class:"item-log"}), options = iconButton("more","작업 메뉴"), pictures = new Map<string,string>();
     let id: string | undefined, life = new AbortController(), hasQuestion = false, disposed = false;
     let composingBase: string | undefined, pendingDraft = false;
-    const ending = new AbortController(), sending = new Set<string>(), menuBusy = new Set<string>();
+    const ending = new AbortController(), question = questions(), sending = new Set<string>(), menuBusy = new Set<string>();
     const drawOptions = () => setButton(options,{busy:!!id && menuBusy.has(id)});
     const field = textarea({rows:1,label:"이 작업에 대해 말하기",placeholder:"이 작업에 대해 말하기",oninput:() => { if (composingBase === undefined) keep(); drawWrite(); }}), send = iconButton("up","보내기",() => say());
     send.classList.add("item-send");
@@ -156,7 +157,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
                 recordSaved(t.id,cur.revision,saved);
                 if (!disposed && id === t.id) draw(found.value());
             }))},
-            {label:"수정",icon:"edit",blocked:busyNote,run:() => runMenu(t.id,() => actions.edit(t,{back:options,signal:ending.signal,enqueue:(work,base) => queue(t.id,async () => {
+            {label:"수정",icon:"edit",blocked:busyNote,run:() => runMenu(t.id,() => actions.edit(t,{back:options,signal:question.next(),enqueue:(work,base) => queue(t.id,async () => {
                 if (disposed) return;
                 const cur = await freshTask(base);
                 if (disposed) return;
@@ -167,7 +168,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
                 if (id === t.id) draw(found.value());
             }}))},
             {label:"삭제",icon:"close",danger:true,blocked:busyNote,run:() => runMenu(t.id,async () => {
-                const removed = await actions.remove(t,{back:options,signal:ending.signal,enqueue:work => queue(t.id,async () => {
+                const removed = await actions.remove(t,{back:options,signal:question.next(),enqueue:work => queue(t.id,async () => {
                     if (disposed) return false as const;
                     const cur = await freshTask(t);
                     return disposed ? false as const : work(cur);
@@ -382,7 +383,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         if (field.value !== next) field.value = next;
     }
     field.addEventListener("compositionstart",() => { composingBase = id ? drafts.known(id) ?? "" : ""; pendingDraft = false; });
-    field.addEventListener("compositionend",() => { settleDraft(); drawWrite(); });
+    field.addEventListener("compositionend",() => { if (disposed || composingBase === undefined) return; settleDraft(); drawWrite(); });
     async function say() {
         const {task:t,session} = currentKnown(), text = field.value.trim();
         if (!t?.session || !session || sessionState(session).life !== "running" || !text || !id || sending.has(id)) return;
@@ -414,8 +415,10 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         },
         show(next) {
             if (next === id) return;
+            question.end();
             forget();
             life = new AbortController();
+            if (composingBase !== undefined && document.activeElement === field) field.blur();
             settleDraft();
             id = next;
             drawOptions();
@@ -424,6 +427,6 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
             waiting.setScope?.({});
         },
         focus() { restFocus(title); },
-        setVisible(next) { panel.setVisible(next); waiting.setVisible(next); },
-        dispose() { disposed = true; ending.abort(); menuBusy.clear(); latest.clear(); staleBelow.clear(); savedTicks.clear(); settleDraft(); forget(); drafts.end(); panel.dispose(); waiting.dispose(); root.replaceChildren(); }};
+        setVisible(next) { panel.setVisible(next); waiting.setVisible(next); question.setVisible(next); },
+        dispose() { disposed = true; ending.abort(); question.dispose(); menuBusy.clear(); latest.clear(); staleBelow.clear(); savedTicks.clear(); settleDraft(); forget(); drafts.end(); panel.dispose(); waiting.dispose(); root.replaceChildren(); }};
 }

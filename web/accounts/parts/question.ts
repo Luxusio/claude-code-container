@@ -5,7 +5,7 @@ export function questions() {
     const end = () => current.abort();
     // A notice of the browser can open another page while the tab is hidden. The page has shown its panels before this runs.
     const back = () => { if (!document.hidden && !shown) end(); };
-    document.addEventListener("visibilitychange",back);
+    document.addEventListener?.("visibilitychange",back);
     return {
         next() {
             end();
@@ -19,7 +19,7 @@ export function questions() {
         },
         dispose() {
             end();
-            document.removeEventListener("visibilitychange",back);
+            document.removeEventListener?.("visibilitychange",back);
         },
     };
 }

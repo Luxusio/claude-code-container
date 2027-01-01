@@ -178,4 +178,24 @@ export const parts = {
         await dlg.getByText("이 위젯은 그 사이 삭제되었습니다.").waitFor();
         assert.equal((await t.calls("dashboardSave")).length,0,"deleted board widget must never be recreated on save");
     },
+    async "Pass 17 boards: locked or missing connection names truncate surrogate-safely at 100 UTF-16 units (Pass 17 W3A)"(t) {
+        const longConn = "c".repeat(99) + "😀" + "tail";
+        const longDoc = {...doc,widgets:[{...list,settings:{connection:"c-locked",connectionName:longConn,query:"project = A"}}]};
+        await t.on("dashboardList",{answer:{items:[{id:"one",revision:1,builtin:false,doc:longDoc}],selected:"one",standard:{...longDoc,id:"standard"}}});
+        await t.on("appletList",{answer:{applets:[]}});
+        await t.on("dashboardCatalog",{answer:{automations:[{id:"r",title:"개발",enabled:true}],projects:[{id:"p",name:"가게"}],widgets:[{id:"ccc.issues",title:"이슈",minimum:[4,2],settings:[],source:{query:"issues"},available:true}]}});
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        // Keep one working connection so issuesConnected=true and mountIssues mounts, while widget targets locked/missing connection!
+        const okConn = {id:"c-ok",name:"Working Jira",kind:"jira-cloud",token:true,tracks:true};
+        await t.on("integrationState",{answer:{connections:[okConn,{id:"c-locked",name:longConn,kind:"jira-cloud",token:false,tracks:true}],watches:[]}});
+        await t.panel("dashboard",{});
+        const setupText = await t.page.locator(".dash-content").getByText(/토큰이 없습니다/).innerText();
+        assert.equal(setupText.isWellFormed(),true,"locked connection setup message must not split UTF-16 surrogate pairs");
+
+        // Also missing connection branch:
+        await t.on("integrationState",{answer:{connections:[okConn],watches:[]}});
+        await t.tell("integration.changed",{});
+        const missingText = await t.page.locator(".dash-content").getByText(/이 컴퓨터에 없습니다/).innerText();
+        assert.equal(missingText.isWellFormed(),true,"missing connection setup message must not split UTF-16 surrogate pairs");
+    },
 };

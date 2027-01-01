@@ -73,6 +73,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
             chosen = value.run;
             startingRun = value.run;
             fresh = false;
+            syncCovered();
             await found.refresh();
         } catch (error) {
             // They have just said no, so that is no failure.
@@ -104,11 +105,12 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     /** Of the inputs and the run on show one can take the place of the other. The focus goes along, so that Tab and Escape still work here. */
     function draw() {
         if (disposed) return;
-        const active = document.activeElement as HTMLElement | null, typing = form.contains(active), reading = now.contains(active);
+        const active = document.activeElement as HTMLElement | null, typing = form.contains(active), reading = now.contains(active), listing = list.contains(active);
         keepFocus(body,undefined,drawAll);
         if (typing && !form.checkVisibility()) from = active ?? undefined;
         if (typing && !form.checkVisibility() || reading && now.checkVisibility() && document.activeElement === document.body) restFocus(now);
         else if (reading && !now.checkVisibility()) { restFocus(from?.isConnected && from.checkVisibility() ? from : form); from = undefined; }
+        else if (listing && (document.activeElement === document.body || !list.checkVisibility())) restFocus(list.checkVisibility() && list.childElementCount ? list : now.checkVisibility() ? now : form.checkVisibility() ? form : heading);
     }
     /** On large/expanded tiles `.applet-form` stays beside `.applet-now`, so typing in `.applet-form` must not freeze live updates to `.applet-now`/`.applet-past`. */
     const splitView = () => {

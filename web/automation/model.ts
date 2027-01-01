@@ -4,6 +4,7 @@ import type { Activity, RunEvent, Status, Wait } from "../../src/automation/doma
 import type { Sent } from "../../src/automation/domain/trigger.js";
 import { fits, inferred, schemaAt, type Schema } from "../../src/automation/domain/schema.js";
 import { references } from "../../src/automation/domain/template.js";
+import { clipText } from "../app/text";
 import type { Option } from "../ui";
 import type { Names } from "./names";
 
@@ -78,7 +79,7 @@ function firstLine({type,input}: StepDefinition) {
     if (type === job && skill) return "/" + (skill.plugin ? skill.plugin + ":" : "") + skill.skill;
     if (type !== job || typeof input.prompt !== "string") return "";
     const line = input.prompt.split("\n")[0].replace(/\{\{[^{}]*\}\}/g,"…").replace(/[\s…:]+$/,"").trim();
-    return line.length > 60 ? line.slice(0,59).trimEnd() + "…" : line;
+    return line.length > 60 ? clipText(line,59).trimEnd() + "…" : line;
 }
 export const titleOf = (catalog: Pick<Catalog,"operations">, s: StepDefinition) => s.title || firstLine(s) || blockNames[s.type] || (catalog.operations.find(o => o.id === s.type)?.title ?? s.type);
 export const without = (title: string) => title.replace(/\s*\([^()]*\)$/,"");

@@ -1369,4 +1369,55 @@ export const parts = {
         await t.settle();
         assert.match(await t.page.locator(".thread-head").textContent() ?? "",/최신 바뀐 제목/,"applyRead must refresh at.seen so vanished thread keeps latest title");
     },
+    async "Pass 17 threads: terminalRow keeps metadata visible on hover, main without session/talk shows empty state, and cancelling copy preserves requestId (Pass 17 W3A)"(t) {
+        const sh = {id:"sh-term",project:"p",source:"ccc",title:"작업 셸",state:"running",mode:"pty",refs:{runtime:"shell",environment:"local",cwdRef:"c"}};
+        const thElse = thread("th-copy",{
+            title:"외부 대화",state:"resting",runs:false,open:true,
+            talk:{runtime:"claude",environment:"docker",profile:"default",checkout:"c"},
+        });
+        await t.state({projects:[project("p")],sessions:[sh],options:{defaultTool:"claude",missing:[]}});
+        // #3: main has neither session nor talk -> must NOT get stuck on loading spinner!
+        const {open,beside} = await begin(t,read([thElse],{main:{tool:"claude",runs:false}}));
+        await t.page.locator(".thread-main .talk-first").waitFor({state:"visible"});
+        assert.equal(await t.page.locator(".thread-main .ui-loading").count(),0,"main without session or talk must render empty state instead of spinner");
+
+        // #1: terminalRow (no >.ui-button) keeps small/dot visible on focus/hover; normal threadRow (with >.ui-button) hides small on focus!
+        const termRow = t.page.locator(".thread-row",{hasText:"작업 셸"});
+        await termRow.waitFor();
+        assert.equal(await termRow.locator("> .ui-button").count(),0,"terminalRow has no trailing menu button");
+        await termRow.locator(".thread-main-button").focus();
+        const termSmallVis = await termRow.locator(".thread-main-button > small:not(.thread-line)").first().evaluate(el => getComputedStyle(el).visibility);
+        assert.equal(termSmallVis,"visible","terminalRow without menu button must keep right-side metadata visible on focus/hover");
+
+        const normalRow = t.page.locator('.thread-row:has([data-thread="th-copy"])');
+        await normalRow.locator(".thread-main-button").focus();
+        const normalSmallVis = await normalRow.locator(".thread-main-button > small:not(.thread-line)").first().evaluate(el => getComputedStyle(el).visibility);
+        assert.equal(normalSmallVis,"hidden","threadRow with menu button hides overlapping right-side metadata on focus/hover");
+
+        // #2: waysOn preserves idempotency requestId when prepare dialog submit fails unconfirmed and user cancels (!made)!
+        await t.on("threadTalk",{answer:{entries:[entry("1","기존 대화")]}});
+        await open("th-copy");
+        await t.on("environmentReady",{held:true});
+        await t.on("sessionStart",{failure:{code:"environment-not-ready",kind:"state",text:"컨테이너가 준비되지 않았습니다."}});
+        await beside.getByRole("button",{name:"사본으로 이어가기"}).click();
+        const prepDlg = t.page.locator("dialog[open]");
+        await prepDlg.waitFor();
+        // Hold environmentReady while switching sessionStart to unconfirmed so openPrepared's begin:true submit hits unconfirmed!
+        const readyCall = await t.open("environmentReady");
+        await t.on("sessionStart",{failure:{code:"unconfirmed",kind:"unsure",text:"확인 중"}});
+        await t.answer(readyCall.number,{ready:true});
+        await t.page.waitForFunction(() => globalThis.t.calls.filter(c => c.action === "sessionStart").length === 2);
+        const unconfirmedReqId = (await t.calls("sessionStart"))[1].params.requestId;
+        assert.ok(unconfirmedReqId,"unconfirmed copy sessionStart must carry requestId");
+        await prepDlg.getByRole("button",{name:"취소",exact:true}).click();
+        await prepDlg.waitFor({state:"detached"});
+
+        // Retrying 사본으로 이어가기 MUST reuse the exact same requestId preserved in copies map!
+        await t.on("environmentReady",{answer:{ready:true}});
+        await t.on("sessionStart",{answer:{id:"s-copied"}});
+        await beside.getByRole("button",{name:"사본으로 이어가기"}).click();
+        await t.page.waitForFunction(() => globalThis.t.calls.filter(c => c.action === "sessionStart").length === 3);
+        const retryReqId = (await t.calls("sessionStart"))[2].params.requestId;
+        assert.equal(retryReqId,unconfirmedReqId,"cancelling prepare dialog after unconfirmed copy must preserve requestId for retry");
+    },
 };

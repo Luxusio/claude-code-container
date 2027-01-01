@@ -2,6 +2,7 @@ import { allSteps } from "../../src/automation/domain/rule.js";
 import type { questions } from "../accounts/parts/question";
 import { createIntents, mayBeDone } from "../app/change";
 import { RequestError, type App, type Send } from "../app/contract";
+import { clipText } from "../app/text";
 import type { workHead } from "./head";
 import { startedFrom, type Json, type Problem, type RuleDetail } from "./model";
 import { reviewing, sending } from "./review";
@@ -178,7 +179,7 @@ export function ruleActions(ports: ActionPorts) {
         catch { head.tell("미리보기의 예시 이벤트 내용이 올바른 JSON이 아닙니다."); return undefined; }
         // A time says nothing to the user. An example of an event does, because the blocks work with it.
         const plain = JSON.stringify(input) === "{}" || w.sample === undefined && w.draft.trigger.type === "schedule";
-        const text = "연습이 아니라 실제로 실행합니다." + (plain ? "" : "\n\n시작할 때 받은 것으로 칠 예시 내용:\n" + event.slice(0,2000));
+        const text = "연습이 아니라 실제로 실행합니다." + (plain ? "" : "\n\n시작할 때 받은 것으로 칠 예시 내용:\n" + clipText(event,2000));
         const sure = await app.confirm({title:"지금 한 번 실행할까요?",text,action:"실행",signal:question.next()});
         if (!sure) return undefined;
         const place = rule.needsProject ? {project:w.startIn} : {};

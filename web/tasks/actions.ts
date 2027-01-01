@@ -2,6 +2,7 @@ import { limits } from "../../src/task/domain/index.js";
 import { RequestError, type App, type Send } from "../app/contract";
 import { failure } from "../app/failure";
 import { withParticle } from "../app/particle";
+import { clipText } from "../app/text";
 import { field, form, input, textarea } from "../ui";
 import type { TaskRow } from "./words";
 
@@ -29,7 +30,7 @@ export function stepsField(control: HTMLTextAreaElement, hint: string) {
         read() {
             const all = lines(control.value), long = all.find(line => line.length > limits.title);
             if (all.length > limits.steps) shown.error(`단계는 ${limits.steps}개까지 적을 수 있습니다. 지금은 ${all.length}개입니다.`);
-            else if (long) shown.error(`한 단계는 ${limits.title}자까지 적을 수 있습니다: ` + long.slice(0,40) + "…");
+            else if (long) shown.error(`한 단계는 ${limits.title}자까지 적을 수 있습니다: ` + clipText(long,40) + "…");
             else return all;
             control.focus();
             throw said;
@@ -112,7 +113,7 @@ export function taskActions(app: App, {during,refresh}: {during<R>(run: () => Pr
                     });
                     const {value} = await app.change<{task?: TaskRow}>({about:about(t),of:{project:t.project},shown:() => true,done:() => "저장했습니다.",run:send => during(() => send("taskChange",{...at(t),title:nextTitle,steps:wanted}))});
                     saved = true;
-                    if (!signal?.aborted) onSaved?.(t.revision,value?.task ?? true);
+                    onSaved?.(t.revision,value?.task ?? true);
                 };
                 try {
                     // The dialog is in front, so it says what went wrong.

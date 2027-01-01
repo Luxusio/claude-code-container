@@ -1,6 +1,7 @@
 import type { Json } from "../../src/automation/domain/json.js";
 import { needsText } from "../../src/automation/domain/schema.js";
 import { runtimes } from "../app/labels";
+import { clipText } from "../app/text";
 import { h, icon, type MenuItem } from "../ui";
 import { addIcons } from "../ui/atoms/icon";
 import { sentence, wording, type Group, type Wording } from "./blocks";
@@ -58,7 +59,7 @@ export function offers(catalog: Catalog, {failed,inside,issue,add,skill,conditio
 
 export interface Look { catalog: Catalog; words: Wording; from: Source[]; skills: Skill[] }
 export function lookOf(d: Parameters<typeof wording>[1], from: Source[], catalog: Catalog, skills: Skill[]): Look { return {catalog,from,skills,words:wording(from,d,catalog)}; }
-const short = (text: string) => { const line = text.replace(/\s+/g," ").trim(); return line.length > 70 ? line.slice(0,69) + "…" : line; };
+const short = (text: string) => { const line = text.replace(/\s+/g," ").trim(); return line.length > 70 ? clipText(line,69) + "…" : line; };
 /** Tells in one quiet line how a block is set. */
 export function detailOf({type,input}: StepDefinition, {catalog,words,skills}: Look): string {
     if (type === job) {

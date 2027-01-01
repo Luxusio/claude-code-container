@@ -12,8 +12,8 @@
 .thread-main-button b,.thread-card b{font-weight:550}.thread-row small{color:var(--muted)}.thread-main-button>.dot{margin:0 3px}
 .thread-line{grid-column:2/-1}.thread-row[data-state=waiting] .thread-line{color:var(--text-soft)}
 .thread-row>.ui-button{position:absolute;inset:2px 2px auto auto;opacity:0;background:var(--bg-raised)}.thread-row:hover>.ui-button,.thread-row:focus-within>.ui-button,.thread-row>.ui-button[aria-expanded=true]{opacity:1}
-@media(hover:hover){.thread-row:is(:hover,:focus-within,:has(>[aria-expanded=true])) .thread-main-button>:is(small:not(.thread-line),.dot){visibility:hidden}}
-@media(hover:none){.thread-row>.ui-button{opacity:1;background:none}.thread-main-button{padding-right:44px}}
+@media(hover:hover){.thread-row:has(>.ui-button):is(:hover,:focus-within,:has(>[aria-expanded=true])) .thread-main-button>:is(small:not(.thread-line),.dot){visibility:hidden}}
+@media(hover:none){.thread-row>.ui-button{opacity:1;background:none}.thread-row:has(>.ui-button) .thread-main-button{padding-right:44px}}
 .thread-head{flex:none;display:flex;align-items:center;gap:8px;min-height:46px;padding:4px 10px}
 .thread-head strong{flex:1;min-width:0;font-weight:600}.thread-head small{flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
 .threads .thread-waits{color:var(--yellow);font-weight:600}

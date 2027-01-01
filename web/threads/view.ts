@@ -563,8 +563,8 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             try {
                 const {value:made,told} = await openPrepared(app,{project:of,checkout,environment,profile},{title:"사본으로 이어가기",action:"이어가기"},start,
                     {about:"사본으로 이어가기",of:{project:of},shown:() => !disposed && visible && project?.id === shownProject && place().thread === thread.id,done:() => "사본을 새 스레드로 열었습니다."});
-                copies.delete(copyKey);
                 if (!made) return;
+                copies.delete(copyKey);
                 copied.add(made.id);
                 const refreshed = !disposed && project?.id === shownProject && visible ? await threads.refresh() : false;
                 if (disposed || told) return;
@@ -911,7 +911,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                     ? "Codex가 이 메인 대화를 아직 열어 두고 있습니다. 터미널에서 닫은 뒤에도 한동안 그럴 수 있습니다."
                     : "다른 프로그램에서 열려 있는 메인 대화입니다. 그 프로그램에서 닫으면 여기서 이어갈 수 있습니다.",
                 ways:[{label:"다시 확인",run:refreshThreads}]} : {}),
-            ...(known ? {entries:known.entries,more:known.more,shown:known.shown} : mainFailed || read && (!read.main || (read.main.empty || read.main.gone) && !own) ? {entries:[]} : {}),
+            ...(known ? {entries:known.entries,more:known.more,shown:known.shown} : mainFailed || read && (!read.main || !own && (read.main.empty || read.main.gone || !talkOf && !read.main.session)) ? {entries:[]} : {}),
             say:(id,text,send) => say(send,of.id,{},id,text)});
     }
     function clearHead() {

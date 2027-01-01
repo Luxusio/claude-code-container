@@ -4,13 +4,14 @@ import { RequestError, type App, type Panel, type Send } from "../app/contract";
 import { failure } from "../app/failure";
 import { page } from "../app/page";
 import { createReading } from "../app/reading";
+import { clipText } from "../app/text";
 import { toolFor, type Tool } from "../app/tool";
 import { skillName, type Skill } from "../automation/skills";
 import { homes } from "../home/homes";
 import { lasting } from "../home/lasting";
 import { button, dialog, draftOf, field, h, loading, notice, row, select, setButton, textarea } from "../ui";
 import { mark } from "../ui/element";
-import { sendingNow } from "../ui/organisms/held";
+import { leftFor, sendingNow } from "../ui/organisms/held";
 import { editApplet, picture } from "./edit";
 import { createSave, rememberApplet, widgetType, type Applet, type AppletDraft } from "./model";
 
@@ -49,7 +50,7 @@ function creator() {
     };
 }
 /** The skill as an app. What it takes is only known by the hint of its author, so there is one input for all of it. */
-export const fromSkill = ({plugin,skill,command,hint}: Skill, project: string, runtime: Tool = "claude"): AppletDraft => ({name:command.slice(0,60),icon:"spark",project,runtime,work:{skill:{plugin,skill}},
+export const fromSkill = ({plugin,skill,command,hint}: Skill, project: string, runtime: Tool = "claude"): AppletDraft => ({name:clipText(command,60),icon:"spark",project,runtime,work:{skill:{plugin,skill}},
     inputs:[{name:"입력",kind:"long",optional:true,bare:true,...(hint ? {hint} : {})}]});
 export async function addFromSkill(app: App, skill: Skill, project: string, signal?: AbortSignal): Promise<boolean> {
     const create = creator();
@@ -114,7 +115,8 @@ export async function makeApplet(app: App, first = "", signal?: AbortSignal): Pr
                 setSubmitting(false);
                 if (isOpen()) close();
             } catch (error) {
-                if (!isOpen()) {
+                if (!isOpen() || signal?.aborted) {
+                    if (isOpen()) { setSubmitting(false); go.closest("dialog")?.close(leftFor); }
                     if (!(error instanceof RequestError && error.code === "trust-needed")) app.failed(error);
                 } else {
                     const shown = error instanceof RequestError && error.code === "trust-needed" ? undefined : failure(app,error);

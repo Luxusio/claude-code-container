@@ -31,7 +31,6 @@ import { answered, begin, blank, edited, found, giveUp, leftBehind, type Opened,
 
 export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     let visible = false, disposed = false, turn = 0, stale = true;
-    const ending = new AbortController();
     let rules: RuleSummary[] = [], listed = false, projects: {id: string; name: string}[] = [], catalog: Catalog | undefined;
     /** What the fields offer, and the project it belongs to. */
     let choices = noChoices, choicesOf: string | undefined, choicesTurn = 0, choicesSettled = 0;
@@ -60,7 +59,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     const body = h("div",{class:"auto-body"});
     const head = workHead({panel:body,now,back:() => work && view === "blocks" ? toList() : void listShown(() => show("list")),moved,renamed:w => { if (view === "blocks") void actions.rename(w); },turnTo:next => { void turnTo(next); },runList:() => choose("runs"),
         save:w => actions.save(w),apply:w => actions.apply(w),enable:(w,rule,on) => actions.enable(w,rule,on),start:(w,rule) => actions.start(w,rule),
-        share:w => catalog && share(app,{rule:w.rule?.id ?? "",name:w.name,definition:w.draft,catalog,choices,signal:ending.signal}).catch(failed),remove:(w,rule) => { void actions.remove(w,rule); }});
+        share:w => catalog && share(app,{rule:w.rule?.id ?? "",name:w.name,definition:w.draft,catalog,choices,signal:question.next()}).catch(failed),remove:(w,rule) => { void actions.remove(w,rule); }});
     const origin = h("div",{class:"auto-origin"}), main = h("div",{class:"auto-main"},head.root,origin,body);
     for (const type of ["pointerdown","keydown","input"]) main.addEventListener(type,() => { used++; },true);
     /** Where there is no room for both, only one of the list and the opened thing is shown. */
@@ -152,7 +151,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
     /** Makes a copy of an automation that a plugin carries. */
     function use(item: PreparedAutomation) {
-        void prepare(item,{app,projects,project,names,choices:offers.of,onAccounts:offers.onAccounts,signal:ending.signal,made:rule => { if (!disposed) void leave(() => { close(); void open(rule); }); }}).catch(failed);
+        void prepare(item,{app,projects,project,names,choices:offers.of,onAccounts:offers.onAccounts,signal:question.next(),made:rule => { if (!disposed) void leave(() => { close(); void open(rule); }); }}).catch(failed);
     }
     function now() {
         return {work,view,run,importing,projects,trouble:rules.find(r => r.id === work?.rule?.id)?.trouble};
@@ -282,15 +281,15 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     /** Makes the rule at once and leaves it off. The user reads it and turns it on. */
     async function make({trigger,task,name,tool,project:named,mentions,partly}: Wish, said?: string) {
         const place = named ?? project ?? mentions ?? only(), {solutions} = ground, asked = asking;
+        // The settings of the integrations choose for an issue as soon as they have a rule for that. A named project counts more.
+        const mapped = trigger?.type === "issue.assigned" && !!solutions && !named;
         let standard: {effective: {environment: string}} | undefined;
-        if (place) {
+        if (place && !mapped) {
             try { standard = await app.request("environmentList",{project:place}); }
             catch (error) { if (!disposed && asking === asked) failed(error); return; }
         }
         if (disposed || asking !== asked) return;
         const draft = {...blank(),...(trigger ? {trigger:structuredClone(trigger)} : {}),limit:1,notify:true};
-        // The settings of the integrations choose for an issue as soon as they have a rule for that. A named project counts more.
-        const mapped = trigger?.type === "issue.assigned" && !!solutions && !named;
         setTask(draft,{tool:tool ?? ground.tool,text:task,mapped,environment:standard ? (standard.effective.environment === "docker" ? "docker" : "local") : "docker"});
         openWork({name,project:mapped ? undefined : place,draft,...(said ? {said} : {}),...(!trigger || partly ? {unclear:trigger ? "part" as const : "all" as const} : {})});
         await actions.save(work!);
@@ -629,7 +628,6 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         dispose() {
             disposed = true;
             waits.length = 0;
-            ending.abort();
             asking?.dispose?.();
             ended(work);
             question.dispose();
