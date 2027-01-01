@@ -56,7 +56,7 @@ function terminalText({owner,release,update}: State) {
 
 export const mount: PanelModule["mount"] = (root, app) => {
     let visible = false, inFront = false, busy = false, disposed = false;
-    let restartingState: State | undefined, restartGen = 0;
+    let restartingState: State | undefined, restartGen = 0, suppressRestartRead = false, refreshAfterRestart = false;
     const onScreen = () => !disposed && inFront;
     const question = questions(), restarting = createIntent();
     let polling: AbortController | undefined, pollRequest: AbortController | undefined, wakePolling: (() => void) | undefined;
@@ -189,6 +189,8 @@ export const mount: PanelModule["mount"] = (root, app) => {
         async read(_it,signal) {
             const held = restartingState;
             if (held) {
+                if (suppressRestartRead) suppressRestartRead = false;
+                else refreshAfterRestart = true;
                 await Promise.resolve();
                 return restartingState ?? server.value() ?? held;
             }
@@ -289,7 +291,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         try { await replaceServer(state); }
         catch (error) {
             if (server.says(error)) clear();
-            else failed(error,() => { active = undefined; return restart(); });
+            else failed(error,() => { if (busy) return; active = undefined; return restart(); });
         }
         busy = false;
         active = undefined;
@@ -303,6 +305,8 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (!await app.confirm({signal:question.next(),title:"서버를 다시 시작할까요?",text,action:"다시 시작"}) || disposed || !visible) return;
         restartingState = server.value() ?? state;
         restartGen++;
+        refreshAfterRestart = false;
+        suppressRestartRead = true;
         void server.refresh();
         try {
             say("다시 시작하는 중입니다.");
@@ -355,13 +359,18 @@ export const mount: PanelModule["mount"] = (root, app) => {
                 wakePolling = undefined;
             }
             if (disposed || !inFront || mine.signal.aborted) return disposed ? undefined : clear();
-            if (next) { told = next.id; restartGen++; server.know(next); }
+            if (next) { told = next.id; restartGen++; server.know(next); refreshAfterRestart = false; }
             const newer = next && next.release !== release ? " 새 버전의 화면을 쓰려면 이 페이지를 새로고침하세요." : "";
             if (next && next.id !== id) return say("서버를 다시 시작했습니다." + newer);
-            if (next) return tell({kind:"state",retryable:true,title:"서버가 바뀌지 않았습니다",text:"지금 서버는 계속 실행 중입니다. 잠시 뒤 다시 시도하거나 터미널에서 서버를 직접 다시 시작하세요."},() => { active = undefined; return restart(); });
+            if (next) return tell({kind:"state",retryable:true,title:"서버가 바뀌지 않았습니다",text:"지금 서버는 계속 실행 중입니다. 잠시 뒤 다시 시도하거나 터미널에서 서버를 직접 다시 시작하세요."},() => { if (busy) return; active = undefined; return restart(); });
+            refreshAfterRestart = false;
             tell({kind:"unsure",title:"서버가 다시 연결되지 않습니다",text:startAgain + " 그리고 출력된 링크를 여세요. 세션은 계속 실행 중입니다."});
         } finally {
             restartingState = undefined;
+            suppressRestartRead = false;
+            const needRefresh = refreshAfterRestart;
+            refreshAfterRestart = false;
+            if (needRefresh && !disposed && visible) void server.refresh();
         }
     }
     return reading.panel({

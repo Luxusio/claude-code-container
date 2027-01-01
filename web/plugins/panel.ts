@@ -176,11 +176,25 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
     function settingControl(id: string, setting: Setting, changed: () => void) {
         const name = id + "/" + setting.key, {type,title,choices = [],saved} = setting, original = type === "secret" ? "" : setting.value;
         const draft = drafts.known(name), value = draft?.value ?? original ?? "";
+        const meant = meanings(list!).get(name);
         let isBad = () => false, clearError: () => void = () => undefined;
         const keep = (next: string | boolean) => {
             clearError();
+            if (!meant || meanings(list!).get(name) !== meant) {
+                drafts.forget(name);
+                changed();
+                return;
+            }
+            if (type === "choice") {
+                const current = [...list!.builtin,...list!.plugins].find(e => e.id === id)?.settings.find(s => s.key === setting.key);
+                if (!current || current.type !== "choice" || !(current.choices ?? []).includes(String(next))) {
+                    drafts.forget(name);
+                    changed();
+                    return;
+                }
+            }
             if (!isBad() && next === (type === "boolean" ? !!original : String(original ?? ""))) drafts.forget(name);
-            else drafts.set(name,{value:next,meant:meanings(list!).get(name)!});
+            else drafts.set(name,{value:next,meant});
             changed();
         };
         if (type === "boolean") {
@@ -191,9 +205,9 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
             if (note) box.setAttribute("aria-describedby",note.id);
             return {root:h("div",{},root,note),error:() => undefined,bad:isBad};
         }
-        const known = choices.includes(String(value)), meant = meanings(list!).get(name)!;
+        const known = choices.includes(String(value));
         const existing = type === "number" ? keptNumbers.get(name) : undefined;
-        const reused = existing && existing.meant === meant && existing.input.validity?.badInput ? existing.input : undefined;
+        const reused = meant && existing && existing.meant === meant && existing.input.validity?.badInput ? existing.input : undefined;
         const control = type === "choice"
             ? select([...(known ? [] : [{value:"",label:"선택"}]),...choices.map(c => ({value:c,label:c}))],{value:known ? String(value) : "",onchange:keep})
             : reused ?? input({type:type === "secret" ? "password" : type === "number" ? "number" : "text",value:String(value),oninput:keep,
@@ -202,7 +216,7 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
         if (control instanceof HTMLInputElement) {
             isBad = () => control.validity.badInput;
             if (reused) control.oninput = () => keep(control.value);
-            if (type === "number") { control.step = "any"; keptNumbers.set(name,{input:control,meant}); }
+            if (type === "number") { control.step = "any"; if (meant) keptNumbers.set(name,{input:control,meant}); }
             if (type === "secret") control.autocomplete = "new-password";
         }
         const shown = field(title,control,{hint:setting.description});

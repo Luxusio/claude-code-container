@@ -203,12 +203,14 @@ class GitPanel implements Panel, Git {
         keepFull(full);
         this.drag.clear();
         const closed = this.rowMenu.close();
+        const opener = this.closeSelectPopovers();
         this.history.show("graph");
         this.detail.close();
         this.compare.close();
         this.showTab(this.home);
         this.draw();
         if (closed) this.restoreMenuFocus(closed.back);
+        else if (opener) this.restoreMenuFocus(opener);
     }
     held(work: () => void) {
         const at = document.activeElement, own = !this.holding && at instanceof HTMLElement && this.root.contains(at);
@@ -223,6 +225,12 @@ class GitPanel implements Panel, Git {
         if (this.main.dataset.tab === "graph") lists.unshift(history.body);
         const inView = lists.filter(list => list.checkVisibility());
         return inView.find(one => beside?.contains(one)) ?? inView[0];
+    }
+    private closeSelectPopovers() {
+        const active = document.activeElement;
+        const opener = [...this.root.querySelectorAll<HTMLButtonElement>(".ui-select")].find(s => (s.popoverTargetElement as HTMLElement | null)?.contains(active));
+        closePopoversIn(this.root);
+        return opener ?? null;
     }
     private restoreMenuFocus(back: HTMLElement | null) {
         if (!this.folder.visible) return;
@@ -249,12 +257,14 @@ class GitPanel implements Panel, Git {
         this.main.dataset.tab = tab;
         this.tabs.select(tab);
         const closed = left ? this.rowMenu.close() : null;
+        const opener = left ? this.closeSelectPopovers() : null;
         if (left) {
             this.branches.leave();
             this.detail.leave();
         }
         this.history.graph.redraw();
         if (closed) this.restoreMenuFocus(closed.back);
+        else if (opener) this.restoreMenuFocus(opener);
     }
     menu: Git["menu"] = (at,items) => this.rowMenu.open(at,items);
     private openGit(target: Target): NoticeStep {
@@ -310,6 +320,7 @@ class GitPanel implements Panel, Git {
     /** That nothing is recorded here is no failure of what was asked, and the way on is the same whoever learns it first. */
     private unrecorded(error: unknown) {
         if (!(error instanceof RequestError) || error.code !== "not-a-repository") return false;
+        for (const about of this.turns.keys()) if (about !== "folders" && about !== "points") this.turns.set(about,(this.turns.get(about) ?? 0) + 1);
         const current = this.folder.repositories.find(r => r.checkout === this.folder.checkout);
         if (this.folder.status || this.folder.refs || this.history.graph.known || (current && current.problem !== "not-a-repository")) {
             this.closeSheet();
@@ -544,7 +555,7 @@ class GitPanel implements Panel, Git {
             }
             this.commit.draw();
             this.wished = scope.merge;
-            this.drawBar();
+            this.held(() => this.drawBar());
             return this.bring();
         }
         this.leave(scope.checkout);
@@ -564,13 +575,10 @@ class GitPanel implements Panel, Git {
         void this.folder.poll();
     }
     private leave(checkout?: string) {
-        const active = document.activeElement;
-        const opener = [...this.root.querySelectorAll<HTMLButtonElement>(".ui-select")].find(s => (s.popoverTargetElement as HTMLElement | null)?.contains(active));
         this.closeSheet();
         this.drag.clear();
         const closed = this.rowMenu.close();
-        closePopoversIn(this.root);
-        if (opener && this.folder.visible && opener.checkVisibility?.() !== false) opener.focus({preventScroll:true});
+        const opener = this.closeSelectPopovers();
         this.wished = undefined;
         // Before the folder changes, because an unfinished edit is kept under its name.
         this.compare.close();
@@ -584,6 +592,7 @@ class GitPanel implements Panel, Git {
         this.review.follow();
         this.draw();
         if (closed) this.restoreMenuFocus(closed.back);
+        else if (opener) this.restoreMenuFocus(opener);
     }
     /** The folder is in a new state. `own`: after a change made here. */
     private async follow(before: Status | undefined, own: boolean) {

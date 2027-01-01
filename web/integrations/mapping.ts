@@ -140,11 +140,11 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         return h("div",{class:"ig-wide"},h("b",{},target)," · " + rest,h("p",{class:"ui-quiet"},explanation.join(" / ")));
     }
     async function preview(real: boolean) {
+        const mine = ++previewTurn;
         const wrong = unfinished(draft!);
         if (wrong) return host.wrong(previewProblem,wrong);
         const [watch] = state!.watches;
         if (real && !watch) return host.wrong(previewProblem,"이슈 탭에서 조건을 먼저 저장하세요.");
-        const mine = ++previewTurn;
         const given = samples.filter(s => s.solution || s.cycle).map(s => ({solution:split(s.solution),cycle:split(s.cycle)}));
         type Answer = Found & {samples: {solution: string[]; cycle: string[]; decision: Decision}[]};
         const answer = await host.act(() => host.request<Answer>("integrationPreview",{mapping:draft,

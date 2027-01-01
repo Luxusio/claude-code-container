@@ -12,8 +12,13 @@ const held = (item?: Reference) => item && "branch" in item ? item : undefined;
 /** Pulls one branch onto another one. Where it is dropped, a menu names what the two can do. */
 export class Drag {
     private source: Held | undefined;
+    private target: HTMLElement | undefined;
     constructor(private readonly git: Git) {}
-    clear() { this.source = undefined; }
+    private unmark() {
+        this.target?.classList.remove("drop");
+        this.target = undefined;
+    }
+    clear() { this.source = undefined; this.unmark(); }
     /** What dropping `from` on `to` offers. Git merges into the present branch only, so another one is switched to first. */
     offers(from: Held, to: Held): MenuItem[] {
         const {branchActions:act} = this.git, a = from.branch, b = to.branch;
@@ -33,6 +38,7 @@ export class Drag {
         const over = (event: DragEvent) => event.dataTransfer?.types.includes(kind) && offered().length > 0;
         node.draggable = true;
         node.addEventListener("dragstart",event => {
+            this.unmark();
             const source = held(find());
             if (!source || !event.dataTransfer) { this.source = undefined; return event.preventDefault(); }
             this.source = source;
@@ -41,16 +47,24 @@ export class Drag {
             event.dataTransfer.setData(kind,"");
             event.dataTransfer.setData("text/plain",source.branch.name);
         });
-        node.addEventListener("dragend",() => { this.source = undefined; });
+        node.addEventListener("dragend",() => { this.clear(); });
         node.addEventListener("dragover",event => {
             if (!over(event)) return;
             event.preventDefault();
             event.stopPropagation();
             event.dataTransfer!.dropEffect = "link";
-            node.classList.add("drop");
+            if (this.target !== node) {
+                this.unmark();
+                this.target = node;
+                node.classList.add("drop");
+            }
         });
-        node.addEventListener("dragleave",() => node.classList.remove("drop"));
+        node.addEventListener("dragleave",() => {
+            node.classList.remove("drop");
+            if (this.target === node) this.target = undefined;
+        });
         node.addEventListener("drop",event => {
+            this.unmark();
             node.classList.remove("drop");
             if (!over(event)) return;
             event.preventDefault();

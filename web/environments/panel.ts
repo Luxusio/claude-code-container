@@ -198,7 +198,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         return h("div",{class:"env-left"},h("span",{},path),leaving ? h("span",{class:"ui-quiet"},"컨테이너에서 아직 쓰고 있을 수 있습니다. 컨테이너를 중지하면 끝납니다.") : !!readonly && h("span",{class:"ui-quiet"},"읽기만"),button(leaving ? "다시 거두기" : "거두기",() => { void closeFolder(); },{busy:folderBusy.has(busyKey),data:{key:"folder-" + scopeKey + "-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => void ask("stop",at),{blocked:stopBlocked,busy:stopBusy,data:{key:"folder-stop-" + scopeKey + "-" + path}}));
     }
     async function allowSocket(allowed: boolean) {
-        const at = canonical(), atKey = socketKey(at), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => onScreen() && shows(at),done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
+        const at = canonical(), atKey = socketKey(at), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => onScreen() && socketKey() === atKey,done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
             run:request => request("environmentSocket",{...at,allowed})});
         try {
             if (!allowed) {
@@ -224,7 +224,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 })();
                 const ok = await Promise.race([done,leftEarly.then(() => undefined)]);
                 if (leaveSocket === release) leaveSocket = () => undefined;
-                if (!left && ok === false && shows(at)) return false;
+                if (!left && ok === false && socketKey() === atKey) return false;
                 return;
             }
             const signal = nextQuestion(project);
@@ -234,13 +234,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                     h("p",{class:"ui-quiet"},"새로 만드는 컨테이너부터 적용됩니다. 이미 있는 컨테이너는 교체해야 합니다.")],
                 failed(error) { const about = explain(error); return about && notice(about); },submit:send});
             if (!agreed) {
-                if (shows(at)) {
+                if (socketKey() === atKey) {
                     if (!signal.aborted) await load();
                     return false;
                 }
                 return;
             }
-            if (shows(at)) await load();
+            if (socketKey() === atKey) await load();
         } finally {
             setTimeout(() => { if (!disposed) draw(); });
         }
@@ -286,8 +286,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             catch (error) {
                 app.failed(error,{check});
                 // Shows again what is saved.
-                renew.clear();
-                draw();
+                if (!disposed) {
+                    renew.clear();
+                    draw();
+                }
             }
         }
         return {root:row,draw() {
@@ -529,7 +531,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         events:["environment.changed","environment.chosen","session.started","session.ended","project.changed"],about:own,failed:() => drawStatus(),
         read:({at},signal) => app.request<State>("environmentState",at,signal),
         draw(state) {
-            if (askedEnd && asked === project && state && (askedEnd === "stop" ? state.container.state !== "running" : !state.container.id)) endQuestion();
+            if (!submittingEnd && askedEnd && asked === project && state && (askedEnd === "stop" ? state.container.state !== "running" : !state.container.id)) endQuestion();
             draw();
         },
         // After its last session a container stops within seconds, and nothing reports that.
@@ -557,13 +559,19 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const remaining = reading.reader({of:() => "all",place:wrong,waiting:"",events:["environment.changed","project.changed"],
         read:async (_all,signal) => (await app.request<{containers: Left[]}>("environmentLeft",{},signal)).containers,
         draw(left = []) {
-            if (askedLeft && !left.some(l => l.name === askedLeft && l.container.state === "running")) endQuestion();
+            if (!submittingEnd && askedLeft && !left.some(l => l.name === askedLeft && l.container.state === "running")) endQuestion();
             drawLeft(left);
         }});
 
+    let submittingEnd = 0;
+    const whileSubmitting = async <T>(run: () => Promise<T>) => {
+        submittingEnd++;
+        try { return await run(); }
+        finally { submittingEnd--; }
+    };
     const askEnd = (signal: AbortSignal, purpose: Ending, name: string, shown: Review, send: (consent: Consent) => Promise<unknown>,
         look: () => Promise<Review | undefined>, reader: Reader<unknown>, at?: Scope) =>
-        confirmEnd(app,{signal,purpose,name,shown,send:consent => reader.during(() => send(consent)),look,check:here(async () => { await reader.refresh(); },at)});
+        confirmEnd(app,{signal,purpose,name,shown,send:consent => whileSubmitting(() => reader.during(() => send(consent))),look:() => whileSubmitting(look),check:here(async () => { await reader.refresh(); },at)});
     async function ask(purpose: Ending, given: Scope = target()): Promise<void> {
         const at = canonical(given);
         const look = (abort?: AbortSignal) => app.request<Review>("environmentReview",{...at,purpose},abort);

@@ -90,6 +90,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         place:problem,events:["session.*"],every:(): number => awaited(list.value()) ? looks.waiting : looks.shown,read:(of,signal) => app.request<List>("liveList",of,signal),draw});
     const awaited = (value?: List) => !!value && !value.screens.length && (!value.reason || value.reason === "shared");
     const session = () => store.sessions(scope.project ?? "").find(s => s.id === scope.session);
+    const isAgent = () => ["claude","codex","antigravity"].includes(session()?.refs.runtime ?? "");
+    const offStore = store.on?.(() => { if (!disposed && write.hidden === isAgent()) drawState(); });
 
     function draw(value: List | undefined) {
         if (value && !nothing.hidden && nothingHeld()) { dueList = {value}; return; }
@@ -203,7 +205,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }
     }
     function drawState() {
-        const ready = surface.classList.contains("ready") && !!view, agent = ["claude","codex","antigravity"].includes(session()?.refs.runtime ?? "");
+        const ready = surface.classList.contains("ready") && !!view, agent = isAgent();
         const wasInWrite = write.contains(document.activeElement), wasInEnded = ended.contains(document.activeElement);
         wait.hidden = ready || !!over;
         ended.hidden = !over;
@@ -263,6 +265,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const active = document.activeElement;
         const answered = !q && question.contains(active);
         const hadFocus = !!q && (surface.contains(active) || question.contains(active));
+        if (q) resetInput(true);
         question.hidden = !q;
         syncInert();
         if (!q) {
@@ -358,5 +361,5 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             reading.moved();
         },
         setVisible(next) { visible = next; if (!next) closeSelect(screens); panel.setVisible(next); look(); },
-        dispose() { disposed = true; visible = false; closeSelect(screens); sending.clear(); offOnline?.(); clearFailed(); dueList = undefined; drafts.end(); look(); panel.dispose(); root.replaceChildren(); }};
+        dispose() { disposed = true; visible = false; closeSelect(screens); sending.clear(); offOnline?.(); offStore?.(); clearFailed(); dueList = undefined; drafts.end(); look(); panel.dispose(); root.replaceChildren(); }};
 };

@@ -734,4 +734,28 @@ export const parts = {
         await t.page.locator(".live-nothing").waitFor({state:"hidden"});
         assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","hiding focused .live-nothing must recover focus off BODY");
     },
+    async "Pass 21 live: question dialog releases held pointer/keys and .live flex layout avoids extra bottom gap (Pass 21 #2, #3)"(t) {
+        await begin(t);
+        await open(t);
+        const layout = await t.page.locator(".live").evaluate(el => {
+            const cs = getComputedStyle(el);
+            const gcs = getComputedStyle(el.querySelector(".live-ground"));
+            return {display:cs.display,dir:cs.flexDirection,groundFlexGrow:gcs.flexGrow};
+        });
+        assert.deepEqual(layout,{display:"flex",dir:"column",groundFlexGrow:"1"},".live must use column flex layout with flex:1 ground");
+
+        // Hold pointer & key down on the live screen, then a browser question arrives -> liveInput must receive release + keyup!
+        await t.on("liveInput",{answer:{}});
+        await t.page.locator(".live-screen").evaluate(el => {
+            el.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,cancelable:true,button:0,pointerId:1,pointerType:"mouse",clientX:20,clientY:20}));
+            el.querySelector(".live-keys").dispatchEvent(new KeyboardEvent("keydown",{bubbles:true,cancelable:true,key:"Shift",code:"ShiftLeft"}));
+        });
+        const read2 = await t.open("liveRead");
+        await t.answer(read2.number,{items:[{number:2,event:{type:"question",question:{kind:"confirm",message:"계속할까요?",value:""}}}]});
+        await t.page.locator(".live-question").getByText("계속할까요?").waitFor();
+        await t.settle();
+        const inputs = (await t.calls("liveInput")).flatMap(c => c.params.requests ?? []);
+        assert.ok(inputs.some(i => i.type === "release" && i.button === "left"),"opening question dialog must send pointer release for held button");
+        assert.ok(inputs.some(i => i.type === "key" && i.down === false && i.key === "Shift"),"opening question dialog must send keyup for held key");
+    },
 };

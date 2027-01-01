@@ -1029,4 +1029,22 @@ export const parts = {
         await t.settle();
         assert.equal((await t.calls("integrationWatchSave")).length,0,"preserved non-finite interval must still block save");
     },
+    async "Pass 21 integrations: stale preview response cannot overwrite subsequent validation error in mapping view (Pass 21 #15)"(t) {
+        const {tab,press} = await begin(t);
+        await tab("솔루션 매핑");
+        await t.on("integrationPreview",{held:true});
+        await press("미리보기");
+        const firstPreview = await t.open("integrationPreview");
+
+        // Clear required solutionField and click 실제 이슈로 확인 while 미리보기 is still in flight -> hits early client-side validation error & bumps previewTurn!
+        await t.page.getByRole("textbox",{name:"솔루션을 정하는 필드"}).fill("");
+        await press("실제 이슈로 확인");
+        await t.page.getByText("필드 이름과 기본 프로필을 입력하세요.").waitFor();
+
+        // Resolving stale firstPreview must NOT populate stale preview result!
+        await t.answer(firstPreview.number,{samples:[{solution:["1.0"],cycle:[],decision:{state:"waiting",explanation:["오래된 미리보기 P21"]}}],issues:[]});
+        await t.settle();
+        assert.equal(await t.page.getByText("오래된 미리보기 P21").count(),0,"stale preview response must be ignored after subsequent validation failure");
+        assert.equal(await t.page.getByText("필드 이름과 기본 프로필을 입력하세요.").count(),1,"validation error must remain visible");
+    },
 };

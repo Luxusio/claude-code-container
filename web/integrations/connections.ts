@@ -124,7 +124,7 @@ export function connectionsView(host: Host): View {
             }
         }
         const entered = builtin ? {token:d.secret} : {secrets:d.secrets}, secret = builtin ? d.secret !== "" : Object.keys(d.secrets).length > 0;
-        const written = () => JSON.stringify({...d,id:undefined}), sent = written();
+        const written = () => JSON.stringify([{...d,id:undefined},[...badNumbers].sort()]), sent = written();
         let created = false;
         const done = await host.carryOut(named(d),"연결을 저장했습니다.",async send => {
             const {id,baseUrl,place:lead} = await send<Connection>("integrationConnectionSave",{...(d.id ? {id:d.id} : {}),kind,name,...place});

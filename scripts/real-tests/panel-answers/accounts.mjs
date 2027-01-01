@@ -1005,4 +1005,35 @@ export const parts = {
         assert.equal(await t.page.getByText("PID 222").count(),1,"post-restart PID 222 must remain shown");
         assert.equal(await t.page.getByText("PID 111").count(),0,"stale pre-restart PID 111 must not reappear");
     },
+    async "Pass 21 system: missed event during failed restart refreshes afterwards and retry click while busy keeps active toggle unblocked (Pass 21 #4, #5)"(t) {
+        const now = Date.now();
+        const s1 = {id:"srv-p21",release:"1.0.0",startedAt:now,now,pid:333,node:"24",system:"linux",owner:{state:"running",release:"1.0.0",protocol:1},sessions:[],ended:0,login:"off"};
+        const s2 = {...s1,sessions:[{id:"s-live",project:"p",projectName:"가게",title:"실행 세션"}]};
+        await t.on("systemState",{answer:s1});
+        await t.on("systemRestart",{held:true});
+        await t.on("systemLogin",{held:true});
+        await t.panel("system",{});
+        await t.agrees(true);
+        await t.page.getByText("PID 333").waitFor();
+
+        // Start restart, emit session.started while restartingState holds reads, then fail restart -> panel must refresh to s2!
+        await t.page.getByRole("button",{name:"다시 시작",exact:true}).click();
+        const restartCall = await t.open("systemRestart");
+        await t.on("systemState",{answer:s2});
+        await t.tell("session.started",{});
+        await t.settle();
+        await t.fail(restartCall.number,{code:"busy",kind:"state",retryable:true,text:"잠시 후 다시 시도하세요."});
+        await t.page.getByText("실행 세션").waitFor();
+
+        // Start login toggle (held -> busy=true, active=box) and click the stale failure notice's 다시 시도 -> toggle must stay active (not aria-disabled)!
+        const toggleBox = t.page.getByRole("switch");
+        await toggleBox.click();
+        const loginCall = await t.open("systemLogin");
+        const beforeRestart = (await t.calls("systemRestart")).length;
+        await t.page.locator(".sys-wrong").getByRole("button",{name:"다시 시도"}).click();
+        await t.settle();
+        assert.equal((await t.calls("systemRestart")).length,beforeRestart,"retry click while login toggle is busy must not start restart");
+        assert.equal(await toggleBox.getAttribute("aria-disabled"),null,"retry click while busy must not clear active and mark login switch aria-disabled");
+        await t.answer(loginCall.number,{login:"on"});
+    },
 };

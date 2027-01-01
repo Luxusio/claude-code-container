@@ -2401,4 +2401,42 @@ export const parts = {
             await t.page.setViewportSize({width:1280,height:800});
         }
     },
+    async "Pass 21 git: pointButton hide recovers focus, select popover closes on full toggle, and not-a-repository invalidates in-flight graph read (Pass 21 #6, #8, #9)"(t) {
+        const {now} = await begin(t);
+        await t.scope({project,checkout:"one",session:"s1"});
+        await t.settle();
+
+        // #8: Focus pointButton, drop session via same-folder setScope -> focus must recover off BODY!
+        const pointBtn = t.page.getByRole("button",{name:"시점 기록"});
+        await pointBtn.focus();
+        await t.scope({project,checkout:"one"});
+        await t.settle();
+        assert.equal(await pointBtn.isVisible(),false);
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","hiding focused pointButton in same-folder setScope must keep focus off BODY");
+
+        // #9: Open folders select popover with focus in popover, click 간단히 -> popover closes and focus stays off BODY!
+        const folderSel = t.page.locator(".git-place .ui-select");
+        await folderSel.click();
+        const pop = t.page.locator(".ui-menu:popover-open");
+        await pop.waitFor();
+        await pop.locator("button").first().focus();
+        await t.page.getByRole("button",{name:"간단히",exact:true}).click();
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"switching to simple mode must close open select popover");
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","closing focused select popover on turnFull must keep focus off BODY");
+
+        // #6: Hold gitGraph read, then gitStatus returns not-a-repository -> resolving stale gitGraph must not repopulate rows!
+        await t.on("gitGraph",{held:true});
+        await now({one:status("one",{head:"3".repeat(40),refs:"r3",stamp:"s3"})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        const staleGraph = await t.open("gitGraph");
+
+        await t.on("gitStatus",{failure:{code:"not-a-repository",kind:"state",text:"저장소가 아닙니다."}});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.getByText(/아직 변경을 기록하지 않습니다/).waitFor();
+
+        await t.answer(staleGraph.number,{graph:"g3",total:1,capped:false,from:0,rows:[{sha:"4".repeat(40),short:"4444444",subject:"유령 커밋 P21",author:"a",at:1,parents:[],refs:[],column:0,lanes:[]}]});
+        await t.settle();
+        assert.equal(await t.page.getByText("유령 커밋 P21").count(),0,"stale gitGraph read resolved after not-a-repository must not draw rows");
+    },
 };

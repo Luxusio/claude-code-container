@@ -752,4 +752,31 @@ export const parts = {
         await t.page.locator('iframe[src="http://localhost/p20-ok"]').waitFor();
         assert.equal((await t.calls("pluginOpen")).length,callsAfterInitial + 1,"failed -> running enable must trigger pluginOpen");
     },
+    async "Pass 21 plugins: unapproved waiting update and review-state crash do not trigger extra pluginOpen, and retry preserves focus (Pass 21 #17, #18, #19)"(t) {
+        await t.on("pluginList",{answer:list([plugin({id:"notes",state:"running",active:"v1",versions:[version("v1",{version:"1.0.0"})]})])});
+        await t.on("pluginOpen",{failure:{code:"crashed",kind:"outside",text:"중단됨"}});
+        await t.pluginView("notes",{project:"p0"});
+        const retryBtn = t.page.locator(".panel-failed").getByRole("button",{name:"다시 시도"});
+        await retryBtn.waitFor();
+        const afterFirst = (await t.calls("pluginOpen")).length;
+
+        // #19: Focusing and activating 다시 시도 must keep focus inside panel-failed (not drop to BODY)!
+        await retryBtn.focus();
+        await t.page.keyboard.press("Enter");
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "pluginOpen").length > n,afterFirst);
+        await t.settle();
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","retrying failed pluginView must not drop focus to BODY");
+        const afterRetry = (await t.calls("pluginOpen")).length;
+
+        // #17 & #18: plugin.changed adds unapproved waiting update + review state + crash problem on v1 -> must NOT call pluginOpen!
+        await t.on("pluginList",{answer:list([plugin({
+            id:"notes",state:"review",active:"v1",follow:false,omitted:[".env"],doubtful:["key.pem"],
+            waiting:version("v2",{version:"2.0.0",approved:false,ran:false,files:[]}),
+            versions:[version("v1",{version:"1.0.0"}),version("v2",{version:"2.0.0",approved:false,ran:false})],
+            problem:{code:"crashed",revision:"v1",message:"중단됨",at:1},
+        })])});
+        await t.tell("plugin.changed",{plugin:"notes"});
+        await t.settle();
+        assert.equal((await t.calls("pluginOpen")).length,afterRetry,"unapproved waiting/review crash must not burn pluginOpen attempts");
+    },
 };

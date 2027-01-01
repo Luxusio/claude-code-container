@@ -135,8 +135,12 @@ export function takeInput(surface: HTMLElement, field: HTMLTextAreaElement, {sen
         for (const key of keys.values()) send({type:"key",down:false,key});
         keys.clear();
     });
-    function reset() {
+    function reset(notify = false) {
         const captured = [...held.keys()];
+        if (notify) {
+            for (const id of captured) release(id);
+            for (const key of keys.values()) send({type:"key",down:false,key});
+        }
         held.clear();
         keys.clear();
         touch = undefined;

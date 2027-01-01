@@ -2,7 +2,7 @@ import { typedNotice, type ViewDomains } from "../../src/plugin/domain/index.js"
 import { createIntent } from "../app/change";
 import { RequestError, type App, type Panel, type Scope, type Send } from "../app/contract";
 import { explain, explainLine } from "../app/errors";
-import { h, loading as loadingPart, notice } from "../ui";
+import { h, loading as loadingPart, notice, restFocus } from "../ui";
 import "./words";
 
 interface Choice { plugin: string; view: string; title: string }
@@ -198,6 +198,18 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         running = 0;
         current = frame = undefined;
     }
+    function showNotice(node: HTMLElement) {
+        const active = document.activeElement;
+        const inRoot = active instanceof HTMLElement && root.contains(active);
+        const focusLabel = inRoot && active.tagName === "BUTTON" ? active.textContent?.trim() : undefined;
+        root.replaceChildren(node);
+        if (inRoot && visible) {
+            const buttons = [...root.querySelectorAll<HTMLButtonElement>("button")];
+            const target = (focusLabel ? buttons.find(b => b.textContent?.trim() === focusLabel) : undefined) ?? buttons[0];
+            if (target) target.focus({preventScroll:true});
+            else restFocus(root);
+        }
+    }
     function failed(error: unknown) {
         const shown = explain(error);
         if (!shown) return;
@@ -205,17 +217,18 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         clear();
         // Whoever opens a view has entered nothing. What is wrong stands in the files of the plugin.
         const own = shown.kind === "input" ? {...shown,kind:"outside" as const,title:"플러그인 화면을 열지 못했습니다"} : shown;
-        root.replaceChildren(h("div",{class:"panel-failed"},notice(own,{again:load,check:load,next})));
+        showNotice(h("div",{class:"panel-failed"},notice(own,{again:load,check:load,next})));
     }
     function armSlow() {
         clearTimeout(slow);
         if (!visible || disposed || ready || proxyReady || !frame) return;
         slow = window.setTimeout(() => {
             clear();
-            root.replaceChildren(h("div",{class:"panel-failed"},notice({kind:"outside",title:"플러그인 화면을 열지 못했습니다",text:"다시 시도하거나 페이지를 새로고침하세요. CCC 서버가 다시 시작되면서 화면의 주소가 바뀌었을 수 있습니다."},{again:load})));
+            showNotice(h("div",{class:"panel-failed"},notice({kind:"outside",title:"플러그인 화면을 열지 못했습니다",text:"다시 시도하거나 페이지를 새로고침하세요. CCC 서버가 다시 시작되면서 화면의 주소가 바뀌었을 수 있습니다."},{again:load})));
         },slowFrame);
     }
     function show(next: Shown) {
+        const inRoot = root.contains(document.activeElement);
         clear(true);
         current = next;
         frame = document.createElement("iframe");
@@ -228,6 +241,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         armSlow();
         dim();
         root.replaceChildren(frame);
+        if (inRoot && visible) restFocus(root);
     }
     /** The plugin as it was when this was opened, without what only tells how it goes. */
     let known: {version: string; state?: string} | undefined, viewEpoch = 0, checkSeq = 0, appliedSeq = 0;
@@ -235,13 +249,15 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
     /** The server counts how often a plugin could not start. Only the user, or another version, takes one more of these attempts. */
     let stopped = false;
     async function installed() {
-        const own = (await app.request<{plugins: {id: string; state?: string; active?: string; problem?: {code?: string; revision?: string}}[]}>("pluginList")).plugins.find(p => p.id === plugin);
-        const {problem,output:_output,inUse:_inUse,state,...rest} = own as Record<string,unknown> ?? {};
+        const own = (await app.request<{plugins: {id: string; state?: string; active?: string; versions?: {approved?: boolean}[]; problem?: {code?: string; revision?: string}}[]}>("pluginList")).plugins.find(p => p.id === plugin);
+        const {problem,output:_output,inUse:_inUse,state,waiting:_waiting,omitted:_omitted,doubtful:_doubtful,follow:_follow,versions,...rest} = own as Record<string,unknown> ?? {};
+        const approvedVersions = Array.isArray(versions) ? versions.filter(v => (v as {approved?: boolean} | null)?.approved !== false) : versions;
+        const config = approvedVersions === undefined ? rest : {...rest,versions:approvedVersions};
         const p = problem && typeof problem === "object" ? problem as {code?: unknown; revision?: unknown} : undefined;
         const crashed = !!own && own.state !== "disabled" && !!p
             && ["activation-failed","crashed"].includes(String(p.code))
             && (!p.revision || !own.active || p.revision === own.active);
-        return {version:JSON.stringify(rest),state:typeof state === "string" ? state : undefined,crashed};
+        return {version:JSON.stringify(config),state:typeof state === "string" ? state : undefined,crashed};
     }
     /** Opening starts the server of the plugin, and a failed start is a change of the plugin too. Opened again for that, it would use up
      *  its attempts at once. So only another version, other settings or a switch count. */
@@ -260,7 +276,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         }
         const sameConfig = now.version === known.version;
         const sameState = now.state === known.state;
-        const justFailed = sameConfig && known.state !== "disabled" && now.state === "failed" && now.crashed;
+        const justFailed = sameConfig && known.state !== "disabled" && (now.state === "failed" || now.state === "review") && now.crashed;
         known = {version:now.version,state:now.state};
         if (sameConfig && sameState || justFailed) return;
         void load();
@@ -307,16 +323,20 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         isMoving = true;
         looking.abort();
         if (visible && !disposed) looking = new AbortController();
+        const hadFocus = root.contains(document.activeElement);
         if (frame) {
             frame.style.display = "none";
             root.append(loadingPart());
+            if (hadFocus && visible) restFocus(root);
         }
         await sayFarewell();
         isMoving = false;
         if (disposed) return;
+        const inRoot = root.contains(document.activeElement);
         clear();
         if (visible && scope.project !== undefined) root.replaceChildren(loadingPart());
         else root.replaceChildren();
+        if ((inRoot || hadFocus && document.activeElement === document.body) && visible) restFocus(root);
         void load();
     }
     return {

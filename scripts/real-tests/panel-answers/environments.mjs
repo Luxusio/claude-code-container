@@ -867,4 +867,30 @@ export const parts = {
         await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "environmentFolderClose" && c.params?.checkout === "c2"));
         await t.answer(closeC1.number,{});
     },
+    async "Pass 21 environments: left-container stop dialog stays open when environment.changed fires mid-submit so error shows in dialog (Pass 21 #13)"(t) {
+        const left = {name:"left-p21",path:"/gone/p21",profile:"default",container:{state:"running",id:"lc-p21",kept:false},sessions:[],operation:null};
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/p",state:"ready"}]}]}});
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentState",{answer:state(null)});
+        await t.on("environmentLeft",{answer:{containers:[left]}});
+        await t.on("environmentStopLeft",{held:true});
+        await t.panel("environments",{project:"p"});
+        await t.settle();
+
+        await t.page.locator('[data-key="left-stop-left-p21"]').click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await dlg.getByRole("button",{name:"중지",exact:true}).click();
+        const stopCall = await t.open("environmentStopLeft");
+
+        // While submit is in flight, environment.changed reports left-p21 stopped -> dialog must NOT silently dismiss!
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.tell("environment.changed",{});
+        await t.settle();
+        assert.equal(await dlg.isVisible(),true,"environment.changed mid-submit must not prematurely abort open confirmEnd dialog");
+
+        await t.fail(stopCall.number,{code:"busy",kind:"outside",text:"중지할 수 없습니다."});
+        await dlg.locator(".ui-notice").waitFor();
+        assert.equal(await dlg.isVisible(),true,"submit error must remain visible inside the dialog");
+    },
 };
