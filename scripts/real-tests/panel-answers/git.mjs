@@ -2439,4 +2439,48 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.getByText("유령 커밋 P21").count(),0,"stale gitGraph read resolved after not-a-repository must not draw rows");
     },
+    async "Pass 22 git: conflict confirm retry ignores dirty edits on another conflict and simple-mode dual-layer diff skips remark relocation (Pass 22 #1, #2)"(t) {
+        // Git #1: Conflict A confirm retry while viewing dirty conflict B must not giveBack B's edits as A's!
+        const cA = {id:"ca",path:"a.txt",layer:"conflict",code:"UU",seen:"sa"};
+        const cB = {id:"cb",path:"b.txt",layer:"conflict",code:"UU",seen:"sb"};
+        await begin(t,{one:status("one",{state:"merge",conflicts:2,changes:[cA,cB]})});
+        await t.on("gitConflict",{answer:"=>asked.id==='ca'?{id:'ca',path:'a.txt',seen:'sa',kind:'both-modified',ours:{label:'현재',exists:true,text:'o'},theirs:{label:'들어오는',exists:true,text:'t'},base:{label:'기준',exists:true,text:'b'},result:{label:'결과',exists:true,text:'A 초기',editable:true,crlf:false}}:{id:'cb',path:'b.txt',seen:'sb',kind:'both-modified',ours:{label:'현재',exists:true,text:'o'},theirs:{label:'들어오는',exists:true,text:'t'},base:{label:'기준',exists:true,text:'b'},result:{label:'결과',exists:true,text:'B 초기',editable:true,crlf:false}}"});
+        await t.on("gitRun",{held:true});
+        await t.agrees(true);
+        await t.page.getByRole("option",{name:/a\.txt/}).click();
+        await t.page.getByRole("button",{name:"이쪽 전체 사용"}).first().waitFor();
+        await t.page.getByRole("button",{name:"이쪽 전체 사용"}).first().click();
+        const runA1 = await t.open("gitRun");
+        await t.page.getByRole("option",{name:/b\.txt/}).click();
+        const editB = t.page.locator(".git-conflict textarea");
+        await editB.waitFor();
+        await editB.fill("B 편집 보호");
+        await t.fail(runA1.number,{code:"confirm",kind:"state",text:"충돌 표시"});
+        const runA2 = await t.open("gitRun");
+        await t.answer(runA2.number,done);
+        await t.settle();
+        assert.equal(await t.page.locator(".git-returned",{hasText:"B 편집 보호"}).count(),0,"conflict A confirm retry must not report conflict B edits as discarded");
+        assert.equal(await editB.inputValue(),"B 편집 보호","conflict B editor must keep its edits intact");
+
+        // Git #2: Simple mode dual-layer file must not relocate remark across staged/unstaged layers!
+        await t.close();
+        const stagedDual = {id:"ds",path:"dual.ts",layer:"staged",code:"M"};
+        const unstagedDual = {id:"du",path:"dual.ts",layer:"unstaged",code:"M"};
+        await begin(t,{one:status("one",{changes:[stagedDual,unstagedDual]})});
+        await simple(t);
+        await t.on("gitDiff",{answer:"=>asked.id==='ds'?{binary:false,truncated:false,patch:'',partial:false,lines:['@@ -1,0 +2,1 @@','+return x;']}:{binary:false,truncated:false,patch:'',partial:false,lines:['@@ -19,0 +20,1 @@','+return x;']}"});
+        const rows = t.page.getByRole("option",{name:/dual\.ts/});
+        await rows.nth(0).click();
+        await t.page.locator(".git-code .gutter.talk").first().click();
+        const remarkField = t.page.getByLabel("의견",{exact:true});
+        await remarkField.waitFor();
+        await remarkField.fill("듀얼 코멘트");
+        await t.page.getByRole("button",{name:"의견 추가",exact:true}).click();
+        await t.page.locator(".git-remarks").getByText(/dual\.ts 2행/).waitFor();
+        await rows.nth(1).click();
+        await t.settle();
+        const remarksText = await t.page.locator(".git-remarks").innerText();
+        assert.match(remarksText,/dual\.ts 2행/,"dual-layer simple-mode remark must remain on line 2");
+        assert.doesNotMatch(remarksText,/dual\.ts 20행/,"dual-layer simple-mode remark must not jump to line 20");
+    },
 };

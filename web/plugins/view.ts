@@ -1,7 +1,7 @@
 import { typedNotice, type ViewDomains } from "../../src/plugin/domain/index.js";
 import { createIntent } from "../app/change";
 import { RequestError, type App, type Panel, type Scope, type Send } from "../app/contract";
-import { explain, explainLine } from "../app/errors";
+import { explain, explainLine, wasTold } from "../app/errors";
 import { h, loading as loadingPart, notice, restFocus } from "../ui";
 import "./words";
 
@@ -24,7 +24,7 @@ const noMethod = -32601, wrongInput = -32602, refusedCode = -32000;
 class Refused extends Error { constructor(readonly code: number, readonly words: string) { super(words); } }
 /** Time that a view has to save what was typed before another version takes its place. */
 const farewell = 1500, slowFrame = 10000, patience = 60000;
-const isLoopback = ({hostname}: URL) => /^(localhost|.*\.localhost|127\.[\d.]+|\[::1?\]|\[::ffff:(?:7f[0-9a-f]{2}:[0-9a-f]{1,4}|0:0|127\.[\d.]+|0\.0\.0\.0)\]|0\.0\.0\.0)$/i.test(hostname);
+const isLoopback = ({hostname}: URL) => /^((?:.*\.)?localhost\.?|127\.[\d.]+|\[::1?\]|\[::ffff:(?:7f[0-9a-f]{2}:[0-9a-f]{1,4}|0:0|127\.[\d.]+|0\.0\.0\.0)\]|0\.0\.0\.0)$/i.test(hostname);
 
 const pause = (ms: number, signal: AbortSignal) => new Promise<void>(done => {
     if (signal.aborted) return done();
@@ -131,9 +131,22 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             if (!signal.aborted) post({id,result});
         } catch (error) {
             if (signal.aborted) return;
+            if (error instanceof Refused) {
+                post({id,error:{code:error.code,message:error.words}});
+                return;
+            }
             if (error instanceof RequestError && error.code === "plugin-replaced" && !loading && !isLeaving()) void load();
-            const shown = explain(error), words = shown ? explainLine(shown) : "취소했습니다.";
-            post({id,error:error instanceof Refused ? {code:error.code,message:error.words} : {code:refusedCode,message:words,data:{code:(error as {code?: string}).code}}});
+            const explained = wasTold(error)
+                ? (error instanceof RequestError
+                    ? explain(new RequestError(error.code,error.original,error.details,{
+                        kind:error.kind,incident:error.incident,uncertain:error.uncertain,action:error.action,about:error.about,original:error.original,
+                    }))
+                    : error instanceof DOMException && error.name === "AbortError"
+                        ? undefined
+                        : {title:"CCC 내부 오류",text:"화면에서 오류가 났습니다. 사용자의 잘못이 아닙니다. 계속되면 페이지를 새로고침하세요."})
+                : explain(error);
+            const words = explained ? explainLine(explained) : "취소했습니다.";
+            post({id,error:{code:refusedCode,message:words,data:{code:(error as {code?: string}).code}}});
         }
     }
     function receive({source,origin,data}: MessageEvent<Message | null>) {

@@ -73,9 +73,14 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (target) target.focus({preventScroll:true});
         else restFocus(place);
     }
+    function isPlaceHidden(place: HTMLElement) {
+        return !visible || !place.isConnected || !!place.closest?.("[hidden]")
+            || Object.values(views).some(v => v.element.hidden && v.element.contains(place))
+            || content.hidden && content.contains(place);
+    }
     function failed(error: unknown, {place,again,check = reload,login,loginLabel,onTold}: Attempt = {}, remembered?: string) {
         if (!alive()) return;
-        if (!place?.isConnected) return app.failed(error,{again,check,...(onTold ? {onTold} : {})});
+        if (!place || isPlaceHidden(place)) return app.failed(error,{again,check,...(onTold ? {onTold} : {})});
         const shown = explain(error), next = shown?.next, renew = error instanceof RequestError && error.code === "login" && (login ?? (() => show("connections")));
         if (!shown) return;
         const inPlace = focusLabelIn(place);
@@ -163,7 +168,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
             stale = true;
             if (hadReconnect) reconnected = true;
             if (hadRepos) reposChanged = true;
-            failed(error,{again:reload,...(state ? {onTold:close => { closeLoadError?.(); closeLoadError = close; }} : {place:status})});
+            failed(error,{again:reload,onTold:close => { closeLoadError?.(); closeLoadError = close; },...(state ? {} : {place:status})});
         }).finally(() => { reading = undefined; });
         return reading;
     }

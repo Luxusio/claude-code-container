@@ -49,13 +49,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     let failedOffline = false, closeFailed: (() => void) | undefined, dueList: {value: List | undefined} | undefined;
     const clearFailed = () => { failedOffline = false; closeFailed?.(); closeFailed = undefined; };
     const reading = createReading(app), {store,connection} = page();
-    const offOnline = connection?.onChange?.(({online}) => {
-        if (online && failedOffline && !disposed) {
-            clearFailed();
-            over = "";
-            look();
-        }
-    });
     /** What to change in the app, by session. */
     const drafts = createTexts("live",(_,to) => { if (to === scope.session) { words.value = drafts.known(to) ?? ""; drawWrite(); } });
     const problem = h("div"), nothing = h("div",{class:"live-nothing",hidden:true});
@@ -74,7 +67,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const only = h("strong",{class:"live-name ui-clip"}), computer = sizeButton("computer","컴퓨터"), phone = sizeButton("phone","휴대폰");
     const size = h("span",{class:"live-sizes",hidden:true,attrs:{role:"group","aria-label":"화면 크기"}},computer,phone);
     const point = iconButton("aim","화면에서 고칠 곳 고르기",() => turn(!pointing));
-    const again = button("다시 열기",() => { clearFailed(); over = ""; look(); restFocus(ground); },{kind:"main"}), why = h("p"), ended = h("div",{class:"live-ended",hidden:true},why,again);
+    const again = button("다시 열기",() => { clearFailed(); over = ""; look(); restFocus(ground); },{kind:"main"}), why = h("p"), ended = h("div",{class:"live-ended",hidden:true,attrs:{role:"status"}},why,again);
     const question = h("div",{class:"live-question",hidden:true,attrs:{role:"alertdialog","aria-label":"앱의 질문"}});
     const chip = h("span",{class:"live-chip",hidden:true}), chipText = h("span",{class:"ui-clip"});
     chip.append(chipText,iconButton("close","고른 곳 지우기",() => { pick(undefined); }));
@@ -88,6 +81,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
 
     const list = reading.reader<{project: string; session: string},List>({of:() => scope.project && scope.session ? {project:scope.project,session:scope.session} : undefined,
         place:problem,events:["session.*"],every:(): number => awaited(list.value()) ? looks.waiting : looks.shown,read:(of,signal) => app.request<List>("liveList",of,signal),draw});
+    const offOnline = connection?.onChange?.(({online}) => {
+        if (!online || disposed) return;
+        if (failedOffline) {
+            clearFailed();
+            over = "";
+            look();
+        }
+        const listError = list.failure();
+        if (listError instanceof RequestError && listError.code === "offline") void list.refresh();
+    });
     const awaited = (value?: List) => !!value && !value.screens.length && (!value.reason || value.reason === "shared");
     const session = () => store.sessions(scope.project ?? "").find(s => s.id === scope.session);
     const isAgent = () => ["claude","codex","antigravity"].includes(session()?.refs.runtime ?? "");
@@ -107,6 +110,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const screensMenu = screens.popoverTargetElement as HTMLElement | null;
         const wasInScreensMenu = Boolean(screensMenu?.contains(document.activeElement));
         const wasInScreens = screens.contains(document.activeElement) || wasInScreensMenu;
+        const wasInOnly = only.contains(document.activeElement);
         const wasInNothing = nothing.contains(document.activeElement);
         const wasInside = body.contains(document.activeElement) || wasInScreens;
         if (hideScreens || optionsChanged) closeSelect(screens);
@@ -124,6 +128,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (wasInside && !chosen) restFocus(nothing.hidden ? root : nothing);
         else if (wasInNothing && visible && (nothing.hidden || !stillInNothing)) restFocus(nothing.hidden ? (body.hidden ? root : ground) : nothing);
         else if (wasInScreens && hideScreens && chosen && visible) restFocus(only.hidden ? ground : only);
+        else if (wasInOnly && only.hidden && chosen && visible) { if (screens.hidden) restFocus(ground); else screens.focus({preventScroll:true}); }
         else if (wasInScreensMenu && optionsChanged && !hideScreens && chosen && visible) screens.focus({preventScroll:true});
         look();
     }
@@ -209,7 +214,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const wasInWrite = write.contains(document.activeElement), wasInEnded = ended.contains(document.activeElement);
         wait.hidden = ready || !!over;
         ended.hidden = !over;
-        why.textContent = over;
+        if (why.textContent !== over) why.textContent = over;
         write.hidden = !agent;
         syncInert();
         setButton(point,{pressed:pointing,blocked:ready ? "" : "화면이 열리면 고를 수 있습니다."});

@@ -203,13 +203,15 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         if (wrong) return host.wrong(problem,wrong);
         // The server would refuse it, and reading again alone keeps what is written here.
         if (state!.revision > revision) return host.wrong(problem,"다른 화면에서 매핑을 바꿨습니다. ‘되돌리기’를 눌러 바뀐 매핑을 불러온 뒤 다시 고치세요. 여기서 고친 내용은 사라집니다.");
-        const text = JSON.stringify(draft);
+        const own = draft!, text = JSON.stringify(own);
         const request = () => host.carryOut("솔루션 매핑","매핑을 저장했습니다. 대기 중인 이슈를 다시 확인합니다.",
             send => send<{revision: number}>("integrationMappingSave",{mapping:JSON.parse(text) as Mapping,revision}));
-        const answer = await host.act(request,{place:problem});
+        const answer = await host.act(request,{place:problem,about:() => draft});
         if (!answer || !host.alive()) return;
-        saved = text;
-        revision = answer.revision;
+        if (draft === own) {
+            saved = text;
+            revision = answer.revision;
+        }
         await host.reload();
     }
     function make() {
@@ -250,8 +252,8 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
             // Unsaved input stays. Saving it then reports that another page was faster.
             const replaced = !keep && next.revision !== revision;
             if (first || replaced) takeOver();
-            if (first || replaced || behind && !keep) drawLater();
-            else if (reset && draft) for (const s of draft.solutions) if (s.project) void repositories(s.project);
+            if (first || replaced || behind) drawLater();
+            if (reset && draft) for (const s of draft.solutions) if (s.project) void repositories(s.project);
         },
         invalidateRepositories() {
             clearRepositories();

@@ -431,10 +431,12 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
         const before = new Map(opened(old).map(([name,d]) => [name,d.open]));
         for (const [name,d] of opened(fresh)) d.open = before.get(name) ?? d.open;
         // Long lists scroll by themselves, and only once they stand in the page.
-        const long = (element: HTMLElement) => [...element.querySelectorAll<HTMLElement>(".plugin-projects,.plugin-files,.plugin-output")].map(e => {
+        const longKey = (e: HTMLElement) => {
             const part = e.closest("details");
-            return [e.className + (part ? partName(part) : ""),e] as const;
-        });
+            return e.className + (part ? partName(part) : "");
+        };
+        const isScrollBox = (e: HTMLElement) => e.classList.contains("plugin-output") || e.classList.contains("plugin-files");
+        const long = (element: HTMLElement) => [...element.querySelectorAll<HTMLElement>(".plugin-projects,.plugin-files,.plugin-output")].map(e => [longKey(e),e] as const);
         const places = new Map(long(old).map(([name,e]) => [name,e.scrollTop]));
         const scroll = () => { for (const [name,e] of long(fresh)) e.scrollTop = places.get(name) ?? 0; };
         if (!focus) return scroll;
@@ -443,10 +445,13 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
             const {selectionStart: start,selectionEnd: end,selectionDirection: direction} = focus;
             if (typeof start === "number" && typeof end === "number") selection = {start,end,direction:direction ?? "none"};
         } catch { /* non-selectable input type */ }
-        const name = focusName(focus);
+        const scrollBoxKey = isScrollBox(focus) ? longKey(focus) : undefined;
+        const name = scrollBoxKey === undefined ? focusName(focus) : undefined;
         return () => {
             scroll();
-            const same = [...fresh.querySelectorAll<HTMLElement>("input,select,button,summary")].filter(element => focusName(element) === name);
+            const same = scrollBoxKey !== undefined
+                ? long(fresh).filter(([k,e]) => isScrollBox(e) && k === scrollBoxKey).map(([,e]) => e)
+                : [...fresh.querySelectorAll<HTMLElement>("input,select,button,summary")].filter(element => focusName(element) === name);
             // Enter on another button with the same label would act on something the user did not choose.
             const again = same.length === 1 ? same[0] : undefined;
             if (again) again.focus({preventScroll:true}); else restFocus(fresh.querySelector("h3")!);

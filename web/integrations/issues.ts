@@ -333,11 +333,16 @@ export function issuesView(host: Host): View {
     const linksOf = (r: IssueRecord) => host.request<{repositories: Linked[]}>("integrationMergeRequests",{id:r.id});
     async function links(r: IssueRecord, issue?: Issue) {
         if (merges.delete(r.id)) return drawList();
-        const box = h("div",{class:"ig-wide"},"확인하는 중");
+        const box = h("div",{class:"ig-wide"}), wait = h("span",{class:"ui-quiet"},"확인하는 중");
         merges.set(r.id,box);
         drawList();
-        const answer = await host.act(() => linksOf(r),{place:box,current:() => merges.get(r.id) === box,again() { merges.delete(r.id); return links(r,issue); }});
-        if (answer && host.alive() && merges.get(r.id) === box) box.replaceChildren(...answer.repositories.map(l => linked(r,l,issue)));
+        const answer = await host.act(() => {
+            box.replaceChildren(wait);
+            return linksOf(r);
+        },{place:box,current:() => merges.get(r.id) === box,again() { merges.delete(r.id); return links(r,issue); }});
+        if (!host.alive() || merges.get(r.id) !== box) return;
+        if (answer) box.replaceChildren(...answer.repositories.map(l => linked(r,l,issue)));
+        else if (wait.parentElement === box) { merges.delete(r.id); drawList(); }
     }
     function linked(r: IssueRecord, l: Linked, issue?: Issue): HTMLElement {
         const short = !l.kind || isAdded(l.kind) ? "" : l.kind === "gitlab" ? "MR !" : "PR #";
@@ -399,8 +404,9 @@ export function issuesView(host: Host): View {
     const lines = new Map<string,{element: HTMLElement; key: string}>();
     function line(id: string, connection: string, key: string, r: IssueRecord | undefined, issue?: Issue) {
         const known = lines.get(id), box = r && merges.get(r.id), places = host.projects().find(p => p.id === r?.plan?.project)?.checkouts;
+        const problemNode = problems.get(id);
         const now = JSON.stringify([connection,key,r,issue,busy.has(id),!!box,places,fieldsOf(state!.mapping,connection)]);
-        if (known?.key === now && [...known.element.children].includes(problemOf(id)) && (!box || box.parentNode === known.element)) return known.element;
+        if (known?.key === now && !!problemNode && [...known.element.children].includes(problemNode) && (!box || box.parentNode === known.element)) return known.element;
         // It takes the focus itself when the button that had it does not fit any more.
         const element = known?.element ?? h("div",{class:"ig-item",tabIndex:-1});
         drawAround(element,() => { arrange(element,parts(id,connection,key,r,issue)); });
@@ -423,6 +429,10 @@ export function issuesView(host: Host): View {
         if (!state || isDue) return;
         const isInside = [list,others].some(e => e.contains(document.activeElement));
         const records = new Map(state.records.map(r => [r.id,r])), shown = new Set<string>();
+        for (const id of merges.keys()) {
+            const r = records.get(id);
+            if (!r?.checkouts?.length || r.state === "starting") merges.delete(id);
+        }
         function adopt(before: string, after: string) {
             if (before === after) return;
             const wasBusy = busy.delete(before);
@@ -457,6 +467,11 @@ export function issuesView(host: Host): View {
         if (isInside && document.activeElement === document.body) restFocus(first.length ? list : others);
         const drawn = new Set<Element>([...first,...second]);
         for (const [id,{element}] of lines) if (!drawn.has(element)) lines.delete(id);
+        for (const id of merges.keys()) if (!lines.has(id)) merges.delete(id);
+        for (const id of problems.keys()) if (!lines.has(id) && !busy.has(id)) {
+            problems.delete(id);
+            pressed.delete(id);
+        }
     }
     return {
         element,dirty,

@@ -87,7 +87,7 @@ export class Conflicts {
         // What was typed is in no file yet, and a resolved conflict does not open again.
         let after: Element | null = null;
         const key = target.checkout + conflict.id, shown = () => this.view.id === conflict.id, before = shown() ? this.view.edit.text : undefined;
-        const typed = how.choice !== "content" && this.view.dirty ? this.view.edit.text : undefined;
+        const typed = how.choice !== "content" && shown() && this.view.dirty ? this.view.edit.text : undefined;
         if (typed !== undefined && !how.markers) {
             const instead = how.choice === "file" ? "작업 폴더에 있는 파일" : "선택한 쪽의 내용";
             const sure = await app.confirm({title:"직접 고친 내용을 쓰지 않습니다",text:`결과 칸에서 고친 내용 대신 ${toward(instead)} 해결합니다. 계속할까요?`,

@@ -779,4 +779,56 @@ export const parts = {
         await t.settle();
         assert.equal((await t.calls("pluginOpen")).length,afterRetry,"unapproved waiting/review crash must not burn pluginOpen attempts");
     },
+    async "Pass 22 plugins: card redraw preserves focus & scrollTop on .plugin-output, and pluginView refuses localhost. loopback & reports real error when hidden (Pass 22 #1, #3, #4)"(t) {
+        // Plugins #4: Focus pre.plugin-output, scroll, update output via plugin.changed -> focus & scrollTop stay on new pre.plugin-output!
+        const outLines = Array.from({length:40},(_,i) => "출력 줄 " + (i + 1)).join("\n");
+        await t.on("pluginList",{answer:list([plugin({id:"notes",state:"running",active:"v1",output:outLines,versions:[version("v1",{version:"1.0.0"})]})])});
+        await t.on("projectList",{answer:{projects:[{id:"p1",name:"가게"}]}});
+        await t.panel("plugins",{});
+        const card = t.page.locator(".plugin-card",{hasText:"메모"});
+        await card.locator("summary",{hasText:"출력"}).click();
+        const out1 = card.locator("pre.plugin-output");
+        await out1.waitFor();
+        await out1.focus();
+        await out1.evaluate(el => { el.scrollTop = 36; el.dataset.oldOut = "1"; });
+        await t.on("pluginList",{answer:list([plugin({id:"notes",state:"running",active:"v1",output:outLines + "\n추가 줄",versions:[version("v1",{version:"1.0.0"})]})])});
+        await t.tell("plugin.changed",{plugin:"notes"});
+        await t.page.waitForFunction(() => document.querySelector("pre.plugin-output")?.textContent?.includes("추가 줄"));
+        const focusInfo = await t.page.evaluate(() => ({
+            isOutput:document.activeElement?.classList.contains("plugin-output") ?? false,
+            scrollTop:document.activeElement?.scrollTop ?? -1,
+        }));
+        assert.equal(focusInfo.isOutput,true,"card redraw must keep focus on .plugin-output instead of moving to <h3>");
+        assert.ok(focusInfo.scrollTop >= 30,"card redraw must preserve .plugin-output scrollTop, got " + focusInfo.scrollTop);
+
+        // Plugins #1 & #3: pluginView refuses trailing-dot http://localhost.:3000/ and sends real error (not "취소했습니다.") on hidden-panel pluginChange rejection!
+        await t.close();
+        await t.on("pluginList",{answer:list([plugin({id:"notes",state:"running",active:"v1",versions:[version("v1",{version:"1.0.0"})]})])});
+        await t.on("pluginOpen",{answer:{revision:"v1",address:"http://localhost/p22-view",html:"<p>ok</p>",tool:{name:"open"},result:{},state:[],reading:[],title:"메모"}});
+        await t.on("pluginChange",{held:true});
+        await t.pluginView("notes",{project:"p1"});
+        await t.page.locator('iframe[src="http://localhost/p22-view"]').waitFor();
+        await t.page.waitForFunction(() => {
+            const f = document.querySelector("iframe");
+            return Boolean(f?.contentWindow && f.contentDocument?.readyState === "complete");
+        });
+        await t.page.evaluate(() => {
+            const iframe = document.querySelector("iframe");
+            window.__p22Msgs = [];
+            iframe.contentWindow.postMessage = msg => { window.__p22Msgs.push(msg); };
+            const origin = new URL(iframe.src).origin;
+            window.dispatchEvent(new MessageEvent("message",{source:iframe.contentWindow,origin,data:{jsonrpc:"2.0",method:"ui/notifications/sandbox-proxy-ready"}}));
+            window.dispatchEvent(new MessageEvent("message",{source:iframe.contentWindow,origin,data:{jsonrpc:"2.0",id:11,method:"ui/open-link",params:{url:"http://localhost.:3000/"}}}));
+            window.dispatchEvent(new MessageEvent("message",{source:iframe.contentWindow,origin,data:{jsonrpc:"2.0",id:12,method:"tools/call",params:{name:"save",arguments:{}}}}));
+        });
+        const changeCall = await t.open("pluginChange");
+        await t.visible(false);
+        await t.fail(changeCall.number,{code:"busy",kind:"outside",text:"지금은 할 수 없습니다."});
+        await t.page.waitForFunction(() => window.__p22Msgs.some(m => m.id === 12));
+        const msgs = await t.page.evaluate(() => window.__p22Msgs);
+        const m11 = msgs.find(m => m.id === 11);
+        const m12 = msgs.find(m => m.id === 12);
+        assert.equal(m11?.error?.message,"작업 컴퓨터에서만 열립니다.","trailing-dot localhost. must be rejected as loopback");
+        assert.ok(m12?.error?.message && m12.error.message !== "취소했습니다.","hidden-panel failed pluginChange must not be reported as 취소했습니다.: " + m12?.error?.message);
+    },
 };

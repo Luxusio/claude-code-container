@@ -758,4 +758,40 @@ export const parts = {
         assert.ok(inputs.some(i => i.type === "release" && i.button === "left"),"opening question dialog must send pointer release for held button");
         assert.ok(inputs.some(i => i.type === "key" && i.down === false && i.key === "Shift"),"opening question dialog must send keyup for held key");
     },
+    async "Pass 22 live: offOnline refreshes offline liveList immediately, 1->2 screen transition moves focus from .live-name to select, and .live-ended has role=status (Pass 22 #1-#3)"(t) {
+        const s1 = {id:"1",kind:"web",title:"첫째 앱",address:"http://a"};
+        const s2 = {id:"2",kind:"web",title:"둘째 앱",address:"http://b"};
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[]}],sessions:[session("a")]});
+        await t.on("liveList",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.on("liveOpen",{answer:{view:"v"}});
+        await t.on("liveRead",{held:true});
+        await t.panel("live",at("a"));
+        await t.page.locator(".ui-notice").waitFor();
+
+        // Live #2: Switching online immediately refreshes failed offline liveList without waiting 15s!
+        await t.on("liveList",{answer:{screens:[s1,s2]}});
+        await t.online(true);
+        const screensBtn = t.page.locator(".live-bar .ui-select");
+        await screensBtn.waitFor({state:"visible",timeout:3000});
+
+        // Live #1: Shrink 2 -> 1 while screensBtn is focused (focus lands on .live-name), then grow 1 -> 2 -> focus moves to screensBtn (NOT BODY)!
+        await screensBtn.focus();
+        await t.on("liveList",{answer:{screens:[s1]}});
+        await t.tell("session.changed",{project:"p",session:"a"});
+        const onlyName = t.page.locator(".live-name");
+        await onlyName.waitFor({state:"visible"});
+        assert.equal(await onlyName.evaluate(el => el === document.activeElement),true,"shrinking 2->1 should rest focus on .live-name");
+
+        await t.on("liveList",{answer:{screens:[s1,s2]}});
+        await t.tell("session.changed",{project:"p",session:"a"});
+        await screensBtn.waitFor({state:"visible"});
+        assert.equal(await screensBtn.evaluate(el => el === document.activeElement),true,"growing 1->2 while .live-name has focus must move focus to screens select, not BODY");
+
+        // Live #3: .live-ended carries role="status" and shows reason text on ended event!
+        const read1 = await t.open("liveRead");
+        await t.answer(read1.number,{items:[{number:1,event:{type:"ended",reason:"closed"}}]});
+        const endedEl = t.page.locator(".live-ended");
+        await endedEl.waitFor({state:"visible"});
+        assert.equal(await endedEl.getAttribute("role"),"status",".live-ended overlay must have role=status");
+    },
 };

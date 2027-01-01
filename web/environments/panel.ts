@@ -140,6 +140,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         endingRefresh = undefined;
         reading.moved();
         steady(drawAll);
+        if (leftDue && !isHeld()) { leftDue = false; drawLeft(remaining.value() ?? []); }
     };
     const showProject = (id?: string) => {
         if (id && !projects.some(p => p.id === id)) {
@@ -180,15 +181,15 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         h("small",{class:"ui-quiet"},"켜면 컨테이너 안의 AI와 프로그램이 이 컴퓨터의 Docker를 쓸 수 있고, Docker를 거쳐 모든 파일에 닿을 수 있습니다."));
     const opened = h("div",{class:"env-opened"});
     function openedFolder({path,readonly,leaving}: NonNullable<State["folders"]>[number], stopBlocked: string, stopBusy: boolean) {
-        const raw = target(), at = canonical(raw), scopeKey = JSON.stringify(raw), busyKey = JSON.stringify([at,path]), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+        const raw = target(), at = canonical(raw), folderKey = socketKey(at), scopeKey = JSON.stringify(raw), busyKey = JSON.stringify([folderKey,path]), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
         const closeFolder = async () => {
             if (folderBusy.has(busyKey)) return;
             folderBusy.add(busyKey);
             draw();
-            try { await app.change({about:name + " 폴더 거두기",of:at,shown:() => onScreen() && shows(at),done:() => "폴더를 거뒀습니다.",run:request => request("environmentFolderClose",{...at,path})}); }
+            try { await app.change({about:name + " 폴더 거두기",of:at,shown:() => onScreen() && socketKey() === folderKey,done:() => "폴더를 거뒀습니다.",run:request => request("environmentFolderClose",{...at,path})}); }
             catch (error) { app.failed(error,{check:here(load,at)}); }
             finally {
-                try { if (!disposed && shows(at)) await load(); }
+                try { if (!disposed && socketKey() === folderKey) await load(); }
                 finally {
                     folderBusy.delete(busyKey);
                     if (!disposed) draw();
@@ -287,7 +288,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 app.failed(error,{check});
                 // Shows again what is saved.
                 if (!disposed) {
-                    renew.clear();
+                    renew.delete(place);
+                    renew.delete(picker);
                     draw();
                 }
             }
@@ -343,12 +345,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         status.show({text:nobody ? "프로젝트 없음" : failed ? "확인하지 못했습니다." : "확인하는 중입니다."});
     }
     /** A button that is held down would never get its click if it were drawn anew meanwhile. */
-    let due = false;
+    let due = false, leftDue = false;
     function flushDue() {
-        if (disposed || !due || isHeld()) return;
-        due = false;
-        draw();
-        drawLeft(remaining.value() ?? []);
+        if (disposed || (!due && !leftDue) || isHeld()) return;
+        const main = due, left = leftDue;
+        due = leftDue = false;
+        if (main) draw();
+        if (left) drawLeft(remaining.value() ?? []);
     }
     const isHeld = pressing(view,flushDue);
     function draw() { if (isHeld()) due = true; else steady(drawAll); }
@@ -396,7 +399,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const at = target(), work = running(), blocked = work ? "컨테이너 " + containerActions[work.action] + " 작업이 끝난 뒤 누를 수 있습니다." : "";
         const stopBusy = !!actionBusy.get(JSON.stringify([canonical(at),"stop"]))?.size;
         const openedNow = state?.folders ?? [];
-        update(opened,[openedNow,at,canonical(at),now?.state === "running",blocked,stopBusy,openedNow.map(f => folderBusy.has(JSON.stringify([canonical(at),f.path])))],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(f => openedFolder(f,blocked,stopBusy))] : []));
+        update(opened,[openedNow,at,canonical(at),now?.state === "running",blocked,stopBusy,openedNow.map(f => folderBusy.has(JSON.stringify([socketKey(at),f.path])))],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(f => openedFolder(f,blocked,stopBusy))] : []));
         const choice = docker.querySelector("input")!;
         if (state && choice.getAttribute("aria-busy") !== "true") {
             choice.checked = state.newSocket;
@@ -464,7 +467,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             h("p",{},"원본 저장소와 작업 사본이 섞인 상위 폴더는 준비할 수 없습니다."))])] : tools;
     }
     function drawLeft(left: Left[]) {
-        if (isHeld()) { due = true; return; }
+        if (isHeld()) { leftDue = true; return; }
         steady(() => update(remains,left,() => {
             remains.replaceChildren(...left.length ? [section("목록에 없는 폴더의 컨테이너",[h("div",{class:"env-body"},...left.flatMap(leftRow))],
             {hint:"폴더의 연결을 해제했거나, 폴더가 이동 또는 삭제됐거나, 프로젝트를 보관했지만 컨테이너는 계속 실행 중이거나 아직 남아 있을 수 있습니다."})] : []);
@@ -593,7 +596,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }
         if (signal.aborted) return;
         // Removed or out of reach meanwhile. There is nothing to agree to, and the panel says how it is now.
-        if (!shown.container.id) return load();
+        if (!shown.container.id || purpose === "stop" && shown.container.state !== "running") return load();
         const folders = chosen()?.checkouts ?? [], folder = folders.find(c => c.id === at.checkout) ?? folders[0];
         const place = [chosen()?.name,folders.length > 1 && folder?.path].filter(Boolean).join(" · ");
         const send = (consent: Consent) => app.change({about:named(place,at.profile) + " 컨테이너",of:at,shown:() => onScreen() && shows(at),

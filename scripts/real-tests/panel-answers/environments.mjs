@@ -893,4 +893,55 @@ export const parts = {
         await dlg.locator(".ui-notice").waitFor();
         assert.equal(await dlg.isVisible(),true,"submit error must remain visible inside the dialog");
     },
+    async "Pass 22 environments: stop ignores stopped review, folderBusy shares across profiles, choice error preserves details, and leftDue survives scope move (Pass 22 #1-#4)"(t) {
+        const multiList = {...list,profiles:["default","work"],standard:{environment:"docker",profile:"default"},project:{environment:"docker",profile:"default"},effective:{environment:"docker",profile:"default"}};
+        await t.on("projectList",{answer:{projects:[{id:"p1",name:"가게",checkouts:[{id:"c1",path:"/p1",state:"ready"}]},{id:"p2",name:"창고",checkouts:[{id:"c2",path:"/p2",state:"ready"}]}]}});
+        await t.on("environmentList",{answer:multiList});
+        await t.on("environmentState",{answer:{...state(null,{state:"running",id:"ct-run",kept:false}),folders:[{path:"/shared",readonly:false,leaving:false}]}});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentReview",{answer:{container:{state:"stopped",id:"ct-stopped"},sessions:[]}});
+        await t.panel("environments",{project:"p1"});
+        await t.settle();
+
+        // Env #1: Clicking 중지 when environmentReview returns stopped container must NOT open stop dialog!
+        await t.page.locator('[data-key="stop"]').click();
+        await t.settle();
+        assert.equal(await t.page.locator("dialog[open]").count(),0,"stop review returning stopped container must not open stop dialog");
+
+        // Env #4: Failed environmentChoose preserves open <details> in notes!
+        const moreDetails = t.page.locator("details",{hasText:"자세히"}).first();
+        await moreDetails.locator("summary").click();
+        assert.equal(await moreDetails.evaluate(d => d.open),true);
+        await t.on("environmentChoose",{failure:{code:"busy",kind:"outside",text:"실패"}});
+        await t.page.locator('[data-key="standard-environment"]').click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"이 컴퓨터"}).click();
+        await t.settle();
+        assert.equal(await moreDetails.evaluate(d => d.open),true,"failed environmentChoose must not collapse open <details>");
+
+        // Env #3: folderBusy stays aria-busy=true after switching profile on the same checkout!
+        await t.on("environmentFolderClose",{held:true});
+        const closeBtn = t.page.locator('.env-opened button',{hasText:"거두기"});
+        await closeBtn.click();
+        const closeCall = await t.open("environmentFolderClose");
+        assert.equal(await closeBtn.getAttribute("aria-busy"),"true");
+        await t.page.locator('[data-key="profile"]').click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"work"}).click();
+        await t.settle();
+        assert.equal(await closeBtn.getAttribute("aria-busy"),"true","folder close button must stay busy across profile switch on same checkout");
+        await t.answer(closeCall.number,{});
+        await t.settle();
+
+        // Env #2: Deferred left-container update survives scope move during held pointerdown and renders on pointerup!
+        const box = await t.page.locator(".environments").boundingBox();
+        await t.page.mouse.move(box.x + 10,box.y + 10);
+        await t.page.mouse.down();
+        await t.on("environmentLeft",{answer:{containers:[{name:"left-p22",path:"/gone/p22",profile:"default",container:{state:"running",id:"lc-p22",kept:false},sessions:[],operation:null}]}});
+        await t.tell("environment.changed",{});
+        await t.settle();
+        assert.equal(await t.page.getByText("/gone/p22").count(),0,"held pointerdown must defer drawLeft");
+        await t.scope({project:"p2"});
+        await t.settle();
+        await t.page.mouse.up();
+        await t.page.getByText("/gone/p22").waitFor();
+    },
 };

@@ -1047,4 +1047,55 @@ export const parts = {
         assert.equal(await t.page.getByText("오래된 미리보기 P21").count(),0,"stale preview response must be ignored after subsequent validation failure");
         assert.equal(await t.page.getByText("필드 이름과 기본 프로필을 입력하세요.").count(),1,"validation error must remain visible");
     },
+    async "Pass 22 integrations: MR loading visible, hidden-tab error toasts, undo during mapping save, dirty mapping updates, and removeToken clears draft placeholder (Pass 22 #1-#5)"(t) {
+        const secKind = {kind:"kit/sec",title:"SecretPlugin",settings:[{key:"apiKey",title:"API 키",type:"secret"}]};
+        const pluginConn = connection({id:"psec",kind:"kit/sec",name:"비밀 플러그인",baseUrl:"",token:true,tracks:false,settings:{},saved:["apiKey"]});
+        const rec = record({id:"r-p22",key:"BUG-22",state:"started",plan:{project:"p",repositories:[]},checkouts:[{checkout:"c",repository:"repo",branch:"feat",base:"main"}]});
+        const st1 = state({kinds:[secKind],connections:[connection(),pluginConn],watches:[watch("one")],records:[rec]});
+        const {tab,press} = await begin(t,st1);
+
+        // Integ #1 & #2: MR loading text "확인하는 중" stays visible while in flight, and switching tab before rejection triggers global toast!
+        await t.on("integrationMergeRequests",{held:true});
+        await t.page.locator(".ig-item",{hasText:"BUG-22"}).getByRole("button",{name:"병합 요청"}).click();
+        const mrWait = t.page.locator(".ig-wide",{hasText:"확인하는 중"});
+        await mrWait.waitFor({state:"visible"});
+        const mrCall = await t.open("integrationMergeRequests");
+        const failuresBefore = (await t.failures()).length;
+        await tab("연결");
+        await t.fail(mrCall.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.page.waitForFunction(n => globalThis.t.failures.length > n,failuresBefore);
+
+        // Integ #5: Editing plugin connection -> clicking 비밀값 삭제 clears "바꿀 때만 입력" placeholder!
+        await t.agrees(true);
+        await t.page.locator('[data-key="edit:psec"]').click();
+        const secInput = t.page.getByLabel("API 키");
+        assert.equal(await secInput.getAttribute("placeholder"),"바꿀 때만 입력");
+        await t.on("integrationTokenSet",{answer:{}});
+        await t.on("integrationState",{answer:state({kinds:[secKind],connections:[connection(),{...pluginConn,saved:[]}],watches:[watch("one")],records:[rec]})});
+        await t.page.locator('[data-key="clear:psec"]').click();
+        await t.page.waitForFunction(() => document.querySelector('input[type="password"]')?.getAttribute("placeholder") === "");
+
+        // Integ #3 & #4: Undo while mapping save is in flight loads newly saved mapping cleanly, and dirty mapping updates project list & watch blocked!
+        await tab("솔루션 매핑");
+        const solField = t.page.getByRole("textbox",{name:"솔루션을 정하는 필드"});
+        await solField.fill("labels");
+        await t.on("integrationMappingSave",{held:true});
+        await press("매핑 저장");
+        const mapSaveCall = await t.open("integrationMappingSave");
+        await press("되돌리기");
+        assert.equal(await solField.inputValue(),"fixVersions");
+        await t.on("integrationState",{answer:state({revision:2,kinds:[secKind],connections:[connection(),{...pluginConn,saved:[]}],watches:[watch("one")],mapping:{...st1.mapping,solutionField:"labels"},records:[rec]})});
+        await t.answer(mapSaveCall.number,{revision:2});
+        await t.page.waitForFunction(() => [...document.querySelectorAll("input")].some(i => i.checkVisibility() && i.value === "labels"));
+        assert.equal(await t.dirty(),false,"undo during mapping save must converge cleanly without staying dirty");
+
+        // Integ #4: Edit solutionField dirty, blur, remove watches & add project -> preview-issues updates while unsaved edit stays!
+        await solField.fill("customLabels");
+        await solField.blur();
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게",checkouts:[]},{id:"p2",name:"새 창고",checkouts:[]}]}});
+        await t.on("integrationState",{answer:state({revision:2,kinds:[secKind],connections:[connection(),{...pluginConn,saved:[]}],watches:[],mapping:{...st1.mapping,solutionField:"labels"},records:[rec]})});
+        await t.tell("project.changed",{});
+        await t.page.waitForFunction(() => document.querySelector('[data-key="preview-issues"]')?.getAttribute("aria-disabled") === "true");
+        assert.equal(await solField.inputValue(),"customLabels","dirty mapping redraw must preserve unsaved field edits");
+    },
 };

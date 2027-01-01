@@ -124,7 +124,7 @@ export function connectionsView(host: Host): View {
             }
         }
         const entered = builtin ? {token:d.secret} : {secrets:d.secrets}, secret = builtin ? d.secret !== "" : Object.keys(d.secrets).length > 0;
-        const written = () => JSON.stringify([{...d,id:undefined},[...badNumbers].sort()]), sent = written();
+        const written = () => JSON.stringify([{...d,id:undefined,saved:undefined},[...badNumbers].sort()]), sent = written();
         let created = false;
         const done = await host.carryOut(named(d),"연결을 저장했습니다.",async send => {
             const {id,baseUrl,place:lead} = await send<Connection>("integrationConnectionSave",{...(d.id ? {id:d.id} : {}),kind,name,...place});
@@ -216,6 +216,7 @@ export function connectionsView(host: Host): View {
     async function removeToken(c: Connection, what: string) {
         if (!await host.confirm({title:what + " 삭제",text:c.name + "에 저장한 값을 지웁니다. 다시 입력할 때까지 이슈를 확인하지 못합니다.",action:"삭제",danger:true}) || !host.alive()) return;
         await host.carryOut(named(c),what + "을 지웠습니다.",send => send("integrationTokenSet",{id:c.id}));
+        if (draft?.id === c.id && draft.saved.length) { draft.saved = []; drawLater(); }
         await host.reload();
     }
     async function remove(c: Connection) {
@@ -254,10 +255,18 @@ export function connectionsView(host: Host): View {
         element:h("section",{},h("p",{class:"ui-quiet"},"이슈 서비스와 원격 저장소는 선택 사항입니다. 연결하지 않아도 프로젝트와 세션을 그대로 쓸 수 있습니다."),list,form),
         dirty:() => touched,
         update({connections,kinds:next}: State) {
-            const changed = JSON.stringify(next) !== JSON.stringify(kinds);
+            let formChanged = JSON.stringify(next) !== JSON.stringify(kinds);
             kinds = next;
+            if (draft?.id) {
+                const live = connections.find(c => c.id === draft!.id);
+                const nextSaved = live?.saved ?? [];
+                if (live && JSON.stringify(nextSaved) !== JSON.stringify(draft.saved)) {
+                    draft.saved = [...nextSaved];
+                    formChanged = true;
+                }
+            }
             // What the user typed is in the draft and stays.
-            if (changed && draft) drawLater();
+            if (formChanged && draft) drawLater();
             const now = JSON.stringify([connections,kinds]);
             // An unchanged list keeps the focus and what it says about a failure.
             if (now === drawn) return;

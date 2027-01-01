@@ -56,8 +56,8 @@ export function confirmEnd(app: App, {signal,purpose,name,shown,send,look,check}
             catch (error) {
                 if (unsure(error)) return app.failed(error,{check});
                 const now = error instanceof RequestError && error.code === "changed" ? await look() : undefined;
-                // Without a container there is nothing to decide again, and the server says so once more.
-                if (now?.container.id) { shown = now; show(); }
+                // Without a container (or a running one, for stop) there is nothing to decide again, and the server says so once more.
+                if (now?.container.id && (purpose !== "stop" || now.container.state === "running")) { shown = now; show(); }
                 throw error;
             }
         }});
