@@ -65,7 +65,7 @@ body>main:has([data-page=home]:not([hidden]) .tiles){background:var(--wall)}
 .tile[data-size=small][data-said]:not(:has(.tile-body .ui-notice)) .tile-open{display:block;position:absolute;inset:0;z-index:2;border-radius:inherit}.tile[data-size=small][data-said]:not(:has(.tile-body .ui-notice)) .tile-open:hover{background:none}
 .tile[data-open]>.tile-close{display:inline-flex;position:absolute;right:12px;top:15px;z-index:2;background:none}.tile[data-open] header{padding-right:34px}
 /* The place to write to the main agent, always on top. Turned to, the conversation takes the page. */
-.tiles .assistant[data-aside]{padding:0;text-align:left}.tiles .assistant[data-aside]>:not(.talk-write,.ui-problem){display:none}
+.tiles .assistant[data-aside]{padding:0;text-align:left}.tiles .assistant[data-aside]>:not(.talk-write,.ui-problem,.talk-problem:has(.ui-notice)){display:none}.tiles .assistant[data-aside]>.talk-problem:has(.ui-notice){margin-bottom:8px}
 .tiles .assistant .talk-write{min-height:50px;box-sizing:border-box;padding:6px 8px 6px 12px;border:0;border-radius:25px;background:var(--tile);box-shadow:var(--tile-shadow)}.tiles .talk-write:focus-within{box-shadow:0 0 0 2px var(--focus)}
 .tiles .talk-write .talk-send{width:34px;height:34px}
 .tiles[data-talking]{display:flex;flex-direction:column;max-width:860px;height:100%;padding-bottom:20px}.tiles[data-talking]>.tiles-talk{flex:1;min-height:0}

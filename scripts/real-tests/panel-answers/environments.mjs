@@ -769,4 +769,31 @@ export const parts = {
         assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"setVisible(false) must close open environments select popover");
         assert.equal(await folderPicker.getAttribute("aria-expanded"),"false","setVisible(false) must reset environments select aria-expanded=false");
     },
+    async "Pass 18 environments: disconnecting implicit first checkout closes Docker socket confirm and environmentSocket pins resolved checkout (Pass 18 #24)"(t) {
+        const projects = [{id:"p",name:"가게",checkouts:[{id:"c1",path:"/p/1",state:"ready"},{id:"c2",path:"/p/2",state:"ready"}]}];
+        await t.on("projectList",{answer:{projects}});
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:state(null,{state:"running",id:"ct1",kept:false})});
+        await t.on("environmentSocket",{answer:{}});
+        await t.panel("environments",{project:"p"});
+
+        // Open Docker socket confirm on implicit first checkout c1 -> disconnect c1 leaving only c2 -> confirm dialog must close immediately!
+        const dockerSwitch = t.page.getByRole("switch",{name:"컨테이너에서 Docker 사용"});
+        await dockerSwitch.waitFor();
+        await dockerSwitch.click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게",checkouts:[{id:"c2",path:"/p/2",state:"ready"}]}]}});
+        await t.tell("project.changed",{project:"p"});
+        await dlg.waitFor({state:"detached"});
+
+        // Now confirm enabling Docker socket on implicit c2 -> environmentSocket must pin checkout:"c2"!
+        await dockerSwitch.click();
+        await dlg.waitFor();
+        await dlg.getByRole("button",{name:"켜기",exact:true}).click();
+        await dlg.waitFor({state:"detached"});
+        const sockCall = (await t.calls("environmentSocket")).at(-1);
+        assert.equal(sockCall?.params?.checkout,"c2","environmentSocket must pin the resolved checkout ID even when checkout is implicit");
+    },
 };

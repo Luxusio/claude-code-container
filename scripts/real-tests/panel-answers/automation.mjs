@@ -1328,4 +1328,45 @@ export const parts = {
         await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "automationCreate"));
         assert.equal((await t.calls("environmentList")).length,envBefore,"mapped issue.assigned rule must skip environmentList");
     },
+    async "Pass 18 automation: background pluginChoices prefetch in prepare() does not close open select popover or replace focused text input (Pass 18 #22)"(t) {
+        const prepAuto = {
+            plugin:"plg",id:"p18",title:"채널 준비 자동화",from:"플러그인",version:"1.0.0",description:"설명",missing:[],
+            blanks:[
+                {id:"msg",title:"메모",type:"text",optional:true},
+                {id:"ch",title:"채널",type:"plg/channels",optional:true},
+            ],
+            definition:{trigger:{type:"manual",settings:{}},limit:3,steps:[]},
+        };
+        await begin(t,{
+            rules:[line()],
+            scope:{create:true},
+            projects:[{id:"p",name:"가게"},{id:"q",name:"창고"}],
+            answers:{
+                pluginAutomations:{automations:[prepAuto]},
+                automationChoices:{checkouts:[],repositories:[],profiles:[],accounts:[]},
+            },
+        });
+        await t.on("pluginChoices",{held:true});
+        await t.page.locator(".auto-prepared").getByRole("button",{name:/채널 준비 자동화/}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        const prefetch = await t.open("pluginChoices");
+        const memo = dlg.getByLabel("메모 (선택)");
+        await memo.waitFor();
+        await memo.fill("조합 중");
+        await memo.evaluate(el => { el.dataset.sameInput = "1"; });
+        const projSel = dlg.getByRole("combobox",{name:"프로젝트"});
+        await projSel.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+
+        // Resolving background pluginChoices must NOT close open select popover or replace the text input DOM node!
+        await t.answer(prefetch.number,{choices:[{value:"c1",label:"#일반"}],uses:[]});
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),1,"resolving background pluginChoices must keep open project select popover open");
+        assert.equal(await dlg.locator('input[data-same-input="1"]').count(),1,"resolving background pluginChoices must not replace text input DOM node");
+        assert.equal(await memo.inputValue(),"조합 중");
+        await t.page.keyboard.press("Escape");
+        await t.page.keyboard.press("Escape");
+        await dlg.waitFor({state:"detached"});
+    },
 };

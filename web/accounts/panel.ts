@@ -227,7 +227,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 return answer;
             }
             const mine = ++turn;
-            const answer = await probeCandidates(candidates,mine);
+            let answer: Ready | undefined;
+            try { answer = await probeCandidates(candidates,mine); }
+            catch (error) {
+                if (mine !== turn) throw said;
+                end();
+                throw error;
+            }
             if (mine !== turn) throw said;
             if (!answer || dockerReachable(answer)) { end(); return; }
             end();

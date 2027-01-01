@@ -43,6 +43,7 @@ export async function editBoard(app: App, entry?: WidgetEntry, home = homes().cu
         setOptions(which,[...(known ? [{value:"mine",label:"내게 배정된 이슈"}] : []),{value:"own",label:"직접 쓴 조건"}],which.value);
         asked.root.hidden = which.value !== "own";
         asked.root.querySelector("label")!.textContent = queryHelp(connection.kind).label;
+        asked.error();
         if (which.value === "own" && !own) query.value = own = known;
     }
     const service = select(connections.map(c => ({value:c.id,label:c.name})),{value:first.id,onchange(id) { connection = connections.find(c => c.id === id)!; own = ""; drawIssues(); }});

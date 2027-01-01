@@ -198,4 +198,74 @@ export const parts = {
         const missingText = await t.page.locator(".dash-content").getByText(/이 컴퓨터에 없습니다/).innerText();
         assert.equal(missingText.isWellFormed(),true,"missing connection setup message must not split UTF-16 surrogate pairs");
     },
+    async "Pass 18 boards: disabled plugin opens plugins, service switch clears stale query error, and Escape closes search without collapsing tile (Pass 18 #18-#20)"(t) {
+        // #18: disabled plugin tracker shows "플러그인 설정" button opening "plugins"!
+        const plugDoc = {...doc,widgets:[{...list,settings:{connection:"c-plug",connectionName:"플러그인 트래커",query:"q"}}]};
+        await t.on("dashboardList",{answer:{items:[{id:"one",revision:1,builtin:false,doc:plugDoc}],selected:"one",standard:{...plugDoc,id:"standard"}}});
+        await t.on("appletList",{answer:{applets:[]}});
+        await t.on("dashboardCatalog",{answer:{automations:[{id:"r",title:"개발",enabled:true}],projects:[{id:"p",name:"가게"}],widgets:[{id:"ccc.issues",title:"이슈",minimum:[4,2],settings:[],source:{query:"issues"},available:true}]}});
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        const okConn = {id:"c-ok",name:"Working Jira",kind:"jira-cloud",token:true,tracks:true};
+        await t.on("integrationState",{answer:{connections:[okConn,{id:"c-plug",name:"플러그인 트래커",kind:"plg/tracker",token:false,tracks:true}],watches:[]}});
+        await t.panel("dashboard",{});
+        const plugBtn = t.page.locator(".dash-content").getByRole("button",{name:"플러그인 설정"});
+        await plugBtn.waitFor();
+        await plugBtn.click();
+        assert.deepEqual((await t.opened()).at(-1),["plugins",undefined],"disabled plugin board must open plugins settings");
+
+        // #19: switching 서비스 in board form clears stale empty-condition error!
+        await t.close();
+        await begin(t,{connections:[
+            {id:"c",name:"Jira",kind:"jira-cloud",token:true,tracks:true},
+            {id:"g",name:"GitHub",kind:"github",token:true,tracks:true},
+        ]});
+        await t.page.getByRole("button",{name:"목록 설정"}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        const queryArea = dlg.locator("textarea").first();
+        await queryArea.fill("");
+        await dlg.getByRole("button",{name:"저장",exact:true}).click();
+        await dlg.getByText("이슈를 찾을 조건을 입력하세요.").waitFor();
+        assert.equal(await queryArea.getAttribute("aria-invalid"),"true");
+        await pickFrom(dlg.getByRole("combobox",{name:"서비스"}),"g");
+        assert.equal(await dlg.getByText("이슈를 찾을 조건을 입력하세요.").count(),0,"switching service must clear stale empty-condition error");
+        assert.equal(await queryArea.getAttribute("aria-invalid"),null,"switching service must clear aria-invalid on auto-filled query");
+        await t.page.keyboard.press("Escape");
+        await dlg.waitFor({state:"detached"});
+
+        // #20: Escape in expanded board tile search input closes/clears search and focuses finder WITHOUT collapsing [data-open] tile!
+        await t.close();
+        const smallDoc = {...doc,home:{order:["widget:w"],hidden:[],sizes:{"widget:w":"small"}}};
+        await t.on("dashboardList",{answer:{items:[{id:"one",revision:1,builtin:false,doc:smallDoc}],selected:"one",standard:{...smallDoc,id:"standard"}}});
+        await t.on("appletList",{answer:{applets:[]}});
+        await t.on("dashboardCatalog",{answer:{automations:[{id:"r",title:"개발",enabled:true}],projects:[{id:"p",name:"가게"}],widgets:[{id:"ccc.issues",title:"이슈",minimum:[4,2],settings:[],source:{query:"issues"},available:true}]}});
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        await t.on("integrationState",{answer:{connections:[{id:"c",name:"Jira",kind:"jira-cloud",token:true,tracks:true}],watches:[]}});
+        await t.on("boardIssues",{answer:{connection:"c",more:false,issues:[
+            {key:"A-1",title:"알파 이슈",status:"Open",url:"https://j.example/A-1"},
+            {key:"B-2",title:"베타 이슈",status:"Open",url:"https://j.example/B-2"},
+        ]}});
+        await t.on("boardProgress",{answer:{progress:{}}});
+        await t.on("assistantRead",{answer:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[],more:false,work:{},rules:{}}});
+        await t.on("inboxList",{answer:{notices:[]}});
+        await t.on("dashboardQuery",{answer:{rows:[]}});
+        await t.on("automationRuns",{answer:{runs:[]}});
+        await t.on("taskList",{answer:{tasks:[]}});
+        await t.on("automationList",{answer:{rules:[]}});
+        await t.on("boardReviews",{answer:{services:[]}});
+        await t.panel("home",{});
+        const boardTile = t.page.locator('.tile[data-part="widget:w"]');
+        await boardTile.locator(".tile-open").click();
+        await t.page.locator('.tile[data-part="widget:w"][data-open]').waitFor();
+        const finderBtn = boardTile.getByRole("button",{name:"이슈 찾기"});
+        await finderBtn.click();
+        const searchBox = boardTile.getByRole("searchbox",{name:"이슈 찾기"});
+        await searchBox.fill("알파");
+        assert.equal(await boardTile.getByText("베타 이슈").count(),0);
+        await searchBox.press("Escape");
+        await searchBox.waitFor({state:"hidden"});
+        assert.equal(await boardTile.evaluate(el => el.hasAttribute("data-open")),true,"Escape in board search must not collapse expanded tile");
+        await boardTile.getByText("베타 이슈").waitFor();
+        assert.equal(await finderBtn.evaluate(el => el === document.activeElement),true,"Escape in board search must return focus to 이슈 찾기 button");
+    },
 };

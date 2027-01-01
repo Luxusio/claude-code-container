@@ -193,7 +193,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         },{busy:folderBusy.has(busyKey),data:{key:"folder-" + scopeKey + "-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => void ask("stop",at),{blocked:stopBlocked,busy:stopBusy,data:{key:"folder-stop-" + scopeKey + "-" + path}}));
     }
     async function allowSocket(allowed: boolean) {
-        const at = target(), atKey = socketKey(at), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => onScreen() && shows(at),done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
+        const at = canonical(), atKey = socketKey(at), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => onScreen() && shows(at),done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
             run:request => request("environmentSocket",{...at,allowed})});
         try {
             if (!allowed) {
@@ -494,10 +494,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         },
         draw(now) {
             if (now) {
+                const prevCheckout = checkoutOf();
                 const turned = project !== now.project, hadProject = project !== undefined, moved = !profile && offered && usual(offered) !== usual(now.list);
-                // It was about a container that is not shown any more. One without a project stays.
-                if (turned || moved) { resetSocket(); looks = 0; endingRefresh = undefined; }
-                if (asked && (turned || moved)) endQuestion();
                 if (turned) {
                     project = now.project;
                     checkout = profile = undefined;
@@ -506,13 +504,18 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 projects = now.projects;
                 offered = now.list;
                 // Disconnected meanwhile. With one folder left there would be no list to choose another one from.
-                if (checkout && !chosen()?.checkouts.some(c => c.id === checkout)) {
+                const goneCheckout = !!checkout && !chosen()?.checkouts.some(c => c.id === checkout);
+                if (goneCheckout) {
+                    checkout = undefined;
+                    syncScope();
+                }
+                const switchedCheckout = !turned && prevCheckout !== undefined && prevCheckout !== checkoutOf();
+                // It was about a container that is not shown any more. One without a project stays.
+                if (turned || moved || goneCheckout || switchedCheckout) {
                     resetSocket();
                     looks = 0;
                     endingRefresh = undefined;
                     if (asked) endQuestion();
-                    checkout = undefined;
-                    syncScope();
                 }
             }
             draw();

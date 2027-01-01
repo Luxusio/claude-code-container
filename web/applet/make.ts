@@ -11,6 +11,7 @@ import { homes } from "../home/homes";
 import { lasting } from "../home/lasting";
 import { button, dialog, draftOf, field, h, loading, notice, row, select, setButton, textarea } from "../ui";
 import { mark } from "../ui/element";
+import { hideTipIf } from "../ui/atoms/tip";
 import { leftFor, sendingNow } from "../ui/organisms/held";
 import { editApplet, picture } from "./edit";
 import { createSave, rememberApplet, widgetType, type Applet, type AppletDraft } from "./model";
@@ -80,6 +81,7 @@ export async function makeApplet(app: App, first = "", signal?: AbortSignal): Pr
             setButton(cancel,{blocked:on ? sendingNow : ""});
             const box = go.closest("dialog");
             if (box) mark(box,"closedby",on ? "none" : undefined);
+            if (!on && box) hideTipIf(box,sendingNow);
             list.inert = on;
         };
         const words = textarea({rows:3,max:4000,value:first,label:"어떤 앱을 만들까요?",placeholder:"AI에게 자주 부탁하는 일을 한 문장으로 적으세요.",oninput:() => check()});

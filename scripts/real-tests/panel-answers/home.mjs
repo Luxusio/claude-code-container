@@ -2231,4 +2231,58 @@ export const parts = {
         await t.page.keyboard.press("Escape");
         await dlg.waitFor({state:"detached"});
     },
+    async "Pass 18 home/assistant/applet: data-aside shows assistant read error, 돌아가기 restores focus to composer, and makeApplet clears sendingNow tip on fail (Pass 18 #14, #15 & #17)"(t) {
+        await t.page.evaluate(() => { delete document.documentElement.dataset.automation; });
+        const homeApp = home("one",{revision:1,doc:doc("one",{widgets:[{id:"w",type:"ccc.app",rect:[0,0,6,3],settings:{applet:"app"}}]})});
+        await begin(t,{homes:[homeApp],applets:[applet],answers:{
+            projectList:{projects:[{id:"p",name:"가게"}]},
+            pluginSkills:{skills:[]},
+            assistantRead:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[{id:"e1",kind:"answer",at:1,text:"초기 대화"}],more:false,work:{},rules:{}},
+        }});
+
+        // #14: open assistant conversation -> click 돌아가기 -> focus moves to composer textarea (NOT BODY)!
+        await t.page.getByRole("button",{name:"메인 에이전트와 나눈 대화"}).click();
+        const backBtn = t.page.getByRole("button",{name:"돌아가기"});
+        await backBtn.waitFor();
+        await backBtn.focus();
+        await backBtn.click();
+        await backBtn.waitFor({state:"hidden"});
+        assert.equal(await t.page.evaluate(() => document.activeElement?.tagName === "TEXTAREA" && !!document.activeElement.closest(".assistant .talk-write")),true,"돌아가기 must move focus into assistant composer instead of dropping to BODY");
+
+        // #17: makeApplet pressing Escape during held appletSetup shows sendingNow tip, and rejecting appletSetup hides it immediately!
+        await t.on("appletSetup",{held:true});
+        await t.add("앱 만들기");
+        const makeDlg = t.page.locator("dialog[open]");
+        await makeDlg.waitFor();
+        await makeDlg.locator("textarea").fill("매일 요약");
+        await makeDlg.getByRole("button",{name:"만들기",exact:true}).click();
+        const setupCall = await t.open("appletSetup");
+        await t.page.keyboard.press("Escape");
+        await t.page.locator(".ui-tip:popover-open").getByText("처리가 끝날 때까지 닫을 수 없습니다.").waitFor();
+        await t.fail(setupCall.number,{code:"offline",kind:"outside",text:"끊김"});
+        await makeDlg.locator(".ui-notice").waitFor();
+        assert.equal(await t.page.locator(".ui-tip:popover-open").count(),0,"setSubmitting(false) after failed appletSetup must clear pinned sendingNow tip");
+        await t.page.keyboard.press("Escape");
+        await makeDlg.waitFor({state:"detached"});
+
+        // #15: in Home data-aside mode, failed initial assistantRead keeps .talk-problem .ui-notice and 다시 읽기 visible!
+        await t.close();
+        await t.on("assistantRead",{failure:{code:"offline",kind:"outside",text:"연결 끊김"}});
+        await t.on("dashboardList",{answer:{items:[homeApp],selected:"one",standard:homeApp.doc}});
+        await t.on("dashboardCatalog",{answer:{automations:[],projects:[{id:"p",name:"가게"}],widgets:[{id:"ccc.app",title:"앱",minimum:[4,2],settings:[],source:{applet:true},available:true}],panels:[]}});
+        await t.on("appletList",{answer:{applets:[applet]}});
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        await t.on("inboxList",{answer:{notices:[]}});
+        await t.on("taskList",{answer:{tasks:[]}});
+        await t.on("automationList",{answer:{rules:[]}});
+        await t.on("automationRuns",{answer:{runs:[]}});
+        await t.on("boardReviews",{answer:{services:[]}});
+        await t.panel("home",{});
+        const retryBtn = t.page.locator(".tiles .assistant[data-aside] .talk-problem").getByRole("button",{name:"다시 시도"});
+        await retryBtn.waitFor({state:"visible"});
+        assert.equal(await retryBtn.isVisible(),true,"failed assistantRead in data-aside mode must keep 다시 시도 visible");
+        await t.on("assistantRead",{answer:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[],more:false,work:{},rules:{}}});
+        await retryBtn.click();
+        await t.page.locator(".tiles .assistant[data-aside] .talk-problem .ui-notice").waitFor({state:"detached"});
+    },
 };

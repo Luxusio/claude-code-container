@@ -31,15 +31,24 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
     const queryOf = () => words.value.trim().toLowerCase();
     const matches = (i: Issue, query = queryOf()) => !query || (i.key + " " + i.title).toLowerCase().includes(query);
     const words = input({type:"search",label:"이슈 찾기",placeholder:"제목 또는 번호",oninput() { notices.redraw(); draw(); }}), search = h("div",{class:"board-search",hidden:true},words);
-    const finder = iconButton("search","이슈 찾기",() => {
-        search.hidden = !search.hidden;
-        finder.setAttribute("aria-expanded",String(!search.hidden));
+    function find(open: boolean) {
+        if (search.hidden !== open) return;
+        search.hidden = !open;
+        finder.setAttribute("aria-expanded",String(open));
         words.value = "";
         notices.redraw();
         draw();
-        if (!search.hidden) words.focus();
-    }), options = iconButton("more","목록 메뉴");
+        if (open) words.focus();
+    }
+    const finder = iconButton("search","이슈 찾기",() => find(search.hidden)), options = iconButton("more","목록 메뉴");
     finder.setAttribute("aria-expanded","false");
+    words.addEventListener("keydown",event => {
+        if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+        event.preventDefault();
+        event.stopPropagation();
+        find(false);
+        finder.focus();
+    });
     const {reading,label,blocked,start,open,refresh,edit,stop} = createIssues(app,entry,catalog,problem,now => {
         known = !!now && "issues" in now;
         issues = now && "issues" in now ? now.issues : [];

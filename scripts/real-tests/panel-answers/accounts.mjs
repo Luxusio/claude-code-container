@@ -924,4 +924,32 @@ export const parts = {
         const startCall = (await t.calls("sessionStart")).at(-1);
         assert.equal(startCall?.params?.profile,"claude-2","sessionStart must open directly on discovered existing claude-2 profile");
     },
+    async "Pass 18 accounts: probe() superseding in-flight recheck() and rejecting clears stuck checking status (Pass 18 #23)"(t) {
+        const list = {
+            real:[{key:"k1",runtime:"claude",email:"me@example.com",places:["default"],identified:true}],
+            accounts:[],
+            logins:[login("default")],
+            profiles:[profile("default")],
+        };
+        await begin(t,list,"docker");
+        await t.on("environmentReady",{answer:{ready:false,reason:"unavailable",code:"engine-unavailable"}});
+        await t.page.getByRole("button",{name:"계정 추가"}).click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        await dlg.getByRole("button",{name:"로그인 화면 열기"}).click();
+        await dlg.getByRole("button",{name:"다시 확인"}).waitFor();
+
+        // Start recheck() (shows "Docker 상태를 확인하는 중입니다." with 0 buttons), then click "로그인 화면 열기" to supersede it and fail!
+        await t.on("environmentReady",{held:true});
+        await dlg.getByRole("button",{name:"다시 확인"}).click();
+        await dlg.getByText("Docker 상태를 확인하는 중입니다.").waitFor();
+        await dlg.getByRole("button",{name:"로그인 화면 열기"}).click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "environmentReady" && c.open));
+        const probeCall = (await t.calls("environmentReady")).filter(c => c.open).at(-1);
+        await t.fail(probeCall.number,{code:"offline",kind:"outside",text:"끊김"});
+        await dlg.locator(".ui-notice").waitFor();
+        assert.equal(await dlg.getByText("Docker 상태를 확인하는 중입니다.").count(),0,"rejected probe() superseding recheck() must clear stuck checking status");
+        await t.page.keyboard.press("Escape");
+        await dlg.waitFor({state:"detached"});
+    },
 };

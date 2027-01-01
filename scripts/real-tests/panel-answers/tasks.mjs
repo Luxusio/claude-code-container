@@ -960,4 +960,42 @@ export const parts = {
         await t.page.locator("h2",{hasText:"첫 작업"}).waitFor();
         assert.equal(await composer.inputValue(),"한글조합초안","task 1 draft composed before switch must be preserved on task 1");
     },
+    async "Pass 18 tasks: settling task 1 messageSend does not clear aria-busy on shared send button while task 2 send is still in flight (Pass 18 #21)"(t) {
+        const s1 = {id:"s1",project:"p",title:"세션 1",source:"ccc",state:"running",refs:{runtime:"claude",environment:"local",cwdRef:"c"}};
+        const s2 = {id:"s2",project:"p",title:"세션 2",source:"ccc",state:"running",refs:{runtime:"claude",environment:"local",cwdRef:"c"}};
+        const t1 = task(1,{title:"작업 1",session:"s1"});
+        const t2 = task(2,{title:"작업 2",session:"s2"});
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/p",state:"ready"}]}],sessions:[s1,s2]});
+        await begin(t,[t1,t2]);
+        await t.on("sessionList",{answer:{sessions:[s1,s2]}});
+        await t.on("taskRead",{answer:"=>asked.id===" + JSON.stringify(id(1)) + "?{task:" + JSON.stringify(t1) + "}:{task:" + JSON.stringify(t2) + "}"});
+        await t.on("gitStatus",{answer:{changes:[]}});
+        await t.on("messageSend",{held:true});
+
+        await t.panel("tasks",{task:id(1)});
+        await t.page.locator("h2",{hasText:"작업 1"}).waitFor();
+        const composer = t.page.getByLabel("이 작업에 대해 말하기");
+        const sendBtn = t.page.locator(".item-send");
+        await composer.fill("첫째 말");
+        await sendBtn.click();
+        const send1 = await t.open("messageSend",0);
+        assert.equal(await sendBtn.getAttribute("aria-busy"),"true");
+
+        await t.scope({task:id(2)});
+        await t.page.locator("h2",{hasText:"작업 2"}).waitFor();
+        assert.equal(await sendBtn.getAttribute("aria-busy"),null,"task 2 send button starts idle");
+        await composer.fill("둘째 말");
+        await sendBtn.click();
+        const send2 = await t.open("messageSend",1);
+        assert.equal(await sendBtn.getAttribute("aria-busy"),"true");
+
+        // Resolve task 1's send while task 2's send is still in flight -> sendBtn MUST remain aria-busy="true"!
+        await t.answer(send1.number,{});
+        await t.settle();
+        assert.equal(await sendBtn.getAttribute("aria-busy"),"true","settling earlier task 1 send must not clear aria-busy while task 2 send is still in flight");
+
+        await t.answer(send2.number,{});
+        await t.settle();
+        assert.equal(await sendBtn.getAttribute("aria-busy"),null,"send button clears aria-busy once task 2 send settles");
+    },
 };

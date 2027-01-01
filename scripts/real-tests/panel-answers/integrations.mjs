@@ -976,4 +976,32 @@ export const parts = {
         assert.equal(newSaid.some(s => String(s).startsWith("?")),false,"switching tab during agreed() must not pop auto-start confirm");
         assert.equal((await t.calls("integrationWatchSave")).length,0,"switching tab during agreed() must not call integrationWatchSave");
     },
+    async "Pass 18 integrations: non-finite plugin number input (1e999) and inline error survive kinds redraw and block save (Pass 18 #25)"(t) {
+        const numKind1 = {kind:"kit/num",title:"NumPlugin",settings:[{key:"port",title:"포트",type:"number"}]};
+        const numKind2 = {kind:"kit/num",title:"NumPlugin v2",settings:[{key:"port",title:"포트",type:"number"}]};
+        const pluginConn = connection({id:"p1",kind:"kit/num",name:"플러그인 연결",baseUrl:"",token:true,tracks:false,settings:{port:8080},saved:[]});
+        const {tab,news} = await begin(t,state({connections:[connection(),pluginConn],kinds:[numKind1],watches:[watch("one")]}));
+        await tab("연결");
+        await t.page.locator(".ig-item",{hasText:"플러그인 연결"}).getByRole("button",{name:"수정"}).click();
+        const portInput = t.page.getByLabel("포트");
+        await portInput.fill("1e999");
+        await portInput.evaluate(e => { e.dataset.samePort = "1"; });
+        const saveBtn = t.page.getByRole("button",{name:"저장",exact:true});
+        await saveBtn.click();
+        await t.page.getByText("유효한 숫자를 입력하세요.").waitFor();
+        assert.equal((await t.calls("integrationConnectionSave")).length,0);
+
+        // Background kinds redraw must preserve the invalid input DOM node & inline error without wiping it!
+        await news(state({connections:[connection(),pluginConn],kinds:[numKind2],watches:[watch("one")]}));
+        await saveBtn.focus();
+        await t.settle();
+        assert.equal(await t.page.locator('input[data-same-port="1"]').count(),1,"non-finite number input DOM node must survive kinds redraw");
+        const portState = await portInput.evaluate(e => ({bad:e.validity.badInput,value:e.value,invalid:e.getAttribute("aria-invalid")}));
+        assert.equal(portState.bad || portState.value === "1e999",true,"non-finite number input must remain invalid/preserved across kinds redraw: " + JSON.stringify(portState));
+        assert.equal(portState.invalid,"true","aria-invalid must survive kinds redraw");
+        assert.equal(await t.page.getByText("유효한 숫자를 입력하세요.").count(),1,"inline numeric validation error must survive kinds redraw");
+        await saveBtn.click();
+        await t.settle();
+        assert.equal((await t.calls("integrationConnectionSave")).length,0,"preserved non-finite input must still block integrationConnectionSave");
+    },
 };

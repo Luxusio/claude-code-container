@@ -20,7 +20,7 @@
 .home:not(.home-editing) .dash-grid{grid-auto-rows:auto}.home .dash-content>div:has(>svg){min-height:260px}
 /* Another part than the conversation is in the middle. Then only the place to write stands below it, always in reach. */
 .home[data-aside] .home-main>[data-part=assistant]{position:sticky;bottom:0;margin:0;padding:12px 0 24px;background:var(--bg)}
-.home[data-aside] .assistant[data-aside]>:not(.talk-write,.ui-problem){display:none}.home .assistant[data-aside]{padding:0;text-align:left}
+.home[data-aside] .assistant[data-aside]>:not(.talk-write,.ui-problem,.talk-problem:has(.ui-notice)){display:none}.home[data-aside] .assistant[data-aside]>.talk-problem:has(.ui-notice){margin-bottom:8px}.home .assistant[data-aside]{padding:0;text-align:left}
 /* What the user works through keeps the height of the window. Beside it stands everything else, below each other. */
 :has(>.home){container-type:size}
 @container (min-width:900px){

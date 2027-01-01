@@ -2,7 +2,7 @@ import { beside, filled, needsPlace, ofProject, type Blank, type Prepared } from
 import { createIntent } from "../app/change";
 import type { App } from "../app/contract";
 import { explain } from "../app/errors";
-import { button, field, form, h, input, loading, notice, row, select, setOptions, type Child, type Option, type Select } from "../ui";
+import { button, field, form, h, input, loading, notice, row, select, setButton, setOptions, type Child, type Option, type Select } from "../ui";
 import { keepPlace } from "./focus";
 import type { Choices, RuleDetail } from "./model";
 import { isPluginList, pick, type Names } from "./names";
@@ -96,6 +96,7 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
             if (redraw || cleared) draw(); else update();
         };
         const accountSelects: {id: string; optional?: boolean; control: Select}[] = [];
+        const pickButtons = new Map<string,{blank: Blank; button: HTMLButtonElement}>();
         let latestAccounts: Choices["accounts"] | undefined, accountsDirty = false;
         function syncAccounts(nextAccounts?: Choices["accounts"]) {
             if (nextAccounts) {
@@ -122,7 +123,8 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
         }
         const stopAccounts = blanks.some(b => b.type === "accounts") ? ports.onAccounts?.(syncAccounts) : undefined;
         if (stopAccounts) loadSignal.addEventListener("abort",stopAccounts,{once:true});
-        function control({id,title,type,description,optional}: Blank): HTMLElement {
+        function control(blank: Blank): HTMLElement {
+            const {id,title,type,description,optional} = blank;
             const value = values[id] ?? "", label = title + (optional ? " (선택)" : "");
             if (isPluginList(type)) {
                 const given = beside(item,id,values) as Parameters<Names["of"]>[1];
@@ -135,6 +137,7 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
                 choose.setAttribute("aria-label",label + ": " + choose.textContent);
                 choose.id = "blank-" + id;
                 choose.dataset.key = choose.id;
+                pickButtons.set(id,{blank,button:choose});
                 return h("div",{class:"ui-field"},h("label",{htmlFor:choose.id},label),choose,description && h("small",{class:"ui-quiet"},description));
             }
             if (type === "text") return field(label,input({value,oninput:v => set(id,v)}),{hint:description}).root;
@@ -149,6 +152,7 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
         }
         function draw() {
             accountSelects.length = 0;
+            pickButtons.clear();
             const where = select([{value:"",label:place ? "선택" : "모든 프로젝트"},...projects.map(p => ({value:p.id,label:p.name}))],{value:project ?? "",onchange:v => { void move(v || undefined).catch(() => undefined); }});
             where.dataset.key = "project";
             const back = keepPlace(fields);
@@ -206,7 +210,15 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
             const listBlanks = blanks.filter(b => isPluginList(b.type));
             if (listBlanks.length) {
                 await Promise.all(listBlanks.map(b => names.read(b.type,beside(item,b.id,values) as Parameters<Names["read"]>[1]).catch(() => undefined)));
-                if (!loadSignal.aborted && !fields.inert) draw();
+                if (!loadSignal.aborted && !fields.inert) {
+                    for (const {blank,button:choose} of pickButtons.values()) {
+                        const value = values[blank.id] ?? "";
+                        if (!value) continue;
+                        const text = names.of(blank.type,beside(item,blank.id,values) as Parameters<Names["of"]>[1],value);
+                        setButton(choose,{label:text});
+                        choose.setAttribute("aria-label",blank.title + (blank.optional ? " (선택)" : "") + ": " + text);
+                    }
+                }
             }
         }
         void loadInitial();

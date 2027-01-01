@@ -86,7 +86,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         }
         if (needsDraw) draw();
     });
-    const title = h("h2",{}), status = h("span",{class:"talk-status",attrs:{role:"status"}}), missed = h("p",{class:"ui-quiet",hidden:true}), problem = h("div");
+    const title = h("h2",{}), status = h("span",{class:"talk-status",attrs:{role:"status"}}), missed = h("p",{class:"ui-quiet",hidden:true}), problem = h("div",{class:"talk-problem"});
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"메인 에이전트와 나눈 대화"}});
     const older = button("이전 대화 보기",() => { void loadOlder(); },{kind:"quiet"});
     older.classList.add("talk-older");
@@ -116,7 +116,8 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     talk.hidden = back.hidden = true;
     const reading = createReading(app);
     root.classList.add("assistant");
-    root.replaceChildren(h("header",{},title,back,finder,terminal),search,problem,log,missed,h("div",{class:"talk-now"},status,unlock,stop),over,h("div",{class:"talk-write"},field,talk,submit),begin);
+    const writeBox = h("div",{class:"talk-write"},field,talk,submit);
+    root.replaceChildren(h("header",{},title,back,finder,terminal),search,problem,log,missed,h("div",{class:"talk-now"},status,unlock,stop),over,writeBox,begin);
     unlock.hidden = stop.hidden = terminal.hidden = true;
     const pressed = pressing(log,() => { draw(); });
 
@@ -447,6 +448,8 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             || active === unlock && unlock.hidden
             || active === terminal && terminal.hidden
             || active === finder && finder.hidden
+            || active === back && back.hidden
+            || active === talk && talk.hidden
             || !!active && begin.contains(active) && begin.hidden;
         // The button that was pressed is gone with its question or state.
         if (hadInLog && (document.activeElement !== active || !log.contains(active)) || hidControl) {
@@ -538,6 +541,12 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     /** `returns`: there is something to go back to. */
     function setAside(on: boolean, returns = false) {
         if (!aside || disposed) return;
+        const active = document.activeElement;
+        const inRoot = !!active && root.contains(active);
+        const hiddenByAside = on && inRoot && !writeBox.contains(active)
+            && !(problem.contains(active) && !!problem.querySelector(".ui-notice"));
+        const hidBack = inRoot && active === back && (on || !returns);
+        const hidTalk = inRoot && active === talk && !on;
         behind = on;
         root.toggleAttribute("data-aside",on);
         talk.hidden = !on;
@@ -545,6 +554,11 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         if (on) { pendingToEnd = false; cancelSearch(true); }
         else if (visible && !search.hidden && searchDirty) void look();
         draw(!on);
+        const nowActive = document.activeElement;
+        if ((hiddenByAside || hidBack || hidTalk) && (nowActive === active || nowActive === document.body || !nowActive)) {
+            if (!on && log.childElementCount) log.focus({preventScroll:true});
+            else field.focus({preventScroll:true});
+        }
     }
     const off = onLeft(() => { if (!disposed && takeLeft()) draw(); });
     takeLeft();

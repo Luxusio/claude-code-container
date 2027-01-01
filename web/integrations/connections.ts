@@ -29,12 +29,18 @@ export function connectionsView(host: Host): View {
     const list = resting("list",h("div")), form = resting("form",h("div")), problem = h("div",{class:"ig-problem"});
     let draft: Draft | undefined, touched = false, kinds: AddedKind[] = [], serviceControl: HTMLButtonElement | undefined;
     /** By the names that the server uses for what it refuses. */
-    const fields = new Map<string,Field>(), badNumbers = new Set<string>(), keptNumbers = new Map<string,HTMLInputElement>();
+    const fields = new Map<string,Field>(), fieldErrors = new Map<string,string>(), badNumbers = new Set<string>(), keptNumbers = new Map<string,HTMLInputElement>();
     let keptDraft: Draft | undefined, keptKind: Kind | undefined;
+    function setFieldError(name: string, text?: string) {
+        if (text) fieldErrors.set(name,text); else fieldErrors.delete(name);
+        fields.get(name)?.error(text);
+    }
     function known(name: string, made: Field) {
         fields.set(name,made);
-        made.root.addEventListener("input",() => made.error());
-        made.root.addEventListener("change",() => made.error());
+        const prev = fieldErrors.get(name);
+        if (prev) made.error(prev);
+        made.root.addEventListener("input",() => { fieldErrors.delete(name); made.error(); });
+        made.root.addEventListener("change",() => { fieldErrors.delete(name); made.error(); });
         return made.root;
     }
     const named = ({name}: {name: string}) => "‘" + name + "’ 연결";
@@ -81,8 +87,9 @@ export function connectionsView(host: Host): View {
             if (existing) return known("settings." + key,field(title,existing,{hint}));
             const entry = input({type:"number",value:String(value ?? ""),max:8000,placeholder:usual,
                 oninput(entered) {
-                    if (entry.validity?.badInput) badNumbers.add(key); else badNumbers.delete(key);
                     const trimmed = entered.trim(), parsed = trimmed ? Number(trimmed) : undefined;
+                    const bad = Boolean(entry.validity?.badInput) || parsed !== undefined && !Number.isFinite(parsed);
+                    if (bad) badNumbers.add(key); else badNumbers.delete(key);
                     put(parsed !== undefined && Number.isFinite(parsed) ? parsed : undefined);
                 }});
             entry.step = "any";
@@ -98,19 +105,20 @@ export function connectionsView(host: Host): View {
         if (draft !== d) throw error;
         const about = error instanceof RequestError && error.kind === "input" ? (error.details as {field?: string} | undefined)?.field : undefined;
         const wrong = about === undefined ? undefined : fields.get(about);
-        if (!wrong) throw error;
+        if (about === undefined || !wrong) throw error;
         const shown = explain(error);
-        wrong.error(shown ? explainLine(shown) : undefined);
+        setFieldError(about,shown ? explainLine(shown) : undefined);
         wrong.root.querySelector<HTMLElement>("input,.ui-select")?.focus();
     }
     async function save(d: Draft) {
         const builtin = !isAdded(d.kind), {kind,name} = d, added = builtin ? undefined : kinds.find(k => k.kind === kind);
         const place = builtin ? {baseUrl:d.baseUrl,...(kind === "jira-cloud" ? {email:d.email} : {})} : {settings:d.settings};
+        fieldErrors.clear();
         for (const f of fields.values()) f.error();
         if (added) for (const s of added.settings) if (s.type === "number") {
             const shown = fields.get("settings." + s.key), entry = shown?.root.querySelector<HTMLInputElement>("input");
             if (entry && (badNumbers.has(s.key) || entry.validity?.badInput || entry.value.trim() && !Number.isFinite(Number(entry.value)))) {
-                shown!.error("유효한 숫자를 입력하세요.");
+                setFieldError("settings." + s.key,"유효한 숫자를 입력하세요.");
                 entry.focus();
                 return;
             }
@@ -155,6 +163,7 @@ export function connectionsView(host: Host): View {
     function makeForm() {
         fields.clear();
         if (draft !== keptDraft || draft?.kind !== keptKind) {
+            fieldErrors.clear();
             badNumbers.clear();
             keptNumbers.clear();
             keptDraft = draft;

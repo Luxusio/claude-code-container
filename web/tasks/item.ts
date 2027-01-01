@@ -37,7 +37,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
     let composingBase: string | undefined, pendingDraft = false;
     const ending = new AbortController(), question = questions(), sending = new Set<string>(), menuBusy = new Set<string>();
     const drawOptions = () => setButton(options,{busy:!!id && menuBusy.has(id)});
-    const field = textarea({rows:1,label:"이 작업에 대해 말하기",placeholder:"이 작업에 대해 말하기",oninput:() => { if (composingBase === undefined) keep(); drawWrite(); }}), send = iconButton("up","보내기",() => say());
+    const field = textarea({rows:1,label:"이 작업에 대해 말하기",placeholder:"이 작업에 대해 말하기",oninput:() => { if (composingBase === undefined) keep(); drawWrite(); }}), send = iconButton("up","보내기",() => { void say(); });
     send.classList.add("item-send");
     const writeNote = h("p",{class:"ui-quiet",hidden:true});
     const toList = button("작업 목록",() => back(),{kind:"quiet",icon:"back"}), write = h("div",{class:"item-write"},writeNote,h("div",{},field,send));
