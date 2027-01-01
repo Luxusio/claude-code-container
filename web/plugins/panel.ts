@@ -80,7 +80,12 @@ export const mount: PanelModule["mount"] = (root,app: App, first): Panel => {
             }
         }
         const known = meanings(next);
-        drafts.keep((name,draft) => draft?.meant === known.get(name));
+        const choicesOf = new Map([...next.builtin,...next.plugins].flatMap(e => e.settings.flatMap(s => s.type === "choice" ? [[e.id + "/" + s.key,s.choices ?? []] as const] : [])));
+        drafts.keep((name,draft) => {
+            if (!draft || draft.meant !== known.get(name)) return false;
+            const offered = choicesOf.get(name);
+            return offered === undefined || offered.includes(String(draft.value));
+        });
         for (const [name,entry] of keptNumbers) if (entry.meant !== known.get(name)) keptNumbers.delete(name);
     }
     /** Every write answers with the new list. */

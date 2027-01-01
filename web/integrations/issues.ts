@@ -144,18 +144,21 @@ export function issuesView(host: Host): View {
         number.step = "0.5";
         const every = field("확인 간격 (분)",keyed("watch-every",number),{error:everyError});
         number.oninput = () => {
-            const bad = !!number.validity?.badInput;
+            const raw = number.value.trim(), seconds = raw === "" ? 0 : Math.round(Number(raw) * 60);
+            const bad = !!number.validity?.badInput || !Number.isFinite(seconds);
             everyBad = bad;
             everyError = undefined;
             if (bad) { everyInput = number; everyDraft = d; }
             else {
                 everyInput = undefined;
-                d.everySeconds = number.value.trim() === "" ? 0 : Math.round(Number(number.value) * 60);
+                everyDraft = undefined;
+                d.everySeconds = seconds;
             }
             every.error();
         };
         function checkAndSave() {
-            const bad = everyBad || !!number.validity?.badInput;
+            const raw = number.value.trim(), seconds = raw === "" ? 0 : Math.round(Number(raw) * 60);
+            const bad = everyBad || !!number.validity?.badInput || !Number.isFinite(seconds);
             if (bad) { everyBad = true; everyInput = number; everyDraft = d; }
             if (!bad && (!d.enabled || inRange(d.everySeconds))) return host.act(() => save({...d},d),{place:problem,about:() => draft});
             everyError = everyRange;

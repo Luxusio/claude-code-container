@@ -201,12 +201,13 @@ class GitPanel implements Panel, Git {
         this.full = full;
         this.root.dataset.level = full ? "full" : "simple";
         keepFull(full);
-        this.rowMenu.close();
+        const closed = this.rowMenu.close();
         this.history.show("graph");
         this.detail.close();
         this.compare.close();
         this.showTab(this.home);
         this.draw();
+        if (closed) this.restoreMenuFocus(closed.back);
     }
     held(work: () => void) {
         const at = document.activeElement, own = !this.holding && at instanceof HTMLElement && this.root.contains(at);
@@ -216,15 +217,28 @@ class GitPanel implements Panel, Git {
         try { work(); } finally { this.holding = false; }
         goOn();
     }
+    private visibleList(beside?: Element | null) {
+        const {changes,history,branches} = this, lists = [changes.body,history.body,branches.body];
+        if (this.main.dataset.tab === "graph") lists.unshift(history.body);
+        const inView = lists.filter(list => list.checkVisibility());
+        return inView.find(one => beside?.contains(one)) ?? inView[0];
+    }
+    private restoreMenuFocus(back: HTMLElement | null) {
+        if (!this.folder.visible) return;
+        if (back && back !== document.body && back.isConnected && this.root.contains(back)
+            && back.checkVisibility?.() !== false && !(back as HTMLButtonElement).disabled && !back.closest("[inert]")) {
+            back.focus({preventScroll:true});
+            if (document.activeElement === back) return;
+        }
+        restFocus(this.visibleList(back?.closest(".git-main>section")) ?? this.root);
+    }
     /** To be called when `at` may be gone: then the keys go on in the list that it stood beside, or in one that is in view. */
     private returning(at: HTMLElement) {
         const beside = at.closest(".git-main>section");
         return () => {
             const now = document.activeElement;
             if (at.checkVisibility() || now !== at && now !== document.body) return;
-            const {changes,history,branches} = this, lists = [changes.body,history.body,branches.body];
-            if (this.main.dataset.tab === "graph") lists.unshift(history.body);
-            const inView = lists.filter(list => list.checkVisibility()), list = inView.find(one => beside?.contains(one)) ?? inView[0];
+            const list = this.visibleList(beside);
             if (list) restFocus(list);
         };
     }
@@ -296,7 +310,7 @@ class GitPanel implements Panel, Git {
         const current = this.folder.repositories.find(r => r.checkout === this.folder.checkout);
         if (this.folder.status || this.folder.refs || this.history.graph.known || (current && current.problem !== "not-a-repository")) {
             this.closeSheet();
-            this.rowMenu.close();
+            const closed = this.rowMenu.close();
             this.wished = undefined;
             // Clear status before compare.close() so conflicts.put() does not keep stale rows; hand back any unsaved edit.
             this.folder.status = undefined;
@@ -310,6 +324,7 @@ class GitPanel implements Panel, Git {
             this.history.clear();
             this.branches.reset();
             this.draw();
+            if (closed) this.restoreMenuFocus(closed.back);
         }
         const above = insideOf(error);
         if (above) this.message.say(`이 폴더의 변경은 위에 있는 저장소가 이미 기록합니다: ${above} 그 폴더를 프로젝트로 열면 여기서 볼 수 있습니다.`,
@@ -516,10 +531,11 @@ class GitPanel implements Panel, Git {
         folder.scope = scope;
         if (same) {
             if (scope.session !== session) {
-                this.rowMenu.close();
+                const closed = this.rowMenu.close();
                 this.choices.change("session");
                 this.history.resetPoints();
                 this.review.follow();
+                if (closed) this.restoreMenuFocus(closed.back);
             }
             this.commit.draw();
             this.wished = scope.merge;
@@ -546,7 +562,7 @@ class GitPanel implements Panel, Git {
         const active = document.activeElement;
         const opener = [...this.root.querySelectorAll<HTMLButtonElement>(".ui-select")].find(s => (s.popoverTargetElement as HTMLElement | null)?.contains(active));
         this.closeSheet();
-        this.rowMenu.close();
+        const closed = this.rowMenu.close();
         closePopoversIn(this.root);
         if (opener && this.folder.visible && opener.checkVisibility?.() !== false) opener.focus({preventScroll:true});
         this.wished = undefined;
@@ -561,6 +577,7 @@ class GitPanel implements Panel, Git {
         this.showTab(this.home);
         this.review.follow();
         this.draw();
+        if (closed) this.restoreMenuFocus(closed.back);
     }
     /** The folder is in a new state. `own`: after a change made here. */
     private async follow(before: Status | undefined, own: boolean) {

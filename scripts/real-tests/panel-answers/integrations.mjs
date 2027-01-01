@@ -1004,4 +1004,29 @@ export const parts = {
         await t.settle();
         assert.equal((await t.calls("integrationConnectionSave")).length,0,"preserved non-finite input must still block integrationConnectionSave");
     },
+    async "Pass 19 integrations: non-finite watch interval (1e999) survives drawForm redraw and blocks integrationWatchSave (Pass 19 #7)"(t) {
+        const {press} = await begin(t,state({
+            connections:[connection(),connection({id:"c2",name:"두 번째 Jira"})],
+            watches:[watch("one",{enabled:true,everySeconds:300})],
+        }));
+        const everyInput = t.page.getByLabel("확인 간격 (분)");
+        await everyInput.fill("1e999");
+        await everyInput.evaluate(e => { e.dataset.sameEveryP19 = "1"; });
+        await press("조건 저장");
+        await t.page.getByText("0.5분에서 1440분 사이로 입력하세요.").waitFor();
+        assert.equal((await t.calls("integrationWatchSave")).length,0,"non-finite interval must block integrationWatchSave");
+
+        // Redraw via connection switch -> exact input DOM node, invalid state, and inline error must survive!
+        await t.page.getByRole("combobox",{name:"연결"}).click();
+        await t.page.getByRole("option",{name:"두 번째 Jira"}).click();
+        await t.settle();
+        assert.equal(await t.page.locator('input[data-same-every-p19="1"]').count(),1,"non-finite watch interval input node must survive drawForm()");
+        const st = await everyInput.evaluate(e => ({bad:e.validity.badInput,value:e.value,invalid:e.getAttribute("aria-invalid")}));
+        assert.equal(st.bad || st.value === "1e999",true,"non-finite watch interval must remain invalid/preserved across drawForm: " + JSON.stringify(st));
+        assert.equal(st.invalid,"true","aria-invalid must survive drawForm");
+        assert.equal(await t.page.getByText("0.5분에서 1440분 사이로 입력하세요.").count(),1,"inline range error must survive drawForm");
+        await press("조건 저장");
+        await t.settle();
+        assert.equal((await t.calls("integrationWatchSave")).length,0,"preserved non-finite interval must still block save");
+    },
 };

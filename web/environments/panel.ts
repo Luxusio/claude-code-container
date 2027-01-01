@@ -125,13 +125,19 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     let endingRefresh: {key: string; token: symbol} | undefined;
     let leaveSocket = () => undefined as void;
     const resetSocket = () => { const leave = leaveSocket; leaveSocket = () => undefined; leave(); };
+    const selects: Select[] = [];
+    const closeSelects = () => { for (const s of selects) closeSelect(s); };
     const move = (change: () => void) => {
+        const active = document.activeElement;
+        const focusedSelect = selects.find(s => (s.popoverTargetElement as HTMLElement | null)?.contains(active));
+        due = false;
+        closeSelects();
+        if (focusedSelect && visible) focusedSelect.focus({preventScroll:true});
         endQuestion();
         resetSocket();
         change();
         looks = 0;
         endingRefresh = undefined;
-        due = false;
         reading.moved();
         steady(drawAll);
     };
@@ -144,8 +150,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }
         if (id !== project) { move(() => { project = id; checkout = undefined; profile = undefined; }); syncScope(); }
     };
-    const selects: Select[] = [];
-    const closeSelects = () => { for (const s of selects) closeSelect(s); };
     const pickProject = select([],{onchange:showProject,onclose:flushDue});
     const pickCheckout = select([],{onchange:id => {
         if (!chosen()?.checkouts.some(c => c.id === id)) {
@@ -176,7 +180,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         h("small",{class:"ui-quiet"},"켜면 컨테이너 안의 AI와 프로그램이 이 컴퓨터의 Docker를 쓸 수 있고, Docker를 거쳐 모든 파일에 닿을 수 있습니다."));
     const opened = h("div",{class:"env-opened"});
     function openedFolder({path,readonly,leaving}: NonNullable<State["folders"]>[number], stopBlocked: string, stopBusy: boolean) {
-        const at = target(), scopeKey = JSON.stringify(at), busyKey = JSON.stringify([canonical(at),path]), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+        const raw = target(), at = canonical(raw), scopeKey = JSON.stringify(raw), busyKey = JSON.stringify([at,path]), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
         return h("div",{class:"env-left"},h("span",{},path),leaving ? h("span",{class:"ui-quiet"},"컨테이너에서 아직 쓰고 있을 수 있습니다. 컨테이너를 중지하면 끝납니다.") : !!readonly && h("span",{class:"ui-quiet"},"읽기만"),button(leaving ? "다시 거두기" : "거두기",async () => {
             if (folderBusy.has(busyKey)) return;
             folderBusy.add(busyKey);
@@ -389,7 +393,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const at = target(), work = running(), blocked = work ? "컨테이너 " + containerActions[work.action] + " 작업이 끝난 뒤 누를 수 있습니다." : "";
         const stopBusy = !!actionBusy.get(JSON.stringify([canonical(at),"stop"]))?.size;
         const openedNow = state?.folders ?? [];
-        update(opened,[openedNow,at,now?.state === "running",blocked,stopBusy,openedNow.map(f => folderBusy.has(JSON.stringify([canonical(at),f.path])))],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(f => openedFolder(f,blocked,stopBusy))] : []));
+        update(opened,[openedNow,at,canonical(at),now?.state === "running",blocked,stopBusy,openedNow.map(f => folderBusy.has(JSON.stringify([canonical(at),f.path])))],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(f => openedFolder(f,blocked,stopBusy))] : []));
         const choice = docker.querySelector("input")!;
         if (state && choice.getAttribute("aria-busy") !== "true") {
             choice.checked = state.newSocket;
@@ -559,7 +563,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const askEnd = (signal: AbortSignal, purpose: Ending, name: string, shown: Review, send: (consent: Consent) => Promise<unknown>,
         look: () => Promise<Review | undefined>, reader: Reader<unknown>, at?: Scope) =>
         confirmEnd(app,{signal,purpose,name,shown,send:consent => reader.during(() => send(consent)),look,check:here(async () => { await reader.refresh(); },at)});
-    async function ask(purpose: Ending, at = target()): Promise<void> {
+    async function ask(purpose: Ending, given: Scope = target()): Promise<void> {
+        const at = canonical(given);
         const look = (abort?: AbortSignal) => app.request<Review>("environmentReview",{...at,purpose},abort);
         // Docker can take a moment. The question must not open over another container or another page.
         const signal = nextQuestion(at.project,undefined,purpose);
@@ -589,15 +594,15 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         void askEnd(signal,purpose,named(place,at.profile),shown,send,() => look(),states,at);
     }
     async function start(kind: "prepare" | "keep") {
-        const at = target();
-        if (actionBusy.get(JSON.stringify([canonical(at),kind]))?.size) return;
+        const at = canonical();
+        if (actionBusy.get(JSON.stringify([at,kind]))?.size) return;
         const folders = chosen()?.checkouts ?? [], folder = folders.find(c => c.id === at.checkout) ?? folders[0];
         const release = trackBusy(at,kind), check = here(load,at);
         const about = named(folder?.path ?? "프로젝트 폴더",at.profile) + " 컨테이너 준비";
         draw();
         try {
             await app.change({about,of:at,shown:() => onScreen() && shows(at),done:() => "시작했습니다.",
-                run:send => states.during(() => preparing(canonicalKey(at)).run(canonical(at),requestId => send("environmentPrepare",{...at,requestId})))});
+                run:send => states.during(() => preparing(canonicalKey(at)).run(at,requestId => send("environmentPrepare",{...at,requestId})))});
         }
         catch (error) { app.failed(error,{check}); }
         finally { release(); if (!disposed) draw(); }

@@ -765,9 +765,9 @@ describe("Wave P4-D: system, environments, repositories, plugins regressions", (
         const stopDlg = inPage(document.body).all.find(e => e.tag === "dialog" && (e as unknown as {open: boolean}).open)!;
         const stopForm = stopDlg.all.find(e => e.tag === "form") as StandInElement & {requestSubmit(): void};
         stopForm.requestSubmit();
-        await vi.waitFor(() => expect(reqSpy).toHaveBeenCalledWith("environmentStop",expect.objectContaining({project:"p1",profile:"default"})),{timeout:1500});
+        await vi.waitFor(() => expect(reqSpy).toHaveBeenCalledWith("environmentStop",expect.objectContaining({project:"p1",checkout:"c1",profile:"default"})),{timeout:1500});
         const stopChange = changeCalls.slice(beforeStopChanges).find(c => c.about?.includes("컨테이너"))!;
-        expect(stopChange.of).toEqual({project:"p1",profile:"default"});
+        expect(stopChange.of).toEqual({project:"p1",checkout:"c1",profile:"default"});
         expect(stopChange.shown?.()).toBe(true);
         // Also verify start()'s shown() and stop's shown() honor panel visibility, real browser tab hide (inFront), and scope switch (updated Pass 16 env #1):
         const prepChange = changeCalls[beforeStopChanges - 1]!;

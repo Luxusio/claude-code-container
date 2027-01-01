@@ -707,4 +707,27 @@ export const parts = {
         await t.visible(true);
         await t.page.locator('iframe[src="http://localhost/p17-v1"]').waitFor();
     },
+    async "Pass 19 plugins: removing a choice option prunes stale choice draft so saving an unrelated setting succeeds cleanly (Pass 19 #8)"(t) {
+        const withChoices = (choices, labelVal = "old") => list([plugin({
+            id:"notes",name:"메모",
+            settings:[
+                {key:"mode",title:"모드",type:"choice",choices,value:"alpha"},
+                {key:"label",title:"라벨",type:"text",value:labelVal},
+            ],
+        })]);
+        const {card,news} = await begin(t,withChoices(["alpha","beta"]));
+        await card("notes").locator('[name="notes/mode"]').click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"beta",exact:true}).click();
+        const labelInput = card("notes").locator('input[name="notes/label"]');
+        await labelInput.fill("fresh");
+        await labelInput.blur();
+
+        // Update plugin removing "beta" from choices -> choice picker returns to valid "alpha" and saving sends ONLY {label: "fresh"}!
+        await news(withChoices(["alpha","gamma"]));
+        assert.equal(await card("notes").locator('[name="notes/mode"]').innerText(),"alpha","pruned choice draft must show current valid choice alpha instead of 선택");
+        await t.on("pluginSettings",{answer:withChoices(["alpha","gamma"],"fresh")});
+        await card("notes").getByRole("button",{name:"설정 저장"}).click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "pluginSettings"));
+        assert.deepEqual((await t.calls("pluginSettings")).at(-1)?.params?.values,{label:"fresh"},"saving unrelated setting must not transmit removed stale choice draft");
+    },
 };

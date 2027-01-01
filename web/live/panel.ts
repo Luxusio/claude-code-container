@@ -201,7 +201,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     function drawState() {
         const ready = surface.classList.contains("ready") && !!view, agent = ["claude","codex","antigravity"].includes(session()?.refs.runtime ?? "");
-        const wasInWrite = write.contains(document.activeElement);
+        const wasInWrite = write.contains(document.activeElement), wasInEnded = ended.contains(document.activeElement);
         wait.hidden = ready || !!over;
         ended.hidden = !over;
         why.textContent = over;
@@ -211,7 +211,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         surface.classList.toggle("pointing",pointing);
         words.placeholder = pointing ? "화면에서 고칠 곳을 누르세요" : "AI에게 고칠 점 말하기";
         drawWrite();
-        if (wasInWrite && write.hidden && visible && !body.hidden) restFocus(ground);
+        if ((wasInWrite && write.hidden || wasInEnded && ended.hidden) && visible && !body.hidden) restFocus(ground);
     }
     function sizeButton(name: keyof typeof sizes, label: string) {
         return button(label,() => {

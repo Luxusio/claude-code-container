@@ -796,4 +796,45 @@ export const parts = {
         const sockCall = (await t.calls("environmentSocket")).at(-1);
         assert.equal(sockCall?.params?.checkout,"c2","environmentSocket must pin the resolved checkout ID even when checkout is implicit");
     },
+    async "Pass 19 environments: implicit checkout pins canonical checkout in prepare/review/folderClose and move() closes open select with focus recovery (Pass 19 #5 & #6)"(t) {
+        const projects = [
+            {id:"p",name:"가게",checkouts:[{id:"c1",path:"/p/1",state:"ready"},{id:"c2",path:"/p/2",state:"ready"}]},
+            {id:"q",name:"창고",checkouts:[{id:"q1",path:"/q/1",state:"ready"}]},
+        ];
+        await t.on("projectList",{answer:{projects}});
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:{...state(null,{state:"stopped",id:"ct1",kept:false}),folders:[{path:"/shared",readonly:false,leaving:false}]}});
+        await t.on("environmentPrepare",{answer:{}});
+        await t.on("environmentFolderClose",{answer:{}});
+        await t.on("environmentReview",{answer:{container:{id:""},sessions:[],operations:[]}});
+        await t.panel("environments",{project:"p"});
+
+        // #5: implicit checkout -> prepare, folderClose, and review ALL pin checkout:"c1" while folder data-key preserves implicit scopeKey!
+        await t.page.locator('[data-key="prepare"]').click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "environmentPrepare"));
+        assert.equal((await t.calls("environmentPrepare")).at(-1)?.params?.checkout,"c1","environmentPrepare must pin canonical checkout c1");
+
+        const closeFolderBtn = t.page.locator('[data-key=\'folder-{"project":"p","profile":"default"}-/shared\']');
+        await closeFolderBtn.click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "environmentFolderClose"));
+        assert.equal((await t.calls("environmentFolderClose")).at(-1)?.params?.checkout,"c1","environmentFolderClose must pin canonical checkout c1");
+
+        await t.on("environmentState",{answer:{...state(null,{state:"running",id:"ct1",kept:false}),folders:[]}});
+        await t.tell("environment.changed",{});
+        await t.page.locator('[data-key="stop"]').waitFor();
+        await t.page.locator('[data-key="stop"]').click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "environmentReview"));
+        assert.equal((await t.calls("environmentReview")).at(-1)?.params?.checkout,"c1","environmentReview must pin canonical checkout c1");
+
+        // #6: open checkout select popover -> setScope to 1-checkout project q -> closes popover and recovers focus off BODY!
+        const picker = t.page.locator('[data-key="checkout"]');
+        await picker.click();
+        await t.page.locator(".ui-menu:popover-open").waitFor();
+        await t.scope({project:"q"});
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"setScope (move()) must close open select popover");
+        assert.equal(await picker.getAttribute("aria-expanded"),"false");
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","closing focused checkout select on project switch must keep focus off BODY");
+    },
 };

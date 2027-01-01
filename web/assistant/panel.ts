@@ -163,6 +163,10 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             const next = joined(known,now.entries);
             if (!next.kept) more = now.more;
             known = next.entries;
+            if (found) {
+                const fresh = new Map(now.entries.map(e => [e.id,e]));
+                found = {...found,entries:found.entries.map(e => fresh.get(e.id) ?? e)};
+            }
             if (next.kept) {
                 work = {...work,...now.work};
                 const refreshedRules = new Set(now.coveredRules);
@@ -197,7 +201,12 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     };
     /** Only the newest page is read again. What was found or loaded before it learns the answer here. */
     function answered(id: string, answer: string, text?: string) {
-        const told = (entries: Entry[]) => entries.map(e => e.id === id ? {...e,answer,...(text !== undefined ? {text} : {})} as Entry : e);
+        const told = (entries: Entry[]) => entries.map(e => {
+            if (e.id !== id || e.kind !== "question" && e.kind !== "offer") return e;
+            const wantsReach = e.kind === "question" || answer === "yes";
+            const reach = wantsReach ? (e.reach === "handed" || e.reach === "read" ? e.reach : "waiting") : undefined;
+            return {...e,answer,...(text !== undefined && e.answer === undefined ? {text} : {}),reach} as Entry;
+        });
         composingIds.delete(id);
         deferredWritten.delete(id);
         written.forget(id);
@@ -281,10 +290,18 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             await app.change({about:"메인 에이전트에게 보낸 메시지",done:() => undefined,run:send => reader.during(async () => {
                 if (!reader.value()?.agreed) await send("assistantAgree");
                 await send("assistantSay",{id,text});
-                const own = sending.get(id);
-                if (own) own.arrived = true;
+                const markSent = (entries: Entry[]) => entries.map(e => e.id === id && e.kind === "user" && e.reach === "unsure" ? {...e,reach:"waiting" as const} : e);
+                known = markSent(known);
+                if (found) found = {...found,entries:markSent(found.entries)};
+                const existed = known.some(e => e.id === id) || !!found?.entries.some(e => e.id === id);
+                if (existed) sending.delete(id);
+                else {
+                    const own = sending.get(id);
+                    if (own) own.arrived = true;
+                }
                 save();
             })});
+            if (!disposed) draw();
         } catch (error) {
             // It is said at the message itself.
             const shown = explain(error);

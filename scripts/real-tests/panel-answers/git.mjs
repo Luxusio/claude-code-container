@@ -2290,4 +2290,58 @@ export const parts = {
         assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"leave() with notes on both checkouts must close open review target popover");
         assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","leave() with notes on both checkouts must keep focus off BODY");
     },
+    async "Pass 19 git: closing focused rowMenu restores focus off BODY on mode/scope transitions, and hidden +N ref hover skips orphaned menu (Pass 19 #3 & #4)"(t) {
+        const refs = {
+            branches:[
+                {name:"main",ref:"refs/heads/main",sha:"1".repeat(40),current:true},
+                {name:"feat-1",ref:"refs/heads/feat-1",sha:"1".repeat(40),current:false},
+                {name:"feat-2",ref:"refs/heads/feat-2",sha:"1".repeat(40),current:false},
+                {name:"feat-3",ref:"refs/heads/feat-3",sha:"1".repeat(40),current:false},
+            ],
+            remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false,
+        };
+        const commitRow = {
+            sha:"1".repeat(40),subject:"많은 브랜치 커밋",author:"나",at:1,
+            refs:refs.branches.map(b => ({name:b.name,kind:"head",current:b.current})),
+            through:[],into:[],out:[],parents:[],lane:0,
+        };
+        await begin(t,{one:status("one",{changes:[row("a.txt","unstaged")]}),two:status("two",{changes:[row("b.txt","unstaged")]})});
+        await t.on("gitReferences",{answer:refs});
+        await t.on("gitGraph",{answer:{graph:"g1",total:1,capped:false,from:0,rows:[commitRow]}});
+
+        // #3a: open rowMenu via right-click in changes list -> switch checkout via setScope (leave()) -> menu closes & focus stays off BODY!
+        const fileRow = name => t.page.locator(".git-work .git-row",{hasText:name}).first();
+        await fileRow("a.txt").click({button:"right"});
+        await t.page.locator('.ui-menu:popover-open [role="menuitem"]').first().waitFor();
+        await t.page.waitForFunction(() => !!document.activeElement?.closest(".ui-menu:popover-open"));
+        await t.scope({project,checkout:"two"});
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"leave() must close open rowMenu");
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","closing focused rowMenu on leave() must keep focus off BODY");
+
+        // #3b: open rowMenu again -> session-only setScope switch -> menu closes & focus stays off BODY!
+        await fileRow("b.txt").click({button:"right"});
+        await t.page.locator('.ui-menu:popover-open [role="menuitem"]').first().waitFor();
+        await t.page.waitForFunction(() => !!document.activeElement?.closest(".ui-menu:popover-open"));
+        await t.scope({project,checkout:"two",session:"s-new"});
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"session-only setScope must close open rowMenu");
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","closing focused rowMenu on session switch must keep focus off BODY");
+
+        // #4: click +N ref button (.ref.rest) -> click an overflow ref while hiding button before setTimeout fires -> no orphaned submenu opens!
+        await t.tell("git.changed",{project,data:{repository:"two"}});
+        const morePill = t.page.locator(".git-graph .ref.rest").first();
+        await morePill.waitFor();
+        await morePill.click();
+        const refItem = t.page.locator('.ui-menu:popover-open [role="menuitem"]').first();
+        await refItem.waitFor();
+        await t.page.evaluate(() => {
+            const item = document.querySelector('.ui-menu:popover-open [role="menuitem"]');
+            const pill = document.querySelector(".git-graph .ref.rest");
+            item.click();
+            pill.style.display = "none";
+        });
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-menu:popover-open").count(),0,"hiding +N ref button before delayed submenu setTimeout must not open orphaned menu");
+    },
 };

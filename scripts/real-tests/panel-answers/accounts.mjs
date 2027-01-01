@@ -952,4 +952,31 @@ export const parts = {
         await t.page.keyboard.press("Escape");
         await dlg.waitFor({state:"detached"});
     },
+    async "Pass 19 system: navigating away during systemRestart with lost response emits no failure toast while non-lost failure still reports (Pass 19 #2)"(t) {
+        const now = Date.now();
+        const baseState = {id:"srv-p19",release:"1.0.0",startedAt:now,now,pid:1,node:"24",system:"linux",owner:{state:"running",release:"1.0.0",protocol:1},sessions:[],ended:0,login:"off"};
+        await t.on("systemState",{answer:baseState});
+        await t.on("systemRestart",{held:true});
+        await t.panel("system",{});
+        await t.agrees(true);
+        const failuresBefore = (await t.failures()).length;
+        await t.page.getByRole("button",{name:"다시 시작",exact:true}).click();
+        const rst1 = await t.open("systemRestart");
+        const reqId1 = rst1.params.requestId;
+        await t.visible(false);
+        await t.fail(rst1.number,{code:"unconfirmed",kind:"unsure",text:"전달 확인 불가"});
+        await t.settle();
+        assert.equal((await t.failures()).length,failuresBefore,"unsure systemRestart after leaving panel must not emit failure");
+        assert.equal(await t.page.locator(".ui-toast").count(),0,"unsure systemRestart after leaving panel must not mount persistent failure toast");
+
+        // Returning and restarting same server id with non-lost error reuses requestId and still reports!
+        await t.visible(true);
+        await t.page.getByRole("button",{name:"다시 시작",exact:true}).click();
+        const rst2 = await t.open("systemRestart");
+        assert.equal(rst2.params.requestId,reqId1,"retry on same server id after unsure loss must reuse requestId");
+        await t.visible(false);
+        await t.fail(rst2.number,{code:"busy",kind:"state",text:"바쁨"});
+        await t.settle();
+        assert.ok((await t.failures()).length > failuresBefore || await t.page.locator(".ui-toast").count() > 0,"non-lost systemRestart failure after leaving panel must still report");
+    },
 };

@@ -682,4 +682,28 @@ export const parts = {
         await t.page.locator(".live-write").waitFor({state:"hidden"});
         assert.match(await t.page.evaluate(() => document.activeElement?.className ?? ""),/live-ground/,"hiding focused .live-write must move focus to .live-ground, not BODY");
     },
+    async "Pass 19 live: setScope hiding .live-ended via wanted===shown branch rests focus on .live-ground instead of BODY (Pass 19 #1)"(t) {
+        await t.on("liveList",{answer:{screens:[{id:"1",kind:"web",title:"첫째 앱",address:"http://a"}]}});
+        await t.on("liveOpen",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.state({
+            projects:[{id:"p",name:"가게",checkouts:[]}],
+            sessions:[
+                {id:"a",project:"p",title:"에이전트 A",state:"running",source:"ccc",refs:{runtime:"claude"}},
+                {id:"b",project:"p",title:"에이전트 B",state:"running",source:"ccc",refs:{runtime:"claude"}},
+            ],
+        });
+        await t.panel("live",{project:"p",session:"a"});
+        const againBtn = t.page.locator(".live-ended").getByRole("button",{name:"다시 열기"});
+        await againBtn.waitFor();
+        await againBtn.focus();
+        assert.equal(await againBtn.evaluate(el => el === document.activeElement),true);
+        await t.on("liveList",{held:true});
+        await t.scope({project:"p",session:"b"});
+        await againBtn.waitFor({state:"hidden"});
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","setScope hiding focused .live-ended must keep focus off BODY");
+        // Resolving liveList with empty screens renders .live-empty and keeps focus inside panel root (still off BODY)!
+        await t.answer((await t.open("liveList")).number,{screens:[]});
+        await t.settle();
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","empty liveList after setScope must keep focus off BODY");
+    },
 };

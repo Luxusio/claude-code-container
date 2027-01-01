@@ -290,9 +290,9 @@ export const mount: PanelModule["mount"] = (root, app) => {
         try {
             say("다시 시작하는 중입니다.");
             // The footer tells wherever the user is that the server is gone, and that it is back.
-            const run = (send: Send) => restarting.run(id,requestId => send("systemRestart",{requestId}));
-            try { await app.change({about:"서버 다시 시작",shown:onScreen,done:() => undefined,run}); }
-            catch (error) { if (!lost(error)) throw error; }
+            const run = (send: Send) => restarting.run(id,requestId => send("systemRestart",{requestId}))
+                .catch(error => { if (!lost(error)) throw error; });
+            await app.change({about:"서버 다시 시작",shown:onScreen,done:() => undefined,run});
             stopPolling();
             const mine = polling = new AbortController();
             let next: State | undefined;
