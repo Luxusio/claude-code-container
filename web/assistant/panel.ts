@@ -102,7 +102,8 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         searchAbort = undefined;
         searchDirty = retry ? searchDirty || pending : false;
     }
-    const words = input({type:"search",label:"대화에서 찾기",placeholder:"찾을 말",oninput() { clearTimeout(typed); typed = setTimeout(() => void look(),250); }});
+    const words = input({type:"search",label:"대화에서 찾기",placeholder:"찾을 말",max:200,oninput() { clearTimeout(typed); typed = setTimeout(() => void look(),250); }});
+    const searchQuery = () => clipText(words.value.trim(),200);
     const search = h("div",{class:"talk-search",id:newId(),hidden:true},words);
     finder.setAttribute("aria-expanded","false");
     finder.setAttribute("aria-controls",search.id);
@@ -331,7 +332,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         written:{...written,set(id,value) { if (!composingIds.has(id) && !syncingDraft) written.set(id,value); }},
         next(step) { const project = reader.value()?.status.session?.project; return nextButton(app,step,project ? {project} : undefined); },
         open:({project,session}) => app.select({project,session}),
-        again:entry => say(entry.id,entry.text),
+        again:entry => say(entry.id,entry.text,false),
         answer:(question,answer) => act("답 보내기",async send => { await send("assistantAnswer",{question,answer}); answered(question,answer); }),
         decide:(offer,accept,text) => act("답 보내기",async send => {
             const edited = accept && text ? text : undefined;
@@ -439,11 +440,11 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         await say(crypto.randomUUID(),text);
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
-    async function say(id: string, text: string) {
+    async function say(id: string, text: string, toEnd = true) {
         const startedAt = sending.get(id)?.at ?? Date.now();
         sending.set(id,{text,at:startedAt});
         save();
-        draw(true);
+        draw(toEnd);
         try {
             await app.change({about:"메인 에이전트에게 보낸 메시지",done:() => undefined,run:send => reader.during(async () => {
                 if (!reader.value()?.agreed) await send("assistantAgree");
@@ -544,7 +545,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         searchAbort?.abort();
         searchAbort = undefined;
         if (disposed || !visible || behind || search.hidden) return;
-        const wanted = words.value.trim();
+        const wanted = searchQuery();
         if (!wanted) {
             found = undefined;
             foundQuery = "";
@@ -556,7 +557,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         const ac = searchAbort = new AbortController();
         try {
             const page = await app.request<Page>("assistantSearch",{words:wanted},ac.signal);
-            if (disposed || !visible || behind || seq !== searchSeq || ac.signal.aborted || words.value.trim() !== wanted || search.hidden) return;
+            if (disposed || !visible || behind || seq !== searchSeq || ac.signal.aborted || searchQuery() !== wanted || search.hidden) return;
             const existing = new Map([...(found?.entries ?? []),...known].map(e => [e.id,e]));
             const entries = page.entries.map(e => reconcileEntry(existing.get(e.id) ?? remembered.get(e.id),e,startedAt));
             const reconciled = new Map(entries.map(e => [e.id,e]));
@@ -578,7 +579,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             searchScroll = "top";
             draw();
         } catch (error) {
-            if (disposed || !visible || behind || seq !== searchSeq || ac.signal.aborted || words.value.trim() !== wanted || search.hidden) return;
+            if (disposed || !visible || behind || seq !== searchSeq || ac.signal.aborted || searchQuery() !== wanted || search.hidden) return;
             app.failed(error);
         } finally {
             if (searchAbort === ac) searchAbort = undefined;

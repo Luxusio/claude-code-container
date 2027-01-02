@@ -72,8 +72,8 @@ const enclosed = /<(https?:\/\/[^\s<>]+)>/;
 /** Characters of an address (RFC 3986), and letters of other languages where a word of the address begins: behind a sign, or a dot in the
  *  name of the server. Right behind an English letter or a digit they are a Korean particle, unless the word began with such letters. */
 const plain = (() => {
-    const sign = "[!#-&*-;=?-~]", letter = "(?:(?![\\x00-\\x7f])[\\p{L}\\p{M}\\p{N}])", word = `${letter}(?:\\w*${letter})*`;
-    return new RegExp(`(https?://(?:${sign}|\\(${sign}*\\)|(?<=_)\\((?:${sign}|${letter})*\\)|(?<=[/?=&#%_-]|://[^\\s/?#]*\\.)${word})+(?<![.,;:!?]))`,"u");
+    const sign = "[!#-&*-;=?-Z_a-z~]", letter = "(?:(?![\\x00-\\x7f])[\\p{L}\\p{M}\\p{N}])", word = `${letter}(?:\\w*${letter})*`;
+    return new RegExp(`(https?://(?:${sign}|\\(${sign}*\\)|\\[${sign}*\\]|(?<=_)\\((?:${sign}|${letter})*\\)|(?<=[/?=&#%_-]|://[^\\s/?#]*\\.)${word})+(?<![.,;:!?]))`,"u");
 })();
 /** A file, as agents name one that they changed. A page cannot follow that, so its name stays without the marks. */
 const file = /(?<![\w\])])!?\[([^[\]\n]+)\]\(((?![\w+.-]{2,}:(?!\d))(?=[^\s()<>]*[./])[^\s()<>]+)\)/;

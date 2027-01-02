@@ -1190,4 +1190,35 @@ export const parts = {
         await t.page.getByText("필드 이름과 기본 프로필을 입력하세요.").waitFor();
         assert.equal(await t.page.getByText("이전 결과 P23").count(),0,"client-side preview validation error must clear stale preview result");
     },
+    async "Pass 24 integrations: in-flight create disables service switcher and mid-save limit revert survives reload (Pass 24 #2-#3)"(t) {
+        const st = state({limit:3});
+        const {tab} = await begin(t,st);
+
+        // Integ #3: Type "5", click 적용 (held), revert input back to "3" mid-flight, resolve + reload limit=5 -> input stays "3"!
+        const limitInput = t.page.getByLabel("동시에 개발할 이슈 수");
+        await limitInput.fill("5");
+        await t.on("integrationLimitSave",{held:true});
+        await t.page.locator('[data-key="apply-limit"]').click();
+        const limCall = await t.open("integrationLimitSave");
+        await limitInput.fill("3");
+        await limitInput.blur();
+        await t.on("integrationState",{answer:state({limit:5})});
+        await t.answer(limCall.number,{});
+        await t.page.getByText("개발 중 0 / 5").waitFor();
+        await t.settle();
+        assert.equal(await limitInput.inputValue(),"3","reverting limit input to previous value during in-flight save must survive reload");
+
+        // Integ #2: On 연결 tab, start new connection save (held) -> service combobox disables -> pre-create failure re-enables!
+        await tab("연결");
+        await t.page.locator('[data-key="add-connection"]').click();
+        const svcBtn = t.page.locator('[data-key="service"]');
+        assert.equal(await svcBtn.isDisabled(),false);
+        await t.on("integrationConnectionSave",{held:true});
+        await t.page.locator('[data-key^="save-connection:"]').click();
+        const saveCall = await t.open("integrationConnectionSave");
+        assert.equal(await svcBtn.isDisabled(),true,"service combobox must be disabled while creation save is in flight");
+        await t.fail(saveCall.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        assert.equal(await svcBtn.isDisabled(),false,"service combobox must re-enable after pre-create failure");
+    },
 };

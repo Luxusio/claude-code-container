@@ -267,7 +267,12 @@ export const mount: PanelModule["mount"] = (root, app) => {
         active = box;
         draw();
         try {
-            await app.change({about:"로그인할 때 서버 시작",shown:onScreen,done:() => on ? "켰습니다." : "껐습니다.",
+            await app.change<{login?: State["login"]}>({about:"로그인할 때 서버 시작",shown:onScreen,
+                done:answer => {
+                    const actual = answer?.login;
+                    if (!actual || actual === (on ? "on" : "off")) return on ? "켰습니다." : "껐습니다.";
+                    return logins[actual] ?? (on ? "켰습니다." : "껐습니다.");
+                },
                 run:send => server.during(async () => {
                     let answer: {login?: State["login"]};
                     try { answer = await send<{login?: State["login"]}>("systemLogin",{on}); }

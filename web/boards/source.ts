@@ -12,7 +12,7 @@ register("board",{beginning:{text:"연동 화면에서 이 이슈의 세션을 �
     disabled:{text:"꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.",next:{label:"자동화 열기",panel:"automation"}}});
 
 export interface Issue { key: string; title: string; status: string; url: string; progress?: Progress }
-export interface Setup { text: string; action?: {label: string; run(): void} }
+export interface Setup { text: string; action?: {label: string; key?: string; run(): void} }
 interface Listed { connection: string; more: boolean; issues: Issue[] }
 
 /** The ID stays when the connection gets another name. On another computer only the name can tell which one is meant. */
@@ -70,12 +70,12 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
         async read(_all,signal) {
             const {connections,locked,watches} = await trackers(app,signal), wanted = settings.connection, watch = watches.find(w => connections.some(c => c.id === w.connection));
             const at = wanted ? connectionOf(connections,settings) : connections.find(c => c.id === watch?.connection) ?? connections[0];
-            const connect = {label:"연동 설정 열기",run:() => app.open("integrations")};
+            const connect = {label:"연동 설정 열기",key:"setup-integrations",run:() => app.open("integrations")};
             const shut = !at && wanted ? connectionOf(locked,settings) : undefined;
             if (shut) {
                 const pluginOff = isAdded(shut.kind);
                 return {setup:{text:"‘" + clipText(shut.name,100) + "’ 연결" + (pluginOff ? "의 플러그인이 꺼져 있습니다. 설정의 플러그인에서 켜세요." : "에 저장한 토큰이 없습니다. 연동 설정에서 토큰을 입력하세요."),
-                    action:pluginOff ? {label:"플러그인 설정",run:() => app.open("plugins")} : connect}};
+                    action:pluginOff ? {label:"플러그인 설정",key:"setup-plugins",run:() => app.open("plugins")} : connect}};
             }
             if (!at) return {setup:{text:wanted ? "‘" + clipText(String(settings.connectionName ?? wanted),100) + "’ 연결이 이 컴퓨터에 없습니다. 연동 설정에서 연결하세요." : "연동 설정에서 이슈 서비스를 연결하세요.",action:connect}};
             const query = typeof settings.query === "string" && settings.query.trim() || (watches.find(w => w.connection === at.id)?.query ?? "");

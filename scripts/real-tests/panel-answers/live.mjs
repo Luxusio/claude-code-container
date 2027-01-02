@@ -847,4 +847,41 @@ export const parts = {
         assert.equal(ansAll.length,2);
         assert.equal(ansAll[1].accept,true,"Escape on alert must send accept:true");
     },
+    async "Pass 24 live: losing agent runtime clears pointing crosshair and orphaned mark so clicks reach app (Pass 24 #1)"(t) {
+        const ag = session("a");
+        const sh = {...ag,refs:{runtime:"shell"}};
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[]}],sessions:[ag]});
+        await t.on("liveList",{answer:{screens:[{id:"1",kind:"web",title:"앱",address:"http://x"}]}});
+        await t.on("liveOpen",{answer:{view:"v"}});
+        await t.on("liveRead",{held:true});
+        await t.on("liveInspect",{held:true});
+        await t.on("liveInput",{answer:{}});
+        await t.panel("live",at("a"));
+        const read1 = await t.open("liveRead");
+        await t.answer(read1.number,{items:[{number:1,event:{type:"ready",kind:"web",width:400,height:300,resize:true,inspect:true}}]});
+        await t.page.locator(".live-screen.ready").waitFor();
+
+        const pointBtn = t.page.getByRole("button",{name:"화면에서 고칠 곳 고르기"});
+        await pointBtn.click();
+        await t.page.locator(".live-screen.pointing").waitFor();
+        const box = await t.page.locator(".live-screen canvas").boundingBox();
+        await t.page.mouse.click(box.x + box.width / 2,box.y + box.height / 2);
+        await t.page.locator(".live-mark").waitFor({state:"visible"});
+        await pointBtn.click();
+        await t.page.locator(".live-screen.pointing").waitFor();
+
+        // Session runtime changes to shell -> pointing crosshair and mark must clear so canvas clicks reach app!
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[]}],sessions:[sh]});
+        await t.on("liveList",{answer:{screens:[{id:"1",kind:"web",title:"앱",address:"http://x"},{id:"2",kind:"web",title:"앱2",address:"http://y"}]}});
+        await t.tell("session.changed",{project:"p",session:"a"});
+        await t.page.locator(".live-write").waitFor({state:"hidden"});
+        await t.settle();
+        assert.equal(await t.page.locator(".live-screen.pointing").count(),0,".pointing class must clear when session ceases to be an agent");
+        assert.equal(await t.page.locator(".live-mark").isVisible(),false,".live-mark must hide when session ceases to be an agent");
+        const inputsBefore = (await t.calls("liveInput")).length;
+        await t.page.mouse.click(box.x + box.width / 2,box.y + box.height / 2);
+        await t.settle();
+        assert.ok((await t.calls("liveInput")).length > inputsBefore,"clicking canvas after !agent must send liveInput instead of intercepting");
+        assert.equal(await t.page.locator(".live-mark").isVisible(),false,"canvas click after !agent must not re-show .live-mark");
+    },
 };

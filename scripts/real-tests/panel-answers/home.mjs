@@ -2798,4 +2798,56 @@ export const parts = {
             await t.page.evaluate(() => { delete document.documentElement.dataset.automation; });
         }
     },
+    async "Pass 24 assistant & dashboard: search 200-char limit, bare-URL delimiter exclusion + IPv6, scrolled-up retry keeps scrollTop, and leaving edit suppresses stale dashboardCheck toast (Pass 24)"(t) {
+        const longEntries = [
+            {id:"u-old",kind:"user",at:1,text:"옛 질문",reach:"unsure"},
+            ...Array.from({length:25},(_,i) => ({id:"a-" + i,kind:"answer",at:i + 2,text:`답변 ${i + 1}\n\n`.repeat(3) + (i === 24 ? "[참고: https://example.com/docs] {https://example.com/b} http://[::1]:8080/ok" : "본문")})),
+        ];
+        await begin(t,{
+            homes:[home("h-p24",{doc:doc("h-p24",{widgets:[]})})],
+            applets:[],
+            answers:{assistantRead:{agreed:true,status:{state:"idle"},working:0,seen:"a-24",missed:{done:0,attention:0,questions:0,answers:0},entries:longEntries,more:false,work:{},rules:{}}},
+        });
+        await t.page.locator(".talk-open").click();
+        await t.settle();
+
+        // Asst #3: Bare-URL links exclude closing ] and } while preserving IPv6 [::1]!
+        const hrefs = await t.page.locator(".talk-log a").evaluateAll(els => els.map(a => a.getAttribute("href")));
+        assert.deepEqual(hrefs,["https://example.com/docs","https://example.com/b","http://[::1]:8080/ok"]);
+
+        // Asst #1: Search input enforces maxlength=200!
+        await t.page.getByRole("button",{name:"대화에서 찾기"}).click();
+        const searchIn = t.page.locator(".talk-search input");
+        assert.equal(await searchIn.getAttribute("maxlength"),"200");
+        await t.page.getByRole("button",{name:"대화에서 찾기"}).click();
+
+        // Asst #2: Scroll up to older unsure message and retry -> scrollTop stays near top (not jumped to bottom)!
+        const log = t.page.locator(".talk-log");
+        await log.evaluate(el => { el.scrollTop = 0; });
+        await t.on("assistantSay",{held:true});
+        await t.page.getByRole("button",{name:"다시 보내기"}).first().click();
+        await t.settle();
+        const scrollInfo = await log.evaluate(el => ({top:el.scrollTop,max:el.scrollHeight - el.clientHeight}));
+        assert.ok(scrollInfo.max > 100,"conversation log should be scrollable");
+        assert.ok(scrollInfo.top < scrollInfo.max / 2,`retrying older unsure message must not snap scrollTop to bottom: ${JSON.stringify(scrollInfo)}`);
+
+        // Dash #2: Leaving dashboard edit mode while dashboardCheck is in flight suppresses stale failure toast!
+        await t.close();
+        const dDoc = {schemaVersion:1,id:"d-p24",title:"대시 P24",columns:12,widgets:[]};
+        await t.on("dashboardList",{answer:{items:[{id:"d-p24",revision:1,builtin:false,doc:dDoc}],selected:"d-p24",standard:dDoc}});
+        await t.on("dashboardCatalog",{answer:{widgets:[],automations:[],projects:[],panels:[]}});
+        await t.on("dashboardCheck",{held:true});
+        await t.panel("dashboard",{});
+        await t.page.getByRole("button",{name:"편집",exact:true}).click();
+        await t.page.getByRole("textbox",{name:"이름"}).fill("대시 P24 수정");
+        await t.page.getByRole("button",{name:"변경 검토",exact:true}).click();
+        const chk = await t.open("dashboardCheck");
+        const failsBefore = (await t.failures()).length;
+        await t.agrees(true);
+        await t.page.getByRole("button",{name:"편집 끝내기",exact:true}).click();
+        await t.page.getByRole("button",{name:"편집",exact:true}).waitFor();
+        await t.fail(chk.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        assert.equal((await t.failures()).length,failsBefore,"leaving edit mode must suppress stale dashboardCheck failure toast");
+    },
 };

@@ -224,6 +224,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         ended.hidden = !over;
         if (why.textContent !== over) why.textContent = over;
         foot.hidden = write.hidden = !agent;
+        if (!agent && (pointing || spot)) {
+            pointing = false;
+            pickEpoch++;
+            pick(undefined,false);
+        }
         syncInert();
         setButton(point,{pressed:pointing,blocked:ready ? "" : "화면이 열리면 고를 수 있습니다."});
         surface.classList.toggle("pointing",pointing);

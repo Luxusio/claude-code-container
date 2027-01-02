@@ -1,6 +1,6 @@
 import { RequestError } from "../app/contract";
 import { explain, explainLine } from "../app/errors";
-import { badge, button, field, h, input, lateDrawing, restFocus, select, toggle, type Field, type Tone } from "../ui";
+import { badge, button, closeSelect, field, h, input, lateDrawing, restFocus, select, toggle, type Field, type Select, type Tone } from "../ui";
 import { isAdded, kindName, kindNames, withValue, type AddedKind, type BuiltinKind, type Connection, type Kind, type Setting, type State } from "./model";
 import { controlOf, drawAround, keyed, resting } from "./focus";
 import type { Host, View } from "./panel";
@@ -29,7 +29,8 @@ const fresh = (): Draft => ({kind:"jira-cloud",name:"Jira",baseUrl:"",email:"",s
 
 export function connectionsView(host: Host): View {
     const list = resting("list",h("div")), form = resting("form",h("div")), problem = h("div",{class:"ig-problem"});
-    let draft: Draft | undefined, touched = false, kinds: AddedKind[] = [], serviceControl: HTMLButtonElement | undefined;
+    const saving = new WeakSet<Draft>();
+    let draft: Draft | undefined, touched = false, kinds: AddedKind[] = [], serviceControl: Select | undefined;
     /** By the names that the server uses for what it refuses. */
     const fields = new Map<string,Field>(), fieldErrors = new Map<string,string>(), badNumbers = new Set<string>(), keptNumbers = new Map<string,HTMLInputElement>();
     let keptDraft: Draft | undefined, keptKind: Kind | undefined;
@@ -128,18 +129,26 @@ export function connectionsView(host: Host): View {
         const entered = builtin ? {token:d.secret} : {secrets:d.secrets}, secret = builtin ? d.secret !== "" : Object.keys(d.secrets).length > 0;
         const written = () => JSON.stringify([{...d,id:undefined,saved:undefined,hasToken:undefined},[...badNumbers].sort()]), sent = written();
         let created = false;
-        const done = await host.carryOut(named(d),"연결을 저장했습니다.",async send => {
-            const {id,baseUrl,place:lead} = await send<Connection>("integrationConnectionSave",{...(d.id ? {id:d.id} : {}),kind,name,...place});
-            // Trying again changes this connection and adds no second one.
-            if (!d.id) created = true;
-            d.id = id;
-            if (draft === d && serviceControl) serviceControl.disabled = true;
-            if (secret) await send("integrationTokenSet",{id,baseUrl,place:lead,...entered});
-            return true;
-        }).catch(error => {
-            if (created && host.alive()) void host.reload().catch(() => undefined);
-            return refused(d,error);
-        });
+        saving.add(d);
+        if (draft === d && serviceControl) { closeSelect(serviceControl); serviceControl.disabled = true; }
+        let done: true | void | undefined;
+        try {
+            done = await host.carryOut(named(d),"연결을 저장했습니다.",async send => {
+                const {id,baseUrl,place:lead} = await send<Connection>("integrationConnectionSave",{...(d.id ? {id:d.id} : {}),kind,name,...place});
+                // Trying again changes this connection and adds no second one.
+                if (!d.id) created = true;
+                d.id = id;
+                if (draft === d && serviceControl) serviceControl.disabled = true;
+                if (secret) await send("integrationTokenSet",{id,baseUrl,place:lead,...entered});
+                return true as const;
+            }).catch(error => {
+                if (created && host.alive()) void host.reload().catch(() => undefined);
+                return refused(d,error);
+            });
+        } finally {
+            saving.delete(d);
+            if (draft === d && serviceControl) serviceControl.disabled = !!d.id;
+        }
         if (!done) return;
         // What was typed meanwhile is not saved yet.
         if (draft === d && written() === sent) edit(undefined);
@@ -176,14 +185,14 @@ export function connectionsView(host: Host): View {
         const services = [...Object.entries(kindNames).map(([value,label]) => ({value,label})),
             ...kinds.map(k => ({value:k.kind as string,label:k.title + " (플러그인)"}))];
         const service = select(withValue(services,d.kind),{value:d.kind,onchange(value) {
-            if (d.id) return;
+            if (d.id || saving.has(d)) return;
             if (!d.name || d.name === suggested(d.kind)) d.name = suggested(value as Kind);
             Object.assign(d,{kind:value as Kind,settings:{},secrets:{},secret:"",saved:[],hasToken:false});
             touched = true;
             drawForm();
         }});
         serviceControl = service;
-        service.disabled = !!d.id;
+        service.disabled = !!d.id || saving.has(d);
         const name = input({value:d.name,max:200,oninput(value) { d.name = value; touched = true; }});
         const secretSettings = added?.settings.filter(s => s.type === "secret") ?? [];
         const focusSecret = (secretSettings.find(s => !d.saved.includes(s.key)) ?? secretSettings[0])?.key;

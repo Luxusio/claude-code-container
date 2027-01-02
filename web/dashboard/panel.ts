@@ -230,7 +230,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const checkedDoc = d.doc, checkedText = d.text;
             let problems: Problem[];
             try { ({problems} = await app.request<{problems: Problem[]}>("dashboardCheck",{kind,doc:checkedDoc},closed.signal)); }
-            catch (error) { if (!disposed) app.failed(error,{again:review}); return; }
+            catch (error) { if (!disposed && draft === d && !saving) app.failed(error,{again:() => { if (!disposed && draft === d && !saving) return review(); }}); return; }
             if (disposed || draft !== d || saving) return;
             if (d.view === "code" && codeTimer) applyCode();
             if (d.broken || d.doc !== checkedDoc || d.text !== checkedText) {

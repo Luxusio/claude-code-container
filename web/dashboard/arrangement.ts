@@ -155,7 +155,7 @@ export function connectArrangement(app: App, dock: DockPort) {
             for (const id of away()) absent.add(id);
             const titles = dock.titles();
             if (![...absent].some(id => titles.has(id))) return;
-            if (timer || running) missed = true; else show(current);
+            if (timer || running || waiting || pendingSent.length) missed = true; else show(current);
         },
         dispose() { gone = true; clearTimeout(timer); timer = 0; window.removeEventListener("pagehide",leave); unwatch(); },
     };

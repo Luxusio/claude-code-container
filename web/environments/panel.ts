@@ -207,8 +207,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         return h("div",{class:"env-left"},h("span",{},path),leaving ? h("span",{class:"ui-quiet"},"컨테이너에서 아직 쓰고 있을 수 있습니다. 컨테이너를 중지하면 끝납니다.") : !!readonly && h("span",{class:"ui-quiet"},"읽기만"),button(leaving ? "다시 거두기" : "거두기",() => { void closeFolder(); },{busy:folderBusy.has(busyKey),data:{key:"folder-" + scopeKey + "-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => void ask("stop",at),{blocked:stopBlocked,busy:stopBusy,data:{key:"folder-stop-" + scopeKey + "-" + path}}));
     }
     async function allowSocket(allowed: boolean) {
-        const at = canonical(), atKey = socketKey(at), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => onScreen() && socketKey() === atKey,done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
-            run:request => request("environmentSocket",{...at,allowed})});
+        const at = canonical(), atKey = socketKey(at), send = async () => {
+            await app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => onScreen() && socketKey() === atKey,done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
+                run:request => request("environmentSocket",{...at,allowed})});
+            if (!disposed && socketKey() === atKey) {
+                const current = states.value();
+                if (current) states.know({...current,newSocket:allowed});
+            }
+        };
         try {
             if (!allowed) {
                 socketBusy.add(atKey);
@@ -280,10 +286,23 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** Where new sessions start, for all projects or for the chosen one. */
     function choiceRow(own: boolean) {
         const key = own ? "own-" : "standard-", now = () => own ? offered?.project : offered?.standard;
-        const place = select([],{onchange:id => save(id ? {environment:id} : null),onclose:flushDue});
+        const place = select([],{onchange:id => {
+            const valid = !!offered && (!own || Boolean(project && lists.value()))
+                && (id === "" ? own : offered.environments.some(e => e.id === id));
+            if (!valid) {
+                renew.delete(place);
+                if (place.getAttribute("aria-expanded") === "true") due = true;
+                else draw();
+                return;
+            }
+            return save(id ? {environment:id} : null);
+        },onclose:flushDue});
         const picker = profilePicker([],{onchange:name => {
             const current = now();
-            if (!current || current.environment === "local") {
+            const valid = !!offered && !!current && current.environment !== "local"
+                && (!own || Boolean(project && lists.value()))
+                && (name === "" ? own : offered.profiles.includes(name));
+            if (!valid) {
                 renew.delete(picker);
                 if (picker.getAttribute("aria-expanded") === "true") due = true;
                 else draw();

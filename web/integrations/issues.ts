@@ -36,7 +36,7 @@ export function issuesView(host: Host): View {
     /** How an issue stood when its last action was chosen. */
     const pressed = new Map<string,string>(), migrated = new Map<string,string>();
     let state: State | undefined, draft: Draft | undefined, saved = "";
-    let found: Found | undefined, searched: {connection: string; query: string} | undefined, turn = 0, searchFailed = false, limitText: string | undefined, limitBad = false;
+    let found: Found | undefined, searched: {connection: string; query: string} | undefined, turn = 0, searchFailed = false, limitText: string | undefined, limitBad = false, limitSaving = 0;
     let everyBad = false, everyInput: HTMLInputElement | undefined, everyDraft: Draft | undefined, everyError: string | undefined;
     const clearEvery = () => { everyBad = false; everyInput = undefined; everyDraft = undefined; everyError = undefined; };
     const trackers = () => state!.connections.filter(c => c.tracks);
@@ -188,14 +188,19 @@ export function issuesView(host: Host): View {
     const topSummary = h("div",{class:"ig-row"});
     const limitNumber = input({type:"number",value:"",oninput(value) {
         limitBad = !!limitNumber.validity?.badInput;
-        limitText = !limitBad && value === String(state?.limit ?? "") ? undefined : value;
+        limitText = !limitBad && !limitSaving && value === String(state?.limit ?? "") ? undefined : value;
         limitField.error();
     }});
     const limitField = field("동시에 개발할 이슈 수",limitNumber);
     async function saveLimit(sent: string, limit: number) {
-        await host.carryOut("동시에 개발할 이슈 수","적용했습니다.",send => send("integrationLimitSave",{limit}));
-        if (limitText === sent && !limitBad) limitText = undefined;
-        await host.reload();
+        limitSaving++;
+        try {
+            await host.carryOut("동시에 개발할 이슈 수","적용했습니다.",send => send("integrationLimitSave",{limit}));
+            if (limitText === sent && !limitBad) limitText = undefined;
+            await host.reload();
+        } finally {
+            limitSaving--;
+        }
     }
     function applyLimit() {
         const bad = limitBad || !!limitNumber.validity?.badInput;
@@ -336,11 +341,20 @@ export function issuesView(host: Host): View {
         const box = h("div",{class:"ig-wide"}), wait = h("span",{class:"ui-quiet"},"확인하는 중");
         merges.set(r.id,box);
         drawList();
+        async function retry(): Promise<void> {
+            if (!host.alive()) return;
+            if (merges.get(r.id) === box) return load();
+            if (merges.has(r.id) || !lines.has(r.id)) return;
+            const latest = state?.records.find(x => x.id === r.id);
+            if (!latest?.checkouts?.length || latest.state === "starting") return;
+            const latestIssue = searched?.connection === latest.connection ? found?.issues.find(i => i.key === latest.key) ?? issue : issue;
+            await links(latest,latestIssue);
+        }
         async function load(): Promise<void> {
             const answer = await host.act(() => {
                 box.replaceChildren(wait);
                 return linksOf(r);
-            },{place:box,current:() => merges.get(r.id) === box,again:load});
+            },{place:box,current:() => merges.get(r.id) === box,again:retry});
             if (!host.alive() || merges.get(r.id) !== box) return;
             if (answer) box.replaceChildren(...answer.repositories.map(l => linked(r,l,issue)));
             else if (wait.parentElement === box) { merges.delete(r.id); drawList(); }

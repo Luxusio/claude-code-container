@@ -503,4 +503,19 @@ export const parts = {
         assert.equal(await boardTile.locator('textarea[data-same-reply-p23="1"]').count(),1,"asks reply textarea must stay intact when another issue ends");
         assert.equal(await replyTa.evaluate(el => el === document.activeElement),true,"asks reply textarea must keep focus");
     },
+    async "Pass 24 boards: focused setup action button does not freeze mountIssues redraw when connection recovers (Pass 24 #1)"(t) {
+        const okOther = {id:"c-other",name:"Other Jira",kind:"jira-cloud",token:true,tracks:true};
+        await begin(t,{issues:[],connections:[okOther,{id:"c",name:"Jira",kind:"jira-cloud",token:false,tracks:true}]});
+        const setupBtn = t.page.locator('[data-key="setup-integrations"]');
+        await setupBtn.waitFor();
+        await setupBtn.focus();
+        assert.equal(await setupBtn.evaluate(el => el === document.activeElement),true);
+
+        // Connection recovers with valid token while setupBtn still has focus -> mountIssues must redraw immediately!
+        await t.on("integrationState",{answer:{connections:[okOther,{id:"c",name:"Jira",kind:"jira-cloud",token:true,tracks:true}],watches:[]}});
+        await t.on("boardIssues",{answer:{connection:"c",more:false,issues:[{key:"A-24",title:"복구된 이슈",status:"Open",url:"https://j.example/A-24"}]}});
+        await t.tell("integration.changed",{});
+        await t.page.getByText("복구된 이슈").waitFor();
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","focus must rest off BODY after setup button is replaced by issues");
+    },
 };
