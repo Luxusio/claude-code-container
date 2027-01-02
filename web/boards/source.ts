@@ -27,7 +27,7 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
     const blocked = !id ? "이 목록의 설정에서 시작할 자동화를 고르세요." : !rule ? "이 컴퓨터에 없는 자동화입니다. 목록의 설정에서 다시 고르세요."
         : rule.enabled ? "" : "꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.";
     const reading = createReading(app), closed = new AbortController();
-    let listed: Listed | undefined, now = new Map<string,Progress>(), disposed = false, readSeq = 0, drawnSeq = 0, seq = 0, latestProgressSeq = 0, sourceStartSeq = 0, followingReadSeq = 0, followingStale = false;
+    let listed: Listed | undefined, now = new Map<string,Progress>(), disposed = false, readSeq = 0, drawnSeq = 0, seq = 0, latestProgressSeq = 0, sourceStartSeq = 0, sourceReadSeq = 0, sourceDrawnSeq = 0, followingReadSeq = 0, followingStale = false;
     const show = () => { if (!disposed && listed) draw({...listed,issues:listed.issues.map(i => ({...i,progress:now.get(i.key)}))}); };
 
     async function start(issue: Issue, again?: string) {
@@ -82,10 +82,39 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
             if (!query) return {setup:{text:"이 목록의 설정에서 이슈 조건을 입력하세요."}};
             const mySeq = ++seq;
             const result = await app.request<Listed>("boardIssues",{connection:at.id,query,...(entry.limit ? {limit:entry.limit} : {})},signal);
-            if (!signal.aborted) sourceStartSeq = mySeq;
+            if (!signal.aborted) {
+                const myRead = ++sourceReadSeq;
+                sourceStartSeq = mySeq;
+                queueMicrotask(() => queueMicrotask(() => {
+                    if (disposed || signal.aborted || myRead !== sourceReadSeq || sourceDrawnSeq >= myRead || source.failure() !== undefined) return;
+                    const latest = source.value();
+                    if (!latest || !("issues" in latest) || latest !== result) return;
+                    sourceDrawnSeq = myRead;
+                    if (listed?.connection === latest.connection && latestProgressSeq > sourceStartSeq) return;
+                    const next = new Map(latest.issues.flatMap(i => i.progress ? [[i.key,i.progress] as const] : []));
+                    const changed = next.size !== now.size || [...next].some(([k,v]) => JSON.stringify(now.get(k)) !== JSON.stringify(v));
+                    if (!changed) {
+                        if (followingStale && following.value() !== undefined && following.failure() === undefined) {
+                            following.know({progress:Object.fromEntries(now)});
+                            followingStale = false;
+                        }
+                        return;
+                    }
+                    listed = latest;
+                    now = next;
+                    if (following.value() !== undefined) {
+                        if (following.failure() === undefined) {
+                            following.know({progress:Object.fromEntries(now)});
+                            followingStale = false;
+                        } else followingStale = true;
+                    }
+                    show();
+                }));
+            }
             return result;
         },
         draw(found) {
+            sourceDrawnSeq = sourceReadSeq;
             const prevListed = listed;
             listed = found && "issues" in found ? found : undefined;
             if (listed) {

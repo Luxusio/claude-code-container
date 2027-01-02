@@ -380,17 +380,33 @@ export function issuesView(host: Host): View {
             if (hadFocus && box.isConnected) restFocus(box);
         }
         async function look() {
-            const wasInBox = box.contains(document.activeElement);
-            const answer = await host.act(() => linksOf(r),{place,again:look,current:() => box.isConnected});
-            if (!answer || !box.isConnected || !host.alive()) return;
+            const inBox = box.isConnected;
+            const wasInBox = inBox && box.contains(document.activeElement);
+            const answer = await host.act(() => linksOf(r),{...(inBox ? {place,current:() => box.isConnected} : {}),again:look});
+            if (!answer || !host.alive() || inBox && !box.isConnected) return;
             const now = answer.repositories.find(x => x.checkout === l.checkout);
+            const open = !!now?.requests?.some(m => m.state === "open");
+            if (!box.isConnected) {
+                if (!merges.has(r.id) && lines.has(r.id)) {
+                    const latest = state?.records.find(x => x.id === r.id);
+                    if (latest?.checkouts?.length && latest.state !== "starting") {
+                        const latestIssue = searched?.connection === latest.connection ? found?.issues.find(i => i.key === latest.key) ?? issue : issue;
+                        const freshBox = h("div",{class:"ig-wide"},...answer.repositories.map(item => linked(latest,item,latestIssue)));
+                        merges.set(r.id,freshBox);
+                        drawList();
+                    }
+                }
+                host.say(!now ? "병합 요청 상태를 확인하지 못했습니다." : r.key + (open ? " 열린 병합 요청이 있습니다." : " 열린 병합 요청이 아직 없습니다."));
+                return;
+            }
             const active = document.activeElement;
             const lost = !active || active === document.body || !active.isConnected;
             const keepFocus = wasInBox && lost || box.contains(active);
-            if (now?.requests?.some(m => m.state === "open")) {
-                const next = linked(r,now,issue);
+            if (open) {
+                const next = linked(r,now!,issue);
                 box.replaceWith(next);
                 if (keepFocus && next.isConnected) restFocus(next);
+                if (host.visible?.() === false || element.hidden) host.say(r.key + " 열린 병합 요청이 있습니다.");
             } else {
                 if (now && box.isConnected) host.say("열린 병합 요청이 아직 없습니다.");
                 if (keepFocus && box.isConnected && lost) restFocus(box);

@@ -13,7 +13,7 @@ const fields = {name:line(60),icon:z.enum(icons),action:line(20).optional(),proj
 export const draft: z.ZodType<AppletDraft> = z.strictObject(fields);
 /** What an agent suggests. The project is that of its session. */
 export const suggestion = {name:fields.name,icon:fields.icon,action:fields.action,work,inputs:fields.inputs};
-export const values = z.record(z.string().max(60),z.string().max(longestValue));
+export const values = z.record(z.string().max(60),z.string().trim().max(longestValue));
 const applet: z.ZodType<Applet> = z.strictObject({...fields,id:z.uuid(),revision:z.int(),rule:z.string(),at:z.number(),values:values.optional()});
 export const appletStore = (): AppletStore => jsonStore<Applet[]>({file:"applet/applets.json",version:1,initial:() => [],schema:z.array(applet)});
 export const proposalStore = (): ProposalStore => jsonStore({file:"applet/proposals.json",version:1,initial:() => [],

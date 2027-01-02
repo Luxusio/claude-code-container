@@ -31,7 +31,8 @@ import { answered, begin, blank, edited, found, giveUp, leftBehind, type Opened,
 
 export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     let visible = false, disposed = false, turn = 0, stale = true;
-    let rules: RuleSummary[] = [], listed = false, projects: {id: string; name: string}[] = [], catalog: Catalog | undefined;
+    let rules: RuleSummary[] = [], listed = false, catalog: Catalog | undefined, catalogKey = "";
+    const projects: {id: string; name: string}[] = [];
     /** What the fields offer, and the project it belongs to. */
     let choices = noChoices, choicesOf: string | undefined, choicesTurn = 0, choicesSettled = 0;
     /** The rule waiting for `loadChoices()` to settle (after moving projects or opening while another `loadChoices()` supersedes). */
@@ -430,8 +431,8 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             show("list");
             back();
         }
-        await list(send);
-        if (!left && !work) void draw();
+        try { await list(send); }
+        finally { if (!left && !work && !opening && !disposed) void draw(); }
     }
 
     function choose(next: View, opened?: string) {
@@ -565,8 +566,16 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             await released();
             if (disposed || mine !== readingTurn) return;
             const first = !catalog;
-            projects = given.projects.filter(p => !p.loose);
-            catalog = {...known,names};
+            const nextProjects = given.projects.filter(p => !p.loose);
+            const projectsChanged = !first && JSON.stringify(projects) !== JSON.stringify(nextProjects);
+            projects.splice(0,projects.length,...nextProjects);
+            const nextCatalogKey = JSON.stringify(known);
+            const catalogChanged = !first && nextCatalogKey !== catalogKey;
+            catalogKey = nextCatalogKey;
+            if (catalog) {
+                for (const k of Object.keys(catalog)) if (!(k in known) && k !== "names") delete (catalog as unknown as Record<string,unknown>)[k];
+                Object.assign(catalog,known,{names});
+            } else catalog = {...known,names};
             prepared = carried.automations;
             const backUnread = keepUnread();
             unreadHost.replaceChildren();
@@ -582,6 +591,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             if (first && !rules.length && !work && !opening && !importing && !run) return openStart(wished);
             if (first) head.draw();
             if (!work || view === "runs" || first && (view === "edit" || view === "blocks")) await draw(true);
+            else if ((projectsChanged || catalogChanged) && work && editorOf === work && (view === "blocks" || view === "edit")) renewal.late();
         } catch (error) {
             if (disposed || mine !== readingTurn) return;
             stale = true;

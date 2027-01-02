@@ -2850,4 +2850,38 @@ export const parts = {
         await t.settle();
         assert.equal((await t.failures()).length,failsBefore,"leaving edit mode must suppress stale dashboardCheck failure toast");
     },
+    async "Pass 25 applet & dashboard: appletRun trims 8000-char padded value and leaving dashboard edit aborts check so next edit review works immediately (Pass 25)"(t) {
+        // Applet #1: 8000-char value with surrounding spaces submits trimmed value and clears draft!
+        await begin(t,{homes:[home("one")],applets:[applet]});
+        await t.on("appletRun",{answer:{run:"r-trim"}});
+        const ta = t.page.locator(".applet-form textarea").first();
+        await ta.waitFor();
+        await ta.fill("  " + "가".repeat(8000) + "  ");
+        await t.page.locator(".applet-form button[type=submit]").first().click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "appletRun"));
+        const sentVal = (await t.calls("appletRun"))[0].params.values["글"];
+        assert.equal(sentVal,"가".repeat(8000),"appletRun must send trimmed value");
+
+        // Dash #1: Leave edit while dashboardCheck #1 is held -> re-enter edit -> click 변경 검토 -> #2 fires immediately and opens review dialog!
+        await t.close();
+        const dDoc = {schemaVersion:1,id:"d-p25",title:"대시 P25",columns:12,widgets:[]};
+        await t.on("dashboardList",{answer:{items:[{id:"d-p25",revision:1,builtin:false,doc:dDoc}],selected:"d-p25",standard:dDoc}});
+        await t.on("dashboardCatalog",{answer:{widgets:[],automations:[],projects:[],panels:[]}});
+        await t.on("dashboardCheck",{held:true});
+        await t.panel("dashboard",{});
+        await t.page.getByRole("button",{name:"편집",exact:true}).click();
+        await t.page.getByRole("textbox",{name:"이름"}).fill("수정 1");
+        await t.page.getByRole("button",{name:"변경 검토",exact:true}).click();
+        const chk1 = await t.open("dashboardCheck");
+        await t.agrees(true);
+        await t.page.getByRole("button",{name:"편집 끝내기",exact:true}).click();
+        await t.page.getByRole("button",{name:"편집",exact:true}).waitFor();
+
+        await t.on("dashboardCheck",{answer:{problems:[]}});
+        await t.page.getByRole("button",{name:"편집",exact:true}).click();
+        await t.page.getByRole("textbox",{name:"이름"}).fill("수정 2");
+        await t.page.getByRole("button",{name:"변경 검토",exact:true}).click();
+        await t.page.locator("dialog[open]",{hasText:"변경 검토"}).waitFor();
+        await t.fail(chk1.number,{code:"offline",kind:"outside",text:"끊김"});
+    },
 };

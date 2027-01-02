@@ -494,6 +494,7 @@ describe("Step 4 Wave P5-C regressions", () => {
             projects:() => [],
             state:() => state,
             alive:() => true,
+            visible:() => true,
             signal:() => new AbortController().signal,
             refresh:async () => true,
             reload:async () => true,

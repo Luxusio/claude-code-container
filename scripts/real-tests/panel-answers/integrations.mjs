@@ -1221,4 +1221,20 @@ export const parts = {
         await t.settle();
         assert.equal(await svcBtn.isDisabled(),false,"service combobox must re-enable after pre-create failure");
     },
+    async "Pass 25 integrations: focused mapping input keeps edits typed after deferred remote revision bump (Pass 25 #1)"(t) {
+        const st1 = state({revision:1,mapping:mapping({solutionField:"fixVersions"})});
+        const {tab} = await begin(t,st1);
+        await tab("솔루션 매핑");
+        const solInput = t.page.getByRole("textbox",{name:"솔루션을 정하는 필드"});
+        await solInput.focus();
+        // Remote revision 2 arrives while input is focused (clean) -> takeOver deferred until draw!
+        await t.on("integrationState",{answer:state({revision:2,mapping:mapping({solutionField:"labels"})})});
+        await t.tell("integration.changed",{});
+        await t.settle();
+        // Typing while still focused mutates live draft -> blurring MUST preserve "customP25" (not wipe to "labels")!
+        await solInput.fill("customP25");
+        await solInput.blur();
+        await t.settle();
+        assert.equal(await solInput.inputValue(),"customP25","edits typed into focused mapping input after deferred revision bump must survive blur");
+    },
 };

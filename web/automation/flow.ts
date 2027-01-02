@@ -367,11 +367,15 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         });
         return node;
     }
-    function block(s: StepDefinition, place: Place, group?: Group) {
+    function stepFace(s: StepDefinition, place: Place) {
         const seen = look(s,place), title = titleOf(catalog,s), missing = lacking(s,catalog).map(n => s.type === job && n === "맡길 작업" ? taskLabel(!!s.input.skill) : n);
         const ends = s.type === "condition", name = ends ? blocks.sentence(s.when ?? [],seen.from,seen.words) || "조건이 없습니다" : title;
         const detail = ends ? "아니면 여기서 끝냅니다" : detailOf(s,seen), skill = s.type === job && !!s.input.skill;
-        const made = card(s.id,face(pictureOf(s.type,catalog,skill),skill && !s.title ? skillName(s.input.skill as unknown as ChosenSkill,skills) : name,detail,missing.length ? "채울 것: " + missing.join(", ") : ""),
+        return {name,ends,content:face(pictureOf(s.type,catalog,skill),skill && !s.title ? skillName(s.input.skill as unknown as ChosenSkill,skills) : name,detail,missing.length ? "채울 것: " + missing.join(", ") : "")};
+    }
+    function block(s: StepDefinition, place: Place, group?: Group) {
+        const {name,ends,content} = stepFace(s,place);
+        const made = card(s.id,content,
             () => ends ? [h("p",{class:"ui-quiet"},"이 조건에 맞지 않으면 나머지를 하지 않고 끝냅니다."),button("조건 고치기",async () => {
                 const i = d().steps.indexOf(s), next = await condition("언제 이어서 할까요?",d().steps.slice(0,i),s,s.when);
                 if (next) { s.when = next.when; kept(); before = now(); draw(); }
@@ -427,6 +431,8 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
                     crewFace.setAttribute("aria-label","맡길 AI와 프로젝트: " + said);
                     crewFace.replaceChildren(h("span",{class:lack ? "auto-lack" : "ui-quiet"},said));
                 }
+                for (const [place,list] of [["steps",d().steps],["failed",d().failed ?? []]] as const)
+                    for (const s of list) root.querySelector(`[data-block="${CSS.escape(s.id)}"] .auto-face`)?.replaceChildren(...stepFace(s,place).content);
                 actions();
                 ports.triggerChanged?.();
             }});

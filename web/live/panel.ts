@@ -348,7 +348,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (!disposed && scope.session === session) {
                 const next = drafts.known(session) ?? "";
                 if (words.value !== next) words.value = next;
-                if (pickEpoch === epoch) turn(false);
+                if (pickEpoch === epoch && !next.trim()) turn(false);
             }
             if (!told) app.say("AI에게 전달했습니다.");
         } catch (error) { app.failed(error); }

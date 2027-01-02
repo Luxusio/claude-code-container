@@ -132,11 +132,12 @@ export const mount: PanelModule["mount"] = (root, app) => {
     const version = h("span"), uptime = h("span"), environment = h("span"), terminals = h("span"), count = h("span");
     const plain = act("다시 시작",() => restart()), off = act("서버 끄기",() => stopServer(),{kind:"quiet"});
     off.classList.add("sys-off");
+    const copied = h("span",{class:"ui-quiet",attrs:{role:"status"}});
     const copy = button("링크 복사",async () => {
         try {
             await navigator.clipboard.writeText(location.origin + location.pathname);
-            say("링크를 복사했습니다. 이 컴퓨터의 터미널을 열 수 있는 링크이니 공유하지 마세요.");
-        } catch { tell({kind:"state",title:"복사하지 못했습니다",text:"주소창의 주소를 복사하세요."}); }
+            if (!disposed) put(copied,"링크를 복사했습니다. 이 컴퓨터의 터미널을 열 수 있는 링크이니 공유하지 마세요.");
+        } catch { if (!disposed) put(copied,"복사하지 못했습니다. 주소창의 주소를 복사하세요."); }
     });
     const login = h("p",{class:"ui-quiet sys-login"}), start = toggle("컴퓨터에 로그인하면 CCC 서버도 시작",{onchange:setLogin});
     const box = start.querySelector("input")!;
@@ -152,7 +153,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
     box.addEventListener("focus",() => { if (box.matches(":focus-visible")) explainLogin(); });
     box.addEventListener("blur",() => hideTip(box));
     box.addEventListener("keydown",event => { if (event.key === "Escape") hideTip(box); });
-    const about = section("CCC 서버",[facts(["버전",version],["주소",h("span",{class:"sys-line"},location.origin,copy)],["실행 시간",uptime],["환경",environment]),
+    const about = section("CCC 서버",[facts(["버전",version],["주소",h("span",{class:"sys-line"},location.origin,copy,copied)],["실행 시간",uptime],["환경",environment]),
             h("div",{class:"ui-actions"},plain,h("span",{class:"ui-quiet"},"실행 중인 세션은 끝나지 않습니다."),off)]);
     const details = h("div",{hidden:true},about,
         section("터미널 관리",[facts(["상태",terminals],["실행 중인 세션",count]),running.root],
@@ -228,6 +229,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (state.id !== told && !restartingState) {
             wrongOffline = false;
             put(status,"");
+            put(copied,"");
             wrong.replaceChildren();
             blocked.show([]);
             told = state.id;

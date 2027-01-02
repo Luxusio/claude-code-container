@@ -884,4 +884,31 @@ export const parts = {
         assert.ok((await t.calls("liveInput")).length > inputsBefore,"clicking canvas after !agent must send liveInput instead of intercepting");
         assert.equal(await t.page.locator(".live-mark").isVisible(),false,"canvas click after !agent must not re-show .live-mark");
     },
+    async "Pass 25 live: late messageSend keeps picked spot when user edited follow-up draft against same spot (Pass 25 #1)"(t) {
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[]}],sessions:[session("a")]});
+        await t.on("liveList",{answer:{screens:[{id:"1",kind:"web",title:"앱",address:"http://x"}]}});
+        await t.on("liveOpen",{answer:{view:"v"}});
+        await t.on("liveRead",{held:true});
+        await t.on("liveInput",{answer:{}});
+        await t.on("messageSend",{held:true});
+        await t.panel("live",at("a"));
+        await t.answer((await t.open("liveRead")).number,{items:[{number:1,event:{type:"ready",kind:"web",width:400,height:300,resize:true,inspect:true}}]});
+        await t.page.locator(".live-screen.ready").waitFor();
+
+        await t.page.getByRole("button",{name:"화면에서 고칠 곳 고르기"}).click();
+        const box = await t.page.locator(".live-screen canvas").boundingBox();
+        await t.page.mouse.click(box.x + box.width / 2,box.y + box.height / 2);
+        await t.page.locator(".live-chip").waitFor({state:"visible"});
+
+        const words = t.page.locator(".live-write textarea");
+        await words.fill("첫째 수정");
+        await t.page.getByRole("button",{name:"보내기"}).click();
+        const send1 = await t.open("messageSend");
+        await words.fill("색도 바꿔 줘");
+        await t.answer(send1.number,{});
+        await t.settle();
+        assert.equal(await words.inputValue(),"색도 바꿔 줘");
+        assert.equal(await t.page.locator(".live-chip").isVisible(),true,"follow-up draft against same spot must keep .live-chip visible");
+        assert.equal(await t.page.locator(".live-mark").isVisible(),true,"follow-up draft against same spot must keep .live-mark visible");
+    },
 };

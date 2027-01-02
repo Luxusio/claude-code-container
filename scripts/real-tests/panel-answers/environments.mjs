@@ -1010,29 +1010,30 @@ export const parts = {
         await t.panel("environments",{project:"p1"});
         await t.settle();
 
+        const refreshList = async answer => {
+            const before = (await t.calls("environmentList")).length;
+            await t.on("environmentList",{answer});
+            await t.tell("environment.chosen",{});
+            await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "environmentList").length > n,before);
+            await t.settle();
+        };
         // Env #1: Open standard-environment popover, remove "local" remotely, click stale "이 컴퓨터" -> ZERO environmentChoose sent!
         const stdEnv = t.page.locator('[data-key="standard-environment"]');
         await stdEnv.click();
         const menu1 = t.page.locator(".ui-menu:popover-open");
         await menu1.waitFor();
-        await t.on("environmentList",{answer:{...multiList,environments:multiList.environments.filter(e => e.id !== "local"),profiles:["default"]}});
-        await t.tell("environment.chosen",{});
-        await t.settle();
+        await refreshList({...multiList,environments:multiList.environments.filter(e => e.id !== "local"),profiles:["default"]});
         await menu1.getByRole("option",{name:"이 컴퓨터"}).click();
         await t.settle();
         assert.equal((await t.calls("environmentChoose")).length,0,"deleted environment option in deferred popover must not call environmentChoose");
 
         // Same for own-profile: open with ["default","work"], delete "work", click stale "work" -> ZERO environmentChoose sent!
-        await t.on("environmentList",{answer:multiList});
-        await t.tell("environment.chosen",{});
-        await t.settle();
+        await refreshList(multiList);
         const ownProf = t.page.locator('[data-key="own-profile"]');
         await ownProf.click();
         const menu2 = t.page.locator(".ui-menu:popover-open");
         await menu2.waitFor();
-        await t.on("environmentList",{answer:{...multiList,profiles:["default"]}});
-        await t.tell("environment.chosen",{});
-        await t.settle();
+        await refreshList({...multiList,profiles:["default"]});
         await menu2.getByRole("option",{name:"work"}).click();
         await t.settle();
         assert.equal((await t.calls("environmentChoose")).length,0,"deleted profile option in deferred own-profile popover must not call environmentChoose");
@@ -1053,5 +1054,45 @@ export const parts = {
         await dockerSwitch.click();
         await t.settle();
         assert.equal(await dockerSwitch.isChecked(),false,"Docker switch must stay unchecked when turn-off succeeds but follow-up refresh fails");
+    },
+    async "Pass 25 environments: aborted allowSocket(true) and leftRow stop still emit global failure toast instead of dropping errors (Pass 25 #1-#2)"(t) {
+        const multiList = {...list,profiles:["default","work"],standard:{environment:"docker",profile:"default"},project:null,effective:{environment:"docker",profile:"default"}};
+        await t.on("projectList",{answer:{projects:[{id:"p1",name:"가게",checkouts:[{id:"c1",path:"/p1",state:"ready"}]},{id:"p2",name:"창고",checkouts:[{id:"c2",path:"/p2",state:"ready"}]}]}});
+        await t.on("environmentList",{answer:multiList});
+        await t.on("environmentState",{answer:{...state(null,{state:"running",id:"ct-run",kept:false}),newSocket:false}});
+        await t.on("environmentLeft",{answer:{containers:[{name:"left-p25",path:"/gone/p25",profile:"default",container:{state:"running",id:"lc-p25",kept:false},sessions:[],operation:null}]}});
+        await t.panel("environments",{project:"p1"});
+        await t.settle();
+
+        // Env #1: allowSocket(true) held -> profile changes mid-submit -> failure must emit global toast!
+        await t.on("environmentSocket",{held:true});
+        await t.page.getByRole("switch",{name:"컨테이너에서 Docker 사용"}).click();
+        const sockDlg = t.page.locator("dialog[open]");
+        await sockDlg.waitFor();
+        await sockDlg.getByRole("button",{name:"켜기",exact:true}).click();
+        const sockCall = await t.open("environmentSocket");
+        const listBefore = (await t.calls("environmentList")).length;
+        await t.on("environmentList",{answer:{...multiList,standard:{environment:"docker",profile:"work"},effective:{environment:"docker",profile:"work"}}});
+        await t.tell("environment.chosen",{});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "environmentList").length > n,listBefore);
+        await t.settle();
+        const failsBeforeSock = (await t.failures()).length;
+        await t.fail(sockCall.number,{code:"unconfirmed",kind:"unsure",text:"확인 안 됨"});
+        await t.page.waitForFunction(n => globalThis.t.failures.length > n,failsBeforeSock);
+        await sockDlg.waitFor({state:"detached"});
+
+        // Env #2: leftRow stop held -> setScope moves to p2 mid-submit -> failure must emit global toast!
+        await t.on("environmentStopLeft",{held:true});
+        await t.page.locator('[data-key="left-stop-left-p25"]').click();
+        const leftDlg = t.page.locator("dialog[open]");
+        await leftDlg.waitFor();
+        await leftDlg.getByRole("button",{name:"중지",exact:true}).click();
+        const leftCall = await t.open("environmentStopLeft");
+        await t.scope({project:"p2"});
+        await t.settle();
+        const failsBeforeLeft = (await t.failures()).length;
+        await t.fail(leftCall.number,{code:"busy",kind:"state",text:"작업 중"});
+        await t.page.waitForFunction(n => globalThis.t.failures.length > n,failsBeforeLeft);
+        await leftDlg.waitFor({state:"detached"});
     },
 };

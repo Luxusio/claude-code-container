@@ -207,8 +207,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         return h("div",{class:"env-left"},h("span",{},path),leaving ? h("span",{class:"ui-quiet"},"컨테이너에서 아직 쓰고 있을 수 있습니다. 컨테이너를 중지하면 끝납니다.") : !!readonly && h("span",{class:"ui-quiet"},"읽기만"),button(leaving ? "다시 거두기" : "거두기",() => { void closeFolder(); },{busy:folderBusy.has(busyKey),data:{key:"folder-" + scopeKey + "-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => void ask("stop",at),{blocked:stopBlocked,busy:stopBusy,data:{key:"folder-stop-" + scopeKey + "-" + path}}));
     }
     async function allowSocket(allowed: boolean) {
-        const at = canonical(), atKey = socketKey(at), send = async () => {
-            await app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => onScreen() && socketKey() === atKey,done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
+        const at = canonical(), atKey = socketKey(at), send = async (signal?: AbortSignal) => {
+            await app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => !signal?.aborted && onScreen() && socketKey() === atKey,done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
                 run:request => request("environmentSocket",{...at,allowed})});
             if (!disposed && socketKey() === atKey) {
                 const current = states.value();
@@ -247,7 +247,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 body:[h("p",{},"컨테이너 안의 AI와 프로그램이 이 컴퓨터의 Docker 전체를 제어할 수 있습니다. 그러면 프로젝트 밖의 파일도 허락 없이 읽고 고칠 수 있습니다."),
                     h("p",{},"믿을 수 있는 프로젝트에서 docker 명령이 꼭 필요할 때만 켜세요."),
                     h("p",{class:"ui-quiet"},"새로 만드는 컨테이너부터 적용됩니다. 이미 있는 컨테이너는 교체해야 합니다.")],
-                failed(error) { const about = explain(error); return about && notice(about); },submit:send});
+                failed(error) { const about = explain(error); return about && notice(about); },submit:() => send(signal)});
             recoverDialogFocus();
             const refreshSocket = async (markBusy: boolean) => {
                 if (disposed || socketKey() !== atKey) return false;
@@ -521,15 +521,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     function leftRow(item: Left): HTMLElement[] {
         const stopping = item.operation?.state === "running";
-        const send = (consent: Consent) => app.change({about:named(item.path,item.profile) + " 컨테이너",shown:onScreen,done:() => "중지를 시작했습니다.",
-            run:request => request("environmentStopLeft",{name:item.name,...consent})});
         const look = async () => {
             if (!await remaining.refresh()) return undefined;
             return remaining.value()?.find(l => l.name === item.name && l.container.state === "running");
         };
         const {state} = item.container, isKnown = state === "running";
-        const stop = () => button("중지",() => void askEnd(nextQuestion(undefined,item.name),"stop",named(item.path,item.profile),item,send,look,remaining),
-            {data:{key:"left-stop-" + item.name},blocked:stopping ? "이미 중지하는 중입니다." : ""});
+        const stop = () => button("중지",() => {
+            const signal = nextQuestion(undefined,item.name);
+            const send = (consent: Consent) => app.change({about:named(item.path,item.profile) + " 컨테이너",shown:() => !signal.aborted && onScreen(),done:() => "중지를 시작했습니다.",
+                run:request => request("environmentStopLeft",{name:item.name,...consent})});
+            void askEnd(signal,"stop",named(item.path,item.profile),item,send,look,remaining);
+        },{data:{key:"left-stop-" + item.name},blocked:stopping ? "이미 중지하는 중입니다." : ""});
         const again = () => button("다시 확인",() => remaining.refresh(),{data:{key:"left-check-" + item.name}});
         const row = h("div",{class:"env-left"},h("span",{},item.path + (item.profile === "default" ? "" : " · " + item.profile)),
             stopping && h("span",{class:"ui-quiet"},"중지하는 중"),
@@ -645,7 +647,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (!shown.container.id || purpose === "stop" && shown.container.state !== "running") return load();
         const folders = chosen()?.checkouts ?? [], folder = folders.find(c => c.id === at.checkout) ?? folders[0];
         const place = [chosen()?.name,folders.length > 1 && folder?.path].filter(Boolean).join(" · ");
-        const send = (consent: Consent) => app.change({about:named(place,at.profile) + " 컨테이너",of:at,shown:() => onScreen() && shows(at),
+        const send = (consent: Consent) => app.change({about:named(place,at.profile) + " 컨테이너",of:at,shown:() => !signal.aborted && onScreen() && shows(at),
             done:() => (purpose === "stop" ? "중지" : "교체") + "를 시작했습니다.",
             run:request => request(purpose === "stop" ? "environmentStop" : "environmentReplace",{...at,...consent})});
         // Not awaited: the button that opened the question is not busy while the user reads.

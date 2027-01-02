@@ -28,7 +28,8 @@ const kinds: [Kind, string][] = [["dashboard","대시보드"],["layout","화면 
 const missingText = "저장하기 전에 표시된 문제를 고치세요.";
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
-    let kind: Kind = "dashboard", scope = first, visible = false, saving = false, reviewing = false, disposed = false;
+    let kind: Kind = "dashboard", scope = first, visible = false, saving = false, disposed = false;
+    let checkRun: AbortController | undefined;
     const closed = new AbortController();
     /** Counts up when what was read before must not be used any more. */
     let edition = 0;
@@ -52,7 +53,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const add = select([],{onchange:addEntry});
     const undo = iconButton("undo","실행 취소",() => step(true)), redo = iconButton("redo","다시 실행",() => step(false));
     const leaveButton = button("편집 끝내기",() => leave().then(() => {}));
-    const save = button("변경 검토",() => review(),{kind:"main"});
+    const save = button("변경 검토",() => { void review(); },{kind:"main"});
     const editBar = h("div",{class:"dash-bar",hidden:true},name,
         h("div",{class:"dash-switch",attrs:{role:"group","aria-label":"편집 방법"}},...views.map(([,b]) => b)),
         add,h("div",{class:"dash-switch"},undo,redo),
@@ -207,6 +208,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (disposed || saving && !fromSave) return false;
         clearTimeout(codeTimer);
         codeTimer = 0;
+        checkRun?.abort();
+        checkRun = undefined;
+        setButton(save,{busy:false});
         draft = undefined;
         await renew();
         return true;
@@ -219,8 +223,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function clear() { staleScheme = false; grid?.dispose(); grid = undefined; scheme?.dispose(); scheme = undefined; clearTimeout(codeTimer); codeTimer = 0; main.replaceChildren(); }
 
     async function review() {
-        if (!draft || saving || reviewing) return;
-        reviewing = true;
+        if (!draft || saving || checkRun) return;
+        const run = checkRun = new AbortController(), signal = AbortSignal.any([closed.signal,run.signal]);
+        setButton(save,{busy:true});
         try {
             const pending = codeTimer !== 0;
             applyCode();
@@ -229,9 +234,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (pending) draw();
             const checkedDoc = d.doc, checkedText = d.text;
             let problems: Problem[];
-            try { ({problems} = await app.request<{problems: Problem[]}>("dashboardCheck",{kind,doc:checkedDoc},closed.signal)); }
-            catch (error) { if (!disposed && draft === d && !saving) app.failed(error,{again:() => { if (!disposed && draft === d && !saving) return review(); }}); return; }
-            if (disposed || draft !== d || saving) return;
+            try { ({problems} = await app.request<{problems: Problem[]}>("dashboardCheck",{kind,doc:checkedDoc},signal)); }
+            catch (error) { if (!disposed && !run.signal.aborted && draft === d && !saving) app.failed(error,{again:() => { if (!disposed && draft === d && !saving) return review(); }}); return; }
+            if (disposed || run.signal.aborted || draft !== d || saving) return;
             if (d.view === "code" && codeTimer) applyCode();
             if (d.broken || d.doc !== checkedDoc || d.text !== checkedText) {
                 draw();
@@ -243,8 +248,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const summary = fresh ? h("p",{},"새 " + area[kind] + "로 저장합니다: " + title(checkedDoc))
                 : changes.length ? changeList(changes) : h("p",{},"저장된 것과 화면에서 다른 점이 없습니다.");
             const yes = await dialog<boolean>("변경 검토",close => [summary,problemList(problems),blocked && h("p",{class:"ui-problem"},blocked),
-                h("div",{class:"ui-actions end"},button("계속 편집",() => close()),button("저장",() => close(true),{kind:"main",blocked}))],{signal:closed.signal});
-            if (!yes || disposed || draft !== d || saving) return;
+                h("div",{class:"ui-actions end"},button("계속 편집",() => close()),button("저장",() => close(true),{kind:"main",blocked}))],{signal});
+            if (!yes || disposed || run.signal.aborted || draft !== d || saving) return;
             if (d.view === "code" && codeTimer) applyCode();
             if (d.broken || d.doc !== checkedDoc || d.text !== checkedText) {
                 draw();
@@ -253,7 +258,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             }
             // The answer is not awaited by the button: its own label tells about the save.
             void store(d,d.item.revision);
-        } finally { reviewing = false; }
+        } finally {
+            if (checkRun === run) {
+                checkRun = undefined;
+                if (!disposed) setButton(save,{busy:false});
+            }
+        }
     }
     async function store(d: Draft, base: number, sent: Doc = d.doc): Promise<void> {
         const id = d.item.id, of = {kind,id};
@@ -507,6 +517,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         dirty() { if (draft?.view === "code" && codeTimer) { applyCode(); draw(); } return saving || changed(); },
         dispose() {
             disposed = true;
+            checkRun?.abort();
+            checkRun = undefined;
             closed.abort();
             observer.disconnect();
             clear();

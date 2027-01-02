@@ -518,4 +518,18 @@ export const parts = {
         await t.page.getByText("복구된 이슈").waitFor();
         assert.notEqual(await t.page.evaluate(() => document.activeElement?.tagName),"BODY","focus must rest off BODY after setup button is replaced by issues");
     },
+    async "Pass 25 boards: deduped fresh boardIssues refresh clears stale boardProgress state (Pass 25 #1)"(t) {
+        const bare = [{key:"A-25",title:"새로고침 이슈",status:"Open",url:"https://j.example/A-25"}];
+        await begin(t,{issues:bare});
+        await t.page.getByRole("button",{name:"개발 시작"}).waitFor();
+
+        // boardProgress marks A-25 as doing ("열기" button appears)
+        await t.on("boardProgress",{answer:{progress:{"A-25":{state:"doing",run:"r-25"}}}});
+        await t.tell("board.changed",{});
+        await t.page.getByRole("button",{name:"열기",exact:true}).waitFor();
+
+        // Fresh boardIssues returns identical JSON to initial bare response (deduped by reading.ts) -> must clear stale doing state back to 개발 시작!
+        await t.tell("integration.changed",{});
+        await t.page.getByRole("button",{name:"개발 시작"}).waitFor();
+    },
 };

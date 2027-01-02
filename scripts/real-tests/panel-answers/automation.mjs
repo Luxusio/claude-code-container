@@ -1496,4 +1496,60 @@ export const parts = {
         await t.page.getByText("업데이트 2").waitFor();
         assert.equal(await replyInput.inputValue(),"","reply draft must clear after successful automationAnswer");
     },
+    async "Pass 25 automation: blocks sees updated projects on refresh, trigger switch updates converted issue.start face, and delete clears dead DOM when list fails (Pass 25 #1-#3)"(t) {
+        const issueCatalog = {
+            ...catalog,
+            triggers:[
+                ...catalog.triggers,
+                {id:"issue.assigned",title:"내게 새 이슈가 배정되면",output:{type:"object",properties:{issue:{type:"object",properties:{key:{type:"string"}}}}}},
+            ],
+            operations:[
+                ...catalog.operations,
+                {id:"issue.start",title:"이슈 시작",effect:"write",input:{type:"object",required:["issue"],properties:{issue:{...text,title:"이슈"},connection:{...text,title:"연결"}}},output:{}},
+            ],
+        };
+        const issueDef = {
+            trigger:{type:"issue.assigned",settings:{connection:"c1"}},limit:1,
+            steps:[{id:"s1",type:"issue.start",input:{issue:"{{issue.key}}",connection:"c1"}}],
+        };
+        const rIssue = rule({id:"r-p25",name:"패스25",project:"p",definition:issueDef,enabled:false,active:undefined,revision:1});
+        await begin(t,{
+            rules:[line({id:"r-p25",name:"패스25",project:"p",trigger:"issue.assigned",enabled:false,active:undefined})],
+            read:rIssue,
+            scope:{automation:"r-p25"},
+            projects:[{id:"p",name:"가게"}],
+            answers:{automationCatalog:issueCatalog},
+        });
+
+        // Auto #1: Refresh adds project "본점" -> opening crew block shows "본점"!
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"},{id:"q",name:"본점"}]}});
+        const projBefore = (await t.calls("projectList")).length;
+        await t.tell("plugin.changed",{});
+        await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "projectList").length > n,projBefore);
+        await t.settle();
+        await t.page.locator('[data-block="crew"] .auto-face').click();
+        await t.page.getByRole("combobox",{name:"프로젝트"}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"본점"}).waitFor();
+        await t.page.keyboard.press("Escape");
+
+        // Auto #3: Open when block and switch trigger issue.assigned -> manual while keeping when open -> s1 face immediately updates!
+        await t.page.locator('[data-block="when"] .auto-face').click();
+        await t.page.locator('[data-block="when"]').getByRole("combobox").first().click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"직접"}).click();
+        await t.settle();
+        const s1Text = await t.page.locator('[data-block="s1"] .auto-face').innerText();
+        assert.match(s1Text,/AI에게 맡기기/,"converted issue.start card face must immediately update to AI에게 맡기기");
+        assert.match(s1Text,/채울 것:/,"converted issue.start card face must immediately show missing task warning");
+
+        // Auto #2: Delete rule when follow-up automationList fails -> dead rule blocks cleared under 전체 실행 기록!
+        await t.agrees(true);
+        await t.on("automationDelete",{answer:{}});
+        await t.on("automationList",{failure:{code:"offline",kind:"outside",text:"목록 실패"}});
+        await t.on("automationRuns",{answer:{runs:[]}});
+        await t.page.getByRole("button",{name:"자동화 메뉴"}).click();
+        await t.page.locator(".ui-menu:popover-open").getByRole("menuitem",{name:"삭제"}).click();
+        await t.page.locator("h2",{hasText:"전체 실행 기록"}).waitFor();
+        await t.settle();
+        assert.equal(await t.page.locator('[data-block="s1"]').count(),0,"deleted rule blocks must be cleared even when follow-up automationList fails");
+    },
 };

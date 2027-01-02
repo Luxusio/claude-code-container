@@ -19,7 +19,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     const connected = new Map<string,Repositories>(), asked = new Map<string,number>(), failed = new Set<string>();
     const expanded = new Map<string,boolean>(), customBoxes = new Map<string,HTMLDetailsElement>();
     const samples: Sample[] = [{solution:"",cycle:""}];
-    let draft: Mapping | undefined, saved = "", revision = 0, state: State | undefined, projectNames = "", behind = false, previewTurn = 0, repoEpoch = 0, reposInvalidated = false;
+    let draft: Mapping | undefined, saved = "", revision = 0, state: State | undefined, projectNames = "", behind = false, previewTurn = 0, repoEpoch = 0, reposInvalidated = false, replaceWhenDrawn = false;
     const {now,late:drawLater} = lateDrawing(element,() => drawAround(element,make));
     /** `to`: the control that takes the focus, in what was added. */
     function draw(to?: string) {
@@ -188,6 +188,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     }
     /** What the server has now, also if somebody else changed it meanwhile. */
     function takeOver() {
+        replaceWhenDrawn = false;
         previewTurn++;
         expanded.clear();
         customBoxes.clear();
@@ -215,6 +216,10 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         await host.reload();
     }
     function make() {
+        if (replaceWhenDrawn) {
+            replaceWhenDrawn = false;
+            if (!dirty() && state && state.revision !== revision) takeOver();
+        }
         if (!draft) return;
         behind = false;
         const m = draft, noWatch = state?.watches.length ? "" : "이슈 탭에서 조건을 먼저 저장하세요.";
@@ -251,7 +256,8 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
             projectNames = names;
             // Unsaved input stays. Saving it then reports that another page was faster.
             const replaced = !keep && next.revision !== revision;
-            if (first || replaced) takeOver();
+            if (first) takeOver();
+            else if (replaced) replaceWhenDrawn = true;
             if (first || replaced || behind) drawLater();
             if (reset && draft) for (const s of draft.solutions) if (s.project) void repositories(s.project);
         },
