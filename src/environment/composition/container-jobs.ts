@@ -19,7 +19,7 @@ import { getProjectId } from "../../utils.js";
 import { runWorktreeLifecycleOperation } from "../../workspace/composition/worktree-lifecycle.js";
 import { createNativeWorkspaceCliContainerRuntime } from "../../workspace/adapters/workspace-cli-container-runtime.js";
 import { isWorktreeWorkspace } from "../../worktree.js";
-import { claimKey, containerPrefix, containerRunning, isThere, leftContainer, leftWithName, observeContainer, readClaim } from "../adapters/container.js";
+import { claimKey, containerPrefix, containerRunning, isThere, keptByLater, leftContainer, leftWithName, observeContainer, readClaim } from "../adapters/container.js";
 import { internal, keeper } from "../../session/domain/session-claims.js";
 import { untilEnded } from "../application/keeper.js";
 import type { Job, Phase, Undeleted } from "../domain/environment.js";
@@ -32,9 +32,9 @@ const entry = fileURLToPath(new URL("../../index.js",import.meta.url));
 const nativePorts = () => createNativeContainerExecPorts({ensureDirectories:ensureDirs,ensureProjectTools:async () => undefined,assetDirectory:dirname(entry),trustedCliPath:entry});
 
 /** The claim of this process keeps the container while no session is open. */
-function whileRunning(id: string) {
+function whileRunning(id: string, {root,profile}: Job) {
     const runner = bindNativeRuntimeInvocation(getRuntimeInvocation());
-    return untilEnded({running:() => containerRunning(id),pause:delay,async waited() {
+    return untilEnded({running:() => containerRunning(id),replaced:() => keptByLater(root,profile),pause:delay,async waited() {
         const child = runner.spawn(["wait",id],{stdio:"ignore"});
         const abandon = () => { child.kill(); };
         process.once("exit",abandon);
@@ -72,7 +72,7 @@ export async function prepare(job: Job, progress: Progress, ready: () => void) {
         prepareCommand:intent => intent.target,
         prepareCodexCommand:() => ({ok:true}),
         disposeCommand() { /* Nothing was written. */ },
-        async launchCommand(id) { ready(); await whileRunning(id); return 0; },
+        async launchCommand(id) { ready(); await whileRunning(id,job); return 0; },
     };
     try { await runWithNativeRuntimeInvocation(getRuntimeInvocation(),() => createContainerExec(ports).exec(root,[keeper],{interactive:false},profile)); }
     catch (failure) {

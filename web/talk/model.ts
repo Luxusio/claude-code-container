@@ -9,7 +9,7 @@ import { finder, isUnanswered, saidIn, whyNow, type TalkEntry, type Why } from "
 
 export type { Said, TalkEntry };
 /** `entries` is missing if the page has them already. */
-export interface Answer { state: string; entries?: TalkEntry[]; more?: boolean; missed?: number; asks?: (Ask & {/** CCC itself asks. */ own?: true})[]; shown?: ShownNow[]; listens: boolean; busy: boolean; /** Something half written stands in the terminal, so nothing can be typed there. */ drafts?: true; said: Said[]; entered: string[]; /** Taken back, perhaps in another window. */ taken?: string[] }
+export interface Answer { state: string; entries?: TalkEntry[]; more?: boolean; missed?: number; /** The conversation was found and read. Until then nobody knows what is missing in it. */ readable?: boolean; asks?: (Ask & {/** CCC itself asks. */ own?: true})[]; shown?: ShownNow[]; listens: boolean; busy: boolean; /** Something half written stands in the terminal, so nothing can be typed there. */ drafts?: true; said: Said[]; entered: string[]; /** Taken back, perhaps in another window. */ taken?: string[] }
 type Step = TalkEntry & {kind: "step"};
 /** What the user sees as one thing. Steps in a row are one line, because what counts is the answer behind them. */
 export type Part = Exclude<TalkEntry,Step> | {kind: "note"; what: "woken"; id: string; at: number} | {kind: "steps"; id: string; at: number; steps: Step[]};
@@ -67,7 +67,7 @@ export const failureOf = (why: Why, tool: string, runs: boolean) => ({
     other:tool + "가 답하지 못했습니다. 다시 보내고, 계속되면 까닭을 확인하세요."})[whyNow(why,runs)];
 
 /** A message that the user wrote here. `lost`: neither the server nor the conversation knows it any more. */
-export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** Where the user can do something about the failure. */ next?: Next; /** A session was opened for it, so its CLI begins with it, unless the user says something else there first. */ opens?: true;
+export interface Own { id: string; text: string; at: number; /** The last entry of the conversation that the page knew then. */ after?: string; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** Where the user can do something about the failure. */ next?: Next; /** A session was opened for it, so its CLI begins with it, unless the user says something else there first. */ opens?: true;
     /** The one that the user had chosen for it, where a new session gets it. */ tool?: string;
     /** The user loaded the page anew while it was on its way, so this page goes on with it, but only until then. */ goesOn?: number;
     /** The user chose this computer for it instead of the container. */ here?: true;
@@ -84,8 +84,23 @@ const reachesTo = ({entries = [],more}: Pick<Answer,"entries" | "more">, at: num
 /** The user said other words in a new session before the ones that it was opened for, for example while Codex asked whether it may trust the folder. Codex then never gets those. */
 export const beganOtherwise = (own: Own, {entries = [],more}: Pick<Answer,"entries" | "more">) =>
     reachesTo({entries,more},own.at) && entries.some(e => saidIn(e) !== undefined && e.at >= own.at) && !finder(entries)(own.text,own.at);
+/** The CLI has taken it, and since then nothing at all came into the conversation: right after it, or for good if the CLI could not write, for example on a full disk. */
+export function isUnwritten({id,at,after}: Pick<Own,"id" | "at" | "after">, {entered,entries = [],readable}: Pick<Answer,"entered" | "entries" | "readable">) {
+    if (!readable) return false;
+    // Its place tells too, because the clock of a phone or another computer that shows the page can be ahead.
+    const known = after === undefined ? -1 : entries.findIndex(e => e.id === after);
+    return entered.includes(id) && !entries.some((e,place) => e.at >= at || place > known);
+}
+/** A CLI writes at once, so later than this it could not. */
+export const writesMs = 5000;
+/** The CLI is done and wrote down what the user said, but nothing after it. On a full disk that happens to an answer that its terminal shows.
+ *  Gives how long one still has to wait before that is certain. 0: the answer is missing. */
+export function missesAnswerIn(entries: readonly TalkEntry[], isDone: boolean) {
+    const last = entries.at(-1);
+    return isDone && last !== undefined && saidIn(last) !== undefined ? Math.max(0,last.at + writesMs - Date.now()) : Infinity;
+}
 /** What still has to stand below the conversation: until its CLI has entered it, or longer if nobody can tell. */
-export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" | "entries" | "more">): (Own & {state: Reach | "sending" | "failed"})[] {
+export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" | "entries" | "more" | "readable"> & {busy?: boolean}): (Own & {state: Reach | "sending" | "failed" | "unwritten"})[] {
     // The conversation can have it before its CLI says so.
     const has = finder(now.entries ?? []);
     const begins = (at: number) => { const since = (now.entries ?? []).filter(e => e.at >= at); return since.length > 0 && (!reachesTo(now,at) || !since.some(e => saidIn(e) !== undefined)); };
@@ -95,7 +110,8 @@ export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" 
     for (const o of all) {
         const reach = now.said.find(s => s.id === o.id)?.reach;
         // One that waits or was refused is not in the conversation. An equal one is another message.
-        const isThere = !isApart(reach) && (has(o.text,o.at) || !reach && o.opens && o.sent && begins(o.at));
+        const isThere = !isApart(reach) && (has(o.text,o.at,o.after) || !reach && o.opens && o.sent && begins(o.at));
+        if (!isThere && !reach && now.busy === false && isUnwritten(o,now) && Date.now() - o.at >= writesMs) { out.push({...o,state:"unwritten"}); continue; }
         if (isThere || !reach && now.entered.includes(o.id)) continue;
         out.push({...o,state:reach ?? (o.failed !== undefined ? "failed" : o.sent ? "unsure" : "sending")});
     }

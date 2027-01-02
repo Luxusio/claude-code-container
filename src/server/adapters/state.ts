@@ -101,6 +101,14 @@ export function withdrawServer(id: string) {
     endLife("server",process.pid);
 }
 
+/** Whether the disk of the state takes a file, and not only the few bytes that an existing one still has. */
+export function hasRoom() {
+    const probe = join(serverDirectory(),"room.tmp");
+    try { writeFileSync(probe,Buffer.alloc(1 << 18),{mode:0o600}); return true; }
+    catch (error) { return !["ENOSPC","EDQUOT"].includes((error as NodeJS.ErrnoException).code ?? ""); }
+    finally { try { rmSync(probe,{force:true}); } catch { /* Some file systems need room for this too. The next one takes its place. */ } }
+}
+
 /** Grows with every change of `savedState`, because an earlier version would remove what it does not know. Files without a number are of version 1. */
 export const linksVersion = 5;
 const linksHead = z.object({version:z.number().default(1)});

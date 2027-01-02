@@ -42,6 +42,8 @@ export interface StartSession {
     account?: string;
     /** Continues exactly the conversation of this ended session in a new one, with the account it had. */
     resumeOf?: string;
+    /** Takes the place of this ended session, which never had a conversation: whoever knows the earlier one is led to the new one. */
+    insteadOf?: string;
     /** Continues a conversation that a CLI kept here, by its ID. No session of CCC has to know it. */
     conversation?: string;
     /** Opens a copy of `conversation`, so it may be open elsewhere. */
@@ -102,8 +104,8 @@ export interface SessionPorts {
     foldersBeingRemoved?(): string[];
     /** Its own CLI archived the conversation of an ended session, or brought it back, and the list says so now. */
     archived?(project: string, session: string): void;
-    /** A terminal was started here. Reports its end later. */
-    started?(session: OwnerReplies["start"]): void;
+    /** A terminal was started here. Reports its end later. `resumeOf`: the session whose conversation goes on in it. */
+    started?(session: OwnerReplies["start"], resumeOf?: string): void;
     report?(error: unknown): void;
 }
 
@@ -216,7 +218,8 @@ export function createSessions(ports: SessionPorts) {
         const {id,key} = register(start,host,runtime);
         nameAgent(start,id,resumed);
         // What did not arrive stands in the session that goes on. The one before it may have left the list.
-        if (resumeOf) hold.take({opened:() => host.coordinator.said.carry(resumeOf,id)});
+        const earlierSaid = resumeOf ?? request.insteadOf;
+        if (earlierSaid) hold.take({opened:() => host.coordinator.said.carry(earlierSaid,id)});
         else if (request.conversation !== undefined && !request.copy) hold.take({opened() {
             const {said} = host.coordinator, all = said.left().map(l => ({id:l.session})), known = talks.of(all);
             for (const from of all) if (known.get(from.id) === request.conversation) said.carry(from.id,id);
@@ -282,11 +285,19 @@ export function createSessions(ports: SessionPorts) {
         if (prompt && !resumed) names?.given(project.id,id,prompt.text);
         else if (!signIn) names?.expect(project.id,id,forkOf ?? resumeOf,resumed?.about !== undefined);
     }
+    /** Like a session that was opened again after a restart. */
+    function takePlace(hold: Hold, project: string, earlier: string) {
+        hold.take({opened({id}) {
+            ports.restored?.replaced(project,earlier,id,Date.now());
+            if (names?.pinned(project).has(earlier)) names.pin(project,id,true);
+        }});
+    }
     async function open(request: StartSession) {
         const place = resolveFolders(projects,request.project,request), {project,others} = place;
         return Hold.during(async hold => {
             folders.reserve(hold,project.id,place);
-            hold.take({opened:session => ports.started?.(session)});
+            hold.take({opened:session => ports.started?.(session,request.resumeOf ?? request.insteadOf)});
+            if (request.insteadOf) takePlace(hold,project.id,request.insteadOf);
             refuseArchived(project);
             const profile = sessionProfile(request);
             await check(request,project.id,others.length);

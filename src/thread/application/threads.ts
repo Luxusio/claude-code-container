@@ -83,7 +83,7 @@ const runs = (s: ListedSession) => s.state === "running" || s.state === "unknown
 /** The user closed it, and its program has ended. */
 const isShut = (s: ListedSession) => s.closed !== undefined && !runs(s);
 /** Without the name and the number of the tool. */
-const nameOf = ({title,label}: ListedSession) => label !== undefined && title.endsWith(" · " + label) ? title.slice(0,-label.length - 3) : title;
+export const nameOf = ({title,label}: ListedSession) => label !== undefined && title.endsWith(" · " + label) ? title.slice(0,-label.length - 3) : title;
 
 /** `work`: what its session has from the main one. */
 interface Found extends Thread { work?: Work; keys: string[]; from: {session?: ListedSession; talk?: PastTalk}; standing?: Standing; activity?: ListedSession["activity"] }
@@ -396,6 +396,14 @@ export function createThreads(ports: Ports) {
             const {sessions} = await look(project);
             for (const wish of wishes) { const own = sessions.find(s => s.id === wish.by); if (own && runs(own)) question(project,own,wish); else forget(project,wish.card); }
         },
+        /** Whether the program of a thread ended before it had a conversation, so that a new one can take its place.
+         *  One that nobody reported may still be there. Then it stands among those of before, and nothing takes its place. */
+        async isUnsaid(project: string, thread: Found) {
+            const {session} = thread.from;
+            if (!session || !isUnknown(thread)) return false;
+            const [{talks,incomplete},all] = await Promise.all([ports.past(project),ports.list(project)]), open = new Set(ports.conversations(all.map(s => s.id)).values()), {runtime,environment,profile,cwdRef} = session.refs;
+            return !incomplete && !talks.some(t => !open.has(t.id) && t.at >= (session.createdAt ?? 0) && t.runtime === runtime && t.environment === environment && t.profile === profile && t.checkout === cwdRef);
+        },
         /** What the page needs to go on in a thread itself. */
         thread:find,
         /** What was said in a thread or a main conversation that no session shows, for the page. */
@@ -481,6 +489,8 @@ export function createThreads(ports: Ports) {
         nameOf:(project: string, conversation: string) => ownNote(store(project).read(),[conversation])?.title,
         allow(project: string, most: number) { store(project).update(s => { s.most = most; }); ports.changed(project); },
     };
+    /** It has ended, and nobody knows a conversation of it. */
+    function isUnknown({from:{session},runs}: Found) { return session !== undefined && !runs && !isRun(session) && !ports.conversations([session.id]).has(session.id); }
     /** The session that gives work away. What it may do follows from itself, not from the main session of the moment, which can be another one by now. */
     async function asking(project: string, id: string) {
         const found = (await look(project)).sessions.find(s => s.id === id);
@@ -506,6 +516,8 @@ export function createThreads(ports: Ports) {
         if (thread.asked) throw new ThreadError("conflict","It still works on the last question, and takes the next one after that. Wait until CCC reports its answer.");
         if (!isProvider(thread.tool)) throw new ThreadError("unsupported","This tool takes no messages of CCC. The user can go on there, or you start a new thread and give it what it needs to know from thread_read.");
         if (thread.open && !thread.runs) throw new ThreadError("conversation-open","This conversation is open in another program. Ask the user to go on there or to close it first.");
+        // Its first words are lost with it, and only the one who wrote them can say them again.
+        if (isUnknown(thread)) throw new ThreadError("conflict","The program of this thread ended before it had a conversation, so there is nothing to go on with, and nothing was sent. If you gave it its task, start a new thread with the whole task. Otherwise ask the user to go on there.");
         if (!isAllowed && await isBeyond(project,by,placeOf(thread.from).environment)) {
             if (await mayAsk(project,by,{thread:thread.id,title:thread.title,text,message}))
                 return {thread:thread.id,state:"asked",next:"This thread works on the computer of the user, outside of your container. Nothing was sent yet: the user decides on a card in this conversation. Go on with what does not need it, or end your turn. CCC sends it after a yes, and tells you the decision."};

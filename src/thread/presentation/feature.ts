@@ -16,7 +16,7 @@ import { finder, spoken, type TalkEntry } from "../../talk/domain/index.js";
 import { createHandover } from "../../talk/presentation/attach.js";
 import { localTime } from "../adapters/local-time.js";
 import { threadStore, type ThreadStore } from "../adapters/store.js";
-import { createThreads, type ListedSession, type PastTalk } from "../application/index.js";
+import { createThreads, nameOf, type ListedSession, type PastTalk } from "../application/index.js";
 import { fitsCommand, mainTitle, together } from "../domain/index.js";
 import { registerThreadTools } from "./tools.js";
 
@@ -116,11 +116,14 @@ export const createThreadFeature: FeatureFactory = context => {
         for (;;) try { return await start(); }
         catch (error) { if ((error as {code?: unknown}).code !== "limit" || !await threads.makeRoom(project,place)) throw error; }
     }
-    /** Goes on in an earlier conversation, in a new session. */
-    async function again(project: string, {session,talk}: {session?: ListedSession; talk?: PastTalk}, requestId: string, more: Partial<Pick<StartSession,"title" | "prompt">> = {}) {
+    /** Goes on in an earlier conversation, in a new session. `anew`: it had none yet, so a new session takes its place and its name. */
+    async function again(project: string, {session,talk}: {session?: ListedSession; talk?: PastTalk}, requestId: string, more: Partial<Pick<StartSession,"title" | "prompt">> = {}, anew = false) {
         const {project:own} = placeOf(project,{session,talk}), at = talk ? {checkout:talk.checkout,environment:talk.environment,profile:talk.profile,conversation:talk.id}
-            : {checkout:session!.refs.cwdRef,environment:session!.refs.environment as "local" | "docker",profile:session!.refs.profile,folder:session!.refs.folder,checkouts:session!.refs.checkouts?.filter(c => c !== session!.refs.cwdRef),resumeOf:session!.id};
-        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as Provider,origin:"user",...size,requestId,linked:true,...(talk?.name === undefined ? {} : {title:talk.name}),...more}));
+            : {checkout:session!.refs.cwdRef,environment:session!.refs.environment as "local" | "docker",profile:session!.refs.profile,folder:session!.refs.folder,checkouts:session!.refs.checkouts?.filter(c => c !== session!.refs.cwdRef)},
+            before = talk ? (talk.name === undefined ? {} : {title:talk.name}) : !anew ? {resumeOf:session!.id} : {insteadOf:session!.id,...(nameOf(session!) === session!.label ? {} : {title:nameOf(session!)})};
+        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as Provider,origin:"user",...size,requestId,linked:true,...before,...more}));
+        // It leads to the new one from now on.
+        if (anew) await sessions.remove({project:own,id:session!.id}).catch(report);
         return id;
     }
     const given = (text: string) => fitsCommand(text) ? {prompt:{text,mode:"terminal" as const}} : {};
@@ -153,7 +156,9 @@ export const createThreadFeature: FeatureFactory = context => {
         // Its program ends in a moment, and the work on this message with it. The page may not know yet that it was closed in another window.
         if (found.runs && found.from.session?.closed !== undefined) throw new ServerError("exited","닫는 중인 스레드입니다. 되살린 뒤 보내세요.");
         if (found.runs) { await enter(at.project,found.session!,text,requestId); return {session:found.session!,project:at.project}; }
-        const session = await again(project,found.from,requestId,given(text));
+        const isUnsaid = await threads.isUnsaid(project,found);
+        if (isUnsaid && found.byMain) throw new ServerError("ended","이 스레드는 맡은 일을 받기 전에 끝났습니다. 메인 대화에 그 일을 다시 맡겨 달라고 하세요.");
+        const session = await again(project,found.from,requestId,given(text),isUnsaid);
         if (!fitsCommand(text)) await enter(at.project,session,text,requestId);
         return {session,project:at.project};
     }

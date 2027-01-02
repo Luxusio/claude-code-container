@@ -17,7 +17,7 @@ import { matching, mention } from "../talk/domain/find.js";
 import { asWords, isCommand, saidWords } from "../slash/domain/index.js";
 import { filesIn, plainName, spoken, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
-import { awaited, awaitedWords, beganOtherwise, cutOff, doingNow, failureOf, parts, pending, summary, verbOf } from "../../web/talk/model.js";
+import { awaited, awaitedWords, beganOtherwise, cutOff, doingNow, failureOf, missesAnswerIn, parts, pending, summary, verbOf } from "../../web/talk/model.js";
 
 const at = "2026-12-24T01:00:00.000Z", folders: string[] = [];
 afterEach(() => { for (const f of folders.splice(0)) rmSync(f,{recursive:true,force:true}); });
@@ -262,9 +262,34 @@ it("shows what waits in the order in which the server got it, in the window that
     expect(ids([{id:"left",text:"왼쪽",at:10,sent:true}])).toEqual(["left","right"]);
     expect(ids([])).toEqual(["left","right"]);
 });
+it("keeps a message in sight that its CLI took and could not write down, for example on a full disk", () => {
+    const at = Date.now() - 60_000, own = [{id:"a",text:"가득 찬 동안",at,after:"0",sent:true}], now = {entered:["a"],said:[],busy:false,readable:true}, before = {id:"0",kind:"answer" as const,at:at - 1000,text:"앞의 답"};
+    expect(pending(own,{...now,entries:[before]}).map(o => o.state)).toEqual(["unwritten"]);
+    // Nobody knows what is missing in a conversation that was not found or cannot be read.
+    expect(pending(own,{...now,readable:false,entries:[before]})).toEqual([]);
+    // Something came since then, so it is there in other words. While the CLI works, and right after, it may still come.
+    expect(pending(own,{...now,entries:[before,{...before,id:"1",at:at + 500}]})).toEqual([]);
+    expect(pending(own,{...now,busy:true,entries:[before]})).toEqual([]);
+    // The clock of the page is an hour ahead of the one of the CLI.
+    expect(pending(own,{...now,entries:[before,{...before,id:"1",at:at - 3_600_000}]})).toEqual([]);
+    expect(pending([{...own[0],at:Date.now()}],{...now,entries:[before]})).toEqual([]);
+});
+it("tells that an answer is missing once its CLI is done, and not while it can still come", () => {
+    const at = Date.now() - 60_000, said = {id:"1",kind:"user" as const,at,text:"가득 찬 동안",files:0};
+    expect(missesAnswerIn([said],true)).toBe(0);
+    expect([missesAnswerIn([said],false),missesAnswerIn([said,{id:"2",kind:"answer",at,text:"답"}],true),missesAnswerIn([said,{id:"2",kind:"note",at,what:"stopped"}],true),missesAnswerIn([],true)]).toEqual([Infinity,Infinity,Infinity,Infinity]);
+    const soon = missesAnswerIn([{...said,at:Date.now()}],true);
+    expect(soon).toBeGreaterThan(0); expect(soon).toBeLessThanOrEqual(5000);
+});
 it("does not show a message twice when the conversation has it before its CLI says so", () => {
     const own = [{id:"a",text:"같은 말",at:5000,sent:true},{id:"b",text:"같은 말",at:6000,sent:true}], said = own.map(o => ({id:o.id,text:o.text,at:o.at,reach:"handed" as const}));
     expect(pending(own,{entered:[],said,entries:[{id:"0",kind:"user",at:1000,text:"같은 말",files:0},{id:"1",kind:"user",at:5500,text:"같은 말",files:0}]}).map(o => o.id)).toEqual(["b"]);
+});
+it("knows by the order what arrived if the clock was set back meanwhile", () => {
+    const entry = (id: string, at: number) => ({id,kind:"user" as const,at,text:"가격",files:0}), own = {id:"a",text:"가격",at:90_000,after:"1",sent:true};
+    expect(pending([own],{entered:[],said:[],entries:[entry("0",1000),entry("1",2000)]}).map(o => o.state)).toEqual(["unsure"]);
+    expect(pending([own],{entered:[],said:[],entries:[entry("0",1000),entry("1",2000),entry("2",3000)]})).toEqual([]);
+    expect(pending([own,{...own,id:"b"}],{entered:[],said:[],entries:[entry("1",2000),entry("2",3000)]}).map(o => o.id)).toEqual(["b"]);
 });
 it("still shows a message that its CLI refused, although an equal one is there", () => {
     const entries = [{id:"0",kind:"user" as const,at:6000,text:"계속",files:0}];
@@ -405,6 +430,15 @@ describe("what the user said to a session whose CLI is gone", () => {
         expect(said.read("next")).toMatchObject({listens:true,said:there});
         said.unsay("next","3"); said.say("next","5","text 3");
         expect(said.asked("next",false)).toMatchObject({ids:["5"]});
+    });
+    it("is taken back from the session that goes on with it, also by a page that still shows the ended one", () => {
+        const {said} = cut();
+        said.end("s"); said.asked("next",false); said.carry("s","next");
+        expect(said.unsay("s","3")).toBe(true);
+        expect(said.read("next").said).toMatchObject([{id:"2"}]);
+        said.end("next"); said.asked("last",false); said.carry("next","last");
+        expect(said.unsay("s","2")).toBe(true);
+        expect([said.read("last").said,said.unsay("s","9")]).toEqual([[],false]);
     });
     it("is kept by the next server, also after its session has left the list, for a month", () => {
         const {kept} = cut(), after = createSaid(() => 101_000,() => {},kept,() => false);

@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import type { IBuffer } from "@xterm/headless";
 import type { Screen, TerminalSize } from "../domain/screen.js";
+import { resizeLikeConsole } from "../domain/console-size.js";
 import { consoleBuild } from "./windows-console.js";
 
 /** Rows above the screen. The output that is kept as it was gives the page far more. */
@@ -23,7 +24,7 @@ export function headlessScreen(size: TerminalSize, plainLines: boolean): Screen 
     const {Unicode11Addon} = load("@xterm/addon-unicode11") as typeof import("@xterm/addon-unicode11");
     const build = plainLines ? undefined : consoleBuild();
     const term = new Terminal({...size,scrollback,convertEol:plainLines,allowProposedApi:true,
-        ...(build ? {windowsPty:{backend:"conpty" as const,buildNumber:build}} : {})}), serializer = new SerializeAddon();
+        ...(build ? {windowsPty:{backend:"conpty" as const,buildNumber:build},reflowCursorLine:true} : {})}), serializer = new SerializeAddon();
     term.loadAddon(serializer);
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
@@ -65,7 +66,7 @@ export function headlessScreen(size: TerminalSize, plainLines: boolean): Screen 
     }));
     return {
         write:output => term.write(output),
-        resize({cols,rows}) { term.write("",() => term.resize(cols,rows)); },
+        resize({cols,rows}) { term.write("",() => { if (build) resizeLikeConsole(term,cols,rows); else term.resize(cols,rows); }); },
         picture:() => after(() => ({cols:term.cols,rows:term.rows,above:term.buffer.normal.baseY,output:draw()})),
         settled:() => after(() => undefined),
         dispose:() => term.dispose(),

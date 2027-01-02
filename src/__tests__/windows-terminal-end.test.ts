@@ -61,3 +61,18 @@ it("closes the newer console without killing its program in the same moment", ()
     expect(agent._inSocket.destroy).toHaveBeenCalledOnce();
     expect(agent._ptyNative.kill).not.toHaveBeenCalled();
 });
+
+it.runIf(process.platform === "win32")("tells the end of a shell although a program that it left behind goes on printing, and takes another size meanwhile", async () => {
+    const ended = vi.fn(), script = join(home,"noise.cjs"), note = join(home,"pid"), batch = join(home,"noise.cmd");
+    writeFileSync(script,`require("fs").writeFileSync(${JSON.stringify(note)},String(process.pid)); setInterval(() => { console.log("noise"); },100);`);
+    // The shell reads other letters in a file than a path can have here, so it finds the folder by itself. It ends once the program runs.
+    writeFileSync(batch,`@start "" /b "${process.execPath}" "%~dp0noise.cjs"\r\n:wait\r\n@ping -n 2 127.0.0.1 >nul\r\n@if not exist "%~dp0pid" goto wait\r\n@exit 0\r\n`);
+    const shell = open(["/d","/c",batch],ended);
+    await vi.waitFor(() => { expect(alive(shell.pid)).toBe(false); },{timeout:20000});
+    expect(ended).not.toHaveBeenCalled();
+    shell.resize(100,30);
+    await vi.waitFor(() => { expect(ended).toHaveBeenCalledWith(0); },{timeout:8000});
+    const left = Number(readFileSync(note,"utf8"));
+    if (alive(left)) process.kill(left);
+    expect(await gone(left,10000)).toBe(true);
+},60000);

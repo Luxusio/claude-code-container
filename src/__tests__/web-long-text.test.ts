@@ -193,6 +193,19 @@ it("does not say twice what a program had entered before it ended, when the page
     expect(say).toHaveBeenCalledOnce(); expect(root.textContent).toContain("안녕"); talk.dispose();
 });
 
+it("sends words again only once, however often the button is pressed while it is drawn anew", async () => {
+    let go = () => {}; const held = new Promise<void>(done => { go = done; }), say = vi.fn(async (_id: string, _text: string) => "first"), its = opened({key:"pressed",say}), own = app();
+    own.app.change = (async ({run}: {run(send: unknown): Promise<unknown>}) => ({value:await run(async () => { await held; return {value:{taken:false}}; })})) as never;
+    own.app.request = ((_: string, {wait}: {wait: number}) => wait ? new Promise(() => undefined) : Promise.resolve({state:"1",entries:[],listens:false,busy:false,said:[],entered:[]})) as never;
+    const talk = createTalk(own.app,{terminal() {},changed() {}}), root = inPage(talk.root), at = (more = {}) => talk.show({id:"first",project:"p",state:"exited",refs:{runtime:"claude"}} as never,true,false,{...its,...more});
+    const press = () => [...root.querySelectorAll("button")].find(b => b.textContent.includes("다시 보내기"))!.press();
+    talk.setVisible(true); talk.show(undefined,true,false,its);
+    type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
+    at(); press(); await settle(); at({held:true}); press(); await settle();
+    go(); await settle(); await settle();
+    expect(say).toHaveBeenCalledTimes(2); talk.dispose();
+});
+
 it("says that nothing was sent while the user has to decide about the container", async () => {
     const talk = createTalk(app().app,{terminal() {},changed() {}}), root = inPage(talk.root), its = opened({say:() => new Promise(() => undefined)});
     talk.setVisible(true); talk.show(undefined,true,false,its);

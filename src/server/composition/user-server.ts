@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { turnLog } from "../../failure/adapters/log-file.js";
-import { noted, reporter } from "../../failure/adapters/incidents.js";
+import { outliveFaults, reporter } from "../../failure/adapters/incidents.js";
 import { agentsCommit, namesFromPrompt, restoresSessions } from "../../home/presentation/settings.js";
 import { extendedCommand } from "../../plugin/composition/session-command.js";
 import { drives } from "../../project/adapters/drives.js";
@@ -18,7 +18,7 @@ import { parentWatch, replaceServer } from "../../system/adapters/supervisor.js"
 import { preparePrivateDirectory } from "../../terminal/adapters/state.js";
 import { CLI_VERSION } from "../../utils.js";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
-import { agentsDirectory, openFolder, publishServer, republishServer, runningServer, serverDirectory, serverLock, withdrawServer } from "../adapters/state.js";
+import { agentsDirectory, hasRoom, openFolder, publishServer, republishServer, runningServer, serverDirectory, serverLock, withdrawServer } from "../adapters/state.js";
 import { removeOldBackups } from "../adapters/json-store.js";
 import { closedSessions, laterArchives, restoredSessions } from "../adapters/closed.js";
 import { sessionNames } from "../adapters/names.js";
@@ -102,8 +102,8 @@ async function become(entry: string, folder: string | undefined, findable: (end:
     const losses = lossesWhileRunning({sessions:{list:project => sessions.list(project)},restored,report});
     const ends = sessionClosing({owner,closed,client,report,changed:(project,session) => { events.publish({type:"session.closed",project,session}); }});
     /** The process of a session or a job exists. Rules recognise by these facts what they caused themselves. */
-    function started({project,id,requestId,refs:{runtime,checkouts,parent}}: OwnerReplies["start"]) {
-        events.publish({type:"session.started",project,session:id,data:{runtime,checkouts,...(requestId ? {requestId} : {}),...(parent ? {parent} : {})}});
+    function started({project,id,requestId,refs:{runtime,checkouts,parent}}: OwnerReplies["start"], resumeOf?: string) {
+        events.publish({type:"session.started",project,session:id,data:{runtime,checkouts,...(requestId ? {requestId} : {}),...(parent ? {parent} : {}),...(resumeOf ? {resumeOf} : {})}});
         observe(project,id,runtime);
     }
     const accounts = () => services.accounts, plugins = () => services.plugins, tasks = () => services.tasks, assistant = () => services.assistant, threads = () => services.threads, talk = () => services.talk, environments = () => services.environments, borrow = () => services.borrow, automations = () => services.automations, applets = () => services.applets;
@@ -219,7 +219,7 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         try { ends.resume(); } catch (error) { report(error); }
         void sessions.archiveLeft().catch(report);
         // The page is there meanwhile and shows them one by one.
-        void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,enabled:restoresSessions,closing:() => closing,report,goesOn:id => { services.inbox?.close(endKey(id)); },finished:found => { losses.begin(found); stays = setInterval(losses.look,60000); stays.unref(); }}).catch(report);
+        void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,enabled:restoresSessions,closing:() => closing,report,hasRoom,goesOn:id => { services.inbox?.close(endKey(id)); },finished:found => { losses.begin(found); stays = setInterval(losses.look,60000); stays.unref(); }}).catch(report);
     } catch (error) { await stop(); throw error; }
     return {url:page.url,stop,end,ended,stopped:() => unwanted,agents:!first || hosted(first.project.id) !== undefined,replaced,
         /** Another program has the usual port, so the pages of the server before may not find this one. */
@@ -258,9 +258,7 @@ export async function serveUser(entry: string, folder?: string, parent?: number)
         return;
     }
     const {own} = result;
-    // One fault must not end the page, the hooks and the messages of every project.
-    process.on("uncaughtException",error => noted("Unexpected",error));
-    process.on("unhandledRejection",error => noted("Unexpected",error));
+    outliveFaults();
     // Whatever a feature has left open: nobody can reach this process any more, so it must not stay.
     void own.ended.then(() => { setTimeout(() => process.exit(),3000).unref(); });
     const hasParent = parentWatch(parent);
