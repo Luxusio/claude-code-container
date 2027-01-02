@@ -2,6 +2,7 @@ import "./switch.css";
 import type { Notice } from "../app/answers";
 import type { App } from "../app/contract";
 import { hasAutomation } from "../app/offered";
+import { load } from "../app/page";
 import { createReading } from "../app/reading";
 import { button, iconButton, setButton } from "../ui/atoms/button";
 import { h } from "../ui/element";
@@ -61,10 +62,10 @@ export function mountSwitch(app: App) {
         const said = (id: string) => { const c = counts.get(id); return c ? [c.needs.length && `확인 필요 ${c.needs.length}개`,c.doing && `진행 중 ${c.doing}개`].filter(Boolean).join(" · ") || "진행 중인 일 없음" : undefined; };
         return [...all.map((home): MenuItem => ({label:home.doc.title ?? home.id,detail:said(home.id),checked:home === chosen,blocked:home === chosen ? "" : blocked,data:{home:home.id},run() { homes.use(home.id); app.open("home"); }})),
             {label:"새 홈",icon:"plus",apart:all.length > 0,blocked,data:{action:"new-home"},async run() {
-                try { await (await import("./setup")).newHome(app); } catch (error) { app.failed(error); }
+                try { await (await load(() => import("./setup"))).newHome(app); } catch (error) { app.failed(error); }
             }},
             {label:"이 홈 편집",icon:"edit",blocked,data:{action:"edit-home"},run() { app.open("home"); homes.edit(); }},
-            ...(hasAutomation() ? [{label:"지난 알림",icon:"bell",data:{action:"notices"},run() { app.open("inbox"); }}] : [])];
+            ...(hasAutomation() ? [{label:"지난 알림",icon:"bell",data:{action:"notices"},run() { app.open("inbox",{list:true}); }}] : [])];
     }
     homes.on(() => { reading.moved(); draw(); });
     draw();

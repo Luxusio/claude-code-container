@@ -79,6 +79,13 @@ it("asks again for a result that the server was still reading, although the list
     expect(unwatch).toHaveBeenCalledOnce();
 });
 
+it("shows the answer of a task in its card as one plain line", async () => {
+    const {asked,text} = strip(session("job",{...ended,mode:"pipe"}));
+    asked[0]({phase:"completed",result:"## 결론\n\n**서버**에 저장하세요.\n- 남습니다"});
+    await settle();
+    expect(text()).toBe("결론 서버에 저장하세요. · 남습니다");
+});
+
 it("shows the result of a task whoever asked for it, also when the terminal owner no longer lists it", async () => {
     for (const origin of ["user","agent"] as const) {
         const {asked,text} = strip(session("job",{...ended,origin,source:"external",mode:undefined}));

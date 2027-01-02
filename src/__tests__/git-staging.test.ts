@@ -264,3 +264,20 @@ it("takes a deletion back without the new files in its place, if the disk has th
     await f.stage(gone,"unstage");
     expect([box.git("diff","--cached","--name-only"),box.get("a/b"),box.get("a/c.log")]).toEqual(["","new\n","new\n"]);
 });
+
+it("does not say that it took back a file that Git calls changed only by the rule for its line ends", async () => {
+    box.git("config","core.autocrlf","false");
+    box.put("win.txt","a\r\nb\r\n"); box.put("own.txt","1\n"); box.git("add","."); box.git("commit","-qm","base");
+    box.put(".gitattributes","win.txt text eol=lf\n"); box.git("add",".gitattributes"); box.git("commit","-qm","rule");
+    box.put("win.txt","a\r\nb\r\n"); box.put("own.txt","2\n");
+    const [own,win] = [...await f.rows("own.txt","unstaged"),...await f.rows("win.txt","unstaged")], back = (...rows: Row[]) => ({kind:"stash" as const,message:"",untracked:false,files:rows.map(row => row.id)});
+    const {blocked} = await f.preview(back(win));
+    expect(blocked?.code).toBe("nothing"); expect(blocked?.message).toContain("win.txt");
+    expect((await f.preview(back(own,win))).warnings.join()).toContain("win.txt"); expect((await f.preview(back(own))).warnings).toEqual([]);
+    // A real edit in such a file is taken back like any other.
+    box.put("win.txt","a\r\nc\r\n");
+    const edited = await f.rows("win.txt","unstaged");
+    expect((await f.preview(back(...edited))).blocked).toBeUndefined();
+    await f.go(back(...edited));
+    expect(box.get("win.txt")).toBe("a\r\nb\r\n");
+});

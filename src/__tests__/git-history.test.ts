@@ -284,6 +284,12 @@ it("switches, merges and shows commits in a clone without the content of old fil
     box.git("reset","-q");
     const detail = await f.api<CommitDetail>("gitCommitDetail",{commit:moved});
     expect(detail.files.map(file => file.path).sort()).toEqual(["a","b"]);
+    // The content is not here, and a question does not get it. The words name the command that does.
+    const [base] = detail.parents, look = () => f.api<DiffResult>("gitCommitDiff",{from:base,to:moved,path:"b"});
+    const said = await look().then(() => "",(error: Error) => error.message), command = /git (diff --stat) ([0-9a-f]+) ([0-9a-f]+)/.exec(said);
+    expect(said).toContain("partial clone");
+    execFileSync("git",[...command![1].split(" "),command![2],command![3]],{cwd:box.root,stdio:"pipe"});
+    expect((await look()).lines).toContain("+more");
     expect((await f.preview({kind:"merge",source:"refs/remotes/origin/side",mode:"ff"})).blocked).toBeUndefined();
     await f.go({kind:"merge",source:"refs/remotes/origin/side",mode:"ff"});
     expect([box.git("rev-parse","HEAD"),box.get("b")]).toEqual([moved,lines + "more\n"]);

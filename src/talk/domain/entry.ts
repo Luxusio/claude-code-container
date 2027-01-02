@@ -15,6 +15,9 @@ export type TalkEntry = {id: string; at: number} & (
     | {kind: "step"; tool: string; about: string; state: "running" | "done" | "failed"}
     /** `summary`: the CLI shortened its own memory. `stopped`: the user ended the turn. `left`: steps before this place are left out. */
     | {kind: "note"; what: "summary" | "stopped" | "left"}
+    /** The next words go on from an earlier place, after a step back in the CLI or because a second program has the conversation open too. The agent knows nothing
+     *  of what stands between. `to`: what the user said last before that place. Missing: it is the beginning. */
+    | {kind: "note"; what: "back"; to?: string}
     /** The turn ended without an answer, because the CLI could not get one. */
     | {kind: "failed"; why: Why});
 

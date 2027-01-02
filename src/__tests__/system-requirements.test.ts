@@ -133,6 +133,20 @@ it("logs nothing about background work that is refused because the server ends",
     expect(lines).toHaveLength(3);
 });
 
+it("logs nothing about a helper that the same Ctrl+C has ended as the server", () => {
+    const lines: string[] = [], ports = {now:() => new Date(0),number:() => "",log:(line: string) => { lines.push(line); }};
+    let ends = false;
+    const report = reporter(() => ends,ports), ended = Object.assign(new Error("Command failed"),{code:null,signal:"SIGINT"});
+    report(ended);
+    expect(lines).toHaveLength(1);
+    ends = true;
+    report(ended);
+    report(Object.assign(new Error("Command failed"),{code:0xC000013A,signal:null}));
+    expect(lines).toHaveLength(1);
+    report(Object.assign(new Error("Command failed"),{code:1,signal:null}));
+    expect(lines).toHaveLength(2);
+});
+
 it("logs that waiting messages were lost, without their text", () => {
     const project = randomUUID(), lines: string[] = [];
     const ports = {now:() => new Date(0),number:() => "",log:(line: string) => { lines.push(line); }};
@@ -277,6 +291,7 @@ const writers: Record<string,string[]> = {
     "web/adapters/images.ts":["images/"],
     // Only the store itself, locks, folders, and reading.
     "feature-directory.ts":[],
+    "private-json.ts":[],
     "repository/adapters/store.ts":[],
     "server/adapters/json-store.ts":[],
     "terminal/adapters/local-sessions.ts":[],

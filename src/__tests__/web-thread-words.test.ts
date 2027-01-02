@@ -33,7 +33,7 @@ it("talks here with every tool that CCC opens, but not with a conversation of an
     expect(talksHere(thread({tool:"antigravity",app:true}))).toBe(false);
 });
 
-async function projectPage(threads: ShownThread[], more: {session?: object; send?(action: string, params: {text: string; requestId: string; here?: boolean}): Promise<unknown>; /** Of its conversation. */ talk?(isFirst: boolean): unknown} = {}) {
+async function projectPage(threads: ShownThread[], more: {session?: object; answers?: Record<string,() => unknown>; send?(action: string, params: {text: string; requestId: string; here?: boolean}): Promise<unknown>; /** Of its conversation. */ talk?(isFirst: boolean): unknown} = {}) {
     standInPage();
     vi.stubGlobal("Node",StandInElement);
     vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
@@ -46,13 +46,14 @@ async function projectPage(threads: ShownThread[], more: {session?: object; send
     const app = {select,failed,change:(wanted: Change<unknown>) => change({...wanted,shown:() => view.root.isConnected && (wanted.shown?.() ?? true)}),onEvents:(_types: string[],react: typeof changed) => { changed = react; return () => undefined; },
         request:async (action: string, params?: {wait?: number}) => {
             asked.push(action);
+            if (more.answers?.[action]) return more.answers[action]();
             // The server answers once, and then only when something is new.
             if (action === "talkRead") return more.talk ? more.talk(asked.filter(a => a === "talkRead").length === 1) : params?.wait ? new Promise(() => { /* nothing is new */ }) : {state:"1",entries:[],listens:!more.send,busy:false,said:[],entered:[]};
             return action === "threadRead" ? structuredClone(answer) : {entries:[],more:false,readable:true}; }} as unknown as App;
     const view = createProjectTalk(app,() => document.createElement("div")), root = view.root as unknown as StandInElement;
     view.show(project as never,false); view.setVisible(true);
     const row = await vi.waitFor(() => { const found = root.all.find(e => e.dataset.thread === "t" && e.className.includes("thread-main-button")); expect(found).toBeDefined(); return found!; });
-    return {root,row,select,view,answer,failed,asked,project,read:() => { changed([{type:"thread.changed",project:"p"}]); }};
+    return {app,root,row,select,view,answer,failed,asked,project,read:() => { changed([{type:"thread.changed",project:"p"}]); }};
 }
 it("opens a thread of Antigravity or OpenCode beside the main conversation, like any other", async () => {
     for (const tool of ["antigravity","opencode"]) {
@@ -108,6 +109,26 @@ function write(root: StandInElement, text: string) {
     open.querySelector(".talk-send")!.press();
     return open;
 }
+it("says that a conversation begins only where a session is opened for the message", async () => {
+    const at = async (listens: boolean, words: string) => {
+        const session = {id:"s",project:"p",source:"ccc",state:"running",createdAt:1,activity:{state:"working",since:1},refs:{runtime:"claude",cwdRef:"c",environment:"local"}};
+        const {root,row,view,app} = await projectPage([thread({runs:true,session:"s"})],{session,send:() => new Promise(() => undefined)});
+        const request = app.request;
+        let isRead = false;
+        app.request = (async (action: string, ...rest: []) => action !== "talkRead" ? request(action,...rest) : isRead ? new Promise(() => undefined) : (isRead = true,{state:"1",entries:[],listens,busy:true,said:[],entered:[],asks:[]})) as typeof app.request;
+        row.press();
+        const open = root.querySelector(".thread-open")!;
+        await vi.waitFor(() => { expect(isRead).toBe(true); });
+        await new Promise(done => setTimeout(done,20));
+        write(root,words);
+        await vi.waitFor(() => { expect(open.textContent).toContain(words); });
+        const said = open.textContent;
+        view.dispose();
+        return said;
+    };
+    expect(await at(true,"셋째 말")).toContain("셋째 말보내는 중");
+    expect(await at(false,"넷째 말")).toContain("넷째 말대화를 시작하는 중입니다");
+});
 it("keeps a message in sight that did not arrive because its thread is gone", async () => {
     const {root,row,view,answer,read} = await projectPage([thread({talk:kept})],{send:async () => { throw new RequestError("conversation-gone","gone"); }});
     row.press();
@@ -145,6 +166,30 @@ it("still says at a message why it was refused when the user looked at another p
     view.show(project as never,false);
     await vi.waitFor(() => { expect(open.textContent).toContain("보내지 못했습니다. 자리가 없습니다."); });
     view.dispose();
+});
+it("asks nothing of the terminal to which an open Antigravity conversation moved", async () => {
+    const {root,row,view,answer,read,asked} = await projectPage([thread({tool:"antigravity",talk:{...kept,runtime:"antigravity"}})],{session:{id:"s",project:"p",source:"ccc",state:"running",refs:{runtime:"antigravity",cwdRef:"c",environment:"local"}}});
+    row.press();
+    answer.threads = [thread({tool:"antigravity",app:true,runs:true,session:"s"})]; read();
+    await vi.waitFor(() => { expect(root.querySelector(".thread-open")!.textContent).toContain("터미널에서 열려 있는 대화입니다."); });
+    expect(asked).not.toContain("talkRead");
+    expect(asked).toContain("threadTalk");
+    view.dispose();
+});
+it("shows a conversation as it is, not what its session showed after it went on to another one or before this one went on elsewhere", async () => {
+    const says = (text: string, at: number) => [{id:text,at,kind:"answer",text}], session = {id:"s",project:"p",source:"ccc",state:"running",refs:{runtime:"claude",cwdRef:"c",environment:"local"}};
+    for (const [conversation,at,now,seen] of [["new",9,5,"지금의 답"],["t",5,9,"지금의 답"],["t",5,5,"세션의 답"]] as const) {
+        const {root,row,view,answer,read} = await projectPage([thread({runs:true,session:"s"})],{session,answers:{threadTalk:() => ({entries:says("지금의 답",now),more:false,readable:true}),
+            talkRead:vi.fn().mockReturnValue(new Promise(() => undefined)).mockReturnValueOnce({state:"1",conversation,entries:says("세션의 답",at),listens:true,busy:false,said:[],entered:[]})}});
+        row.press();
+        const open = root.querySelector(".thread-open")!;
+        await vi.waitFor(() => { expect(open.textContent).toContain("세션의 답"); });
+        answer.threads = [thread({talk:kept})]; read();
+        await vi.waitFor(() => { expect(open.textContent).toContain("이어갈 수 있음"); });
+        await new Promise(done => setTimeout(done,20));
+        expect(["지금의 답","세션의 답"].filter(text => open.textContent.includes(text)),conversation + at).toEqual([seen]);
+        view.dispose();
+    }
 });
 it("says only what the wrapper of a message proves", () => {
     expect(senderOf({who:"coordinator"},true)).toBe("총괄 대화의 메시지");

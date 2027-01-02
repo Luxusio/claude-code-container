@@ -5,7 +5,7 @@ import { common, steps, titlesByCode, useless, type Next } from "./errors";
 import { installNext, lacking } from "./installs";
 import { workComputer } from "./within";
 
-/** Loaded with the first refusal of the server. */
+/** Loaded soon after the first screen, or with the first refusal of the server if that comes earlier. */
 Object.assign(common,{
     "abort-failed":"Git이 진행 중인 작업을 중단하지 못했습니다. 터미널에서 git status를 실행해 상태를 확인하세요.",
     "activation-failed":"플러그인이 시작하다 멈췄습니다. 설정의 플러그인에서 껐다 켜고, 계속되면 새 버전이 있는지 확인하세요.",
@@ -75,6 +75,7 @@ Object.assign(common,{
     "folder-taken":"이미 다른 프로젝트에 연결된 폴더입니다. 그 프로젝트에서 쓰거나 다른 폴더를 고르세요.",
     "folder-connected":"이미 이 프로젝트에 연결된 폴더입니다. 다른 폴더를 고르세요.",
     "folder-invalid":"폴더의 전체 경로를 입력하세요.",
+    "folder-file":"폴더가 아니라 파일입니다. 그 파일이 들어 있는 폴더를 고르세요.",
     "folder-not-shown":"이 컴퓨터에서 폴더를 여는 프로그램을 찾지 못했습니다. 프로젝트 화면에 나온 경로를 직접 여세요.",
     "is-command":"Claude의 명령은 터미널에서만 실행됩니다. 터미널에 입력하세요. 명령이 아니라면 앞에 다른 말을 붙여 보내세요.",
     "name-invalid":"이 이름으로는 폴더를 만들 수 없습니다. / \\ : * ? \" < > | 문자와 맨 앞이나 맨 뒤의 점을 빼세요. 이름이 길면 줄이세요.",

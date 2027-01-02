@@ -6,6 +6,7 @@ import { homeOf, keyOf, placeOfCheckout } from "./family";
 import { shortcut } from "./keys";
 import { sessionWords } from "../../src/agent/domain/index.js";
 import { found } from "./labels";
+import { createLooked } from "./looked";
 import { panels } from "./panels";
 import { holds } from "./search";
 import type { Project, Session, Store } from "./store";
@@ -39,7 +40,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC",notices),h("label",{class:"filter"},icon("search"),search,h("kbd",{},shortcut("K"))),
         ...pages,own,tree,settings);
     const open = new Set<string>(), talks = createTalks(app,() => draw());
-    const ordered = keepOrder();
+    const ordered = keepOrder(), looked = createLooked(store);
     let drawn = "", asking = new Set<string>();
 
     async function rename(s: Session) {
@@ -98,7 +99,8 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     const past = (key: string, old: {p: Project; row: Row<Session>}[]) => folded(key,"지난 세션",old.flatMap(({p,row}) => sessionRow(p.id,row)),old.length);
     /** What goes on in a project, for whoever looks at another one. */
     function stateOf(projects: Project[]) {
-        const all = projects.flatMap(p => store.sessions(p.id)), mark = projects.some(p => asking.has(p.id)) || all.some(waiting) ? "waiting" : all.some(s => s.state === "running" && !s.completed && s.activity?.state === "working") ? "working" : undefined;
+        const all = projects.flatMap(p => store.sessions(p.id)), news = looked.news(projects);
+        const mark = projects.some(p => asking.has(p.id)) || all.some(waiting) ? "waiting" : news === "failed" ? news : all.some(s => s.state === "running" && !s.completed && s.activity?.state === "working") ? "working" : news;
         const label = mark && sessionWords({state:"running",activity:mark}).label;
         return mark && h("i",{class:"dot " + mark,tip:label,attrs:{role:"img","aria-label":label!}});
     }
@@ -171,9 +173,10 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         return project ? "p:" + project.id : undefined;
     }
     function draw() {
+        looked.look();
         if (pressed) return;
         const query = search.value.trim();
-        const state = JSON.stringify([chosen(),computers?.name(),computers?.all(),query,store.home().elsewhere,[...open],[...asking],talks.state(),store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);
+        const state = JSON.stringify([chosen(),computers?.name(),computers?.all(),query,store.home().elsewhere,[...open],[...asking],talks.state(),store.listed(),store.projects().map(p => [p,store.listed(p.id),looked.news([p]),store.sessions(p.id)])]);
         // A click marks its row before the list is drawn. Going back at once needs no new list, but the mark has to go back too.
         if (state === drawn) return mark();
         drawn = state;
@@ -240,7 +243,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     });
     draw();
     setInterval(() => void talks.read(),talks.every);
-    document.addEventListener("visibilitychange",() => void talks.read());
+    document.addEventListener("visibilitychange",() => { draw(); void talks.read(); });
     setInterval(() => { if (!document.hidden) tellTimes(tree); },30_000);
     document.addEventListener("visibilitychange",() => tellTimes(tree));
     function attention(count: number) {

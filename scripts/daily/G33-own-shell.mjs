@@ -103,9 +103,15 @@ echo "open files: "$(ls /proc/self/fd 2>/dev/null); pwd; pwd -P
             assert.equal(t.git(web,"log","-1","--format=%s"),"커밋 " + name);
         });
         for (const [program,sees,away] of [["less watch.cjs","setRawMode",true],["htop","PID",true],["top","PID",false]]) if (has(program.split(" ")[0])) await t.also(name + ": " + program + " takes the whole window and gives it back",async () => {
-            await enter("clear"); await enter("echo be''fore"); await t.sees(page,"before"); await enter(program); await t.sees(page,sees,undefined,8000);
-            if (away) assert.doesNotMatch(await t.screen(page),/before/);
-            await t.picture(page,name + "-" + program.split(" ")[0]); await k.press("q"); await prompt(sign,5000);
+            // The first top on a busy Mac counts for ten seconds before it draws anything, in every terminal. So it runs once without CCC before.
+            if (program === "top" && process.platform === "darwin") { const from = Date.now(); spawnSync("top",["-l","1","-n","5"],{timeout:60000}); t.note("top without CCC: " + (Date.now() - from) + " ms"); }
+            await enter("clear"); await enter("echo be''fore"); await t.sees(page,"before"); await enter(program);
+            // Also a program that shows nothing in time ends here, or it would get the keys of the next steps.
+            try {
+                await t.sees(page,sees,undefined,8000);
+                if (away) assert.doesNotMatch(await t.screen(page),/before/);
+                await t.picture(page,name + "-" + program.split(" ")[0]);
+            } finally { await k.press("q"); await prompt(sign,5000); }
             if (away) assert.match(await t.screen(page),/^before$/m);
         });
         await t.also(name + ": 100,000 lines",async () => {

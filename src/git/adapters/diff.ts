@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { DiffResult } from "../domain/model.js";
 import { parsePatch, type Patch } from "../domain/patch.js";
-import type { Item, Repository } from "./repository.js";
+import { isWithoutContent, type Item, type Repository } from "./repository.js";
 import { maybe, read, type Result } from "./run.js";
 
 const byteLimit = 1024 * 1024, lineLimit = 20000;
@@ -43,7 +43,11 @@ export async function rowDiff(repo: Repository, row: Item, whitespace = true): P
 export async function commitDiff(repo: Repository, from: string | undefined, to: string, path: string, earlier?: string, whitespace = true): Promise<DiffResult> {
     const base = from ?? await maybe(repo,["hash-object","-t","tree","--stdin"],{input:""});
     if (!base) throw new ServerError("missing","커밋이 더 이상 없습니다.");
-    const {out,truncated} = await read(repo,["diff",...patchFormat,...(whitespace ? [] : ["--ignore-all-space"]),"--find-renames","--end-of-options",base,to,"--",...(earlier ? [earlier] : []),path],{limit:byteLimit,config});
+    const {code,out,truncated} = await read(repo,["diff",...patchFormat,...(whitespace ? [] : ["--ignore-all-space"]),"--find-renames","--end-of-options",base,to,"--",...(earlier ? [earlier] : []),path],
+        {limit:byteLimit,config,codes:isWithoutContent(repo) ? [0,128] : [0]});
+    // The statistics need every content of both sides, so Git gets all of it at once.
+    if (code === 128) throw new ServerError("missing","파일 내용을 나중에 받는 저장소(partial clone)라 이 커밋의 파일 내용이 아직 여기에 없습니다. 터미널에서 git diff --stat "
+        + `${base.slice(0,12)} ${to.slice(0,12)}을 실행하면 Git이 받아 옵니다. 그 뒤 파일을 다시 선택하세요.`);
     const {patch,result} = shown(out,truncated);
     return {...result,patch:patchId(patch,out),partial:false};
 }

@@ -150,7 +150,7 @@ it("connects several folders to one project, each to one project only", () => {
     expect(() => projects.disconnect(b.id,b.checkouts[0].id)).toThrow(expect.objectContaining({code:"in-use"}));
     for (const path of ["relative","/nonexistent-folder-of-ccc"]) expect(() => projects.connect(a.id,path)).toThrow();
     writeFileSync(join(home,"file"),"");
-    expect(() => projects.connect(a.id,join(home,"file"))).toThrow(expect.objectContaining({code:"folder-invalid"}));
+    expect(() => projects.connect(a.id,join(home,"file"))).toThrow(expect.objectContaining({code:"folder-file"}));
 });
 
 it("resolves folders inside the checkout only, and archives without touching files", () => {

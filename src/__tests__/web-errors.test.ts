@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { codes, kindOf } from "../failure/domain/index.js";
 import { RequestError } from "../../web/app/contract.js";
 import "../../web/files/texts.js";
-import { explain, hasText, placeOfNext, register, setBuild } from "../../web/app/errors.js";
+import { explain, hasText, placeOfNext, register, setBuild, setOutdated } from "../../web/app/errors.js";
 import "../../web/app/messages.js";
 // Registers its texts.
 import "../../web/repositories/panel.js";
@@ -71,6 +71,17 @@ it("shows a defect with its number, and says when something may have changed", (
     expect(shown).toMatchObject({kind:"defect",title:"CCC 내부 오류",incident:"1234-5678",text:expect.stringContaining("일부 적용됐을 수")});
     expect(shown?.copy).toMatch(/1234-5678[\s\S]*gitRun[\s\S]*internal[\s\S]*abc/);
     expect(explain(failure("bad-request",{kind:"defect"}))?.text).toContain("새로고침");
+});
+
+it("offers to load the page again if a part of it is gone, and says why where that is known", () => {
+    const next = {label:"페이지 새로고침",panel:"reload"}, missing = () => explain(failure("page-missing"));
+    expect(missing()).toMatchObject({text:expect.stringContaining("업데이트했다면"),next});
+    setOutdated(true);
+    try {
+        expect(missing()).toMatchObject({text:expect.stringContaining("버전이 서로 다릅니다"),next});
+        // It may have taken effect, and that is more important.
+        expect(explain(failure("bad-request",{kind:"defect",uncertain:true}))).toMatchObject({kind:"defect"});
+    } finally { setOutdated(false); }
 });
 
 it("prefers the words of the feature, then a Korean message of the server, then the general ones", () => {

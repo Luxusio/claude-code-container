@@ -87,7 +87,7 @@ export async function readJobs(app: App, signal: AbortSignal) {
     const [{rows,unread = []},{runs},{tasks},{projects}] = await Promise.all([app.request<{rows: RunningSession[]; unread?: Unread[]}>("dashboardQuery",{query:"running"},signal),
         hasAutomation() ? app.request<{runs: OpenRun[]}>("automationRuns",{open:true,limit:50},signal) : {runs:[]},app.request("taskList",{},signal),
         app.request("projectList",{archived:true},signal)]);
-    return {jobs:jobs(rows,tasks,runs,new Map(projects.map(p => [p.id,p.name]))),unread};
+    return {jobs:jobs(rows,tasks,runs,new Map(projects.map(p => [p.id,p.name]))),unread,hasTasks:tasks.length > 0};
 }
 function card(j: Job, app: App) {
     const open = () => j.there ? page().store.show({page:"computer",...j.there}) : j.run ? app.open("automation",{run:j.run}) : j.task ? app.open("tasks",{task:j.task}) : j.session && app.select(j.session);
@@ -100,17 +100,21 @@ function card(j: Job, app: App) {
 export function mountWork(root: HTMLElement, app: App, covered: () => ReadonlySet<string>, tell?: Tell): Panel {
     const homes = shared();
     const count = h("span",{class:"home-count"}), problem = h("div"), list = h("div",{class:"home-jobs"}), missing = unreadLine(app), reading = createReading(app);
-    root.replaceChildren(h("header",{},h("h2",{},"진행 중"),count,button("작업 모두 보기",() => app.open("tasks",{}),{kind:"quiet"})),problem,missing.root,list);
+    // What is listed here can be sessions alone, which that list does not have.
+    const all = button("작업 모두 보기",() => app.open("tasks",{}),{kind:"quiet"});
+    all.hidden = true;
+    root.replaceChildren(h("header",{},h("h2",{},"진행 중"),count,all),problem,missing.root,list);
     let last: Awaited<ReturnType<typeof readJobs>> | undefined;
     reading.reader({of:() => [homes.key(),[...covered()]],place:problem,events:["session.*","project.*","agent.*","automation.run","task.changed","inbox.changed"],every:15000,
         async read(_all,signal) {
-            const {jobs,unread} = await readJobs(app,signal);
-            return {jobs:jobs.filter(j => homes.shows(j.project) && !(j.session && covered().has(j.session.session))),unread:unread.filter(p => homes.shows(p.id))};
+            const {jobs,unread,hasTasks} = await readJobs(app,signal);
+            return {hasTasks,jobs:jobs.filter(j => homes.shows(j.project) && !(j.session && covered().has(j.session.session))),unread:unread.filter(p => homes.shows(p.id))};
         },
         draw(read) { last = read; draw(); }});
     function draw() {
         const read = last, now = read && together(read.jobs,jobsThere(page().computers.all())), unread = read?.unread;
         missing.show(unread);
+        if (read) all.hidden = !read.hasTasks;
         root.toggleAttribute("data-none",!!now && !now.length && !unread?.length && covered().size > 0);
         count.textContent = now?.length ? String(now.length) : "";
         tell?.(now && {value:String(now.length),caption:partly("진행 중인 일",unread)});

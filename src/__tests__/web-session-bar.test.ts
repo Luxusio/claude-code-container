@@ -7,8 +7,11 @@ import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js"
 
 vi.mock("../../web/terminal/surface",() => ({createSurface:() => ({nodes:[],show() {},typing:() => false,asks:() => false,setVisible() {},dispose() {}})}));
 vi.mock("../../web/terminal/pool",() => ({terminalFor:vi.fn(),forget:vi.fn()}));
-import { sessionMenu } from "../../web/sessions/menu.js";
+const told = vi.hoisted(() => [] as unknown[]);
+vi.mock("../../web/ui/organisms/toast.js",() => ({toast:(content: unknown) => { told.push(content); return () => { /* gone */ }; }}));
+import { archiveProject, sessionMenu } from "../../web/sessions/menu.js";
 import { mount } from "../../web/sessions/view.js";
+import { choose } from "../../web/talk/choice.js";
 
 beforeEach(() => {
     standInPage();
@@ -17,13 +20,13 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 let redraw: () => void;
-function shown(more: Partial<Session>, talk: unknown = new Promise(() => undefined)) {
+function shown(more: Partial<Session>, talk: unknown = new Promise(() => undefined), answer?: object) {
     const session = {id:"s",project:"p",source:"ccc",title:"s",label:"s",state:"running",mode:"pty",origin:"user",refs:{runtime:"claude"},...more} as Session;
     const store = {project:() => undefined,session:() => session,sessions:() => [session],visits:() => 0,visitedFrom:() => null,view:() => ({project:"p",session:"s"}),on:(run: () => void) => { redraw = run; return () => undefined; },loadSessions:async () => undefined};
     // Offline, so the line about tasks is not loaded.
     setPage({store,terminal:{},connection:{reachable:() => new Promise(() => undefined)}} as never);
     const failed = vi.fn();
-    const request = async (action?: string) => { if (action === "talkRead") { const now = talk; talk = new Promise(() => undefined); return now; } throw Object.assign(new Error("no"),{code:"invalid"}); };
+    const request = async (action?: string) => { if (action === "talkRead") { const now = talk; talk = new Promise(() => undefined); return now; } if (action === "delegateResult" && answer) return answer; throw Object.assign(new Error("no"),{code:"invalid"}); };
     const change = async ({run}: Change<unknown>) => ({value:await run(request as Send),told:false});
     const app = {failed,confirm:async () => true,request,change,onEvents:() => () => undefined};
     const root = new StandInElement("div");
@@ -122,4 +125,34 @@ it("names beside a session only a place that is not the usual one",() => {
     expect(at({checkouts:["a","b"]})).toBe("shop · shop 외 1개 폴더");
     // The folder that CCC made for a session without a project has no name of the user.
     expect(at({environment:"docker"},{...project,loose:true})).toBe("Docker");
+});
+
+it("shows what came of a finished task instead of the lines that its program writes for others", async () => {
+    const ended = {state:"exited" as const,mode:"pipe" as const,agent:{phase:"completed",job:true,queued:0,lost:0}}, never = new Promise(() => undefined);
+    const {root} = shown(ended,never,{result:"**서버**에 저장하세요."}), place = root.querySelector(".session-answer")!;
+    await vi.waitFor(() => { expect(place.textContent).toBe("서버에 저장하세요."); });
+    expect(place.hidden).toBe(false);
+    choose("s","terminal");
+    expect(place.hidden).toBe(true);
+    choose("s","talk");
+    expect(place.hidden).toBe(false);
+    // Also when its output is no longer kept, but not while it runs, for a terminal, or if nobody knows the answer.
+    const hidden = async (more: Partial<Session>, answer?: object) => { const view = shown({...ended,id:"o" + Math.random(),...more},never,answer).root; await new Promise(done => setTimeout(done,20)); return view.querySelector(".session-answer")!.hidden; };
+    expect(await hidden({source:"external",mode:undefined},{result:"x"})).toBe(false);
+    expect(await hidden({state:"running",agent:{...ended.agent,phase:"running"}},{result:"x"})).toBe(true);
+    expect(await hidden({mode:"pty",agent:{...ended.agent,job:false}},{result:"x"})).toBe(true);
+    expect([await hidden({}),await hidden({},{})]).toEqual([true,true]);
+});
+
+it("tells where a project went that was taken off the list, and brings it back from there", async () => {
+    setPage({store:{load:async () => undefined}} as never);
+    const send = vi.fn(async () => undefined), open = vi.fn(), change = async ({run}: Change<unknown>) => ({value:await run(send as unknown as Send),told:false});
+    const app = {confirm:async () => true,change,open} as unknown as App, press = (name: string) => inPage(told.at(-1)).all.find(e => e.tag === "button" && e.textContent === name)!.press();
+    await archiveProject(app,{id:"p",name:"가게",archived:false,checkouts:[]} as unknown as Project);
+    expect(inPage(told.at(-1)).textContent).toContain("‘가게’ 프로젝트를 보관했습니다.");
+    press("보관한 대화 보기");
+    expect(open).toHaveBeenCalledWith("archive");
+    press("되돌리기");
+    await vi.waitFor(() => { expect(inPage(told.at(-1)).textContent).toContain("‘가게’ 프로젝트를 복원했습니다."); });
+    expect(send.mock.calls).toEqual([["projectArchive",{project:"p",archived:true}],["projectArchive",{project:"p",archived:false}]]);
 });

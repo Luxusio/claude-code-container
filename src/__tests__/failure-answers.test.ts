@@ -87,13 +87,22 @@ it("answers every kind with its status and logs only what is no mistake of the u
 
 it("takes a request that the page built wrongly for a defect, and names only fields of the schema", async () => {
     const run = vi.fn(), call = api({typed:action(z.strictObject({title:z.string().max(3)}),run)});
-    const wrong = [{action:"typed",title:secret},{action:"typed",title:"x",[secret]:1},{action:secret},{wrong:secret},secret];
+    const wrong = [{action:"typed",title:secret},{action:"typed",title:"x",[secret]:1},{wrong:secret},secret];
     for (const request of wrong) expect(await call(request)).toMatchObject({status:500,body:{code:"bad-request",kind:"defect",incident:expect.any(String)}});
     // Nothing had begun.
     expect(run).not.toHaveBeenCalled();
     expect(JSON.stringify(await call(wrong[0]))).not.toContain("uncertain");
     expect(printed[0]).toContain("typed bad-request title:too_big");
     expect(printed.join("\n")).not.toContain(secret);
+});
+
+it("does not take a page that an update left open for a fault of CCC, and writes nothing down", async () => {
+    const run = vi.fn(), call = api({typed:action(z.strictObject({title:z.string().max(3)}),run)}), other = {status:409,body:{code:"page-other",kind:"state",message:expect.stringContaining("새로고침")}};
+    // No page of this version asks for that, whatever the page says of itself.
+    expect(await call({action:secret})).toEqual(other);
+    expect(await call({action:"typed",title:secret},false,true)).toEqual(other);
+    expect(run).not.toHaveBeenCalled();
+    expect(printed).toEqual([]);
 });
 
 it("tells the user about a name they typed, and does not call that an error of CCC", async () => {

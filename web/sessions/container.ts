@@ -1,7 +1,7 @@
 import { createIntents } from "../app/change";
 import { RequestError, type App, type Scope } from "../app/contract";
 import { failure } from "../app/failure";
-import { page } from "../app/page";
+import { load, page } from "../app/page";
 import { workComputer } from "../app/within";
 import { repairable, repairLabel, repairs } from "../environments/repair";
 import type { Review } from "../environments/end";
@@ -55,7 +55,7 @@ export function createContainer(app: App, name: string, target: () => {project: 
     /** The same question as in the execution environments. The choices of the new session stay behind it. */
     async function replace() {
         const at = target(), mine = turn, {signal} = asking = new AbortController(), review = () => app.request<Review>("environmentReview",{...at,purpose:"replace"});
-        const [{confirmEnd,named},shown] = await Promise.all([import("../environments/end"),review()]);
+        const [{confirmEnd,named},shown] = await Promise.all([load(() => import("../environments/end")),review()]);
         if (mine !== turn) return;
         const about = named(name,at.profile);
         // Not awaited: the button that opened the question is not busy while the user reads.

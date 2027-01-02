@@ -20,6 +20,10 @@ await task("A2","세션이 도는 동안 업데이트",async t => {
         assert(text.includes(from),file);
         writeFileSync(join(content,file),text.replaceAll(from,to));
     }
+    // What an open page of before asks for has another name by then, as after a real change.
+    const renamed = file => { const text = readFileSync(file,"utf8"); if (text.includes("threadSay")) writeFileSync(file,text.replaceAll("threadSay","threadTell")); return text.includes("threadSay"); };
+    assert(renamed(join(content,"dist/thread/presentation/feature.js")));
+    assert(readdirSync(join(content,"dist/web/assets")).filter(f => f.endsWith(".js")).filter(f => renamed(join(content,"dist/web/assets",f))).length);
     rebuildPage(join(content,"dist/web/assets"),next);
     tar("-czf","new.tgz","package");
     const path = Object.keys(t.env).find(n => n.toUpperCase() === "PATH");
@@ -30,6 +34,7 @@ await task("A2","세션이 도는 동안 업데이트",async t => {
     t.settleClaude(project);
     const server = await t.step("ccc agent serve shows an address",() => t.serve(project));
     const {open} = await t.browser(), page = await open(server.url);
+    const files = []; page.on("response",r => files.push(new URL(r.url()).pathname));
     const log = page.getByRole("log",{name:"대화"}), text = words => log.getByText(words,{exact:true}), field = page.locator(".term:visible").getByLabel("세션에 할 말").or(page.getByPlaceholder("안녕에 말하기")).first();
     const say = async words => { await field.click(); await page.keyboard.insertText(words); await page.keyboard.press("Enter"); };
     const answered = async (words, timeout = 10000) => { await text("답: " + words).first().waitFor({timeout}); assert.equal(await text("답: " + words).count(),1); };
@@ -59,6 +64,8 @@ await task("A2","세션이 도는 동안 업데이트",async t => {
         await page.getByText(`CCC ${next} 설치됨`).waitFor({timeout:10000});
         await t.picture(page,"offer");
     });
+    // Nothing was refused yet. Later the server has them under another name.
+    await t.step("the texts for refusals are there already",() => assert(files.some(name => /\/messages-[A-Z0-9]+\.js$/.test(name))));
     await t.step("one click and a yes apply it",async () => {
         const before = t.server().identity.pid;
         await page.getByRole("button",{name:"다시 시작해서 적용"}).click();
@@ -66,10 +73,37 @@ await task("A2","세션이 도는 동안 업데이트",async t => {
         await until(() => t.server() && t.server().identity.pid !== before,"the next server",10000);
         await page.getByText("서버를 다시 시작했습니다.",{exact:false}).first().waitFor({timeout:10000});
         await t.picture(page,"applied");
+    });
+    /** `place` says that the page is of another version, and offers to load it again. */
+    const says = async (place, name) => {
+        await place.getByText("이 페이지와 실행 중인 CCC의 버전이 서로 다릅니다.",{exact:false}).filter({visible:true}).first().waitFor({timeout:10000});
+        await t.picture(page,name);
+        return place.getByRole("button",{name:"페이지 새로고침"}).filter({visible:true}).first();
+    };
+    const shop = page.locator(".tree .project").filter({hasText:"가게 shop"}).first();
+    await t.step("the page of before says so at every part that it opens for the first time",async () => {
+        const known = t.problems.length;
+        await page.locator(".sections").getByText("플러그인",{exact:true}).first().click();
+        await (await says(page.locator(".panel-failed"),"settings-of-before")).waitFor();
+        await shop.click();
+        await page.getByRole("button",{name:"파일",exact:true}).first().click();
+        await (await says(page.locator(".dock-panel .panel-failed"),"files-of-before")).waitFor();
+        // The browser writes down that the file is gone.
+        for (const text of t.problems.splice(known)) assert.match(text,/status of 404/);
+    });
+    await t.step("and at words that it cannot send any more, where one click loads the new page",async () => {
+        await page.locator("[data-action=threads]:visible").first().click();
+        await page.locator("body").getByText("안녕",{exact:true}).filter({visible:true}).first().click();
+        await field.fill("옛 화면에서 한 말"); await page.keyboard.press("Enter");
+        const reload = await says(log,"words-of-before");
+        await field.fill("쓰다 만 글");
         // Words that were not sent come back in the new page, so nothing is asked.
         let asked = "";
         page.once("dialog",d => { asked = d.type(); void d.accept(); });
-        await page.getByRole("button",{name:"새 버전으로 새로고침"}).click();
+        await Promise.all([page.waitForEvent("load"),reload.click()]);
+        await page.locator("#settings").click();
+        await page.locator(".sections summary").click();
+        await page.locator(".sections").getByText("서버",{exact:false}).first().click();
         await page.locator(".sys-panel dd").getByText(next).first().waitFor({timeout:10000});
         await t.picture(page,"reloaded");
         assert.equal(asked,"","nothing is asked");
@@ -80,13 +114,20 @@ await task("A2","세션이 도는 동안 업데이트",async t => {
         await page.locator(".tree .project").filter({hasText:"가게 shop"}).first().click();
         await delay(1000);
         await t.picture(page,"project-after");
+        await page.locator("[data-action=threads]:visible").first().click();
         await page.locator("body").getByText("안녕",{exact:true}).filter({visible:true}).first().click();
         await answered("오래 걸리는 일");
         assert.equal(await field.inputValue(),"쓰다 만 글");
+        await page.getByText("페이지를 새로고침하기 전에 보내지 못했습니다.").waitFor();
+        await page.getByRole("button",{name:"다시 보내기"}).click();
+        await answered("옛 화면에서 한 말");
         await field.fill("");
         await say("업데이트한 뒤");
         await answered("업데이트한 뒤");
         await t.picture(page,"talk-after");
     });
-    await t.step("Ctrl+C in the first terminal ends the new server too",() => server.stop());
+    await t.step("Ctrl+C in the first terminal ends the new server too",async () => {
+        assert.doesNotMatch(server.terminal.screen(),/Incident/);
+        await server.stop();
+    });
 });

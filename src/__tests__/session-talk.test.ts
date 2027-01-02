@@ -1,3 +1,4 @@
+import { wordsOf } from "../thread/domain/thread.js";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { saidFile } from "../agent/adapters/said-file.js";
@@ -10,7 +11,7 @@ import { coordinator } from "../agent/adapters/server.js";
 import { createAsks } from "../agent/application/asks.js";
 import { createSaid, type SavedSaid } from "../agent/application/said.js";
 import { transcript } from "../talk/adapters/transcript.js";
-import { claudeLine } from "../talk/domain/claude.js";
+import { claudeLine, claudeLines } from "../talk/domain/claude.js";
 import { codexLine } from "../talk/domain/codex.js";
 import { isUnanswered, talk, type TalkEntry } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
@@ -176,6 +177,34 @@ describe("a conversation file", () => {
         expect((await file.read()).entries.at(-1)).toMatchObject({text:"둘"});
         writeFileSync(path,line("c","새"));
         expect((await file.read()).entries).toMatchObject([{id:"c"}]);
+    });
+});
+
+describe("a conversation of Claude that goes on from an earlier place", () => {
+    const said = (uuid: string, parentUuid: string | null | undefined, content: unknown = uuid) => ({type:"user",uuid,parentUuid,timestamp:at,message:{content}});
+    const answer = (uuid: string, parentUuid: string) => ({type:"assistant",uuid,parentUuid,timestamp:at,message:{content:[{type:"text",text:uuid}]}});
+    const begun = [said("하나",null),answer("a1","하나"),said("둘","a1"),answer("a2","둘")];
+    const backs = (...lines: object[]) => { const read = claudeLines(); return lines.flatMap((line,i) => read(line,i + 1)).flatMap(t => "kind" in t && t.kind === "note" && t.what === "back" ? [[t.id.slice(5),t.to]] : []); };
+    it("says so before the words that follow a step back", () => {
+        expect(backs(...begun,said("셋","a2"))).toEqual([]);
+        expect(backs(...begun,said("다시","a1"),answer("a3","다시"),said("그다음","a3"))).toEqual([["다시","하나"]]);
+        expect(backs(...begun,said("처음부터",null))).toEqual([["처음부터",undefined]]);
+    });
+    it("says so each time when two programs write to it", () => {
+        expect(backs(...begun,said("왼쪽","a2"),answer("l","왼쪽"),said("오른쪽","a2"),answer("r","오른쪽"),said("왼쪽 또","l"))).toEqual([["오른쪽","둘"],["왼쪽 또","왼쪽"]]);
+    });
+    it("takes a summary, several steps at once and words during the work for no step back", () => {
+        const step = (uuid: string, parentUuid: string) => ({type:"assistant",uuid,parentUuid,timestamp:at,message:{content:[{type:"tool_use",id:uuid,name:"Read",input:{}}]}});
+        const result = (uuid: string, parentUuid: string) => said(uuid,parentUuid,[{type:"tool_result",tool_use_id:parentUuid}]);
+        expect(backs(...begun,{type:"system",subtype:"compact_boundary",uuid:"s",parentUuid:null,logicalParentUuid:"a2",timestamp:at},said("셋","s"),answer("a3","셋"),said("넷","a3"))).toEqual([]);
+        expect(backs(said("하나",null),step("t1","하나"),step("t2","t1"),result("r1","t1"),{type:"attachment",uuid:"q",parentUuid:"r1",timestamp:at,attachment:{type:"queued_command",prompt:"끼어든 말"}},result("r2","t2"),answer("a1","r2"),said("둘","a1"))).toEqual([]);
+    });
+    it("says nothing where the file does not tell, and begins anew when it is read again", () => {
+        expect(backs(said("하나",undefined),said("둘",undefined))).toEqual([]);
+        expect(backs(said("하나","cut"),said("둘","cut"))).toEqual([]);
+        expect(backs(said("하나",null),said("x","y"),said("y","x"))).toEqual([]);
+        const read = claudeLines();
+        for (const again of [1,2]) expect(begun.flatMap((line,i) => read(line,i + 1)).filter(t => "kind" in t && t.kind === "note"),String(again)).toEqual([]);
     });
 });
 
@@ -522,6 +551,21 @@ describe("what a CLI asks", () => {
     });
 });
 
+it("knows at once that an idle CLI has begun a turn by itself, although its question is still open",async () => {
+    const host = coordinator(() => { throw new Error("nothing starts"); },20000), {id,key} = host.open("claude");
+    try {
+        host.server.listen(0,"127.0.0.1");
+        await once(host.server,"listening");
+        const url = "http://127.0.0.1:" + (host.server.address() as {port: number}).port + "/link/";
+        const post = (path: string, data: object) => fetch(url + path,{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify(data)}).then(r => r.json());
+        const open = post("next",{busy:false});
+        await vi.waitFor(() => { expect(host.said.read(id).listens).toBe(true); });
+        await post("begun",{});
+        expect(host.said.read(id).busy).toBe(true);
+        expect(await Promise.race([open,new Promise(done => setTimeout(done,2000,"still open"))]),"it asks again as a busy one, so that it can be stopped").toEqual({op:"none"});
+    } finally { host.shutdown(); }
+});
+
 it("wakes a CLI that asked again while its question before was given up",async () => {
     const host = coordinator(() => { throw new Error("nothing starts"); },20000), {id,key} = host.open("codex");
     try {
@@ -541,4 +585,15 @@ it("wakes a CLI that asked again while its question before was given up",async (
         host.said.say(id,own,"그다음 일");
         expect(await Promise.race([now,new Promise(done => setTimeout(done,2000,"asleep"))])).toMatchObject({op:"prompt",ids:[own],text:"그다음 일"});
     } finally { host.shutdown(); }
+});
+
+it("makes one plain line of an answer, wherever there is room for no more", () => {
+    const line = (text: string) => wordsOf({entries:[{kind:"answer",id:"a",at:1,text}],unanswered:false}).answer;
+    expect(line("## 결론\n\n**서버**에 `cart.json`으로 저장하세요.\n\n- 기기를 바꿔도 남습니다\n- [안내](https://example.com/cart)와 [표](src/a.md)")).toBe("결론 서버에 cart.json으로 저장하세요. · 기기를 바꿔도 남습니다 · 안내와 표");
+    expect(line("| 이름 | 값 |\n|---|---|\n| a | **1** |")).toBe("이름 값 · a 1");
+    expect(line("1. 하나\n2. 둘\n> 인용\n```sh\nls **/*.md\n```\n끝")).toBe("1. 하나 2. 둘 인용 ls **/*.md 끝");
+    // What is no mark stays.
+    expect(line("2**3 * 4 = 32, a_b, <b>")).toBe("2**3 * 4 = 32, a_b, <b>");
+    // Cut only afterwards, so that no half of a mark is left.
+    expect(line("**" + "가".repeat(300) + "**")).toBe("가".repeat(239) + "…");
 });

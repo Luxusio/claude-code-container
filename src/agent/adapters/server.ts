@@ -423,8 +423,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             release();
             // The CLI may have asked again already, and that question must stay awake.
             if (links.get(id) === woken) links.delete(id);
-            // It asks again when its turn is over.
-            if (busy) return {op: "none"};
+            // It asks again when its turn is over, or at once if one has begun meanwhile.
+            if (busy || said.read(id).busy) return {op: "none"};
         }
     }
     /** The key of a new session. Refused if the next server would not know the session. */
@@ -485,6 +485,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                     return reply(answer ?? {});
                 }
                 if (path === "next") return reply(noted(caller, await nextOf(caller, data?.busy === true, signal)));
+                if (path === "begun") said.begun(caller);
                 if (path === "entered") said.entered(caller, z.array(z.string()).max(64).parse(data?.ids));
                 if (path === "refused") said.refused(caller, z.array(z.string()).max(64).parse(data?.ids), data?.unsure === true);
                 reply({});

@@ -85,6 +85,18 @@ it("looks at the folder again as soon as the history shows another commit in use
     expect(poll).toHaveBeenCalledTimes(1);
 });
 
+it("offers a change that was taken back again at its line, also to who does not see all of Git and has loaded the page anew", () => {
+    vi.stubGlobal("ResizeObserver",class { observe() { /* nothing has a size here */ } });
+    vi.stubGlobal("requestAnimationFrame",vi.fn());
+    const pop = vi.fn(), menu = vi.fn<(at: unknown, items: {label: string; run(): unknown}[]) => void>(), git = {full:false,choices:new Choices(() => undefined),folder:{status:{},refs:{stashes:[{sha:"s"}]}},plugins:{items:() => []},stashes:{pop},menu};
+    const history = new History(git as unknown as Git) as unknown as {commitMenu(row: object, at: unknown): void};
+    history.commitMenu({sha:"c",refs:[]},undefined);
+    history.commitMenu({sha:"s",refs:[{kind:"stash",name:"stash@{0}"}]},undefined);
+    const [plain,stash] = menu.mock.calls.map(([,items]) => items);
+    expect([plain,stash].map(items => items.map(i => i.label))).toEqual([["커밋 ID 복사"],["이 변경 다시 가져오기","커밋 ID 복사"]]);
+    stash[0].run();
+    expect(pop).toHaveBeenCalledWith("s");
+});
 it("sends every step of a change for the folder where it began, and none without a folder", async () => {
     const {folder} = open(), sent: object[] = [], went = vi.fn();
     const app = (folder as unknown as {app: App}).app;

@@ -13,12 +13,13 @@ import { openPage } from "../app/within";
 import { h, type NoticeContent } from "../ui";
 import { automaticAnswer, byWord, createInput, droppedPath, isImage, lineAfter, movedMouse, pastedContent, pastedText, type Line } from "./input";
 import { inputProblem, readProblem, withDropped } from "./texts";
+import { printAt, rowsOf } from "./screen";
 import { terminalTheme } from "./theme";
 
 export interface TerminalTarget { project: string; id: string }
 type State = "running" | "exited" | "lost" | "unknown";
-interface Size { cols: number; rows: number }
-interface Output { data: string; cursor: number; gap: boolean; missing?: {from: number; to: number};
+export interface Size { cols: number; rows: number }
+export interface Output { data: string; cursor: number; gap: boolean; missing?: {from: number; to: number};
     /** Gives an empty terminal what it looked like before `data`. */
     picture?: Size & {output: string; above: number};
     /** Sizes that the program printed for, each from a place in `data` on, and the end of the output now. An earlier owner tells neither. */
@@ -324,17 +325,6 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (term.options.windowsPty?.backend) resizeLikeConsole(term,cols,rows);
         else term.resize(cols,rows);
     }
-    /** Lines are where the program put them only if the terminal had the same size then. */
-    async function print(data: string, sizes: (Size & {at: number})[]) {
-        let from = 0;
-        for (const size of sizes) {
-            if (size.at > from) await write(data.slice(from,size.at));
-            from = Math.max(from,size.at);
-            if (disposed) return;
-            sized(size);
-        }
-        if (from < data.length) await write(data.slice(from));
-    }
     const write = (data: string) => new Promise<void>(done => term.write(data,done));
     async function read() {
         if (reading || drained || !shown()) return;
@@ -392,7 +382,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 root.dataset.missing = String(lost);
             }
             // A window that types has its own size already, and the program follows it.
-            if (output.data) await print(output.data,!status.owner || cursor < goal ? sizes : []);
+            if (output.data) await printAt(term,output.data,!status.owner || cursor < goal ? sizes : [],() => disposed);
             if (output.data) for (const listener of [...printed]) listener();
             cursor = output.cursor;
             if (end === undefined ? output.data.length < 60000 : cursor >= goal) replaying = false;
@@ -459,7 +449,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         onPrinted(listener: () => void) { printed.add(listener); return () => { printed.delete(listener); }; },
         /** What is on the screen now, and where its last line ends, in pixels from the top. */
         screen() {
-            const {active} = term.buffer, lines = Array.from({length:term.rows},(_,i) => active.getLine(active.baseY + i)?.translateToString(true) ?? "");
+            const lines = rowsOf(term);
             return {text:lines.join("\n"),end:endOf(lines.reduce((last,l,i) => l.trim() ? i + 1 : last,0))};
         },
         onStatus(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },

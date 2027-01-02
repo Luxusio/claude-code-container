@@ -15,7 +15,6 @@ export function windowsTicks(start: string | null) {
     const [,seconds,rest] = /^windows:(.+)\.(\d{7})Z$/.exec(start ?? "") ?? [];
     return seconds && rest ? String((BigInt(Date.parse(seconds + "Z")) + 11644473600000n) * 10000n + BigInt(rest)) : undefined;
 }
-
 /** Whether Claude's note about the start of a process and what the system says are the same moment. Linux counts both in its own steps since it began.
  *  Of some processes Windows tells the start without the last digit. */
 export function isStartOf(noted: string, start: string | null) {
@@ -43,7 +42,7 @@ async function lockedFiles(paths: string[], platform: NodeJS.Platform) {
     } catch { return []; } // nobody can tell
 }
 /** Which conversations their own CLI has open right now, outside of CCC too. Only what the CLI itself records counts, and only where that can be
- *  checked: for Claude on Windows and Linux. Elsewhere nothing is said, which does not mean that nobody has it open. */
+ *  checked: for Claude on Windows and Linux. On macOS nothing is said, which does not mean that nobody has it open. */
 export function openConversations(platform: NodeJS.Platform = process.platform) {
     /** Asking the system when a process began takes a moment, and the answer never changes. */
     const starts = new Map<string,Promise<string | null>>();

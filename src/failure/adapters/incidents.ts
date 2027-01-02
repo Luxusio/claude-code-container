@@ -84,10 +84,15 @@ export function outliveFaults() {
     process.stderr.on("error",() => { /* The next line may have room again. */ });
 }
 
+/** Ctrl+C reaches every program of that terminal, so also a helper that works for the server. Windows tells it by a number. */
+const interrupted = (error: unknown) => {
+    const {signal,code} = (error ?? {}) as {signal?: unknown; code?: unknown};
+    return signal === "SIGINT" || code === 0xC000013A;
+};
 /** Writes down failures of background work. `closing`: the program ends, so whatever is refused for that reason is no failure and
  *  would only fill the terminal of the user with places in the code. */
 export const reporter = (closing: () => boolean, ports: IncidentPorts = native) => (error: unknown) => {
-    if (closing() && (error as {code?: unknown} | undefined)?.code === "closing") return;
+    if (closing() && ((error as {code?: unknown} | undefined)?.code === "closing" || interrupted(error))) return;
     noted("Background work",error,ports);
 };
 

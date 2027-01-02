@@ -67,6 +67,8 @@ const format = (view: View) => "page" in view && view.computer ? "#c/" + view.co
 
 /** An answer that never comes must not keep the page from asking again. */
 const readLimitMs = 60_000;
+/** One project can keep the answer about all of them waiting. Then each is read for itself, so that the others are shown and that one says why. */
+const lookLimitMs = 3000;
 
 /** Projects, sessions and what the user looks at. Panels keep everything else themselves. */
 export function createStore(connection: Connection, events: Events, failed: (error: unknown) => void) {
@@ -79,7 +81,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
     const known = new Set<string>();
     let home: Home = {elsewhere:[]};
     try { home = {...home,...JSON.parse(localStorage.getItem("ccc-home") ?? "{}")}; } catch { /* no storage */ }
-    let projects: Project[] = [], view = parse(location.hash), loaded = false, last = "", visits = 0, visitedFrom = document.activeElement;
+    let projects: Project[] = [], view = parse(location.hash), before: View | undefined, loaded = false, last = "", visits = 0, visitedFrom = document.activeElement;
     let options: Options = {profiles:[{id:"default",name:"default"}],defaultTool:"claude",missing:[],refreshSeconds:10};
 
     const visit = () => { visits++; visitedFrom = document.activeElement; };
@@ -149,6 +151,18 @@ export function createStore(connection: Connection, events: Events, failed: (err
         loaded = true;
         changed();
     }
+    /** One request about all projects, and those that have changed or could not be read are read as ever. */
+    async function look() {
+        if (!loaded) return load();
+        await loadProjects();
+        if (reads.get("") === "failed") return;
+        const wanted = projects.filter(p => polled(p.id)).map(p => p.id);
+        try {
+            const {lists} = await connection.request<{lists: {project: string; sessions: Session[]}[]}>("sessionLists",{projects:wanted},AbortSignal.timeout(lookLimitMs));
+            const now = new Map(lists.map(l => [l.project,JSON.stringify(l.sessions)]));
+            await Promise.all(wanted.filter(id => reads.get(id) !== "read" || now.get(id) !== JSON.stringify(sessions.get(id))).map(id => loadSessions(id)));
+        } catch { await load(); }
+    }
     events.on(["session.*","project.*","message.*","delegate.*","agent.*"],(list,gap) => {
         if (gap || list.some(e => e.type.startsWith("project."))) return void load();
         for (const id of new Set(list.map(e => e.project))) if (id) void loadSessions(id);
@@ -158,7 +172,8 @@ export function createStore(connection: Connection, events: Events, failed: (err
     for (const moved of ["hashchange","popstate"]) window.addEventListener(moved,() => {
         const asked = parse(location.hash), next = followed(asked);
         if (next !== asked) history.replaceState(null,"",format(next));
-        if (format(next) !== format(view)) visit();
+        // Going back does not say what came before that.
+        if (format(next) !== format(view)) { visit(); before = undefined; }
         view = next;
         changed();
     });
@@ -166,7 +181,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
     function poll() {
         clearTimeout(timer);
         // Sessions opened in another terminal report no event to this server.
-        timer = window.setTimeout(() => { if (!document.hidden && connection.online()) void load(); poll(); },options.refreshSeconds * 1000);
+        timer = window.setTimeout(() => { if (!document.hidden && connection.online()) void look(); poll(); },options.refreshSeconds * 1000);
     }
     poll();
     return {
@@ -182,6 +197,8 @@ export function createStore(connection: Connection, events: Events, failed: (err
         },
         ready: () => loaded,
         view: () => view,
+        /** What the user looked at before they came here, if they chose this in the page. */
+        before: () => before,
         isFresh,
         /** Counts choices of the user. Choosing the same session again moves the focus there. */
         visits: () => visits,
@@ -208,7 +225,9 @@ export function createStore(connection: Connection, events: Events, failed: (err
         /** `instead`: nobody chose this. It takes the place of the address that led here, so that going back does not come here again. */
         show(next: View, instead = false) {
             visit();
-            view = followed(next);
+            const to = followed(next);
+            if (format(to) !== format(view)) before = instead || isFresh() ? undefined : view;
+            view = to;
             // The address is what counts: after it changes, the event for that comes only later.
             // Going back to an empty one would only choose a place again.
             if (instead || isFresh()) history.replaceState(null,"",format(view));

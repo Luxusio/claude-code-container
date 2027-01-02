@@ -13,7 +13,7 @@ import { createFolders, folderFailure } from "../app/folders";
 import { installs, lacking } from "../app/installs";
 import { runtimes } from "../app/labels";
 import { looseFolder } from "../app/loose";
-import { page } from "../app/page";
+import { load, page } from "../app/page";
 import type { Project, Session } from "../app/store";
 import { button, checkbox, choice, details, field, form, h, icon, input, loading, select, setOptions, alterOption, type Select } from "../ui";
 import { leaveDialog } from "../ui/organisms/held";
@@ -50,7 +50,8 @@ export async function createProject(app: App, back?: Element | null) {
     function changed() {
         const folder = source.folder(), next = folder ? folderName(folder).slice(0,100) : "";
         if (next !== given) {
-            if (name.value.trim() === given) name.value = next;
+            // It is the value of the dialog and no word of the user, so it is not kept for the next one, which has another folder.
+            if (name.value.trim() === given) name.value = name.defaultValue = next;
             given = next;
         }
         main({label:"프로젝트 만들기",blocked:source.choosing() ? "소스 폴더를 먼저 고르세요." : name.value.trim() ? "" : "프로젝트 이름을 입력하세요."});
@@ -88,7 +89,7 @@ export async function connectFolder(app: App, project: Project, checkout?: strin
         note:checkout ? "폴더를 옮긴 뒤 새 위치를 알려줄 때 사용합니다." : "같은 프로젝트에서 함께 쓸 저장소나 작업 사본을 연결합니다.",async submit(path) {
             const params = {project:project.id,path,...(checkout ? {checkout} : {})};
             // It makes sure that the folder is the same repository, and has its own words for a refusal.
-            if (checkout) await import("../repositories/words");
+            if (checkout) await load(() => import("../repositories/words"));
             await app.change({about:path + " 폴더 연결",done:() => "연결했습니다.",
                 run:send => send(checkout ? "repositoryRelink" : "checkoutConnect",params)});
             await page().store.load();

@@ -9,7 +9,7 @@ import { finder, isUnanswered, saidIn, whyNow, type TalkEntry, type Why } from "
 
 export type { Said, TalkEntry };
 /** `entries` is missing if the page has them already. */
-export interface Answer { state: string; entries?: TalkEntry[]; more?: boolean; missed?: number; /** The conversation was found and read. Until then nobody knows what is missing in it. */ readable?: boolean; asks?: (Ask & {/** CCC itself asks. */ own?: true})[]; shown?: ShownNow[]; listens: boolean; busy: boolean; /** Something half written stands in the terminal, so nothing can be typed there. */ drafts?: true; said: Said[]; entered: string[]; /** Taken back, perhaps in another window. */ taken?: string[] }
+export interface Answer { state: string; /** Which one the session shows now. */ conversation?: string; entries?: TalkEntry[]; more?: boolean; missed?: number; /** The conversation was found and read. Until then nobody knows what is missing in it. */ readable?: boolean; asks?: (Ask & {/** CCC itself asks. */ own?: true})[]; shown?: ShownNow[]; listens: boolean; busy: boolean; /** Something half written stands in the terminal, so nothing can be typed there. */ drafts?: true; said: Said[]; entered: string[]; /** Taken back, perhaps in another window. */ taken?: string[] }
 type Step = TalkEntry & {kind: "step"};
 /** What the user sees as one thing. Steps in a row are one line, because what counts is the answer behind them. */
 export type Part = Exclude<TalkEntry,Step> | {kind: "note"; what: "woken"; id: string; at: number} | {kind: "steps"; id: string; at: number; steps: Step[]};
@@ -56,6 +56,14 @@ export function summary(steps: readonly Step[]) {
     for (const {tool} of steps) counts.set(verbOf(tool),(counts.get(verbOf(tool)) ?? 0) + 1);
     return [...counts].map(([verb,count]) => count > 1 ? verb + " " + count : verb).join(" · ");
 }
+
+/** What a session showed last is no longer what the conversation says: the session went on to another one, or this one went on in another program. */
+export const isOutdated = (shown: Answer, {conversation,entries}: {conversation?: string; entries?: TalkEntry[]}) =>
+    conversation !== undefined && shown.conversation !== undefined && shown.conversation !== conversation || (entries?.at(-1)?.at ?? 0) > (shown.entries?.at(-1)?.at ?? Infinity);
+
+/** What stands above is still to be read, but the AI goes on without it. */
+export const backWords = (to?: string) => to === undefined ? "처음으로 돌아가 다시 시작했습니다. 위의 대화는 AI가 기억하지 않습니다."
+    : "‘" + to + "’까지의 대화로 돌아가 이어 갑니다. 그 뒤부터 여기까지의 대화는 AI가 기억하지 않습니다.";
 
 /** Why the AI gave no answer, and what helps. */
 export const failureOf = (why: Why, tool: string, runs: boolean) => ({

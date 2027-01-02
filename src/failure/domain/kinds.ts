@@ -8,7 +8,7 @@ export type Kind = "input" | "state" | "outside" | "unsure" | "defect";
 export const codes = {
     input:["address-other","address-taken","base-ambiguous","base-missing","branch-exists","branch-invalid","code","contribution-refused","default-missing","delivery-missing",
         "answered","attachment-large","attachment-unreadable","different-repository","duplicate","file-binary","file-large","file-link","file-outside","file-refused","folder-invalid","folder-outside","folder-unreadable",
-            "folder-connected","folder-deep","folder-taken","folder-too-wide",
+            "folder-connected","folder-deep","folder-file","folder-taken","folder-too-wide",
         "id-changed","image-large","image-type","image-unreadable","incompatible","input","invalid","is-command","invalid-name","manifest-invalid","name-invalid","name-taken","no-remote","not-allowed",
         "computer-itself","pair-code","pair-busy","output","outside","package-invalid","package-too-large","package-unsafe","replay","repository-invalid","request-large","setting-invalid","too-large","tool-file-broken","tool-file-missing",
         "unauthorized","unknown-account","unknown-checkout","unknown-profile","unknown-project","unknown-repository","unsupported",
@@ -24,7 +24,7 @@ export const codes = {
         "android-acceleration","browser-name-taken","android-image-missing","android-missing","phone-barred","phone-busy","phone-known","phone-missing","phone-old","phone-refused","phone-unsupported","windows-missing","no-agent","no-branch","no-channel","no-commit","no-display","no-match","no-operation","no-shared","no-target","not-a-repository","not-configured","not-connected",
             "not-found","not-linked","not-ours",
         "not-owner","not-permitted","not-protected","nothing","nothing-staged","older-server","only-there","door-closed","operation","options","other-account","others-staged","overlap",
-        "overwrites","owner-absent","owner-incompatible","page-missing","permission-review","place-unknown","project-needed","remains","replace-needed",
+        "overwrites","owner-absent","owner-incompatible","page-missing","page-other","permission-review","place-unknown","project-needed","remains","replace-needed",
             "repository-empty","request-used","restart-needed","root-commit",
         "review-needed","running","same","sessions","several-addresses","source-missing","staged","stale-lease","state-newer","step-missing",
             "stopped","submodule","submodule-work",

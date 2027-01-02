@@ -42,6 +42,8 @@ const schemas = {
     checkoutDisconnect:z.strictObject(checkout),
     eventList:z.strictObject({after:z.int().nonnegative(),wait:z.int().min(0).max(25000).optional()}),
     sessionList:z.strictObject(project),
+    /** The same of several projects, for a page that looks whether anything has changed. One that cannot be read is missing. */
+    sessionLists:z.strictObject({projects:z.array(project.project).max(1000)}),
     /** Conversations that the CLIs keep for the folders of a project, and that no listed session has. */
     conversationList:z.strictObject(project),
     /** All of them by folder, whether it is a project or not. */
@@ -77,15 +79,17 @@ const schemas = {
 /** So long a folder without a project waits for the window that got it. */
 const reserved = 3600000;
 /** They change nothing. After a defect in any other request the user has to look at the present state. */
-const reads: ReadonlySet<string> = new Set<keyof typeof schemas>(["projectList","eventList","sessionList","conversationList","conversationFolders","sessionRead","sessionSeen","folderBrowse","folderReveal"]);
+const reads: ReadonlySet<string> = new Set<keyof typeof schemas>(["projectList","eventList","sessionList","sessionLists","conversationList","conversationFolders","sessionRead","sessionSeen","folderBrowse","folderReveal"]);
 /** What each request of the page does. The page treats a change in another way than a reading, and a test compares both. */
 export const requestKinds = (features: Feature[]) => new Map([
     ...Object.keys(schemas).map(name => [name,reads.has(name) ? "reading" : "action"] as const),
     ...features.flatMap(f => Object.entries(f.actions ?? {}).map(([name,{reads}]) => [name,reads ? "reading" : "action"] as const)),
 ]);
 const isTyped = (issue: z.core.$ZodIssue) => issue.code === "custom" && issue.params?.typed === true;
-/** What does not fit is a mistake of the user only in the fields they fill in. Otherwise the page built the request wrongly. */
-function understood<T>(schema: z.ZodType<T>, value: unknown, attempt: Attempt): T {
+/** A page stays open while CCC is updated or set back. No fault of either version, so nothing is written down. In Korean for a page that does not know the code yet. */
+const otherPage = () => new ServerError("page-other","이 페이지와 실행 중인 CCC의 버전이 서로 다릅니다. 페이지를 새로고침하세요.");
+/** What does not fit is a mistake of the user only in the fields they fill in. Otherwise the page built the request wrongly, unless it is the page of another version (`other`). */
+function understood<T>(schema: z.ZodType<T>, value: unknown, attempt: Attempt, other: boolean): T {
     const parsed = schema.safeParse(value);
     if (parsed.success) return parsed.data;
     const {issues} = parsed.error;
@@ -97,6 +101,7 @@ function understood<T>(schema: z.ZodType<T>, value: unknown, attempt: Attempt): 
         const known = path.length === 1 && Object.hasOwn(shape,field);
         throw new ServerError("invalid",message,known ? {field} : undefined);
     }
+    if (other) throw otherPage();
     attempt.fields = issues.slice(0,5).map(({path,code}) => (Object.hasOwn(shape,path[0] ?? "") ? String(path[0]) + ":" : "") + code);
     throw new ServerError("bad-request","The page sent a request that this server does not understand.");
 }
@@ -205,6 +210,10 @@ export function sessionApi(ports: {
             } finally { release?.(); }
         },
         sessionList:({project}) => sessions.list(project),
+        async sessionLists({projects:wanted}) {
+            const lists = await Promise.allSettled(wanted.map(async project => ({project,...await sessions.list(project)})));
+            return {lists:lists.flatMap(l => l.status === "fulfilled" ? [l.value] : [])};
+        },
         conversationList:({project}) => { known(project); return sessions.past(project); },
         conversationFolders:() => sessions.pastFolders(),
         async conversationArchive({runtime,environment,profile,conversation,archived}) {
@@ -261,18 +270,17 @@ export function sessionApi(ports: {
         folderBrowse:({path}) => browseFolders(projects.list(true),path),
     };
     let lookedAt = 0;
-    /** `remote`: another computer shows the page that asks. */
-    return async (request: unknown, remote = false): Promise<{status: number; body: unknown}> => {
+    /** `remote`: another computer shows the page that asks. `other`: the page says that it is of another version. */
+    return async (request: unknown, remote = false, other = false): Promise<{status: number; body: unknown}> => {
         // A name that CCC does not know came from outside and is not written to the log.
         const attempt: Attempt = {action:"unknown"};
         try {
-            const {action,...params} = understood(z.looseObject({action:z.string()}),request,attempt);
+            const {action,...params} = understood(z.looseObject({action:z.string()}),request,attempt,other);
             const feature = added.get(action);
-            if (!feature && !Object.hasOwn(schemas,action)) throw new ServerError("bad-request",
-                "The page asked for something that this server does not offer.");
+            if (!feature && !Object.hasOwn(schemas,action)) throw otherPage();
             attempt.action = action;
             if (remote && (feature?.here || action === "folderReveal")) throw new ServerError("only-there","Only the page of the computer itself can do this.");
-            const input = understood(feature?.input ?? schemas[action as keyof Input],params,attempt);
+            const input = understood(feature?.input ?? schemas[action as keyof Input],params,attempt,other);
             if (input && typeof input === "object" && "project" in input && typeof input.project === "string") known(input.project);
             // Nobody waits for this one. It is for whatever looks at the folders next, and that also says if the list cannot be read.
             if (Date.now() - lookedAt > 3000) {

@@ -1,10 +1,10 @@
 import type { Kind } from "../../src/failure/domain/index.js";
 import type { Requests } from "./answers";
 import { aboutOf, RequestError, type Scope } from "./contract";
-import { textOf } from "./errors";
+import { otherVersion, setOutdated, textOf } from "./errors";
 
 const refused = (code: string, kind: Kind, action?: string) => new RequestError(code,textOf(undefined,code,kind,""),undefined,{kind,action});
-/** Without them, a refusal is told by the sentence of its kind. */
+/** `main.ts` asks for them soon after the first screen. Without them, a refusal is told by the sentence of its kind. */
 const loadTexts = () => import("./messages").catch(() => undefined);
 /** An answer that is late by so much makes the page look for the server. Together with that look it stays under ten seconds. */
 const lateMs = 4000;
@@ -39,7 +39,7 @@ const unconfirmed = (action: string) => {
 interface Refusal { code?: string; message?: string; details?: unknown; kind?: Kind; incident?: string; uncertain?: boolean }
 function refusal(action: string, {code = "invalid",message = "",details,kind,incident,uncertain}: Refusal, about: Scope | undefined) {
     // What panels show that do not know kinds yet.
-    const text = kind === "defect" ? "CCC 내부 오류가 났습니다. 사용자의 잘못이 아닙니다." + (incident ? " 서버 기록의 번호: " + incident : "")
+    const text = otherVersion(code,uncertain) ? textOf(undefined,"page-other","state","") : kind === "defect" ? "CCC 내부 오류가 났습니다. 사용자의 잘못이 아닙니다." + (incident ? " 서버 기록의 번호: " + incident : "")
         : textOf(undefined,code,kind ?? "state",message,(details ?? {}) as Record<string,unknown>);
     return new RequestError(code,text,details,{kind,incident,uncertain,action,about,original:message});
 }
@@ -100,7 +100,7 @@ export function createConnection({key,build}: {key: string; build: string}) {
         const replaced = instance !== "" && instance !== answer.instance, news = !online || replaced || outdated !== (answer.build !== build);
         if (!online || replaced) happened = answer.happened;
         ({path,instance} = answer);
-        outdated = answer.build !== build;
+        setOutdated(outdated = answer.build !== build);
         online = true;
         missing = false;
         strangers = 0;
@@ -169,7 +169,7 @@ export function createConnection({key,build}: {key: string; build: string}) {
         open++;
         const seen = due === undefined ? undefined : watch(due);
         try {
-            response = await fetch(path + address,{method:"POST",headers:{"Content-Type":type},body,signal,keepalive:leaving});
+            response = await fetch(path + address,{method:"POST",headers:{"Content-Type":type,"CCC-Build":build},body,signal,keepalive:leaving});
             value = await response.json().catch(error => { if (response.ok || signal?.aborted) throw error; });
         } catch (error) {
             if (signal?.aborted) throw new RequestError("aborted","요청을 취소했습니다.");

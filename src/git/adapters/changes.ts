@@ -210,12 +210,23 @@ async function prepareIndex(repo: Context["repo"], now: Snapshot, from: {entries
         return {done,back:() => installIndex(repo,copy,mine)};
     } catch (error) { await done(); throw error; }
 }
+/** Files that nobody changed. What the repository holds does not fit its own rule for line ends or a filter, so Git calls them changed after every checkout. */
+async function changedByRule(repo: Repository, rows: Item[]) {
+    const some = rows.filter(({layer,path,entry:{modes}}) => layer === "unstaged" && /^100/.test(modes[2]) && modes[1] === modes[2] && !/^"|\n/.test(path)
+        && !rows.some(row => row.layer === "staged" && row.path === path));
+    if (!some.length) return [];
+    // One can be gone by now. Then the change itself says so.
+    const {code,out} = await read(repo,["hash-object","--no-filters","--stdin-paths"],{input:some.map(row => row.path + "\n").join(""),codes:[0,128]}), hashes = out.toString("utf8").split("\n");
+    return code === 0 ? some.filter((row,i) => hashes[i] === row.entry.hashes[1]).map(row => row.path) : [];
+}
 export async function stash({repo,now}: Context, {message,untracked,files:chosen}: Of<"stash">): Promise<Plan> {
     const picked = chosen && rowsOf(now,chosen,["staged","unstaged","untracked"]);
     const paths = new Set(picked?.flatMap(row => row ? row.from ? [row.from,row.path] : [row.path] : []));
     // Git puts whole files aside, staged and unstaged parts together, so both are shown and confirmed.
     const rows = await identify(repo,now.all.filter(row => picked ? paths.has(row.path) || (row.from !== undefined && paths.has(row.from)) : untracked || row.layer !== "untracked"));
     for (const row of picked ? rows : []) { paths.add(row.path); if (row.from) paths.add(row.from); }
+    const same = picked ? await changedByRule(repo,rows) : [], byRule = "바꾸지 않아도 Git이 바뀐 것으로 보는 파일이라 되돌려도 목록에 남습니다. 저장소의 내용이 .gitattributes의 줄 끝이나 필터 규칙과 다릅니다. "
+        + "그대로 두고 커밋에서 빼거나, 규칙에 맞게 바꾸려면 스테이징해 커밋하세요: " + names(same);
     const layers = (layer: string) => new Set(rows.filter(row => row.layer === layer).map(row => row.path)), loose = layers("untracked"), twice = layers("unstaged");
     const both = [...layers("staged")].filter(path => twice.has(path)), others = picked ? [...new Set(now.all.filter(row => row.layer === "staged" && !paths.has(row.path)).map(row => row.path))] : [];
     const nameless = untracked ? now.unlisted : now.unlisted - now.unlistedNew;
@@ -256,10 +267,11 @@ export async function stash({repo,now}: Context, {message,untracked,files:chosen
         if (!entries && !added) return run();
         const prepared = await prepareIndex(repo,now,{entries,added});
         try { return await run(prepared.back); } finally { await prepared.done(); }
-    },{warnings:[...(inner.length ? ["서브모듈은 stash에 넣어도 되돌아가지 않습니다. 그 폴더에서 직접 되돌리세요: " + names(inner)] : []),...(both.length ? ["스테이징한 부분과 작업 중인 부분이 함께 들어갑니다: " + names(both)] : []),...(nameless && !picked ? [`이름을 표시할 수 없는 변경 ${nameless}개도 함께 들어갑니다.`] : [])],
+    },{warnings:[...(same.length && same.length < rows.length ? [byRule] : []),...(inner.length ? ["서브모듈은 stash에 넣어도 되돌아가지 않습니다. 그 폴더에서 직접 되돌리세요: " + names(inner)] : []),...(both.length ? ["스테이징한 부분과 작업 중인 부분이 함께 들어갑니다: " + names(both)] : []),...(nameless && !picked ? [`이름을 표시할 수 없는 변경 ${nameless}개도 함께 들어갑니다.`] : [])],
         ...(now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : active ?? (others.length ? blocked("others-staged","선택하지 않은 스테이징 파일도 stash에 들어갑니다. 먼저 커밋하거나 스테이징을 해제하세요: " + names(others)) : !now.head ? blocked("no-commit","아직 저장한 적이 없어 돌아갈 상태가 없습니다. 먼저 변경을 모두 저장(커밋)하세요. 그 뒤에 바뀐 것부터 되돌리거나 stash에 넣을 수 있습니다.")
         : clash.length ? blocked("overlap","삭제한 폴더나 파일의 자리에 같은 이름을 새로 스테이징해서, 고른 파일만 stash에 넣을 수 없습니다. 파일을 고르지 않고 모두 stash에 넣거나 먼저 커밋하세요: " + names(clash))
         : !rows.length ? blocked("nothing","stash에 넣을 변경이 없습니다.")
+        : same.length === rows.length ? blocked("nothing",byRule)
         : quiet.length ? blocked("hidden","Git에 숨긴 수정(assume-unchanged)은 stash에 들어가지 않고 사라집니다. 넣을 파일만 선택해서 stash하세요: " + names(quiet)) : await protect(repo,[...back,...going],path => stored.has(path))
             ?? (rows.every(row => row.submodule) ? blocked("submodule","서브모듈의 변경은 여기서 되돌리거나 stash에 넣을 수 없습니다. 서브모듈 폴더에서 원하는 커밋으로 전환하세요: " + names(inner)) : {})))});
 }

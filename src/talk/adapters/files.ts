@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { UnsafeFile } from "@ccc/safe-files";
 import { ServerError } from "../../server/adapters/errors.js";
 import { profileClaudeDir, profileCodexDir } from "../../home-layout.js";
-import { claudeLine } from "../domain/claude.js";
+import { claudeLines } from "../domain/claude.js";
 import { codexFiles, names } from "./codex-files.js";
 import { transcript, type Transcript } from "./transcript.js";
 
@@ -37,7 +37,7 @@ export function talkFiles(kept = 12, codex = codexFiles()) {
         if (place.runtime === "claude") {
             if (known) return known;
             const path = await claudeFile(folder,id);
-            return path === undefined ? undefined : transcript([path],claudeLine,bound);
+            return path === undefined ? undefined : transcript([path],claudeLines(),bound);
         }
         // Codex goes on with a long conversation in further files.
         const {paths,meaning} = await codex.all(folder,id,bound,patience,fresh);

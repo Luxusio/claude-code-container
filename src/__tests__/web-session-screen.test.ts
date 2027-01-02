@@ -333,6 +333,35 @@ it("knows whether anything is unread, and forgets the failure of a project that 
     } finally { vi.unstubAllGlobals(); }
 });
 
+it("looks for changes with one request, however many projects there are, and reads only the project that has changed", async () => {
+    let tick = () => {};
+    vi.stubGlobal("window",{addEventListener() {},setTimeout(run: () => void) { tick = run; }});
+    vi.stubGlobal("document",{activeElement:null,hidden:false});
+    vi.stubGlobal("location",{hash:"#p/one"});
+    try {
+        const names = Array.from({length:10},(_,i) => "p" + i), now = new Map(names.map(name => [name,[] as object[]])), asked: string[] = [];
+        let refused = false;
+        const request = async (action: string, {project = "",projects = []}: {project?: string; projects?: string[]}) => {
+            asked.push(action + project);
+            if (action === "projectList") return {projects:names.map(id => ({id,name:id,archived:false,checkouts:[]}))};
+            if (action === "sessionList") return {sessions:now.get(project)};
+            if (refused) throw new Error("late");
+            return {lists:projects.map(id => ({project:id,sessions:now.get(id)}))};
+        };
+        const store = createStore({request,online:() => true} as never,{on() {}} as never,() => {});
+        await store.load();
+        const look = async () => { asked.length = 0; tick(); await new Promise(done => setImmediate(done)); return asked; };
+        expect(await look()).toEqual(["projectList","sessionLists"]);
+        now.set("p3",[{id:"a"}]);
+        expect(await look()).toEqual(["projectList","sessionLists","sessionListp3"]);
+        expect(store.sessions("p3")).toEqual([{id:"a"}]);
+        refused = true;
+        now.set("p4",[{id:"b"}]);
+        expect(await look()).toHaveLength(13);
+        expect(store.sessions("p4"),"each is read for itself").toEqual([{id:"b"}]);
+    } finally { vi.unstubAllGlobals(); }
+});
+
 it("shows the terminal of a new session although its agent was listed before", async () => {
     vi.stubGlobal("window",{addEventListener() {},setTimeout() {}});
     vi.stubGlobal("document",{activeElement:null});

@@ -38,20 +38,23 @@ async function stop(app: App, s: Session) {
     // The user goes on where the removed session came from.
     app.select({project:s.project,...(s.parent && store.session(s.project,s.parent) ? {session:s.parent} : {})});
 }
-/** The next session of the list, as when a tab is closed. */
+/** Closing leads back to where the user came from. Otherwise to the page of the project, which has its other conversations. */
 async function close(app: App, s: Session) {
-    const {store} = page();
+    const {store} = page(), from = store.before();
     if (!await closeSession(app,s)) return;
     const view = store.view();
     if (!("session" in view) || view.session !== s.id) return;
-    const next = store.sessions(s.project).find(o => o.id === s.parent && !archived(o)) ?? store.rows(s.project).active.find(row => row.session)?.session;
-    app.select({project:s.project,...(next ? {session:next.id} : {})});
+    if (from && "page" in from) return store.show(from);
+    const earlier = from && store.session(from.project,from.session), parent = store.session(s.project,s.parent), next = [earlier,parent].find(o => o && o.id !== s.id && !archived(o));
+    app.select(from && !from.session && store.project(from.project) ? {project:from.project} : next ? {project:next.project,session:next.id} : {project:s.project});
 }
 export async function archiveProject(app: App, project: Project) {
     const {id,archived:hidden} = project;
     if (!hidden && !await app.confirm({title:"프로젝트를 보관할까요?",text:"목록에서 숨깁니다. 실행 중인 세션, 작업 사본, 파일은 그대로 유지됩니다.",action:"보관"})) return;
     try {
-        await app.change({about:"프로젝트 보관",of:{project:id},done:() => hidden ? "복원했습니다." : "보관했습니다.",run:send => send("projectArchive",{project:id,archived:!hidden})});
+        const {told} = await app.change({about:"프로젝트 보관",of:{project:id},done:() => hidden ? "복원했습니다." : "보관했습니다.",run:send => send("projectArchive",{project:id,archived:!hidden})});
+        if (told) archiveOver();
+        else archiveTold(app,"‘" + project.name + "’ 프로젝트를 " + (hidden ? "복원했습니다." : "보관했습니다."),hidden ? {open:() => app.select({project:id})} : {undo:() => archiveProject(app,{...project,archived:true})});
         await page().store.load();
     } catch (error) { app.failed(error); }
 }

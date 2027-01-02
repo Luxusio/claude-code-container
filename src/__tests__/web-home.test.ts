@@ -7,7 +7,9 @@ import { activeRules, startable, startText } from "../../web/home/plan.js";
 import { elsewhere, hiddenTiles, mainList, movedTo, ordered, settingsOf, tilesOf, withoutTile, withTiles, type Tile } from "../../web/home/order.js";
 import { fitting, partKinds, standard, widgetKind } from "../../web/home/kinds.js";
 import { needsOf } from "../../web/home/switch.js";
-import { jobs, jobsThere, shownSessions, type RunningSession } from "../../web/home/work.js";
+import { jobs, jobsThere, mountWork, shownSessions, type RunningSession } from "../../web/home/work.js";
+import type { App } from "../../web/app/contract.js";
+import { standInPage, StandInElement } from "./helpers/page-elements.js";
 
 const session = (id: string, more: Partial<RunningSession> = {}): RunningSession =>
     ({id,project:"p",source:"ccc",title:id,state:"running",refs:{runtime:"claude"},createdAt:1,...more});
@@ -129,4 +131,22 @@ it("shows what other computers do beside the work here, as far as they can be re
     expect(there("connected")[0].state).toContain("개발 PC · ");
     // What was so before it went away says nothing about now.
     expect(there("away")).toEqual([]);
+});
+
+it("leads to the list of tasks only when there are some, because sessions alone are not in it", async () => {
+    standInPage();
+    vi.stubGlobal("HTMLElement",StandInElement);
+    setPage({app:{onEvents() { /* not looked at */ }},store:{home:() => undefined},connection:{onChange:() => () => undefined},computers:{all:() => [],on:() => () => undefined}} as unknown as Page);
+    const shows = async (tasks: object[]) => {
+        const answers: Record<string,object> = {dashboardQuery:{rows:[session("one")]},automationRuns:{runs:[]},taskList:{tasks},projectList:{projects:[]}};
+        const root = new StandInElement("section"), panel = mountWork(root as unknown as HTMLElement,{request:async (action: string) => answers[action],onEvents:() => () => undefined} as unknown as App,() => new Set());
+        const all = root.all.find(e => e.tag === "button" && e.textContent === "작업 모두 보기")!;
+        expect(all.hidden).toBe(true);
+        panel.setVisible(true);
+        await vi.waitFor(() => { expect(root.querySelector(".home-count")!.textContent).toBe("1"); });
+        panel.dispose();
+        return !all.hidden;
+    };
+    expect([await shows([]),await shows([{id:"t",title:"끝난 일",project:"p",changed:1,shown:{state:"done"},steps:[]}])]).toEqual([false,true]);
+    vi.unstubAllGlobals();
 });

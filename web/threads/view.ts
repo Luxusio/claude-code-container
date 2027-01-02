@@ -5,7 +5,7 @@ import { keepFocus, keepPut } from "../app/dom";
 import { placeIn, placeOfCheckout } from "../app/family";
 import { placeMark } from "../sessions/parts/session";
 import { register } from "../app/errors";
-import { page } from "../app/page";
+import { load, page } from "../app/page";
 import { createReading } from "../app/reading";
 import { mainTools, toolFor, type MainTool } from "../app/tool";
 import type { Project, Session } from "../app/store";
@@ -101,7 +101,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         },
         events:["thread.changed","talk.archived","session.*","agent.*","task.*","inbox.changed","delegate.*","project.*"],about:e => !e.project || all().includes(e.project),
         // Conversations that began in another program report nothing.
-        every:60_000,
+        every:() => { const shown = current(); return shown && isElsewhere(shown) ? 5000 : 60_000; },
     });
     const life = reading.panel({});
     /** Whose words are those of its last change, and whose were read since no session shows it. */
@@ -134,7 +134,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const held = new Set<string>();
     async function prepared(of: Project, shownFor: string, shownKey: string, at: Partial<{checkout: string; profile: string}>, canMove: boolean): Promise<boolean> {
         const profile = at.profile ?? (await app.request("environmentList",{project:of.id})).effective.profile ?? "default", place = {project:of.id,checkout:at.checkout ?? of.checkouts[0].id,profile};
-        const {createContainer} = await import("../sessions/container");
+        const {createContainer} = await load(() => import("../sessions/container"));
         return new Promise<boolean>((done,failed) => {
             let tried = false;
             const looks = h("p",{class:"ui-quiet",attrs:{role:"status"}},"컨테이너를 확인하는 중입니다.");
@@ -203,7 +203,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         if (!thread.talk && !own) return;
         const at = thread.talk ?? {runtime:own!.refs.runtime,environment:own!.refs.environment as "local" | "docker",profile:own!.refs.profile ?? "default",checkout:own!.refs.cwdRef};
         const {folder} = thread, talk = {...at,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {}),...(thread.unopenable ? {unopenable:true as const} : {}),...(thread.open ? {open:true as const} : {})};
-        return void (folder ? openTalk(app,{...folder,talks:[]},talk) : import("../sessions/past").then(({continueTalk}) => continueTalk(app,project!,{...talk,checkout:talk.checkout ?? project!.checkouts[0].id}))).catch(error => { app.failed(error); });
+        return void (folder ? openTalk(app,{...folder,talks:[]},talk) : load(() => import("../sessions/past")).then(({continueTalk}) => continueTalk(app,project!,{...talk,checkout:talk.checkout ?? project!.checkouts[0].id}))).catch(error => { app.failed(error); });
     }
     /** For a conversation that another program has open. */
     function waysOn(thread: ShownThread) {
@@ -229,6 +229,8 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         if (!talksHere(thread)) return openThere(thread);
         Object.assign(place(),{thread:thread.id,side:true});
         draw(true);
+        // Another program may have opened or closed it since the list was read.
+        if (!thread.runs) void threads.refresh();
     }
     /** The keyboard goes back to the line of the thread that the user leaves. */
     function toList(thread: string) {
@@ -339,7 +341,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         // What is said from now on is not in there.
         if (read?.main?.session !== undefined && pastMain !== undefined) { shows(pastMain); pastMain = undefined; } else if (talkOf) pastMain = talkOf.id;
         lentMain.show(read?.main?.session);
-        talk.show(sessionOf(read?.main?.session),true,focus,{key,held:held.has(key),project:of.id,placeholder:of.name + "에 말하기",tools:tool,
+        talk.show(sessionOf(read?.main?.session),true,focus,{key,conversation:talkOf?.id,held:held.has(key),project:of.id,placeholder:of.name + "에 말하기",tools:tool,
             empty:"할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 스레드 목록에서 그대로 이어갈 수 있습니다." : ""),
             ...(read && !read.main ? {entries:[]} : talkOf ? lastOf(talkOf.id,known) : {}),tool:now,say:(id,text,send,by = now,here = false) => say(send,of.id,{tool:by as MainTool},id,text,here),
             ...(read?.inContainer && (!read.main || read.main.fresh || other) ? {here:workComputer() + "에서 실행"} : {})});
@@ -373,7 +375,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         // A session that shows it says by itself what is new.
         if (own) shows(thread.id);
         const said = own || isGone ? kept.get(thread.id) : past(of.id,thread.id,thread.state + thread.at);
-        beside.show(own,true,focus,{key:"thread " + thread.id,held:held.has("thread " + thread.id),project:thread.project ?? of.id,tool:thread.tool,placeholder:(thread.title || "이 스레드") + "에 말하기",empty:said?.readable === false ? "이 대화의 기록을 읽지 못했습니다. 말을 보내면 그 도구에서 이어서 열립니다." : copied.has(thread.session ?? "") ? "앞의 대화를 이어받은 사본입니다. 말을 하면 여기서 이어집니다." : "아직 나눈 대화가 없습니다",
+        beside.show(own,true,focus,{key:"thread " + thread.id,conversation:thread.id === thread.session ? undefined : thread.id,held:held.has("thread " + thread.id),project:thread.project ?? of.id,tool:thread.tool,placeholder:(thread.title || "이 스레드") + "에 말하기",empty:said?.readable === false ? "이 대화의 기록을 읽지 못했습니다. 말을 보내면 그 도구에서 이어서 열립니다." : copied.has(thread.session ?? "") ? "앞의 대화를 이어받은 사본입니다. 말을 하면 여기서 이어집니다." : "아직 나눈 대화가 없습니다",
             ...(isGone ? {cannot:"이 스레드는 닫혔거나 보관되었습니다. 쓰던 글이 필요하면 복사해 두세요."} : closing ? {cannot:"닫은 스레드입니다. 곧 프로그램이 끝나면 여기서 이어갈 수 있고, 지금 이어가려면 되살리세요.",ways:[{label:"되살리기",run:() => reopenSession(app,closing,true)}]} : !talksHere(thread) ? {cannot:"터미널에서 열려 있는 대화입니다.",ways:[{label:"터미널로 보기",run:() => { openThere(thread); }}]} : thread.asked ? {cannot:"답을 기다리는 중입니다."} : isElsewhere(thread) ? {cannot:thread.tool === "codex" ? "Codex가 이 대화를 아직 열어 두고 있습니다. 터미널에서 닫은 뒤에도 한동안 그럴 수 있습니다. 사본으로는 바로 이어갈 수 있습니다." : "다른 프로그램에서 열려 있는 대화입니다. 그 프로그램에서 닫으면 여기서 이어갈 수 있습니다.",ways:waysOn(thread)} : {}),
             ...(!own && !isGone ? lastOf(thread.id,said) : said ? {entries:said.entries,more:said.more,shown:said.shown} : isGone ? {entries:[]} : {}),say:(id,text,send) => say(send,of.id,{thread:thread.id},id,text)});
     }

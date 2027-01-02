@@ -36,7 +36,9 @@ jobs:
           - G37 G38 G39 G43
           - G40 G41 G42 G44 G45
           - G70 G71 G72
-          - G51 G52
+          - G51 G52 G54
+          - B17 B18 G53 G55
+          - G56 G57 G58 G59
         include:
           - {os: windows-latest, ids: A3 A9 G35}
           - {os: macos-15-intel, ids: G36}

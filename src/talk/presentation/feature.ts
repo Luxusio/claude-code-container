@@ -94,7 +94,7 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services,ev
                 const state = [conversation ?? "",talk?.version ?? 0,said?.listens ?? false,said?.busy ?? false,said?.drafts ?? false,given.length,given.reduce((n,s) => n + s.files.reduce((m,f) => m + (f.pins?.length ?? 0),0),0),...asksOf(project,id).map(a => a.id.slice(0,8)),...said?.said.map(s => s.id.slice(0,8) + s.reach[0]) ?? []].join(" ").slice(0,4000);
                 // A waiting page must not keep an ended server alive.
                 if (state === known && Date.now() < until) { await pause(lookMs,undefined,{ref:false}); continue; }
-                return {state,...(state === known ? {} : {entries:talk?.entries ?? [],more:talk?.more ?? false,missed:talk?.missed ?? 0,shown:given,asks:asksOf(project,id)}),
+                return {state,...(conversation === undefined ? {} : {conversation}),...(state === known ? {} : {entries:talk?.entries ?? [],more:talk?.more ?? false,missed:talk?.missed ?? 0,shown:given,asks:asksOf(project,id)}),
                     readable:talk !== undefined,listens:said?.listens ?? false,busy:said?.busy ?? false,...(said?.drafts ? {drafts:true as const} : {}),said:said?.said ?? [],entered:said?.entered ?? [],taken:said?.taken ?? []};
             }
         }),

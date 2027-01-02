@@ -40,11 +40,12 @@ const general: Record<Kind,string> = {
     defect:"사용자의 잘못이 아닙니다. 이 번호로 서버 기록에서 원인을 찾을 수 있습니다.",
 };
 /** Texts for codes that mean the same everywhere. These are needed when nothing can be loaded. `messages.ts` adds the others,
- *  also to the titles and steps below, and the connection loads that with the first refusal, because the first screen works without. */
+ *  also to the titles and steps below. It is loaded soon after the first screen, which works without. */
 export const common: Record<string,Words> = {
     // Can still be on screen when the server is back, so it says what happened. A request without a server is never sent.
     offline:"CCC 서버와 연결이 끊겨 요청을 보내지 못했습니다. 연결된 뒤 다시 시도하세요.",
     unconfirmed:"처리되었는지 확인하지 못했습니다. 현재 상태를 확인하세요.",
+    "page-other":"이 페이지와 실행 중인 CCC의 버전이 서로 다릅니다. 페이지를 새로고침하세요. 대화에 쓰고 보내지 않은 말은 그대로 남습니다.",
     "page-missing":"화면을 불러오지 못했습니다. CCC를 업데이트했다면 페이지를 새로고침하세요.",
 };
 /** Who failed, by the start of the code. */
@@ -95,6 +96,13 @@ function defectOf(error: unknown): Defect {
 let build = "";
 /** For the information that the user copies. */
 export const setBuild = (value: string) => { build = value; };
+/** `App.open` knows it. `reload` is for a notice that is shown without its next step. */
+const reloading = {next:{label:"페이지 새로고침",panel:"reload"},reload:true} as const;
+let outdated = false;
+/** Whether the server that answers has a page of another build. */
+export const setOutdated = (value: boolean) => { outdated = value; };
+/** What fails only because an update, or going back to an earlier version, left this page open. An earlier server calls a request that it does not know wrongly built. */
+export const otherVersion = (code: string, uncertain = false) => code === "page-other" || outdated && !uncertain && (code === "bad-request" || code === "page-missing");
 let placeOfSession: (project: string, session: string) => Scope | undefined = () => undefined;
 /** For what helps after a failure. A request often names only its session, whose container is the one of its own folder and profile. */
 export const setPlaces = (find: typeof placeOfSession) => { placeOfSession = find; };
@@ -103,6 +111,9 @@ function placeOf({session,...named}: Scope): Scope {
     return {...(named.project && session ? placeOfSession(named.project,session) : {}),...named};
 }
 const lines = (...values: [string,string | undefined][]) => values.filter(([,value]) => value).map(([name,value]) => name + ": " + value).join("\n");
+
+/** Why something was not sent, as the next page tells it. That one is of the right version. */
+export const failedBefore = ({failed,next}: {failed?: string; next?: Next}) => next?.panel === reloading.next.panel ? "페이지를 새로고침하기 전에 보내지 못했습니다." : failed;
 
 /** Failures that the page has told already, because the panel that asked was not in front of the user. */
 const told = new WeakSet<object>();
@@ -124,6 +135,7 @@ function describe(error: unknown): Explained | undefined {
             copy:lines(["번호",incident],["위치","화면"],["시각",at],["빌드",build],["오류",[name,...places].join("\n  ")])};
     }
     const {code,kind,action,incident,uncertain,original} = error, details = (error.details ?? {}) as Record<string,unknown>;
+    if (otherVersion(code,uncertain)) return {kind:"state",title:titles.state,text:textOf(undefined,"page-other","state",""),useless:true,...reloading};
     if (kind === "defect") return {kind,title:titles.defect,incident,
         text:(code === "bad-request" ? "화면이 서버가 이해하지 못하는 요청을 보냈습니다. 사용자의 잘못이 아닙니다. CCC를 업데이트했다면 페이지를 새로고침하세요." : general.defect)
             + (uncertain ? " 변경이 일부 적용됐을 수 있으니 현재 상태를 확인하세요." : ""),
@@ -132,7 +144,7 @@ function describe(error: unknown): Explained | undefined {
     const next = way && error.about ? {...way,scope:{...placeOf(error.about),...way.scope}} : way;
     const title = kind === "outside" ? titlesByCode.find(([start]) => code.startsWith(start))?.[1] ?? titles.outside : titles[kind];
     const output = typeof details.output === "string" && details.output ? {output:details.output} : {};
-    return {kind,title,text:withWay(textOf(own?.text,code,kind,original,details),{kind,next,...output}),...output,...(next ? {next} : {}),...(useless.has(code) ? {useless:true} : {})};
+    return {kind,title,text:withWay(textOf(own?.text,code,kind,original,details),{kind,next,...output}),...output,...(next ? {next} : {}),...(useless.has(code) ? {useless:true} : {}),...(code === "page-missing" ? reloading : {})};
 }
 /** One sentence about a refusal. `own`: what its feature says about the code. */
 export function textOf(own: Words | undefined, code: string, kind: Kind, original: string, details: Record<string,unknown> = {}) {

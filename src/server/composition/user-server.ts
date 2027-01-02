@@ -70,8 +70,8 @@ async function become(entry: string, folder: string | undefined, findable: (end:
     const first = folder === undefined ? undefined : projects.open(folder);
     // Before anything else touches a folder, because one on a drive that is gone would keep the page from opening.
     await projects.look();
-    let closing = false;
-    const report = reporter(() => closing);
+    let closing = false, unwanted = false;
+    const report = reporter(() => closing || unwanted);
     removeOldBackups(Date.now(),report);
     removeUnsent(Date.now(),report);
     turnLog(loginLog());
@@ -155,7 +155,7 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         await changed();
         return sessions.startTyped(session,project.id,checkout.id);
     }});
-    page.serve({api:(request,from) => api(request,from !== undefined),happened:() => events.since(Infinity).sequence,image:pastedImage(projects,sessions),file:attachedFile(projects),outside});
+    page.serve({api:(request,from,other) => api(request,from !== undefined,other),happened:() => events.since(Infinity).sequence,image:pastedImage(projects,sessions),file:attachedFile(projects),outside});
 
     const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION};
     /** The server's own address and saved links, wherever they were deleted. */
@@ -185,7 +185,7 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         await Promise.race([Promise.all(ending),new Promise(done => { limit = setTimeout(done,5000); })]);
         clearTimeout(limit);
     }
-    let stopping: Promise<void> | undefined, unwanted = false;
+    let stopping: Promise<void> | undefined;
     /** Resolves when a successor can take over every port and file. */
     function stop() { return stopping ??= shut(); }
     /** The user wants no server, so a restart that was just accepted no longer counts. */

@@ -12,6 +12,7 @@ import "../ui/molecules/molecules.css";
 import { button } from "../ui/atoms/button";
 import { loading } from "../ui/molecules/empty";
 import { icon } from "../ui/atoms/icon";
+import { isTyping } from "../ui/organisms/draft";
 import { leaveBoxes, leaveDialog } from "../ui/organisms/held";
 import { notice } from "../ui/molecules/notice";
 import { toast } from "../ui/organisms/toast";
@@ -37,6 +38,7 @@ import { isWithin, joinAround, nameWithin } from "./within";
 import { workspacePanels } from "./workspace";
 import { setTip } from "../ui/atoms/tip";
 import { isComposed } from "../ui/composing";
+import { loadMenuBy } from "../ui/context";
 
 startTheme();
 // Order of life: connection, then events, then state, then panels. Each part only knows the earlier ones.
@@ -74,6 +76,7 @@ const app: App = {
     change:change => changing(change),
     onEvents:events.on,
     open(panel,scope) {
+        if (panel === "reload") return location.reload();
         if (panel === "install") return void load(() => import("../sessions/install")).then(({askInstall}) => askInstall(app,scope?.tool ?? ""),failed);
         if (panel === "settings" || isPage(panel) && !(scope?.session && tools.some(t => t.id === panel)) || isSetting(panel)) {
             if (scope) {
@@ -127,7 +130,7 @@ const app: App = {
     },
     sessionName:(project,session) => store.session(project,session)?.title,
 };
-const changing = createChange({...app,send:connection.request,allow:async (send,refusal) => (await import("../automation/trust")).askTrust(app,send,refusal),projectName:id => store.project(id)?.name,
+const changing = createChange({...app,send:connection.request,allow:async (send,refusal) => (await load(() => import("../automation/trust"))).askTrust(app,send,refusal),projectName:id => store.project(id)?.name,
     tell(content,key) { toast(notice(content),{stay:true,key}); }});
 const isPage = (id: string) => panels.some(p => p.id === id && (p.entry === "page" || p.overview)), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
 const creating = () => load(() => import("../sessions/create"));
@@ -150,6 +153,7 @@ const newProject = (back?: Element | null) => create(m => m.createProject(app,ba
 const newSession = (project?: string, like?: Session, back?: Element | null) => create(m => project ? m.createSession(app,project,like,back) : m.createLoose(app,back));
 const computers = createComputers(app), inside = isWithin();
 setPage({app,store,computers,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id),failed});
+loadMenuBy(load);
 
 const sidebar = createSidebar(app,store,{newProject,newSession,
     newThere:computer => void load(() => import("../computers/frame")).then(m => m.newProjectThere(computer),failed)},inside ? undefined : computers);
@@ -402,17 +406,18 @@ document.addEventListener("dragover",event => {
     event.dataTransfer.dropEffect = "none";
 });
 document.addEventListener("drop",event => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); });
-window.addEventListener("beforeunload",event => { if (dock?.dirty() || [...pages.values()].some(p => p.host.dirty())) event.preventDefault(); });
+window.addEventListener("beforeunload",event => { if (isTyping() || dock?.dirty() || [...pages.values()].some(p => p.host.dirty())) event.preventDefault(); });
 
 draw();
 await connection.start();
 events.start();
 around?.({ccc:"ready"});
 // What answers the user comes with their first move, or by itself soon after the first screen. So a click opens its question at once,
-// also when the server is away by then.
+// also when the server is away by then. The texts for refusals come along: after an update the server has them under another name.
 const first = new AbortController(), ready = () => {
     first.abort();
     clearTimeout(soon);
     void prepare().catch(() => undefined);
+    void load(() => import("./messages")).catch(() => undefined); // the first refusal tries again
 }, soon = setTimeout(ready,2000);
 for (const type of ["pointermove","pointerdown","keydown"]) window.addEventListener(type,ready,{capture:true,passive:true,signal:first.signal});

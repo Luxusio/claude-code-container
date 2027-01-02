@@ -110,13 +110,15 @@ await task("G43","Firefox와 Safari로 보내는 하루",async t => {
         await also("going back and forward shows what was there, with the words that were not sent",async () => {
             await field.click(); await k.insertText("쓰다 만 말"); await page.locator("#settings").click(); await page.locator(".sections").waitFor();
             await page.goBack(); await field.waitFor(); assert.equal(await field.inputValue(),"쓰다 만 말"); await page.goForward(); await page.locator(".sections").waitFor(); await page.goBack(); await field.waitFor(); await shot(page,"back"); assert.equal(await address(),talk);
-            await page.goto("about:blank"); await page.goBack(); await field.waitFor(); await until(async () => await field.inputValue() === "쓰다 만 말","the words after leaving the page",5000); await say(" 끝"); await until(() => said().some(s => s.startsWith("쓰다 만 말")),"it is sent",10000); await quiet();
+            await page.goto("about:blank"); await page.goBack(); await field.waitFor(); await until(async () => await field.inputValue() === "쓰다 만 말","the words after leaving the page",5000); await say(" 끝");
+            // Each browser says the same, so only the answer in this page tells that this one is sent. The next step takes the network away.
+            await log.getByText("답: 쓰다 만 말 끝",{exact:true}).waitFor({timeout:10000}); await quiet(); assert.equal(said().filter(s => s === "쓰다 만 말 끝").length,engines.indexOf(engine) + 1);
         });
         await also("the network goes away for a while: the page says so and comes back by itself",async () => {
             const banner = page.getByText(/연결 끊김|다시 연결하는 중/).first(), words = "끊긴 동안 한 말 " + engine; await context.setOffline(true);
             try { await banner.waitFor({timeout:15000}); await say(words); await delay(1500); await shot(page,"offline"); } finally { await context.setOffline(false); }
-             await banner.waitFor({state:"hidden",timeout:15000}); await delay(1500); await shot(page,"online");
-            const again = page.getByRole("button",{name:/다시 보내기|다시 시도/}).first(); await again.or(log.getByText("답: " + words,{exact:true})).first().waitFor({timeout:10000}); if (await again.isVisible()) await again.click();
+            await banner.waitFor({state:"hidden",timeout:15000}); await delay(1500); await shot(page,"online");
+            const again = log.locator("article").filter({hasText:words}).getByRole("button",{name:"다시 보내기"}); await again.or(log.getByText("답: " + words,{exact:true})).first().waitFor({timeout:10000}); if (await again.isVisible()) await again.click();
             await log.getByText("답: " + words,{exact:true}).waitFor({timeout:15000}); assert.equal(said().filter(s => s === words).length,1);
             await go(shell); await screen.click(); await enter("echo 다시 왔다"); await until(async () => (await lines()).includes("다시 왔다"),"the terminal goes on",10000);
         });
